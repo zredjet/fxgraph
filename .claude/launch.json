@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "fxgraph-editor",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["fxgraph", "editor", "out/try/shockwave.fx.json", "--no-open", "--port", "5179"],
+      "port": 5179
+    }
+  ]
+}
