@@ -38,7 +38,7 @@ export default defineNode({
   params: {
     amount: p.number({ default: 0.5, hardMin: 0, hardMax: 1, doc: "消す割合。0 で全部残り、1 で全部消える" }),
     softness: p.number({ default: 0.05, min: 0, max: 1, doc: "穴の縁のぼかし幅（ノイズの明るさの幅）。0 で硬い縁、大きいと全体がむらになって薄れる" }),
-    edgeWidth: p.number({ default: 0, min: 0, max: 0.5, doc: "穴の縁を edgeColor に染める幅（ノイズの明るさの幅）。0 で染めない。焼け焦げる縁、溶ける縁に使う" }),
+    edgeWidth: p.number({ default: 0, min: 0, max: 0.5, doc: "穴の縁を染める幅（edgeColor に染める。ノイズの明るさの幅）。0 で染めない。焼け焦げる縁、溶ける縁に使う" }),
     edgeColor: p.color({ default: "#ffb347", doc: "穴の縁の色" }),
     scale: p.number({ default: 6, min: 0.5, max: 64, doc: "内蔵のノイズの細かさ（短辺あたりの模様の数）。map をつないだときは使わない" }),
     seed: p.int({ default: 0, doc: "内蔵のノイズの乱数の種。map をつないだときは使わない" }),

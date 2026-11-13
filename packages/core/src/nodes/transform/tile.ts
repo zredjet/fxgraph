@@ -10,7 +10,7 @@ export default defineNode({
     columns: p.int({ default: 2, hardMin: 1, hardMax: 64, doc: "横に並べる数" }),
     rows: p.int({ default: 2, hardMin: 1, hardMax: 64, doc: "縦に並べる数" }),
     offset: p.vec2({ default: [0, 0], doc: "並びをずらす量（コマ 1 つ分を 1.0 とする）。正で右、下へ動く。整数だけ動かすと元に戻るので、loop: true の素材で流せる" }),
-    mirror: p.bool({ default: false, doc: "true なら、1 コマおきに左右と上下を反転する。コマの境目がつながる" }),
+    mirror: p.bool({ default: false, doc: "1 コマおきに反転する（左右と上下）。コマの境目がつながる" }),
   },
   example: { columns: 4, rows: 4, offset: { from: [0, 0], to: [1, 0] } },
   fragment: /* glsl */ `

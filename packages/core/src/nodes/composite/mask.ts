@@ -13,7 +13,7 @@ export default defineNode({
       options: ["alpha", "luminance"],
       doc: "mask のどの値を使うか。alpha は、shape.* のような図形向き。luminance は、noise.* や gradient.* のような不透明なグレースケール向き",
     }),
-    invert: p.bool({ default: false, doc: "true なら、mask のない所だけを残す（mask の形に穴をあける）" }),
+    invert: p.bool({ default: false, doc: "切り抜きを反転する（mask のない所だけを残す。mask の形に穴をあける）" }),
   },
   example: { channel: "luminance", invert: true },
   fragment: /* glsl */ `

@@ -13,7 +13,7 @@ export default defineNode({
     center: p.vec2({ default: [0.5, 0.5], doc: "中心（UV）" }),
     radius: p.number({ default: 0.5, min: 0, max: 1, doc: "外周の半径。画像の上端がここに来る。これより外は透明" }),
     innerRadius: p.number({ default: 0, min: 0, max: 1, doc: "内周の半径。画像の下端がここに来る。これより内側は透明。0 なら中心まで" }),
-    repeat: p.int({ default: 1, hardMin: 1, hardMax: 64, doc: "1 周の間に画像を繰り返す回数" }),
+    repeat: p.int({ default: 1, hardMin: 1, hardMax: 64, doc: "1 周の繰り返しの数（1 周の間に、画像を何回繰り返すか）" }),
     rotate: p.number({ default: 0, unit: "deg", doc: "画像の左端を置く向き。0 が右向きで、時計回りが正。動かすと回る" }),
   },
   example: { radius: 0.45, innerRadius: 0.25, repeat: 2, rotate: { from: 0, to: 90 } },

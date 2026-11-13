@@ -9,13 +9,13 @@ export default defineNode({
     mode: p.enum({
       default: "distance",
       options: ["distance", "edge", "cell"],
-      doc: "distance は最も近い点からの距離（点で 0、境界に向けて明るい。セルの幅を 1 とする距離で、最大でも 0.7 ほど。filter.threshold の invert で level 0.1 にすると、点のまわりの小さな粒になる）。edge は境界で 0 になる値（同じくセルの幅が 1。filter.threshold の invert で level 0.05 前後にすると、1〜2px の線になり、ひびや網目になる）。cell はセルごとに一様な乱数（0〜1。distort.displace の map にすると区画ごとにずれて割れ、filter.dissolve の map にすると区画ごとに消える）",
+      doc: "出力する値。distance は最も近い点からの距離（点で 0、境界に向けて明るい。セルの幅を 1 とする距離で、最大でも 0.7 ほど。filter.threshold の invert で level 0.1 にすると、点のまわりの小さな粒になる）。edge は境界で 0 になる値（同じくセルの幅が 1。filter.threshold の invert で level 0.05 前後にすると、1〜2px の線になり、ひびや網目になる）。cell はセルごとに一様な乱数（0〜1。distort.displace の map にすると区画ごとにずれて割れ、filter.dissolve の map にすると区画ごとに消える）",
     }),
     jitter: p.number({ default: 1, hardMin: 0, hardMax: 1, doc: "点の散らばり。0 で正方形の格子、1 で不規則" }),
     offset: p.vec2({ default: [0, 0], doc: "模様の位置（短辺を 1.0 とする長さ）。動かすと流れる。正で右、下へ動く" }),
-    evolve: p.number({ default: 0, min: 0, max: 10, doc: "点がそれぞれ小さな円を描いて動く。1 で 1 周して元に戻るので、loop: true の素材では 0 から 1（か整数）まで動かす" }),
+    evolve: p.number({ default: 0, min: 0, max: 10, doc: "点の動き。点がそれぞれ小さな円を描いて動く。1 で 1 周して元に戻るので、loop: true の素材では 0 から 1（か整数）まで動かす" }),
     seed: p.int({ default: 0, doc: "乱数の種。変えると別の模様になる" }),
-    tile: p.bool({ default: false, doc: "true なら、模様がキャンバスの左右、上下でつながる（scale は整数個に丸める）。noise.fbm の tile と同じ" }),
+    tile: p.bool({ default: false, doc: "模様の端をつなげる（キャンバスの左右、上下で、模様がつながる。scale は整数個に丸める）。noise.fbm の tile と同じ" }),
   },
   example: { scale: 5, mode: "edge", evolve: { from: 0, to: 1 }, seed: 3 },
   fragment: /* glsl */ `

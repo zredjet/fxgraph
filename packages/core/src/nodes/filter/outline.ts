@@ -73,7 +73,7 @@ export default defineNode({
       options: ["round", "square", "diamond"],
       doc: "角の形。round は丸い（太い縁向き）。square は斜めも同じ太さで、角が四角くなる（ドット絵の 1px の縁を、斜めの隣まで付ける）。diamond は上下左右にだけ広がる（ドット絵の 1px の縁を、斜めには付けない）",
     }),
-    only: p.bool({ default: false, doc: "true なら、縁取りだけを出力する（元の像は出さない）" }),
+    only: p.bool({ default: false, doc: "縁取りだけを出力する（元の像は出さない）" }),
   },
   example: { widthPx: 1, color: "#ffffff", shape: "diamond" },
   render(ctx) {

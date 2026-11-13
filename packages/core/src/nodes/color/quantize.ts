@@ -66,14 +66,14 @@ export default defineNode({
     in: { doc: "元の画像" },
   },
   params: {
-    mode: p.enum({ default: "levels", options: ["levels", "palette"], doc: "levels は、赤、緑、青のそれぞれを levels 段階にする。palette は、palette の中で最も近い色に置き換える" }),
-    levels: p.int({ default: 4, hardMin: 2, hardMax: 64, doc: "mode が levels のときの、色ごとの段階の数。2 で各色が 0 か 1 になる" }),
+    mode: p.enum({ default: "levels", options: ["levels", "palette"], doc: "色の減らし方。levels は、赤、緑、青のそれぞれを levels 段階にする。palette は、palette の中で最も近い色に置き換える" }),
+    levels: p.int({ default: 4, hardMin: 2, hardMax: 64, doc: "色ごとの段階の数（mode が levels のとき）。2 で各色が 0 か 1 になる" }),
     palette: p.gradient({
       default: ["#000000", "#555555", "#aaaaaa", "#ffffff"],
-      doc: `mode が palette のときに使う色の一覧。色を並べて書く（位置を書いても、位置は使わない）。${MAX_PALETTE} 色まで`,
+      doc: `使う色の一覧（mode が palette のとき）。色を並べて書く（位置を書いても、位置は使わない）。${MAX_PALETTE} 色まで`,
     }),
     dither: p.number({ default: 0, hardMin: 0, hardMax: 1, doc: "ディザリングの強さ。0 でなし。入れると、段の境目が市松状の点の並びになり、なだらかに見える" }),
-    hardAlpha: p.bool({ default: false, doc: "true なら、アルファを 0 か 1 にする（0.5 以上が 1）。半透明のないドット絵にするときに使う" }),
+    hardAlpha: p.bool({ default: false, doc: "アルファを 0 か 1 にする（0.5 以上が 1）。半透明のないドット絵にするときに使う" }),
   },
   example: { mode: "palette", palette: ["#1a1c2c", "#5d275d", "#b13e53", "#ef7d57", "#ffcd75"], dither: 0.5, hardAlpha: true },
   check({ params }) {

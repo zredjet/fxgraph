@@ -13,7 +13,7 @@ export default defineNode({
   params: {
     count: p.int({ default: 12, hardMin: 1, hardMax: 64, doc: "粒の数。loop: true の素材では、1 周の間に、この数の粒が 1 回ずつ出る" }),
     origin: p.vec2({ default: [0.5, 0.5], doc: "粒が出る範囲の中心（UV）" }),
-    area: p.vec2({ default: [0, 0], doc: "粒が出る範囲の [幅, 高さ]。origin を中心とする長方形の中の、粒ごとに違う位置から出る（横は、粒どうしが固まらないように散らす）。[0, 0] なら 1 点から出る。足元から昇らせるなら [0.5, 0.05] のように横長にする" }),
+    area: p.vec2({ default: [0, 0], doc: "粒が出る範囲の大きさ（[幅, 高さ]）。origin を中心とする長方形の中の、粒ごとに違う位置から出る（横は、粒どうしが固まらないように散らす）。[0, 0] なら 1 点から出る。足元から昇らせるなら [0.5, 0.05] のように横長にする" }),
     direction: p.number({ default: -90, unit: "deg", doc: "飛ぶ向き。0 が右、時計回りが正。上は −90、下は 90" }),
     spread: p.number({ default: 360, hardMin: 0, hardMax: 360, unit: "deg", doc: "向きの広がり。粒ごとに、direction を中心とするこの角度の範囲の、どこかへ飛ぶ（粒どうしが同じ向きに固まらないように散らす。等間隔にはならない）。360 で全方向（飛び散る）。20 前後で、ほぼ同じ向き（昇る、降る）。0 で全部同じ向き" }),
     distance: p.number({ default: 0.3, min: 0, max: 1, doc: "一生の間に飛ぶ距離。粒の位置は、どのフレームでも「出る位置 ＋ 向き × distance × ease(年齢)」で決まる（年齢は、出た時が 0、消える時が 1）。まっすぐ飛ぶ。動かすと、すでに出ている粒の位置も一緒に変わる（粒は状態を持たず、その時点のパラメータから計算し直すため。origin、direction なども同じ）" }),
@@ -47,9 +47,9 @@ export default defineNode({
     scaleStart: p.number({ default: 1, hardMin: 0, min: 0, max: 4, doc: "出るときの大きさ（in の絵に対する倍率）" }),
     scaleEnd: p.number({ default: 1, hardMin: 0, min: 0, max: 4, doc: "消えるときの大きさ。scaleStart から、一生をかけて一定の速さで変わる。0 にすると、縮んで消える" }),
     scaleJitter: p.number({ default: 0, hardMin: 0, hardMax: 1, doc: "大きさのばらつき。粒ごとに、大きさを 1〜(1 − この値) 倍にする" }),
-    fadeIn: p.number({ default: 0.1, hardMin: 0, hardMax: 1, doc: "出るときに、透明から濃くなるまでの長さ（粒の一生に対する割合）。0 で、いきなり出る。0 でなければ、出た瞬間は透明なので、粒だけの絵は、出始めのフレーム（start の時刻）が空になる" }),
-    fadeOut: p.number({ default: 0.3, hardMin: 0, hardMax: 1, doc: "消えるときに、薄くなり始めてから消えるまでの長さ（粒の一生に対する割合）。0 で、いきなり消える（泡がはじける）" }),
-    align: p.bool({ default: false, doc: "true なら、絵を、飛ぶ向きに回す（in の絵の右向きが、進む向きになる）。火花の線、とがった破片に使う。false なら、絵の向きは変えない（十字、泡）" }),
+    fadeIn: p.number({ default: 0.1, hardMin: 0, hardMax: 1, doc: "出るときに濃くなる長さ（透明から濃くなるまで。粒の一生に対する割合）。0 で、いきなり出る。0 でなければ、出た瞬間は透明なので、粒だけの絵は、出始めのフレーム（start の時刻）が空になる" }),
+    fadeOut: p.number({ default: 0.3, hardMin: 0, hardMax: 1, doc: "消えるときに薄くなる長さ（薄くなり始めてから消えるまで。粒の一生に対する割合）。0 で、いきなり消える（泡がはじける）" }),
+    align: p.bool({ default: false, doc: "絵を飛ぶ向きに回す（in の絵の右向きが、進む向きになる）。火花の線、とがった破片に使う。false なら、絵の向きは変えない（十字、泡）" }),
     mode: p.enum({
       default: "normal",
       options: ["normal", "add", "max"],

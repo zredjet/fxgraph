@@ -507,10 +507,21 @@ button.fx-bar__status:hover {
 
 .fx-field__head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
   min-height: 28px;
   margin-bottom: -2px;
+}
+
+/* 名前とキー。ひとまとまりで折り返す。名前が長いときは、キーが次の行へ回る（名前が、キーに押されて細い柱にならない）。 */
+.fx-field__name {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 8px;
+  padding: 4px 0;
 }
 
 .fx-field__label {
@@ -524,6 +535,7 @@ button.fx-bar__status:hover {
   font-size: 12px;
   line-height: 18px;
   color: var(--text-muted);
+  white-space: nowrap;
 }
 
 .fx-row {

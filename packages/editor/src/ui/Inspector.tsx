@@ -8,8 +8,8 @@ import { Button } from "../aizome/components";
 import type { NodeView } from "../model/graph";
 import { shortLabel, shortSummary } from "../model/labels";
 import { connectOp, nodeValueOp } from "../model/ops";
-import { CommitField, Layer, useLayer } from "./common";
-import { FieldContext, FieldHead, ParamField, type FieldContextValue } from "./fields";
+import { CommitField, FieldHead, Layer, useLayer } from "./common";
+import { FieldContext, ParamField, type FieldContextValue } from "./fields";
 import { useDoc, useSession, useUi } from "./state";
 
 export function Inspector({ selection }: { selection: readonly string[] }): ReactNode {

@@ -9,7 +9,7 @@ export default defineNode({
     end: p.vec2({ default: [0.7, 0.5], doc: "終点（UV）" }),
     width: p.number({ default: 0.03, min: 0, max: 0.5, doc: "太さ" }),
     softness: p.number({ default: 0.005, min: 0, max: 0.25, doc: "縁から内側へのぼかし幅。0 で硬い縁。width の半分を超えると、中心線でも薄くなる" }),
-    taper: p.number({ default: 0, hardMin: 0, hardMax: 1, doc: "両端へ向けて細くする割合。1 で両端がとがり、中央が最も太い針の形になる" }),
+    taper: p.number({ default: 0, hardMin: 0, hardMax: 1, doc: "両端を細くする割合。1 で両端がとがり、中央が最も太い針の形になる" }),
   },
   example: { start: [0.5, 0.5], end: { from: [0.55, 0.5], to: [0.9, 0.5], ease: "outCubic" }, width: 0.02, taper: 1 },
   fragment: /* glsl */ `

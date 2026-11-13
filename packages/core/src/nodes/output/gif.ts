@@ -7,13 +7,13 @@ export default defineNode({
     in: { doc: "出力する画像。ほかの出力ノードと同じノードをつなぐ" },
   },
   params: {
-    scale: p.int({ default: 2, hardMin: 1, hardMax: 8, doc: "整数倍に拡大する（最近傍）" }),
+    scale: p.int({ default: 2, hardMin: 1, hardMax: 8, doc: "拡大する倍率（整数倍に拡大する。最近傍）" }),
     background: p.color({
       default: "#202228",
       animatable: false,
       doc: "背景色。GIF は半透明を持てないので、この色に重ねて不透明にする。#00000000 にすると透明な GIF になる（アルファ 0.5 未満の画素が抜け、光のにじみは切れる）",
     }),
-    repeat: p.bool({ default: true, doc: "true なら繰り返し再生する。false なら 1 回だけ" }),
+    repeat: p.bool({ default: true, doc: "繰り返し再生する。false なら 1 回だけ" }),
   },
   output: true,
 });

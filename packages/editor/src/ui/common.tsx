@@ -163,3 +163,25 @@ export function TransportButtons(): ReactNode {
 export function frameCount(frame: number, frames: number): string {
   return `${Math.min(frame + 1, frames)} / ${frames}`;
 }
+
+/**
+ * 欄の見出し。項目の名前、ファイルでのキー、右端の操作（値の種類のメニューなど）。
+ * 名前とキーは、ひとまとまりで折り返す（名前が長くても、キーに押されて細い柱にならない）。右端の操作は、1 行目に置いたまま。
+ */
+export function FieldHead({ label, name, htmlFor, doc, children }: { label: string; name: string; htmlFor?: string; doc?: string; children?: ReactNode }): ReactNode {
+  return (
+    <div className="fx-field__head" title={doc}>
+      <span className="fx-field__name">
+        {htmlFor ? (
+          <label className="fx-field__label" htmlFor={htmlFor}>
+            {label}
+          </label>
+        ) : (
+          <span className="fx-field__label">{label}</span>
+        )}
+        <span className="fx-field__key">{name}</span>
+      </span>
+      {children}
+    </div>
+  );
+}

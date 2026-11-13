@@ -12,8 +12,8 @@ export default defineNode({
       doc: "キャンバスへの置き方。none は等倍で中央に置く（1 画素が 1 画素になるので、ドット絵がぼけない。キャンバスより大きい分は切れる）。contain は全体が収まるように、cover はキャンバスを埋めるように、縦横比を保って拡大縮小する。stretch は縦横比を無視して引き伸ばす",
     }),
     filter: p.enum({ default: "linear", options: ["linear", "nearest"], doc: "拡大縮小したときの補間。ドット絵を拡大するときは nearest。fit が none なら、どちらでも同じ" }),
-    columns: p.int({ default: 1, hardMin: 1, hardMax: 256, doc: "画像がスプライトシートのときの列数。1 コマずつ、フレーム番号の順（左から右、上から下）に切り出す。コマ数より先のフレームは、先頭に戻って繰り返す" }),
-    rows: p.int({ default: 1, hardMin: 1, hardMax: 256, doc: "画像がスプライトシートのときの行数" }),
+    columns: p.int({ default: 1, hardMin: 1, hardMax: 256, doc: "シートの列数（画像がスプライトシートのとき）。1 コマずつ、フレーム番号の順（左から右、上から下）に切り出す。コマ数より先のフレームは、先頭に戻って繰り返す" }),
+    rows: p.int({ default: 1, hardMin: 1, hardMax: 256, doc: "シートの行数（画像がスプライトシートのとき）" }),
   },
   example: { path: "sprites/hero.png", fit: "contain", filter: "nearest" },
   fragment: /* glsl */ `

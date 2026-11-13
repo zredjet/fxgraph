@@ -63,6 +63,28 @@ describe("画面に出す名前（ノード定義の説明文から作る）", (
       for (const [name, param] of Object.entries(def.params)) expect(shortLabel(param.doc), `${def.type}.${name}`).not.toBe("");
     }
   });
+
+  it("名前は、全角 12 文字までに収まる（半角は 0.5 文字）。インスペクタの 1 行に入る長さ（SPEC 7 章）", () => {
+    const width = (label: string): number => [...label].reduce((sum, char) => sum + (char.charCodeAt(0) < 0x2000 ? 0.5 : 1), 0);
+    const long: string[] = [];
+    for (const def of registry.values()) {
+      for (const [name, item] of [...Object.entries(def.inputs), ...Object.entries(def.params)]) {
+        const label = shortLabel(item.doc);
+        if (width(label) > 12) long.push(`${def.type}.${name}: ${label}`);
+      }
+    }
+    expect(long).toEqual([]);
+  });
+
+  it("オンとオフのパラメータの名前は、オンのときにすること。「true なら」で始めない", () => {
+    for (const def of registry.values()) {
+      for (const [name, param] of Object.entries(def.params)) {
+        if (param.kind === "bool") expect(shortLabel(param.doc), `${def.type}.${name}`).not.toMatch(/^(true|false)\b/);
+      }
+    }
+    expect(shortLabel(registry.get("output.spritesheet")!.params.premultiplied!.doc)).toBe("アルファを掛けて書き出す");
+    expect(shortLabel(registry.get("output.spritesheet")!.params.powerOfTwo!.doc)).toBe("2 のべき乗に切り上げる");
+  });
 });
 
 describe("ファイルの中身から、画面用の形を作る", () => {

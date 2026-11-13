@@ -9,7 +9,7 @@ export default defineNode({
   params: {
     level: p.number({ default: 0.5, min: 0, max: 1, doc: "境目の明るさ。動かすと、白い部分が広がったり縮んだりする" }),
     softness: p.number({ default: 0, min: 0, max: 1, doc: "境目のぼかし幅（明るさの幅）。0 で硬い縁。少し入れると、縁のぎざぎざが減る" }),
-    invert: p.bool({ default: false, doc: "true なら、level 未満の所を白にする" }),
+    invert: p.bool({ default: false, doc: "反転する（level 未満の所を白にする）" }),
   },
   example: { level: { from: 0.3, to: 0.8 }, softness: 0.05 },
   fragment: /* glsl */ `

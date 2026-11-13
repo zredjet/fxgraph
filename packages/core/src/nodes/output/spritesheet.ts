@@ -11,9 +11,9 @@ export default defineNode({
     columns: p.int({ default: 0, hardMin: 0, max: 16, doc: "列数。0 は自動（フレーム数の平方根の切り上げ）。フレーム数以上にすると横 1 列、1 にすると縦 1 列" }),
     paddingPx: p.int({ default: 0, hardMin: 0, max: 16, unit: "px", doc: "フレーム間の余白（px）。外周には付かない。拡大しても変わらない" }),
     marginPx: p.int({ default: 0, hardMin: 0, max: 16, unit: "px", doc: "外周の余白（px）。拡大しても変わらない" }),
-    scale: p.int({ default: 1, hardMin: 1, hardMax: 16, doc: "フレームを整数倍に拡大する（最近傍）。ドット絵を大きく書き出すときに使う" }),
-    premultiplied: p.bool({ default: false, doc: "true なら、色にアルファを掛けた形（プリマルチプライド）で書き出す。取り込み先がその形を求めるときだけ使う" }),
-    powerOfTwo: p.bool({ default: false, doc: "true なら、シートの幅と高さを 2 のべき乗に切り上げる。増えた分は右と下の透明な余白になる" }),
+    scale: p.int({ default: 1, hardMin: 1, hardMax: 16, doc: "拡大する倍率（フレームを整数倍に拡大する。最近傍）。ドット絵を大きく書き出すときに使う" }),
+    premultiplied: p.bool({ default: false, doc: "アルファを掛けて書き出す（色にアルファを掛けた形。プリマルチプライド）。取り込み先がその形を求めるときだけ使う" }),
+    powerOfTwo: p.bool({ default: false, doc: "2 のべき乗に切り上げる（シートの幅と高さ）。増えた分は右と下の透明な余白になる" }),
   },
   output: true,
   check({ canvas, params }) {

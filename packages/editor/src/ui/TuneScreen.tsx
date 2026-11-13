@@ -7,7 +7,7 @@ import { Button, Icon, Switch } from "../aizome/components";
 import type { ParamView } from "../model/graph";
 import { addParamOp, canvasOp, descriptionOp, editParamOp, paramValueOp, removeParamOp } from "../model/ops";
 import { cssColor, decimalsOf, formatNumber, parseNumber, round4, sliderStep } from "../model/values";
-import { CommitField, ImageCanvas, Layer, TransportButtons, frameCount, useFrameImage, useLayer } from "./common";
+import { CommitField, FieldHead, ImageCanvas, Layer, TransportButtons, frameCount, useFrameImage, useLayer } from "./common";
 import { EMPTY_DRAFT, ParamForm, type ParamDraft } from "./ParamForm";
 import { useEditor, usePreviewVersion, useSession, useUi, type Background } from "./state";
 
@@ -314,12 +314,7 @@ function ParamRow({ param, used }: { param: ParamView; used: readonly string[] }
 
   return (
     <div className="fx-field" ref={row} data-param={param.name}>
-      <div className="fx-field__head">
-        <label className="fx-field__label" htmlFor={id}>
-          {label}
-        </label>
-        <span className="fx-field__key">${param.name}</span>
-        <span className="fx-grow" />
+      <FieldHead label={label} name={`$${param.name}`} htmlFor={id}>
         <span ref={menu.setAnchor}>
           <Button
             variant="ghost"
@@ -370,7 +365,7 @@ function ParamRow({ param, used }: { param: ParamView; used: readonly string[] }
             )}
           </Layer>
         )}
-      </div>
+      </FieldHead>
       <ParamControl param={param} label={label} id={id} disabled={!editable} onChange={set} />
     </div>
   );
@@ -502,10 +497,7 @@ function CanvasSection(): ReactNode {
   return (
     <Section title="キャンバス" sectionKey="canvas">
       <div className="fx-field">
-        <div className="fx-field__head">
-          <span className="fx-field__label">大きさ</span>
-          <span className="fx-field__key">size</span>
-        </div>
+        <FieldHead label="大きさ" name="size" />
         <div className="fx-row">
           <CommitField
             fieldClassName="fx-w96"
@@ -527,10 +519,7 @@ function CanvasSection(): ReactNode {
         </div>
       </div>
       <div className="fx-field">
-        <div className="fx-field__head">
-          <span className="fx-field__label">フレーム数</span>
-          <span className="fx-field__key">frames</span>
-        </div>
+        <FieldHead label="フレーム数" name="frames" />
         <div className="fx-row">
           <CommitField
             fieldClassName="fx-w96"
@@ -542,10 +531,7 @@ function CanvasSection(): ReactNode {
         </div>
       </div>
       <div className="fx-field">
-        <div className="fx-field__head">
-          <span className="fx-field__label">再生の速さ</span>
-          <span className="fx-field__key">fps</span>
-        </div>
+        <FieldHead label="再生の速さ" name="fps" />
         <div className="fx-row">
           <CommitField
             fieldClassName="fx-w96"

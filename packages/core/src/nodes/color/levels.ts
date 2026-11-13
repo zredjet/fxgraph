@@ -7,15 +7,15 @@ export default defineNode({
     in: { doc: "元の画像" },
   },
   params: {
-    inMin: p.number({ default: 0, min: 0, max: 1, doc: "この明るさ以下を、最も暗い値（outMin）にする" }),
-    inMax: p.number({ default: 1, min: 0, max: 1, doc: "この明るさ以上を、最も明るい値（outMax）にする。inMin との間が狭いほど、コントラストが上がる" }),
+    inMin: p.number({ default: 0, min: 0, max: 1, doc: "暗い側の境目。この明るさ以下を、最も暗い値（outMin）にする" }),
+    inMax: p.number({ default: 1, min: 0, max: 1, doc: "明るい側の境目。この明るさ以上を、最も明るい値（outMax）にする。inMin との間が狭いほど、コントラストが上がる" }),
     gamma: p.number({ default: 1, min: 0.1, max: 4, hardMin: 0.01, doc: "中間の明るさ。1 でそのまま、1 より大きいと明るく、小さいと暗くなる" }),
     outMin: p.number({ default: 0, min: 0, max: 1, doc: "出力の最も暗い値" }),
     outMax: p.number({ default: 1, min: 0, max: 1, doc: "出力の最も明るい値" }),
     channel: p.enum({
       default: "color",
       options: ["color", "alpha"],
-      doc: "color は色（RGB のそれぞれ）に掛ける。アルファは変えない。noise.fbm のような不透明な画像向き。alpha はアルファに掛ける。色は変えない。shape.circle のような、白くてアルファが被覆率の画像向き（ぼけた縁を締める、など）",
+      doc: "掛ける対象。color は色（RGB のそれぞれ）に掛ける。アルファは変えない。noise.fbm のような不透明な画像向き。alpha はアルファに掛ける。色は変えない。shape.circle のような、白くてアルファが被覆率の画像向き（ぼけた縁を締める、など）",
     }),
   },
   example: { inMin: 0.35, inMax: 0.65 },

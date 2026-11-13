@@ -39,7 +39,7 @@ import {
   sliderStep,
   type ValueKind,
 } from "../model/values";
-import { CommitField, Layer, useLayer } from "./common";
+import { CommitField, FieldHead, Layer, useLayer } from "./common";
 import { EMPTY_DRAFT, ParamForm, freshName, type ParamDraft } from "./ParamForm";
 import { useEditor, useSession } from "./state";
 import { ColorSwatch, paramValueText } from "./TuneScreen";
@@ -129,23 +129,6 @@ export function ParamField({ name, def }: { name: string; def: ParamDef }): Reac
         )}
       </FieldHead>
       <ParamBody name={name} def={def} raw={raw} kind={kind} label={label} id={id} write={write} />
-    </div>
-  );
-}
-
-export function FieldHead({ label, name, htmlFor, doc, children }: { label: string; name: string; htmlFor?: string; doc?: string; children?: ReactNode }): ReactNode {
-  return (
-    <div className="fx-field__head" title={doc}>
-      {htmlFor ? (
-        <label className="fx-field__label" htmlFor={htmlFor}>
-          {label}
-        </label>
-      ) : (
-        <span className="fx-field__label">{label}</span>
-      )}
-      <span className="fx-field__key">{name}</span>
-      <span className="fx-grow" />
-      {children}
     </div>
   );
 }
