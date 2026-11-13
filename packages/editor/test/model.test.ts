@@ -76,13 +76,15 @@ describe("画面に出す名前（ノード定義の説明文から作る）", (
     expect(long).toEqual([]);
   });
 
-  it("オンとオフのパラメータの名前は、オンのときにすること。「true なら」で始めない", () => {
+  it("オンとオフのパラメータの名前は、オンのときにすることか、オンにする形式の名前。「true なら」で始めない", () => {
     for (const def of registry.values()) {
       for (const [name, param] of Object.entries(def.params)) {
         if (param.kind === "bool") expect(shortLabel(param.doc), `${def.type}.${name}`).not.toMatch(/^(true|false)\b/);
       }
     }
-    expect(shortLabel(registry.get("output.spritesheet")!.params.premultiplied!.doc)).toBe("アルファを掛けて書き出す");
+    // 「アルファを掛けて書き出す」では、アルファの値を指定して掛ける機能に読める。形式の名前にする（SPEC 16 章）。
+    expect(shortLabel(registry.get("output.spritesheet")!.params.premultiplied!.doc)).toBe("乗算済みアルファ");
+    expect(shortLabel(registry.get("output.sequence")!.params.premultiplied!.doc)).toBe("乗算済みアルファ");
     expect(shortLabel(registry.get("output.spritesheet")!.params.powerOfTwo!.doc)).toBe("2 のべき乗に切り上げる");
   });
 });

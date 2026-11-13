@@ -12,7 +12,7 @@ export default defineNode({
     paddingPx: p.int({ default: 0, hardMin: 0, max: 16, unit: "px", doc: "フレーム間の余白（px）。外周には付かない。拡大しても変わらない" }),
     marginPx: p.int({ default: 0, hardMin: 0, max: 16, unit: "px", doc: "外周の余白（px）。拡大しても変わらない" }),
     scale: p.int({ default: 1, hardMin: 1, hardMax: 16, doc: "拡大する倍率（フレームを整数倍に拡大する。最近傍）。ドット絵を大きく書き出すときに使う" }),
-    premultiplied: p.bool({ default: false, doc: "アルファを掛けて書き出す（色にアルファを掛けた形。プリマルチプライド）。取り込み先がその形を求めるときだけ使う" }),
+    premultiplied: p.bool({ default: false, doc: "乗算済みアルファ（プリマルチプライド）。書き出す PNG の色を、その画素のアルファを掛けた値にする。絵の見た目と透明度は変えない（色の持ち方だけが変わる）。取り込み先がその形式を求めるときだけ使う" }),
     powerOfTwo: p.bool({ default: false, doc: "2 のべき乗に切り上げる（シートの幅と高さ）。増えた分は右と下の透明な余白になる" }),
   },
   output: true,

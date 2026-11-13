@@ -10,7 +10,7 @@ export default defineNode({
     digits: p.int({ default: 0, hardMin: 0, hardMax: 6, doc: "番号の桁数。0 は自動（2 桁。100 フレーム以上なら 3 桁）" }),
     startIndex: p.int({ default: 0, hardMin: 0, max: 1, doc: "最初のフレームの番号。0 か 1 が普通" }),
     scale: p.int({ default: 1, hardMin: 1, hardMax: 16, doc: "拡大する倍率（整数倍に拡大する。最近傍）" }),
-    premultiplied: p.bool({ default: false, doc: "アルファを掛けて書き出す（色にアルファを掛けた形。プリマルチプライド）" }),
+    premultiplied: p.bool({ default: false, doc: "乗算済みアルファ（プリマルチプライド）。書き出す PNG の色を、その画素のアルファを掛けた値にする。絵の見た目と透明度は変えない（色の持ち方だけが変わる）。取り込み先がその形式を求めるときだけ使う" }),
   },
   output: true,
 });
