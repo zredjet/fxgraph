@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, type Browser, type Page } from "playwright";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { registry } from "@fxgraph/core";
+import { registry, validateText } from "@fxgraph/core";
 import { addNode, autoLayout, clearLayout, removeNode, setGraphParamValue, setLayout, type LayoutNode } from "@fxgraph/core/edit";
 import { CHROMIUM_ARGS } from "../src/browser";
 import { startEditorServer, type ChangeEvent, type EditorServer, type GraphResponse } from "../src/editor/server";
@@ -236,6 +236,21 @@ describe("エディタのサーバー", () => {
     expect(await style.text()).not.toMatch(/@import|url\(\s*["']?https?:/);
     expect((await fetch(`${server.url}nothing`)).status).toBe(404);
     expect((await fetch(`${server.url}fxgraph.js`)).status).toBe(404);
+
+    // 書体のファイル（IBM Plex）。IBM が配っているものを、中身を変えずに渡す。ライセンス文も添える。
+    const fonts = join(root, "packages/editor/src/aizome/fonts");
+    for (const name of ["IBMPlexSansJP-Regular.woff2", "IBMPlexSansJP-Medium.woff2", "IBMPlexSansJP-SemiBold.woff2", "IBMPlexMono-Regular.woff2", "IBMPlexMono-Medium.woff2"]) {
+      const font = await fetch(`${server.url}${name}`);
+      expect(font.status, name).toBe(200);
+      expect(font.headers.get("content-type")).toBe("font/woff2");
+      expect(Buffer.from(await font.arrayBuffer()).equals(readFileSync(join(fonts, name))), name).toBe(true);
+    }
+    const license = await fetch(`${server.url}IBMPlex-LICENSE.txt`);
+    expect(license.status).toBe(200);
+    expect(await license.text()).toBe(readFileSync(join(fonts, "LICENSE.txt"), "utf8"));
+    // 書体の名前の形でも、置いていないファイルや、ほかのフォルダは渡さない。
+    expect((await fetch(`${server.url}IBMPlexSansJP-Nothing.woff2`)).status).toBe(404);
+    expect((await fetch(`${server.url}..%2Feditor%2FIBMPlexSansJP-Regular.woff2`)).status).toBe(404);
   });
 });
 
@@ -443,6 +458,10 @@ describe("エディタの画面（ヘッドレス Chromium）", () => {
     expect(await page.evaluate('[document.querySelector(".fx-view__canvas").width, document.querySelector(".fx-view__canvas").height]')).toEqual([128, 128]);
     // 既定はダーク。
     expect(await page.evaluate("document.documentElement.dataset.theme")).toBe("dark");
+    // 書体は、Aizome の IBM Plex。同じサーバーから読み込む（外部へは読みに行かない）。
+    expect(
+      await page.evaluate(`document.fonts.ready.then(() => [document.fonts.check('14px "IBM Plex Sans JP"'), document.fonts.check('600 14px "IBM Plex Sans JP"'), document.fonts.check('13px "IBM Plex Mono"')])`),
+    ).toEqual([true, true, true]);
     expect(await page.locator(".fx-frame").count()).toBe(16);
 
     await button("フレーム 7").click();
@@ -545,7 +564,7 @@ describe("エディタの画面（ヘッドレス Chromium）", () => {
     // ノードを選ぶと、インスペクタに、ノード定義から作った欄が出る。
     await page.locator('[data-node="glow"]').click();
     expect(await page.locator(".fx-inspector__title").textContent()).toBe("glowfilter.glow");
-    expect(await page.locator(".fx-inspector__body .fx-field__key").allTextContents()).toEqual(["in", "radiusPx", "strength", "color"]);
+    expect(await page.locator(".fx-inspector__body .fx-field__key").allTextContents()).toEqual(["in", "radiusPx", "strength", "color", "comment"]);
     expect(await page.locator(".fx-inspector__body legend").textContent()).toBe("にじみの足し方（mode）");
 
     // パラメータを変える。
@@ -641,6 +660,123 @@ describe("エディタの画面（ヘッドレス Chromium）", () => {
     text = await saved();
     expect(text).toContain('"soften": { "type": "filter.blur" }');
     expect(text).toContain('"soften": [');
+  });
+
+  it("色とキーの行を消す。コメントと説明を直す", async () => {
+    await openEditor("shockwave.fx.json");
+
+    // 説明（description）。「調整」画面の列で直す。上部のバーにも出る。
+    await page.getByLabel("グラフの説明").fill("広がって消える輪");
+    await page.keyboard.press("Enter");
+    let text = await saved();
+    expect(changedLines(shockwave, text)).toEqual(['  "description": "広がって消える輪",']);
+    expect(await page.locator(".fx-bar__desc").textContent()).toBe("広がって消える輪");
+    await button("元に戻す").click();
+    expect(await saved()).toBe(shockwave);
+
+    await button("グラフ").click();
+    await page.locator('[data-node="out"] canvas').waitFor();
+    await page.locator('[data-node="tint"]').click();
+
+    // 色を足して、消す。足した色を消すと、グラデーションは元の見た目に戻る。
+    await button("色を追加").click();
+    text = await saved();
+    expect(text).toContain('"stops": [[0, "#00000000"], [0.5, "$color"], [0.75, "#ffd9a3"], [1, "#ffffff"]]');
+    expect(await page.locator(".fx-remove").count()).toBe(4);
+    await button("3 つ目の色を削除").click();
+    text = await saved();
+    expect(text).toContain('"stops": [[0, "#00000000"], [0.5, "$color"], [1, "#ffffff"]]');
+    expect(validateText(text, registry).graph!.nodes.tint!.params.stops).toEqual(validateText(shockwave, registry).graph!.nodes.tint!.params.stops);
+    // 残りの色の位置は変えない。色は 2 個以上要るので、最後の 2 個は消せない。
+    await button("1 つ目の色を削除").click();
+    text = await saved();
+    expect(text).toContain('"stops": [[0.5, "$color"], [1, "#ffffff"]]');
+    expect(await button("1 つ目の色を削除").isDisabled()).toBe(true);
+    expect(await button("2 つ目の色を削除").isDisabled()).toBe(true);
+
+    // コメント。空にすると、ファイルから消える。
+    await page.getByLabel("コメント").fill("色を付ける");
+    await page.keyboard.press("Enter");
+    text = await saved();
+    expect(text).toContain('"stops": [[0.5, "$color"], [1, "#ffffff"]], "comment": "色を付ける" },');
+    await page.getByLabel("コメント").fill("");
+    await page.keyboard.press("Enter");
+    text = await saved();
+    expect(text).not.toContain("comment");
+
+    // キーを足して、消す。キーは 1 個以上要るので、最後の 1 個は消せない。
+    await page.locator('[data-node="glow"]').click();
+    await page.locator('[data-field="radiusPx"]').getByLabel("値の種類").click();
+    await page.getByRole("menuitemradio", { name: /キー/ }).click();
+    await button("キーを追加").click();
+    text = await saved();
+    expect(text).toContain('"radiusPx": { "keys": [[0, 6], [0.5, 6], [1, 6]] }');
+    await button("2 つ目のキーを削除").click();
+    await button("2 つ目のキーを削除").click();
+    text = await saved();
+    expect(text).toContain('"radiusPx": { "keys": [[0, 6]] }');
+    expect(await button("1 つ目のキーを削除").isDisabled()).toBe(true);
+    expect(runCli("validate", file).stdout).toContain("ok ");
+  });
+
+  it("複数のノードを、まとめて選ぶ、動かす、消す。消すのは 1 回の操作で、元に戻すのも 1 回", async () => {
+    await openEditor("shockwave.fx.json");
+    await button("グラフ").click();
+    await page.locator('[data-node="out"] canvas').waitFor();
+    const inspector = page.locator(".fx-side--inspector");
+
+    // Ctrl（Mac は Cmd）を押しながら押すと、選択に足す。
+    await page.locator('[data-node="ring"]').click();
+    expect(await page.locator(".fx-inspector__title h2").textContent()).toBe("ring");
+    await page.locator('[data-node="noise"]').click({ modifiers: ["ControlOrMeta"] });
+    await inspector.getByText("2 個のノードを選んでいます。").waitFor();
+    expect(await page.locator(".react-flow__node.selected").count()).toBe(2);
+
+    // どれか 1 つをつかんで動かすと、選んだ全部が動く。動かしたノードの位置だけを書く。
+    const fixed = await page.locator('[data-node="warp"]').boundingBox();
+    const box = (await page.locator('[data-node="ring"]').boundingBox())!;
+    await page.mouse.move(box.x + 40, box.y + 14);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 50, box.y + 150, { steps: 5 });
+    await page.mouse.move(box.x + 60, box.y + 300, { steps: 5 });
+    await page.mouse.up();
+    let text = await saved();
+    expect(Object.keys((JSON.parse(text) as { layout: object }).layout)).toEqual(["ring", "noise"]);
+    expect(await page.locator('[data-node="warp"]').boundingBox()).toEqual(fixed);
+
+    // まとめて消す（右クリックのメニュー）。layout の位置も消える。
+    await page.locator('[data-node="ring"]').click({ button: "right" });
+    await page.getByRole("menuitem", { name: "選んだ 2 個を削除する" }).click();
+    text = await saved();
+    expect(Object.keys((JSON.parse(text) as { nodes: object }).nodes)).toEqual(["warp", "tint", "glow", "fade", "out"]);
+    expect(text).not.toContain("layout");
+    await inspector.getByText("ノードを選ぶと、ここに設定を表示します。").waitFor();
+    // 元に戻すのは 1 回。
+    await button("元に戻す").click();
+    text = await saved();
+    expect(Object.keys((JSON.parse(text) as { nodes: object }).nodes)).toEqual(["ring", "noise", "warp", "tint", "glow", "fade", "out"]);
+
+    // Shift を押しながら囲むと、囲んだノードを選ぶ。Delete で消す。
+    await page.locator(".react-flow__pane").click({ position: { x: 600, y: 600 } });
+    const first = (await page.locator('[data-node="tint"]').boundingBox())!;
+    const last = (await page.locator('[data-node="out"]').boundingBox())!;
+    await page.keyboard.down("Shift");
+    await page.mouse.move(first.x - 12, first.y - 12);
+    await page.mouse.down();
+    await page.mouse.move(first.x + 200, first.y + 80, { steps: 4 });
+    await page.mouse.move(last.x + last.width + 12, last.y + last.height + 12, { steps: 4 });
+    await page.mouse.up();
+    await page.keyboard.up("Shift");
+    await inspector.getByText("4 個のノードを選んでいます。").waitFor();
+    await page.keyboard.press("Delete");
+    await page.locator(".fx-node").nth(3).waitFor({ state: "detached" });
+    text = await saved();
+    expect(Object.keys((JSON.parse(text) as { nodes: object }).nodes)).toEqual(["ring", "noise", "warp"]);
+    // 囲んで消したのを戻し、動かしたのも戻すと、元のファイルと 1 バイトも違わない。
+    await button("元に戻す").click();
+    await button("元に戻す").click();
+    expect(await saved()).toBe(shockwave);
+    expect(await button("元に戻す").isDisabled()).toBe(true);
   });
 
   it("爆発のレシピ（23 ノード）が、1440×900 の「グラフ」画面に収まる", async () => {

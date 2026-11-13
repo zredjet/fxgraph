@@ -257,6 +257,24 @@ describe("Aizome のトークン", () => {
   });
 
   it("部品のスタイルは、外部から何も読み込まない", () => {
+    // 書体は、同じフォルダのファイルだけを読む。IBM が配っているファイルを、名前を変えずに置き、ライセンス文を添えてある。
+    const fonts = readFileSync(`${root}packages/editor/src/aizome/fonts.css`, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const urls = [...fonts.matchAll(/url\("([^"]+)"\)/g)].map((match) => match[1]!);
+    expect(urls).toEqual([
+      "./fonts/IBMPlexSansJP-Regular.woff2",
+      "./fonts/IBMPlexSansJP-Medium.woff2",
+      "./fonts/IBMPlexSansJP-SemiBold.woff2",
+      "./fonts/IBMPlexMono-Regular.woff2",
+      "./fonts/IBMPlexMono-Medium.woff2",
+    ]);
+    for (const url of urls) {
+      // woff2 のファイルは、先頭が "wOF2"。
+      expect(readFileSync(`${root}packages/editor/src/aizome/${url.slice(2)}`).subarray(0, 4).toString("latin1"), url).toBe("wOF2");
+    }
+    const license = readFileSync(`${root}packages/editor/src/aizome/fonts/LICENSE.txt`, "utf8");
+    expect(license).toContain('Copyright © 2017 IBM Corp. with Reserved Font Name "Plex"');
+    expect(license).toContain("SIL OPEN FONT LICENSE Version 1.1");
+
     // コメントは除いて調べる（外した @import のことを、コメントに書いてある）。
     const rules = (file: string): string => readFileSync(`${root}packages/editor/src/${file}`, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
     expect(rules("aizome/components.css")).not.toMatch(/@import|url\(|https?:/);

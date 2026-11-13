@@ -593,10 +593,55 @@ button.fx-bar__status:hover {
   white-space: nowrap;
 }
 
+.fx-columns > .fx-w20,
 .fx-columns > .fx-w52,
 .fx-columns > .fx-w64,
+.fx-columns > .fx-w84,
 .fx-columns > .fx-w96 {
   flex: none;
+}
+
+.fx-w20 {
+  width: 20px;
+}
+
+.fx-w84 {
+  width: 84px;
+}
+
+.fx-row > .fx-w84 {
+  flex: none;
+}
+
+/* 行（キー、グラデーションの色）を消すボタン。欄を狭くしないよう、小さくしてある。 */
+.fx-remove {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: var(--control-sm);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.fx-remove:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.fx-remove:disabled {
+  color: var(--text-disabled);
+  cursor: not-allowed;
+}
+
+.fx-remove:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: var(--focus-ring);
 }
 
 .fx-w52 {
@@ -1071,6 +1116,9 @@ button.fx-bar__status:hover {
   flex: 1 1 0;
   min-height: 0;
   background: var(--bg);
+  /* Shift を押しながら囲んで選ぶときに、文字が選ばれないようにする。 */
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .fx-graph .react-flow {
@@ -1082,7 +1130,8 @@ button.fx-bar__status:hover {
   --xy-connectionline-stroke: var(--primary);
   --xy-connectionline-stroke-width: 1.5;
   --xy-attribution-background-color: transparent;
-  --xy-selection-background-color: var(--primary-soft);
+  /* 囲んで選ぶ枠と、選んだノードを囲む枠。下のノードが見えるよう、藍を薄く重ねる。 */
+  --xy-selection-background-color: color-mix(in srgb, var(--primary) 12%, transparent);
   --xy-selection-border: 1px solid var(--primary);
   --xy-handle-background-color: var(--surface);
 }

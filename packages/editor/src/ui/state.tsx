@@ -1,7 +1,7 @@
 // 画面の状態。グラフの状態はファイルにしかないので（設計の柱 1）、ここにあるのは、見え方だけ
 // （どの画面か、どのノードを選んでいるか、何フレーム目か、背景、明るさ）。
 
-import { createContext, useContext, useEffect, useSyncExternalStore } from "react";
+import { createContext, useContext, useEffect, useMemo, useSyncExternalStore } from "react";
 import type { SourceImage } from "@fxgraph/core/render";
 import type { GraphModel } from "../model/graph";
 import type { PreviewEngine } from "../preview/engine";
@@ -13,8 +13,8 @@ export type Theme = "dark" | "light";
 
 export interface UiState {
   screen: Screen;
-  /** 選んでいるノード。 */
-  selected: string | null;
+  /** 選んでいるノード。インスペクタに設定を出すのは、1 つだけ選んでいるとき。 */
+  selection: readonly string[];
   theme: Theme;
   /** プレビューの背景。 */
   background: Background;
@@ -42,7 +42,7 @@ function storedTheme(): Theme {
 export class UiStore {
   private state: UiState = {
     screen: "tune",
-    selected: null,
+    selection: [],
     theme: storedTheme(),
     background: "dark",
     zoom: null,
@@ -162,14 +162,18 @@ export function useSession(): Session {
   return session;
 }
 
-/** 選んでいるノードが、なくなったり名前が変わったりしたら、選択を外す。 */
-export function useValidSelection(): string | null {
+/** 選んでいるノード。なくなったノード、名前が変わったノードは、選択から外す。 */
+export function useValidSelection(): readonly string[] {
   const { ui } = useEditor();
-  const { selected } = useUi();
+  const { selection } = useUi();
   const { model } = useSession();
-  const exists = selected !== null && model.nodes.some((node) => node.id === selected);
+  const valid = useMemo(() => {
+    const ids = new Set(model.nodes.map((node) => node.id));
+    const kept = selection.filter((id) => ids.has(id));
+    return kept.length === selection.length ? selection : kept;
+  }, [selection, model.nodes]);
   useEffect(() => {
-    if (selected !== null && !exists) ui.set({ selected: null });
-  }, [selected, exists, ui]);
-  return exists ? selected : null;
+    if (valid !== selection) ui.set({ selection: valid });
+  }, [valid, selection, ui]);
+  return valid;
 }

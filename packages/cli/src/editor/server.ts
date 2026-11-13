@@ -73,8 +73,10 @@ function findBundleDir(): string | null {
   return null;
 }
 
-/** 画面のバンドルとして渡すファイル。これ以外の名前は渡さない。 */
-const BUNDLE_FILES: Record<string, string> = { "/editor.js": "text/javascript", "/editor.css": "text/css" };
+/** 画面のバンドルとして渡すファイル。これと、書体のファイルのほかは渡さない。 */
+const BUNDLE_FILES: Record<string, string> = { "/editor.js": "text/javascript", "/editor.css": "text/css", "/IBMPlex-LICENSE.txt": "text/plain" };
+/** 書体のファイル（IBM Plex。SPEC 14.1）。名前がこの形のものだけを渡す。 */
+const FONT_FILE = /^\/IBMPlex[A-Za-z]+-[A-Za-z]+\.woff2$/;
 
 /** ファイルを読む。なければ null。 */
 function load(file: string): Snapshot | null {
@@ -240,6 +242,14 @@ export async function startEditorServer(options: EditorServerOptions): Promise<E
       const path = bundleDir === null ? null : join(bundleDir, url.pathname.slice(1));
       if (path === null || !existsSync(path)) return json(response, 404, { error: "画面のバンドルがありません。`pnpm build` を実行してください。" });
       return text(response, 200, bundleType, readFileSync(path, "utf8"));
+    }
+
+    if (method === "GET" && FONT_FILE.test(url.pathname)) {
+      const path = bundleDir === null ? null : join(bundleDir, url.pathname.slice(1));
+      if (path === null || !existsSync(path)) return json(response, 404, { error: "書体のファイルがありません。`pnpm build` を実行してください。" });
+      response.writeHead(200, { "Content-Type": "font/woff2", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+      response.end(readFileSync(path));
+      return;
     }
 
     if (method === "GET" && url.pathname === "/api/graph") {

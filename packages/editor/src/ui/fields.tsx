@@ -572,6 +572,15 @@ function ColorExpressionEditor({ name, raw, label, id, write }: BodyProps): Reac
   );
 }
 
+/** 行（キー、グラデーションの色）を消すボタン。 */
+function RemoveButton({ label, disabled, onClick }: { label: string; disabled: boolean; onClick: () => void }): ReactNode {
+  return (
+    <button type="button" className="fx-remove" aria-label={label} title={label} disabled={disabled} onClick={onClick}>
+      <Icon name="x" size={16} />
+    </button>
+  );
+}
+
 // ---- トゥイーン ----
 
 /** tween と keys のキーの並び。足すキーは、この順になる所に入れる。 */
@@ -760,6 +769,11 @@ function KeysEditor({ name, def, raw, label, write }: BodyProps & { raw: JsonObj
     setKeys([...keys.slice(0, -1), [time, value], last]);
   };
 
+  /** キーを消す。キーは 1 個以上要るので、最後の 1 個は消せない。 */
+  const remove = (index: number): ReactNode => (
+    <RemoveButton label={`${ordinal(index)}のキーを削除`} disabled={disabled || keys.length <= 1} onClick={() => setKeys(keys.filter((_, i) => i !== index))} />
+  );
+
   const ease = (index: number, width?: string): ReactNode =>
     index < keys.length - 1 ? (
       <Select
@@ -790,7 +804,8 @@ function KeysEditor({ name, def, raw, label, write }: BodyProps & { raw: JsonObj
         <div className="fx-columns">
           <span className="fx-w52">時刻</span>
           <span>色</span>
-          <span className="fx-w96">次のキーまでの動き</span>
+          <span className="fx-w84">次のキーまでの動き</span>
+          <span className="fx-w20" />
         </div>
         {keys.map((key, index) => (
           <div className="fx-row" key={index}>
@@ -802,7 +817,8 @@ function KeysEditor({ name, def, raw, label, write }: BodyProps & { raw: JsonObj
               disabled={disabled}
               onCommit={(text) => setKey(index, 1, text)}
             />
-            {ease(index, "fx-w96")}
+            {ease(index, "fx-w84")}
+            {remove(index)}
           </div>
         ))}
         {add}
@@ -819,6 +835,7 @@ function KeysEditor({ name, def, raw, label, write }: BodyProps & { raw: JsonObj
           <span className="fx-w52">X</span>
           <span className="fx-w52">Y</span>
           <span>次のキーまでの動き</span>
+          <span className="fx-w20" />
         </div>
         {keys.map((key, index) => {
           const value: JsonValue[] = Array.isArray(key[1]) ? key[1] : [];
@@ -828,6 +845,7 @@ function KeysEditor({ name, def, raw, label, write }: BodyProps & { raw: JsonObj
               <CommitField fieldClassName="fx-w52" aria-label={`${ordinal(index)}のキーの X`} value={numericText(value[0])} disabled={disabled} onCommit={vecPart(index, 0)} />
               <CommitField fieldClassName="fx-w52" aria-label={`${ordinal(index)}のキーの Y`} value={numericText(value[1])} disabled={disabled} onCommit={vecPart(index, 1)} />
               {ease(index)}
+              {remove(index)}
             </div>
           );
         })}
@@ -843,12 +861,14 @@ function KeysEditor({ name, def, raw, label, write }: BodyProps & { raw: JsonObj
         <span className="fx-w64">時刻</span>
         <span className="fx-w64">値</span>
         <span>次のキーまでの動き</span>
+        <span className="fx-w20" />
       </div>
       {keys.map((key, index) => (
         <div className="fx-row" key={index}>
           <CommitField fieldClassName="fx-w64" aria-label={`${ordinal(index)}のキーの時刻`} value={numericText(key[0])} disabled={disabled} onCommit={numeric(index, 0)} />
           <CommitField fieldClassName="fx-w64" aria-label={`${ordinal(index)}のキーの値`} value={numericText(key[1])} disabled={disabled} onCommit={numeric(index, 1)} />
           {ease(index)}
+          {remove(index)}
         </div>
       ))}
       {add}
@@ -887,6 +907,16 @@ function GradientEditor({ name, def, raw, write }: BodyProps): ReactNode {
     write([...pairs().slice(0, -1), [round4((before.pos + last.pos) / 2), colorToHex(middle)], lastPair]);
   };
 
+  /**
+   * 色を消す。残りの色の位置は変えない。色だけを並べた書き方（等間隔）は、消した後も等間隔になるときだけ、そのまま。
+   * そうでなければ、[位置, 色] の書き方に直す。色は 2 個以上要るので、最後の 2 個は消せない。
+   */
+  const removeStop = (index: number): void => {
+    const rest = stops.filter((_, i) => i !== index);
+    const even = !paired && rest.every((stop, i) => typeof stop.pos === "number" && Math.abs(stop.pos - (rest.length > 1 ? i / (rest.length - 1) : 0)) < 1e-6);
+    write(even ? rest.map((stop) => stop.color) : rest.map((stop) => [stop.pos, stop.color]));
+  };
+
   const css = shown.map((stop) => `${colorToHex(stop.color)} ${round4(stop.pos * 100)}%`).join(", ");
   return (
     <>
@@ -896,6 +926,7 @@ function GradientEditor({ name, def, raw, write }: BodyProps): ReactNode {
       <div className="fx-columns">
         <span className="fx-w64">位置</span>
         <span>色</span>
+        <span className="fx-w20" />
       </div>
       {stops.map((stop, index) => (
         <div className="fx-row" key={index}>
@@ -911,6 +942,7 @@ function GradientEditor({ name, def, raw, write }: BodyProps): ReactNode {
             }}
           />
           <ColorCell value={stop.color} shown={shown[index] ? colorToHex(shown[index].color) : null} label={`${ordinal(index)}の色`} disabled={disabled} onCommit={(text) => setColor(index, text)} />
+          <RemoveButton label={`${ordinal(index)}の色を削除`} disabled={disabled || stops.length <= 2} onClick={() => removeStop(index)} />
         </div>
       ))}
       <div className="fx-row">

@@ -5,7 +5,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import { parseColor, type JsonValue } from "@fxgraph/core";
 import { Button, Icon, Switch } from "../aizome/components";
 import type { ParamView } from "../model/graph";
-import { addParamOp, canvasOp, editParamOp, paramValueOp, removeParamOp } from "../model/ops";
+import { addParamOp, canvasOp, descriptionOp, editParamOp, paramValueOp, removeParamOp } from "../model/ops";
 import { cssColor, decimalsOf, formatNumber, parseNumber, round4, sliderStep } from "../model/values";
 import { CommitField, ImageCanvas, Layer, TransportButtons, frameCount, useFrameImage, useLayer } from "./common";
 import { EMPTY_DRAFT, ParamForm, type ParamDraft } from "./ParamForm";
@@ -23,9 +23,10 @@ export function TuneScreen(): ReactNode {
   return (
     <div className="fx-main">
       <PreviewStage />
-      <aside className="fx-side" aria-label="調整値とキャンバス">
+      <aside className="fx-side" aria-label="調整値、キャンバス、説明">
         <ParamsSection />
         <CanvasSection />
+        <DescriptionSection />
       </aside>
     </div>
   );
@@ -567,6 +568,24 @@ function CanvasSection(): ReactNode {
         checked={canvas.loop}
         disabled={!editable}
         onChange={(loop) => void edit(canvasOp("loop", "ループ", loop))}
+      />
+    </Section>
+  );
+}
+
+// ---- 説明 ----
+
+/** グラフの説明（description）。上部のバーの、ファイル名の横に出る。空にすると、ファイルから消す。 */
+function DescriptionSection(): ReactNode {
+  const { model, editable, edit } = useSession();
+  return (
+    <Section title="説明" sectionKey="description">
+      <CommitField
+        aria-label="グラフの説明"
+        value={model.description}
+        placeholder="このエフェクトの説明"
+        disabled={!editable}
+        onCommit={(text) => void edit(descriptionOp(text.trim() === "" ? undefined : text.trim()))}
       />
     </Section>
   );

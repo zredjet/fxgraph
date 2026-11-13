@@ -15,6 +15,7 @@ import {
   renameGraphParam,
   renameNode,
   setCanvasValue,
+  setDescription,
   setGraphParamMeta,
   setGraphParamValue,
   setLayout,
@@ -44,8 +45,19 @@ export function addNodeOp(text: string, type: string): { op: EditOp; id: string 
   return { id, op: { label: `ノード ${id} の追加`, apply: (current) => addNode(current, registry, type, { id }).text } };
 }
 
-export function removeNodeOp(node: string): EditOp {
-  return { label: `${node} の削除`, node, apply: (text) => removeNode(text, registry, node) };
+/** ノードと線を、まとめて消す。まとめて 1 つの操作にするので、元に戻すときも 1 回になる。 */
+export function removeOp(nodes: readonly string[], wires: readonly { node: string; input: string }[] = []): EditOp {
+  const label = nodes.length === 1 ? `${nodes[0]} の削除` : nodes.length > 1 ? `${nodes.length} 個のノードの削除` : "配線の変更";
+  return {
+    label,
+    ...(nodes.length === 1 ? { node: nodes[0]! } : {}),
+    apply: (text) => {
+      let result = text;
+      for (const id of nodes) result = removeNode(result, registry, id);
+      for (const wire of wires) result = connectInput(result, registry, wire.node, wire.input, null);
+      return result;
+    },
+  };
 }
 
 export function renameNodeOp(node: string, name: string): EditOp {
@@ -87,6 +99,11 @@ export function editParamOp(name: string, newName: string, meta: GraphParamMeta)
 /** 調整値を消す。使っている所は、先に今の値に置き換える（消した直後に、検証エラーにならないように）。 */
 export function removeParamOp(name: string): EditOp {
   return { label: `調整値 $${name} の削除`, apply: (text) => removeGraphParam(inlineGraphParam(text, name), name) };
+}
+
+/** グラフの説明を変える。value が undefined なら、消す。 */
+export function descriptionOp(value: string | undefined): EditOp {
+  return { label: "説明の変更", apply: (text) => setDescription(text, value) };
 }
 
 export function canvasOp(key: string, label: string, value: JsonValue): EditOp {

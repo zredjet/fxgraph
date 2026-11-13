@@ -1,20 +1,22 @@
 // 選んだノードのインスペクタ（SPEC 14.1。キャンバスの「C 画面を切り替える（グラフ）」の右の列）。
 // 欄は、ノード定義（入力とパラメータ）から作る。ノードごとの手書きの画面は持たない（設計の柱 4）。
 
-import { useMemo, type ReactNode } from "react";
+import { useId, useMemo, type ReactNode } from "react";
 import { registry, resolveParams, timeAt } from "@fxgraph/core";
 import { connectInput } from "@fxgraph/core/edit";
 import { Button } from "../aizome/components";
 import type { NodeView } from "../model/graph";
 import { shortLabel, shortSummary } from "../model/labels";
-import { connectOp } from "../model/ops";
-import { Layer, useLayer } from "./common";
+import { connectOp, nodeValueOp } from "../model/ops";
+import { CommitField, Layer, useLayer } from "./common";
 import { FieldContext, FieldHead, ParamField, type FieldContextValue } from "./fields";
 import { useDoc, useSession, useUi } from "./state";
 
-export function Inspector({ selected }: { selected: string | null }): ReactNode {
+export function Inspector({ selection }: { selection: readonly string[] }): ReactNode {
   const { model } = useSession();
   const { frame } = useUi();
+  // 設定を出すのは、1 つだけ選んでいるとき。
+  const selected = selection.length === 1 ? selection[0] : null;
   const view = model.nodes.find((node) => node.id === selected);
   const compiled = view ? model.compiled?.nodes[view.id] : undefined;
   const canvas = model.compiled?.canvas;
@@ -37,7 +39,11 @@ export function Inspector({ selected }: { selected: string | null }): ReactNode 
   if (!view || !context) {
     return (
       <aside className="fx-side fx-side--inspector" aria-label="インスペクタ">
-        <p className="fx-empty">ノードを選ぶと、ここに設定を表示します。</p>
+        <p className="fx-empty">
+          {selection.length > 1
+            ? `${selection.length} 個のノードを選んでいます。まとめて動かす、消すことができます。設定を直すには、1 つだけ選んでください。`
+            : "ノードを選ぶと、ここに設定を表示します。"}
+        </p>
       </aside>
     );
   }
@@ -62,12 +68,31 @@ export function Inspector({ selected }: { selected: string | null }): ReactNode 
             {Object.entries(def.params).map(([name, param]) => (
               <ParamField key={name} name={name} def={param} />
             ))}
+            <CommentField view={view} />
           </div>
         </FieldContext.Provider>
       ) : (
         <p className="fx-empty">「{view.type}」という種類のノードはありません。問題の一覧を確かめてください。</p>
       )}
     </aside>
+  );
+}
+
+/** ノードのコメント（意図を書く文字列。評価には使わない）。空にすると、ファイルから消す。 */
+function CommentField({ view }: { view: NodeView }): ReactNode {
+  const { editable, edit } = useSession();
+  const id = useId();
+  return (
+    <div className="fx-field">
+      <FieldHead label="コメント" name="comment" htmlFor={id} />
+      <CommitField
+        id={id}
+        value={typeof view.raw.comment === "string" ? view.raw.comment : ""}
+        placeholder="このノードの役割"
+        disabled={!editable}
+        onCommit={(text) => void edit(nodeValueOp(view.id, "comment", "コメント", text.trim() === "" ? undefined : text.trim()))}
+      />
+    </div>
   );
 }
 

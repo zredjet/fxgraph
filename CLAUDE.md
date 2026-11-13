@@ -15,7 +15,8 @@ Claude（CLI 経由）と人間（GUI エディタ経由）が、同じグラフ
 
 Phase 2（エディタ）。2026-11-13 に、人間の指示で着手した。
 GUI の画面（配置、操作、見た目）は、人間と一緒に設計した。設計は 2026-11-13 に決まり、人間が実装へ進むと決めた。
-画面（`packages/editor`）は、2026-11-13 に実装した。完了条件は、画面を操作するテストで確かめた。人間の確認は、まだ（ROADMAP の Phase 2）。
+画面（`packages/editor`）は、2026-11-13 に実装した。完了条件は、画面を操作するテストで確かめた。人間も、同じ日に画面を確かめた（「基本的に OK」。ROADMAP の Phase 2）。
+人間の指示で、設計キャンバスにない操作（行を消す、`comment` と `description` を直す、複数のノードをまとめて扱う）と、Aizome の書体のファイルを足した（2026-11-14）。次のフェーズへ進むかどうかは、人間が決める。
 画面は、SPEC 14.1「画面の設計」と、そこに URL のある設計キャンバスに従う。実装のときに決めた細部は、SPEC 14.1「画面の実装」。設計にない画面や操作を足すときは、先に人間へ確認する。
 Phase 1 の報告書 9 章で人間が決めた追加（粒を次々に出すノード `particle.emit`、色の式、再検証）は終えた。結果は `docs/PHASE1_REPORT.md` の 11 章。
 Phase 0 と Phase 1 の結果は `docs/PHASE0_REPORT.md` と `docs/PHASE1_REPORT.md`。
@@ -41,7 +42,7 @@ Phase 0 と Phase 1 の結果は `docs/PHASE0_REPORT.md` と `docs/PHASE1_REPORT
 | `packages/core/src/edit` | エディタの画面に依らない部分。書き戻し、編集の操作、自動配置 | 純粋な TypeScript。変える値の文字だけを置き換える（SPEC 14.1） |
 | `packages/cli` | `fxgraph` コマンド | Playwright でヘッドレス Chromium を起動し、core のレンダラを実行する |
 | `packages/cli/src/editor` | `fxgraph editor` のサーバーと、画面を読み込むページ | 127.0.0.1 でだけ待ち受ける。状態はファイルにしか持たない |
-| `packages/editor` | GUI エディタの画面（React、React Flow） | ブラウザ専用。状態はファイルにしか持たない。編集は `core/src/edit` の操作を通す。外部から何も読み込まない。色や余白は Aizome のトークンを使う（SPEC 14.1） |
+| `packages/editor` | GUI エディタの画面（React、React Flow） | ブラウザ専用。状態はファイルにしか持たない。編集は `core/src/edit` の操作を通す。外部から何も読み込まない。色や余白は Aizome のトークンを使う。書体（`src/aizome/fonts/`）は、中身も名前も変えない（SPEC 14.1） |
 | `examples/` | サンプルのグラフと基準画像 | ノードごとに最低 1 つ。`recipe-*.fx.json` はスキルのレシピの原本 |
 | `skills/fxgraph/` | スキル（手順、形式の説明、レシピ） | このフォルダだけで閉じる。ゲーム側のリポジトリの `.claude/skills/` へ、フォルダごと持ち出す |
 
@@ -67,13 +68,14 @@ pnpm fxgraph render examples/shockwave.fx.json --node ring   # 途中のノー�
 pnpm fxgraph render examples/shockwave.fx.json --set power=2 # params を一時的に変えて描く（ファイルは変えない）
 pnpm fxgraph nodes                                 # ノード一覧
 pnpm fxgraph nodes shape.ring                      # 1 ノードの詳細（種類をいくつでも並べて書ける）
-pnpm fxgraph editor examples/shockwave.fx.json     # エディタを起動して、ブラウザで開く（--no-open で開かない。Ctrl+C で終わる）
+pnpm fxgraph editor out/try/spark.fx.json          # エディタを起動して、ブラウザで開く（--no-open で開かない。Ctrl+C で終わる）
 FXGRAPH_EDITOR_DEV=1 pnpm build                    # エディタの画面を、縮めずに、React の開発用の検査つきでまとめる（不具合を調べるとき）
 ```
 
 - `pnpm fxgraph` は、ソースがバンドルより新しければ、まとめ直してから実行する。ノード定義やエディタの画面を直した後に `pnpm build` を挟まなくてよい。
 - 基準画像は、コンタクトシートを Read で確認してから作り直す。
 - `render` は、コンタクトシートを暗い背景（`*.contact.png`）と明るい背景（`*.contact.light.png`）の 2 枚出す。両方を見る。
+- `editor` は、開いたファイルへ、編集のたびに書き戻す。`examples/` のグラフを試しに直すときは、`out/` へ写してから開く（見本と基準画像が食い違って、テストが落ちる）。
 
 ## 作業のルール
 

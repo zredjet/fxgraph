@@ -4,6 +4,7 @@
 // aizome-tokens.css は、Aizome の tokens.json からビルド時に作る。
 
 import "aizome-tokens.css";
+import "./aizome/fonts.css";
 import "./aizome/components.css";
 import "@xyflow/react/dist/base.css";
 import "./styles.css";

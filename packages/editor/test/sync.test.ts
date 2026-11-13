@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { registry, type ChangeEvent, type GraphResponse } from "@fxgraph/core";
 import { removeNode, setGraphParamValue, setNodeValue } from "@fxgraph/core/edit";
-import { addNodeOp, nodeValueOp, paramValueOp, removeParamOp } from "../src/model/ops";
+import { addNodeOp, descriptionOp, nodeValueOp, paramValueOp, removeOp, removeParamOp } from "../src/model/ops";
 import { describeChanges } from "../src/sync/diff";
 import { DocumentStore } from "../src/sync/document";
 import type { PutResult, Transport } from "../src/sync/transport";
@@ -258,6 +258,44 @@ describe("開いているファイルと、その編集", () => {
     // 調整値を消すと、使っていた所は、今の値になる。
     expect(server.text).toContain('"strength": 1 }');
     expect(server.text).not.toContain("power");
+    doc.undo();
+    doc.undo();
+    await doc.settled();
+    expect(server.text).toBe(shockwave);
+  });
+});
+
+describe("まとめて行う操作", () => {
+  it("ノードと線を、1 回の操作で消す。元に戻すのも 1 回", async () => {
+    const { server, doc } = await open();
+    // noise と ring を消し、tint への線（warp → tint）も外す。
+    doc.edit(removeOp(["ring", "noise"], [{ node: "tint", input: "in" }]));
+    await doc.settled();
+    const nodes = (JSON.parse(server.text!) as { nodes: Record<string, Record<string, unknown>> }).nodes;
+    expect(Object.keys(nodes)).toEqual(["warp", "tint", "glow", "fade", "out"]);
+    // 消したノードにつないでいた入力も、外れている。
+    expect(nodes.warp).toEqual({ type: "distort.displace", amount: 0.03 });
+    expect(nodes.tint).toEqual({ type: "color.ramp", stops: ["#00000000", "$color", "#ffffff"] });
+    expect(server.puts).toBe(1);
+    doc.undo();
+    await doc.settled();
+    expect(server.text).toBe(shockwave);
+    expect(doc.getState().canUndo).toBe(false);
+
+    // 書き込めなかったときに出す名前。
+    expect(removeOp(["glow"]).label).toBe("glow の削除");
+    expect(removeOp(["glow", "fade"]).label).toBe("2 個のノードの削除");
+    expect(removeOp([], [{ node: "tint", input: "in" }]).label).toBe("配線の変更");
+  });
+
+  it("説明を変える、消す", async () => {
+    const { server, doc } = await open();
+    doc.edit(descriptionOp("広がって消える輪"));
+    await doc.settled();
+    expect(server.text).toContain('  "description": "広がって消える輪",');
+    doc.edit(descriptionOp(undefined));
+    await doc.settled();
+    expect(server.text).not.toContain("description");
     doc.undo();
     doc.undo();
     await doc.settled();

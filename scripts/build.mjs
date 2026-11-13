@@ -1,11 +1,12 @@
 // バンドルを 3 本作る。
 //   packages/cli/dist/renderer.js  ブラウザ用。core のレンダラ（SPEC 10.2 の手順 1）
 //   packages/cli/dist/fxgraph.js   Node 用。CLI 本体
-//   packages/cli/dist/editor.js    ブラウザ用。エディタの画面（SPEC 14.1）。スタイルは editor.css に出る
+//   packages/cli/dist/editor.js    ブラウザ用。エディタの画面（SPEC 14.1）。スタイルは editor.css に出る。
+//                                  書体のファイル（IBMPlex*.woff2）と、そのライセンス文も、同じ場所に写す
 //
 // --if-stale を付けると、ソースがバンドルより新しいときだけ作り直す。
 import { build } from "esbuild";
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tokensToCss } from "./aizome-tokens.mjs";
@@ -97,5 +98,11 @@ await Promise.all([
     // React は、この値で開発用の検査を外す。ページは外部から何も読み込めないので、ここで 1 本にまとめる。
     define: { "process.env.NODE_ENV": editorDev ? '"development"' : '"production"' },
     plugins: [aizomeTokens],
+    // 書体のファイルは、中身も名前も変えずに、バンドルの隣へ写す（ライセンスの条件。SPEC 14.1）。
+    loader: { ".woff2": "file" },
+    assetNames: "[name]",
   }),
 ]);
+
+// 書体を配るときは、著作権表示とライセンス文を添える（SIL Open Font License 1.1）。
+copyFileSync(join(root, "packages/editor/src/aizome/fonts/LICENSE.txt"), join(dist, "IBMPlex-LICENSE.txt"));

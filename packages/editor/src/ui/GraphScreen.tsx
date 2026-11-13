@@ -24,7 +24,7 @@ import { autoLayout, connectInput } from "@fxgraph/core/edit";
 import { Badge, Button, Icon, TextField } from "../aizome/components";
 import { issueNode, type NodeView } from "../model/graph";
 import { categoryLabel, shortSummary } from "../model/labels";
-import { addNodeOp, clearLayoutOp, connectOp, layoutOp, removeNodeOp, renameNodeOp } from "../model/ops";
+import { addNodeOp, clearLayoutOp, connectOp, layoutOp, removeOp, renameNodeOp } from "../model/ops";
 import { ImageCanvas, Layer, TransportButtons, frameCount, useFrameImage, useLayer } from "./common";
 import { Inspector } from "./Inspector";
 import { nameProblem } from "./ParamForm";
@@ -86,18 +86,18 @@ interface GraphContextValue {
 const GraphContext = createContext<GraphContextValue | null>(null);
 
 export function GraphScreen(): ReactNode {
-  const selected = useValidSelection();
+  const selection = useValidSelection();
   return (
     <div className="fx-main">
       <ReactFlowProvider>
-        <GraphStage selected={selected} />
+        <GraphStage selection={selection} />
       </ReactFlowProvider>
-      <Inspector selected={selected} />
+      <Inspector selection={selection} />
     </div>
   );
 }
 
-function GraphStage({ selected }: { selected: string | null }): ReactNode {
+function GraphStage({ selection }: { selection: readonly string[] }): ReactNode {
   const { ui, engine } = useEditor();
   const { frame } = useUi();
   const doc = useDoc();
@@ -106,7 +106,9 @@ function GraphStage({ selected }: { selected: string | null }): ReactNode {
   const version = usePreviewVersion();
   const stage = useRef<HTMLDivElement>(null);
   const [connecting, setConnecting] = useState<string | null>(null);
-  const [menu, setMenu] = useState<{ id: string; x: number; y: number; renaming: boolean } | null>(null);
+  /** ノードのメニュー。ids が 2 つ以上なら、まとめて選んだノードのメニュー。 */
+  const [menu, setMenu] = useState<{ ids: string[]; x: number; y: number; renaming: boolean } | null>(null);
+  const picked = useMemo(() => new Set(selection), [selection]);
   const dragStart = useRef(new Map<string, { x: number; y: number }>());
 
   // ---- 配置 ----
@@ -162,11 +164,11 @@ function GraphStage({ selected }: { selected: string | null }): ReactNode {
         type: "fx",
         position: { x: positions[view.id]?.[0] ?? 0, y: positions[view.id]?.[1] ?? 0 },
         data: { view },
-        selected: view.id === selected,
+        selected: picked.has(view.id),
         draggable: editable,
         deletable: editable,
       })),
-    [model.nodes, positions, selected, editable],
+    [model.nodes, positions, picked, editable],
   );
   const derivedEdges = useMemo<Edge[]>(
     () =>
@@ -180,13 +182,13 @@ function GraphStage({ selected }: { selected: string | null }): ReactNode {
                   target: view.id,
                   targetHandle: input,
                   deletable: editable,
-                  className: source === selected || view.id === selected ? "fx-edge--active" : "",
+                  className: picked.has(source) || picked.has(view.id) ? "fx-edge--active" : "",
                 },
               ]
             : [],
         ),
       ),
-    [model.nodes, positions, selected, editable],
+    [model.nodes, positions, picked, editable],
   );
 
   // React Flow は、ドラッグ中の位置や、測った大きさ、線の選択を、渡したノードと線に書き足していく。
@@ -204,21 +206,23 @@ function GraphStage({ selected }: { selected: string | null }): ReactNode {
   }, [derivedNodes]);
   useEffect(() => {
     setEdges((current) => {
-      const picked = new Set(current.filter((edge) => edge.selected).map((edge) => edge.id));
-      return derivedEdges.map((edge) => (picked.has(edge.id) ? { ...edge, selected: true } : edge));
+      const chosen = new Set(current.filter((edge) => edge.selected).map((edge) => edge.id));
+      return derivedEdges.map((edge) => (chosen.has(edge.id) ? { ...edge, selected: true } : edge));
     });
   }, [derivedEdges]);
   const onNodesChange = useCallback(
     (changes: NodeChange<CardNode>[]) => {
       // どのノードを選んでいるかは、画面の状態（ui）だけが持つ。React Flow が知らせてきた選択の変化は、そこへ移す。
       // React Flow の側にも持たせると、ノードを足した直後など、2 つが食い違ったときに、互いを直し合って止まらなくなる。
-      let picked: string | null | undefined;
+      const next = new Set(ui.getState().selection);
+      let changed = false;
       for (const change of changes) {
         if (change.type !== "select") continue;
-        if (change.selected) picked = change.id;
-        else if (picked === undefined && change.id === ui.getState().selected) picked = null;
+        if (change.selected ? !next.has(change.id) : next.has(change.id)) changed = true;
+        if (change.selected) next.add(change.id);
+        else next.delete(change.id);
       }
-      if (picked !== undefined && picked !== ui.getState().selected) ui.set({ selected: picked });
+      if (changed) ui.set({ selection: [...next] });
       const rest = changes.filter((change) => change.type !== "select");
       if (rest.length > 0) setNodes((current) => applyNodeChanges(rest, current));
     },
@@ -234,13 +238,13 @@ function GraphStage({ selected }: { selected: string | null }): ReactNode {
     const result = new Set<string>();
     for (const view of model.nodes) {
       for (const [input, source] of Object.entries(view.inputs)) {
-        if (source === null || (source !== selected && view.id !== selected)) continue;
+        if (source === null || (!picked.has(source) && !picked.has(view.id))) continue;
         result.add(`${source}/`);
         result.add(`${view.id}/${input}`);
       }
     }
     return result;
-  }, [model.nodes, selected]);
+  }, [model.nodes, picked]);
   /** そのつなぎ方ができるか。循環になるつなぎ方などは、編集の操作が断る。 */
   const canConnect = useCallback(
     (source: string, target: string, input: string): boolean => {
@@ -266,7 +270,24 @@ function GraphStage({ selected }: { selected: string | null }): ReactNode {
     [thumbnails, changed, failed, active, connecting, targets, editable],
   );
 
-  const menuNode = menu ? model.nodes.find((node) => node.id === menu.id) : undefined;
+  /** ドラッグを始めたときの位置を覚える。 */
+  const rememberStart = (dragged: CardNode[]): void => {
+    dragStart.current = new Map(dragged.map((node) => [node.id, node.position]));
+  };
+  /** 動かしたノードの位置だけを、ファイルに書く。押しただけ（ほとんど動いていない）なら、書かない。 */
+  const writeMoved = (dragged: CardNode[]): void => {
+    const moved: Record<string, [number, number]> = {};
+    for (const node of dragged) {
+      const start = dragStart.current.get(node.id);
+      if (!start || Math.hypot(node.position.x - start.x, node.position.y - start.y) < 2) continue;
+      moved[node.id] = [node.position.x, node.position.y];
+    }
+    if (Object.keys(moved).length > 0) edit(layoutOp(moved));
+  };
+
+  // メニューを開いている間に、ノードがなくなることがある（外部の変更）。残っているノードだけを相手にする。
+  const menuIds = menu ? menu.ids.filter((id) => model.nodes.some((node) => node.id === id)) : [];
+  const menuId = menuIds[0];
 
   return (
     <section className="fx-stage" aria-label="グラフ">
@@ -283,25 +304,15 @@ function GraphStage({ selected }: { selected: string | null }): ReactNode {
             maxZoom={MAX_ZOOM}
             nodesConnectable={editable}
             edgesFocusable={editable}
-            // 選ぶノードは 1 つ。インスペクタに出すノードを 1 つに決めるため。
-            multiSelectionKeyCode={null}
-            selectionKeyCode={null}
+            // 複数を選ぶには、Shift を押しながら囲むか、Ctrl（Mac は Cmd）を押しながら押す（React Flow の既定）。
             deleteKeyCode={editable ? ["Backspace", "Delete"] : null}
             attributionPosition="bottom-left"
             onInit={onInit}
-            onNodeDragStart={(_event, _node, dragged) => {
-              dragStart.current = new Map(dragged.map((node) => [node.id, node.position]));
-            }}
-            onNodeDragStop={(_event, _node, dragged) => {
-              // 動かしたノードの位置だけを、ファイルに書く。押しただけ（ほとんど動いていない）なら、書かない。
-              const moved: Record<string, [number, number]> = {};
-              for (const node of dragged) {
-                const start = dragStart.current.get(node.id);
-                if (!start || Math.hypot(node.position.x - start.x, node.position.y - start.y) < 2) continue;
-                moved[node.id] = [node.position.x, node.position.y];
-              }
-              if (Object.keys(moved).length > 0) edit(layoutOp(moved));
-            }}
+            onNodeDragStart={(_event, _node, dragged) => rememberStart(dragged)}
+            onNodeDragStop={(_event, _node, dragged) => writeMoved(dragged)}
+            // まとめて選んだノードを囲む枠をつかんで、動かしたとき。
+            onSelectionDragStart={(_event, dragged) => rememberStart(dragged)}
+            onSelectionDragStop={(_event, dragged) => writeMoved(dragged)}
             onConnectStart={(_event, params) => setConnecting(params.handleType === "source" ? params.nodeId : null)}
             onConnectEnd={() => setConnecting(null)}
             isValidConnection={(connection) => connection.targetHandle != null && canConnect(connection.source, connection.target, connection.targetHandle)}
@@ -309,17 +320,26 @@ function GraphStage({ selected }: { selected: string | null }): ReactNode {
               if (connection.targetHandle != null) edit(connectOp(connection.target, connection.targetHandle, connection.source));
             }}
             onDelete={({ nodes: removedNodes, edges: removedEdges }) => {
-              const gone = new Set(removedNodes.map((node) => node.id));
-              for (const id of gone) edit(removeNodeOp(id));
-              for (const edge of removedEdges) {
-                if (!gone.has(edge.source) && !gone.has(edge.target) && edge.targetHandle != null) edit(connectOp(edge.target, edge.targetHandle, null));
-              }
+              // 選んだノードと線を、1 回の操作で消す。消すノードにつながる線は、ノードと一緒に消える。
+              const gone = removedNodes.map((node) => node.id);
+              const wires = removedEdges.flatMap((edge) =>
+                !gone.includes(edge.source) && !gone.includes(edge.target) && edge.targetHandle != null ? [{ node: edge.target, input: edge.targetHandle }] : [],
+              );
+              if (gone.length + wires.length > 0) edit(removeOp(gone, wires));
             }}
             onNodeContextMenu={(event, node) => {
               event.preventDefault();
               if (!editable) return;
-              ui.set({ selected: node.id });
-              setMenu({ id: node.id, x: event.clientX, y: event.clientY, renaming: false });
+              // まとめて選んだノードの 1 つを押したら、選んだ全部のメニュー。そうでなければ、押したノードを選ぶ。
+              const current = ui.getState().selection;
+              const ids = current.length > 1 && current.includes(node.id) ? [...current] : [node.id];
+              if (ids.length === 1) ui.set({ selection: ids });
+              setMenu({ ids, x: event.clientX, y: event.clientY, renaming: false });
+            }}
+            onSelectionContextMenu={(event, chosen) => {
+              event.preventDefault();
+              if (!editable) return;
+              setMenu({ ids: chosen.map((node) => node.id), x: event.clientX, y: event.clientY, renaming: false });
             }}
           >
             <Background variant={BackgroundVariant.Dots} gap={20} size={2} />
@@ -327,24 +347,38 @@ function GraphStage({ selected }: { selected: string | null }): ReactNode {
         </GraphContext.Provider>
         <MiniPreview />
       </div>
-      {menu && menuNode && (
+      {menu && menuId !== undefined && (
         <Layer point={menu} onClose={() => setMenu(null)}>
-          {menu.renaming ? (
+          {menuIds.length > 1 ? (
+            <div className="fx-menu" role="menu" aria-label={`選んだ ${menuIds.length} 個のノードの操作`}>
+              <button
+                type="button"
+                className="fx-menu__item fx-menu__item--danger"
+                role="menuitem"
+                onClick={() => {
+                  edit(removeOp(menuIds));
+                  setMenu(null);
+                }}
+              >
+                選んだ {menuIds.length} 個を削除する
+              </button>
+            </div>
+          ) : menu.renaming ? (
             <RenameForm
-              id={menu.id}
-              used={model.nodes.map((node) => node.id).filter((id) => id !== menu.id)}
+              id={menuId}
+              used={model.nodes.map((node) => node.id).filter((id) => id !== menuId)}
               onCancel={() => setMenu(null)}
               onSubmit={(name) => {
-                const error = name === menu.id ? null : edit(renameNodeOp(menu.id, name));
+                const error = name === menuId ? null : edit(renameNodeOp(menuId, name));
                 if (error === null) {
-                  ui.set({ selected: name });
+                  ui.set({ selection: [name] });
                   setMenu(null);
                 }
                 return error;
               }}
             />
           ) : (
-            <div className="fx-menu" role="menu" aria-label={`${menu.id} の操作`} style={{ width: 152 }}>
+            <div className="fx-menu" role="menu" aria-label={`${menuId} の操作`} style={{ width: 152 }}>
               <button type="button" className="fx-menu__item" role="menuitem" onClick={() => setMenu({ ...menu, renaming: true })}>
                 名前を変える
               </button>
@@ -354,7 +388,7 @@ function GraphStage({ selected }: { selected: string | null }): ReactNode {
                 role="menuitem"
                 onClick={() => {
                   // 元に戻せるので、確認は出さない。
-                  edit(removeNodeOp(menu.id));
+                  edit(removeOp([menuId]));
                   setMenu(null);
                 }}
               >
@@ -510,7 +544,7 @@ function Toolbar({ count, onFit }: { count: number; onFit: () => void }): ReactN
             onPick={(type) => {
               const { op, id } = addNodeOp(doc.text, type);
               if (edit(op) === null) {
-                ui.set({ selected: id });
+                ui.set({ selection: [id] });
                 requestAnimationFrame(onFit);
               }
               palette.setOpen(false);

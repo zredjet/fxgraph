@@ -221,7 +221,7 @@ function Problems({ issues, model, onOpen }: { issues: Issue[]; model: GraphMode
                     variant="secondary"
                     size="sm"
                     onClick={() => {
-                      ui.set({ screen: "graph", selected: node });
+                      ui.set({ screen: "graph", selection: [node] });
                       onOpen();
                     }}
                   >
