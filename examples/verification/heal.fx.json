@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "description": "回復。足元から輪がやわらかく広がり、光の柱と十字（＋）の粒が立ちのぼって消える。キャラクターの位置に重ねる",
+  "canvas": { "size": [128, 128], "frames": 20, "fps": 20, "loop": false },
+  "params": {
+    "color": { "type": "color", "value": "#3fe27a", "label": "色" },
+    "size": { "type": "number", "value": 0.4, "min": 0.28, "max": 0.43, "label": "大きさ" },
+    "glow": { "type": "number", "value": 1, "min": 0, "max": 2.5, "label": "にじみの強さ" },
+    "seed": { "type": "int", "value": 3, "min": 0, "max": 99, "label": "粒の散り方" }
+  },
+  "nodes": {
+    "ripple1": { "type": "shape.ring", "radius": { "from": "$size * 0.15", "to": "$size * 0.92", "ease": "outCubic", "end": 0.6 }, "width": { "from": "$size * 0.3", "to": "$size * 0.14", "end": 0.6 }, "softness": "width * 0.5", "comment": "足元から広がる輪。両縁をぼかして、やわらかい波紋にする" },
+    "ripple1Fade": { "type": "color.opacity", "in": "ripple1", "opacity": { "keys": [[0, 0.85], [0.25, 0.7], [0.62, 0]] } },
+    "ripple2": { "type": "shape.ring", "radius": { "from": "$size * 0.15", "to": "$size * 0.7", "ease": "outCubic", "start": 0.2, "end": 0.85 }, "width": { "from": "$size * 0.22", "to": "$size * 0.12", "start": 0.2, "end": 0.85 }, "softness": "width * 0.5", "comment": "遅れて出る 2 本目の輪" },
+    "ripple2Fade": { "type": "color.opacity", "in": "ripple2", "opacity": { "keys": [[0.2, 0], [0.3, 0.55], [0.82, 0]] } },
+    "ripples": { "type": "composite.layers", "in1": "ripple1Fade", "in2": "ripple2Fade", "mode": "max" },
+    "ripplesFlat": { "type": "transform.affine", "in": "ripples", "stretch": [1, 0.28], "translate": [0, "$size * 0.7"], "comment": "輪を縦につぶして、足元に置く" },
+
+    "pillarShape": { "type": "shape.rect", "center": [0.5, "0.5 - $size * 0.1"], "width": "$size * 1.2", "height": "$size * 1.6", "cornerRadius": "$size * 0.6", "softness": "$size * 0.55", "comment": "キャラクターを包む光の柱。中心線が最も明るい" },
+    "streaks": { "type": "noise.fbm", "scale": "2.4 / $size", "stretch": [1, 5], "offset": { "from": [0, 0], "to": [0, "$size * -3.75"] }, "seed": 5, "comment": "縦の筋を上へ流す。筋の細かさも大きさに追従させる" },
+    "streaksContrast": { "type": "color.levels", "in": "streaks", "inMin": 0.38, "inMax": 0.68, "outMin": 0.15 },
+    "pillarStreaked": { "type": "composite.mask", "in": "pillarShape", "mask": "streaksContrast", "channel": "luminance" },
+    "riseFront": { "type": "gradient.linear", "start": { "from": [0.5, "0.5 + $size * 0.7"], "to": [0.5, "0.5 - $size * 0.95"], "end": 0.5, "ease": "outCubic" }, "end": { "from": [0.5, "0.5 + $size * 1.6"], "to": [0.5, "0.5 - $size * 0.05"], "end": 0.5, "ease": "outCubic" }, "comment": "下から上へ現れる境目。境目より下だけが見える。昇りきった後も、柱の上半分を薄くする" },
+    "pillarRise": { "type": "composite.mask", "in": "pillarStreaked", "mask": "riseFront", "channel": "luminance" },
+    "pillarFade": { "type": "color.opacity", "in": "pillarRise", "opacity": { "keys": [[0, 0.5], [0.55, 0.5], [0.92, 0]] }, "comment": "柱は半透明の色にとどめて、キャラクターを隠さない" },
+
+    "crossH": { "type": "shape.rect", "width": "$size * 0.3", "height": "$size * 0.1", "softness": "$size * 0.015" },
+    "crossV": { "type": "shape.rect", "width": "$size * 0.1", "height": "$size * 0.3", "softness": "$size * 0.015" },
+    "cross": { "type": "composite.layers", "in1": "crossH", "in2": "crossV", "mode": "max", "comment": "中央に描いた十字（＋）1 つ。plusA〜F で位置と時間をずらして昇らせる。小さく縮めすぎると形がつぶれるので、scale は 0.3 以上で現れ、消える（同じ時刻のキーで跳ばす）" },
+    "plusA": { "type": "transform.affine", "in": "cross", "translate": { "from": ["$size * -0.55", "$size * 0.55"], "to": ["$size * -0.55", "$size * -0.45"], "start": 0.02, "end": 0.62, "ease": "outQuad" }, "scale": { "keys": [[0.02, 0], [0.02, 0.35, "outCubic"], [0.12, 0.85], [0.42, 0.85, "inQuad"], [0.62, 0.35], [0.62, 0]] } },
+    "plusB": { "type": "transform.affine", "in": "cross", "translate": { "from": ["$size * 0.5", "$size * 0.45"], "to": ["$size * 0.5", "$size * -0.7"], "start": 0.14, "end": 0.8, "ease": "outQuad" }, "scale": { "keys": [[0.14, 0], [0.14, 0.4, "outCubic"], [0.24, 1], [0.6, 1, "inQuad"], [0.8, 0.4], [0.8, 0]] } },
+    "plusC": { "type": "transform.affine", "in": "cross", "translate": { "from": ["$size * -0.15", "$size * 0.3"], "to": ["$size * -0.15", "$size * -0.8"], "start": 0.3, "end": 0.96, "ease": "outQuad" }, "scale": { "keys": [[0.3, 0], [0.3, 0.3, "outCubic"], [0.4, 0.7], [0.76, 0.7, "inQuad"], [0.96, 0.3], [0.96, 0]] } },
+    "plusD": { "type": "transform.affine", "in": "cross", "translate": { "from": ["$size * 0.2", "$size * 0.6"], "to": ["$size * 0.2", "$size * -0.25"], "start": 0, "end": 0.5, "ease": "outQuad" }, "scale": { "keys": [[0, 0.3, "outCubic"], [0.1, 0.6], [0.3, 0.6, "inQuad"], [0.5, 0.3], [0.5, 0]] } },
+    "plusE": { "type": "transform.affine", "in": "cross", "translate": { "from": ["$size * 0.78", "$size * 0.15"], "to": ["$size * 0.78", "$size * -0.6"], "start": 0.4, "end": 0.97, "ease": "outQuad" }, "scale": { "keys": [[0.4, 0], [0.4, 0.3, "outCubic"], [0.5, 0.55], [0.8, 0.55, "inQuad"], [0.97, 0.3], [0.97, 0]] } },
+    "plusF": { "type": "transform.affine", "in": "cross", "translate": { "from": ["$size * -0.82", "$size * 0.2"], "to": ["$size * -0.82", "$size * -0.5"], "start": 0.3, "end": 0.86, "ease": "outQuad" }, "scale": { "keys": [[0.3, 0], [0.3, 0.3, "outCubic"], [0.4, 0.6], [0.66, 0.6, "inQuad"], [0.86, 0.3], [0.86, 0]] } },
+    "pluses": { "type": "composite.layers", "in1": "plusA", "in2": "plusB", "in3": "plusC", "in4": "plusD", "in5": "plusE", "in6": "plusF", "mode": "max" },
+
+    "moteField": { "type": "noise.voronoi", "scale": "2.2 / $size", "mode": "distance", "offset": { "from": [0, 0], "to": [0, "$size * -1.6"] }, "evolve": { "from": 0, "to": 1 }, "seed": "$seed", "comment": "散らばった点を上へ流す。点の位置で値が 0 になる" },
+    "motes": { "type": "filter.threshold", "in": "moteField", "level": 0.1, "softness": 0.04, "invert": true, "comment": "点のまわりだけを白くして、小さな粒にする" },
+    "moteZone": { "type": "shape.rect", "center": [0.5, "0.5 - $size * 0.05"], "width": "$size * 1.9", "height": "$size * 1.7", "cornerRadius": "$size * 0.8", "softness": "$size * 0.6", "comment": "粒の出る範囲。外へ行くほど粒が薄く小さくなる" },
+    "motesInZone": { "type": "composite.mask", "in": "motes", "mask": "moteZone" },
+    "motesFade": { "type": "color.opacity", "in": "motesInZone", "opacity": { "keys": [[0.1, 0], [0.3, 1], [0.65, 1], [0.9, 0]] } },
+
+    "marks": { "type": "composite.layers", "in1": "ripplesFlat", "in2": "motesFade", "in3": "pluses", "mode": "add", "comment": "輪、粒、十字。輪郭のはっきりした要素" },
+    "shape": { "type": "composite.layers", "in1": "pillarFade", "in2": "marks", "mode": "add", "comment": "ここまでは白黒。明るさを tint で色に置き換える" },
+    "tint": { "type": "color.ramp", "in": "shape", "stops": [[0, "#00000000"], [0.4, "$color"], [0.88, "#ffffff"], [1, "#ffffff"]] },
+    "aura": { "type": "filter.glow", "in": "tint", "radiusPx": "$size * 12.5", "strength": "$glow", "color": "$color", "mode": "behind" },
+    "shadeBlur": { "type": "filter.glow", "in": "marks", "radiusPx": "$size * 5", "strength": 2, "color": "$color", "mode": "only", "comment": "明るい背景でも読めるように、輪、粒、十字のまわりに、主役の色を暗くした縁を敷く（色の欄には式を書けないので、$color のにじみを color.hsv で暗くして作る）" },
+    "shade": { "type": "color.hsv", "in": "shadeBlur", "value": 0.4, "saturation": 1.3 },
+    "all": { "type": "composite.blend", "a": "shade", "b": "aura", "mode": "normal" },
+    "out": { "type": "output.spritesheet", "in": "all" }
+  }
+}

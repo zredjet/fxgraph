@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "description": "煙。もくもくと立ちのぼり、広がりながら、むらになって消える",
+  "canvas": { "size": [128, 128], "frames": 20, "fps": 20, "loop": false },
+  "params": {
+    "color": { "type": "color", "value": "#c8c4d0", "label": "煙の色" },
+    "shade": { "type": "color", "value": "#4a4654", "label": "影の色" },
+    "size": { "type": "number", "value": 0.3, "min": 0.15, "max": 0.32, "label": "広がる大きさ" },
+    "rise": { "type": "number", "value": 0.3, "min": 0, "max": 0.34, "label": "のぼる高さ" },
+    "seed": { "type": "int", "value": 11, "min": 0, "max": 99, "label": "模様" }
+  },
+  "nodes": {
+    "puff": { "type": "shape.circle", "center": { "from": [0.5, 0.78], "to": [0.5, "0.78 - $rise"], "ease": "outQuad" }, "radius": { "from": "$size * 0.4", "to": "$size", "ease": "outCubic" }, "softness": "radius * 0.85", "comment": "煙のかたまり。のぼりながら大きくなる" },
+    "billow": { "type": "noise.fbm", "scale": 3, "offset": { "from": [0, 0], "to": [0, "-$rise"] }, "evolve": { "from": 0, "to": 0.8 }, "seed": "$seed", "comment": "輪郭をもくもくさせる。煙と一緒に上へ流す" },
+    "puffWarp": { "type": "distort.displace", "in": "puff", "map": "billow", "amount": "$size * 0.5" },
+    "wisp": { "type": "noise.fbm", "scale": 7, "offset": { "from": [0, 0], "to": [0, "-$rise * 1.5"] }, "evolve": { "from": 0, "to": 1.2 }, "seed": "$seed", "comment": "煙の中の濃淡" },
+    "wispContrast": { "type": "color.levels", "in": "wisp", "inMin": 0.2, "inMax": 0.8, "outMin": 0.5 },
+    "body": { "type": "composite.mask", "in": "puffWarp", "mask": "wispContrast", "channel": "luminance" },
+    "soft": { "type": "filter.blur", "in": "body", "radiusPx": 2 },
+    "tint": { "type": "color.ramp", "in": "soft", "stops": [[0, "#00000000"], [0.25, "$shade"], [0.8, "$color"]] },
+    "thin": { "type": "filter.dissolve", "in": "tint", "amount": { "from": 0, "to": 1, "start": 0.35, "end": 1, "ease": "inQuad" }, "softness": 0.5, "scale": 4, "seed": "$seed" },
+    "out": { "type": "output.spritesheet", "in": "thin" }
+  }
+}

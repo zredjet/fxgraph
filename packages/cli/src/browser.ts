@@ -1,0 +1,86 @@
+// ヘッドレス Chromium を起動し、core のレンダラ（ブラウザ用バンドル）を動かす（SPEC 10.2）。
+
+import { existsSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import type { BrowserApi, BrowserResult, JsonValue, OpenOptions, OpenResult } from "@fxgraph/core";
+import { chromium, type Browser, type Page } from "playwright";
+import { CliError } from "./errors";
+
+declare global {
+  // ページの中で、ブラウザ用バンドルが定義する。Node 側では page.evaluate に渡す関数の中だけで使う。
+  var __fxgraph: BrowserApi;
+}
+
+/**
+ * 起動フラグ。ソフトウェア描画（SwiftShader）を明示して、ホストの GPU で結果が変わらないようにする。
+ * --enable-unsafe-swiftshader は信頼できる内容を描く前提のフラグなので、
+ * ページにはローカルのバンドル以外を読み込まない。
+ */
+const CHROMIUM_ARGS = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"];
+
+function bundlePath(): string {
+  // ビルド後は dist/fxgraph.js の隣。テストでソースから直接読み込んだときは ../dist。
+  const candidates = [new URL("./renderer.js", import.meta.url), new URL("../dist/renderer.js", import.meta.url)];
+  for (const candidate of candidates) {
+    const path = fileURLToPath(candidate);
+    if (existsSync(path)) return path;
+  }
+  throw new CliError("E_BROWSER", "", "レンダラのバンドル（renderer.js）がありません。", "`pnpm build` を実行する。", 2);
+}
+
+function unwrap<T>(result: BrowserResult<T>): T {
+  if (result.ok) return result.value;
+  throw new CliError(result.code, "", result.message, undefined, 2);
+}
+
+export class RenderSession {
+  private constructor(
+    private readonly browser: Browser,
+    private readonly page: Page,
+  ) {}
+
+  static async launch(): Promise<RenderSession> {
+    const bundle = readFileSync(bundlePath(), "utf8");
+    let browser: Browser;
+    try {
+      browser = await chromium.launch({ headless: true, args: CHROMIUM_ARGS });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const missing = message.includes("Executable doesn't exist");
+      throw new CliError(
+        "E_BROWSER",
+        "",
+        missing ? "ヘッドレス Chromium が入っていません。" : `ヘッドレス Chromium を起動できませんでした。\n${message.split("\n")[0]}`,
+        missing ? "`pnpm --filter fxgraph exec playwright install --only-shell chromium` を実行する。" : undefined,
+        2,
+      );
+    }
+    try {
+      // 空のページ（about:blank）に、ローカルのバンドルだけを読み込む。外部の URL は開かない。
+      const page = await browser.newPage();
+      await page.addScriptTag({ content: bundle });
+      return new RenderSession(browser, page);
+    } catch (error) {
+      await browser.close();
+      throw new CliError("E_BROWSER", "", `レンダラをページに読み込めませんでした。\n${error instanceof Error ? error.message : String(error)}`, undefined, 2);
+    }
+  }
+
+  /** グラフを開く。同じセッションで開き直すと、前のレンダラは破棄される。 */
+  async open(graph: JsonValue, options: OpenOptions = {}): Promise<OpenResult> {
+    // グラフは文字列にして渡す。JsonValue は再帰する型なので、そのまま渡すと Playwright の型が展開しきれない。
+    return unwrap(
+      await this.page.evaluate(([text, openOptions]) => globalThis.__fxgraph.open(JSON.parse(text) as JsonValue, openOptions), [JSON.stringify(graph), options] as const),
+    );
+  }
+
+  /** 1 フレームを描く。RGBA（8 ビット、ストレートアルファ、行 0 が上端）。 */
+  async renderFrame(frame: number): Promise<Uint8Array> {
+    const base64 = unwrap(await this.page.evaluate((index) => globalThis.__fxgraph.renderFrame(index), frame));
+    return new Uint8Array(Buffer.from(base64, "base64"));
+  }
+
+  async close(): Promise<void> {
+    await this.browser.close();
+  }
+}

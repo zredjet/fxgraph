@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "description": "ドット絵風の火の玉。ループ素材。モザイクとパレット減色でドット絵にし、横 1 列のシート、連番、GIF の 3 通りで書き出す例",
+  "canvas": { "size": [48, 64], "frames": 8, "fps": 10, "loop": true },
+  "params": {
+    "heat": { "type": "number", "value": 0.3, "min": 0.2, "max": 0.5, "label": "炎の小ささ（小さいほど大きく燃える）" },
+    "dot": { "type": "number", "value": 2, "min": 1, "max": 4, "label": "ドットの大きさ（px）" }
+  },
+  "nodes": {
+    "flow": { "type": "noise.fbm", "scale": 3, "stretch": [1, 1.5], "octaves": 3, "tile": true, "offset": { "from": [0, 0], "to": [0, -1] }, "evolve": { "from": 0, "to": 2 }, "evolveLoop": 2, "seed": 21, "comment": "上へ流れる模様。ループの継ぎ目がつながる" },
+    "base": { "type": "shape.circle", "center": [0.5, 0.72], "radius": 0.33, "softness": 0.33, "comment": "炎の根元。中心ほど濃い" },
+    "tall": { "type": "transform.affine", "in": "base", "stretch": [1, 2], "pivot": [0.5, 0.88], "comment": "縦に伸ばして、炎の形にする" },
+    "rise": { "type": "gradient.linear", "start": [0.5, 0.05], "end": [0.5, 0.8], "comment": "上ほど暗い。上へ行くほど、模様で欠けやすくなる" },
+    "heat": { "type": "composite.mask", "in": "tall", "mask": "rise", "channel": "luminance" },
+    "licks": { "type": "composite.blend", "a": "heat", "b": "flow", "mode": "multiply", "opacity": 0.9, "comment": "形に模様を掛ける。模様の暗い所が欠けて、炎の舌になる" },
+    "shape": { "type": "color.levels", "in": "licks", "inMin": "$heat * 0.3", "inMax": "$heat", "channel": "alpha", "comment": "薄い所を切り捨て、濃い所を引き伸ばす" },
+    "tint": { "type": "color.ramp", "in": "shape", "stops": [[0, "#00000000"], [0.2, "#7a1c0a"], [0.5, "#e8501a"], [0.8, "#ffc23a"], [1, "#fff6c8"]] },
+    "mosaic": { "type": "filter.pixelate", "in": "tint", "sizePx": "$dot" },
+    "dots": { "type": "color.quantize", "in": "mosaic", "mode": "palette", "palette": ["#3a0c08", "#7a1c0a", "#c8381a", "#f07a1e", "#ffc23a", "#fff6c8"], "dither": 0.4, "hardAlpha": true },
+    "sheet": { "type": "output.spritesheet", "in": "dots", "columns": 8, "paddingPx": 1, "marginPx": 1, "scale": 2, "comment": "横 1 列。フレームの間と外周に 1px の余白。2 倍に拡大" },
+    "frames": { "type": "output.sequence", "in": "dots", "startIndex": 1, "digits": 3 },
+    "preview": { "type": "output.gif", "in": "dots", "scale": 4 }
+  }
+}

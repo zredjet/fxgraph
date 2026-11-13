@@ -1,0 +1,109 @@
+// グラフの型。ファイルに書かれた形（JSON）と、検証を通った後の形（Compiled*）を分ける。
+
+import type { ExprAst } from "./expr";
+
+export type JsonValue = null | boolean | number | string | JsonValue[] | JsonObject;
+export type JsonObject = { [key: string]: JsonValue };
+
+export type Severity = "error" | "warning";
+
+/** 検証で見つけた問題。CLI は code、path、message、hint の 4 点を出す（SPEC 10 章）。 */
+export interface Issue {
+  severity: Severity;
+  code: string;
+  /** 場所。`nodes.glow.radiusPx` のような JSON 上の経路。E_PARSE は `行:列`。 */
+  path: string;
+  message: string;
+  /** 直し方。1 つに決まるときだけ付ける。 */
+  hint?: string;
+}
+
+export type Vec2 = readonly [number, number];
+/** プリマルチプライド RGBA。各 0〜1。 */
+export type Rgba = readonly [number, number, number, number];
+
+export const EASE_NAMES = [
+  "linear",
+  "inQuad",
+  "outQuad",
+  "inOutQuad",
+  "inCubic",
+  "outCubic",
+  "inOutCubic",
+  "inExpo",
+  "outExpo",
+  "step",
+] as const;
+export type EaseName = (typeof EASE_NAMES)[number];
+
+/** params に書ける型（SPEC 2.3）。 */
+export const PARAM_TYPES = ["number", "int", "bool", "vec2", "color"] as const;
+export type ParamType = (typeof PARAM_TYPES)[number];
+
+/** 補間できる値。number、vec2、color（プリマルチプライド）。 */
+export type Lerpable = number | readonly number[];
+
+export interface GradientStop {
+  /** 位置。0〜1。 */
+  pos: number;
+  color: Rgba;
+}
+export interface Gradient {
+  readonly stops: readonly GradientStop[];
+}
+
+/** キーフレーム。3 つ目は、このキーから次のキーまでの ease。省略すると keys 全体の ease。 */
+export type KeyFrame = readonly [time: number, value: Lerpable, ease?: EaseName];
+
+/** 読み込む画像（file 型のパラメータ）。大きさは、画像を調べられなかったときは 0。 */
+export interface FileRef {
+  /** グラフファイルのあるフォルダからの相対パス。ファイルに書かれたまま。 */
+  readonly path: string;
+  readonly width: number;
+  readonly height: number;
+}
+
+/**
+ * パラメータに書かれた値。`$` 参照と、t を含まない式は、検証の時点で定数に置き換えてある
+ * （params はアニメーションしないので、フレームによらない）。
+ */
+export type ValueExpr =
+  | { kind: "const"; value: number | boolean | readonly number[] }
+  | { kind: "tween"; from: Lerpable; to: Lerpable; start: number; end: number; ease: EaseName }
+  | { kind: "keys"; keys: readonly KeyFrame[]; ease: EaseName }
+  /** t や、同じノードの別のパラメータを使う式（SPEC 3.4）。parts が 1 個なら number、2 個なら vec2。 */
+  | { kind: "expr"; parts: readonly ExprAst[] }
+  | { kind: "gradient"; gradient: Gradient }
+  | { kind: "file"; file: FileRef };
+
+/** あるフレームでの具体的な値。enum は選択肢の番号。 */
+export type ResolvedValue = number | boolean | readonly number[] | Gradient | FileRef;
+
+export interface CompiledCanvas {
+  width: number;
+  height: number;
+  frames: number;
+  fps: number;
+  loop: boolean;
+}
+
+export interface CompiledNode {
+  id: string;
+  type: string;
+  /** 入力名から接続元のノード ID。つないでいない任意の入力は null。 */
+  inputs: Record<string, string | null>;
+  /** 定義にある全パラメータ。省略されたものは既定値。 */
+  params: Record<string, ValueExpr>;
+}
+
+/** 検証を通ったグラフ。レンダラはこれだけを見る。 */
+export interface CompiledGraph {
+  canvas: CompiledCanvas;
+  nodes: Record<string, CompiledNode>;
+  /** source からたどれるノードの評価順。source 自身を最後に含む。出力ノードは含まない。 */
+  order: string[];
+  /** 出力ノード。1 つ以上で、種類ごとに 1 つまで。どれも同じノードを in にする（SPEC 2.4）。 */
+  outputs: CompiledNode[];
+  /** 描画結果として読み出すノードの ID。出力ノードの in。途中のノードを描くときは、そのノード。 */
+  source: string;
+}

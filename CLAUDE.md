@@ -1,0 +1,86 @@
+# fxgraph（仮称）
+
+2Dゲーム用のエフェクト作成と画像加工を、ノードグラフで行うツール。
+Claude（CLI 経由）と人間（GUI エディタ経由）が、同じグラフファイルを編集する。
+
+- 仕様: `docs/SPEC.md`。形式、ノード、CLI の定義はここが正。実装や仕様判断の前に読む
+- 進め方と完了条件: `docs/ROADMAP.md`
+- ノードの一覧: `docs/NODES.md`（ノード定義から生成する）
+- エフェクトを作る手順とレシピ: `skills/fxgraph/SKILL.md`。このリポジトリでエフェクトを作るときも、これに従う
+- 構成図（人間向け）: https://claude.ai/artifact/CmHbxKP8cDz928eJX8bV32
+
+名称 `fxgraph` と拡張子 `.fx.json` は仮。変えるときは全ファイルで一括して変える。
+
+## 現在のフェーズ
+
+Phase 1（コアと CLI）が終わったところ。2026-11-13 に、人間が完了条件を満たしたと判定した。Phase 2（エディタ）には、まだ着手していない。人間の指示を待つ。
+Phase 1 で作ったのは、ノード 31 個と出力ノード 3 個、式、画像の読み込み、GIF と連番の書き出し、スキル（`skills/fxgraph/`）。
+結果は `docs/PHASE0_REPORT.md` と `docs/PHASE1_REPORT.md`。Phase 1 の報告書の 9 章に、Phase 2 の前に決めることが残っている。
+GUI エディタ、パーティクル、残像、MCP サーバーはまだ作らない。フェーズが進んだらこの節を書き換える。
+
+## 設計の柱
+
+次の 5 つは変えない。変える必要が出たら、実装する前に人間へ確認する。
+
+1. グラフファイル（`*.fx.json`）が唯一の正。Claude も GUI もこのファイルを読み書きするだけで、ほかに状態を持たない。
+2. Claude が結果を見られる。`render` は全フレームを 1 枚に並べたコンタクトシート PNG を必ず出力する。
+3. 決定的である。同じグラフと同じ実行環境なら、出力は 1 バイトも変わらない。
+4. ノード定義は 1 か所。検証、ノード一覧、GUI のインスペクタはすべてノード定義から生成する。
+5. 調整用の値は `params` に出す。人間が後から直すときは、まず `params` のスライダーで済むようにする。
+
+## 構成
+
+| 場所 | 役割 | 制約 |
+|---|---|---|
+| `packages/core/src/graph` | グラフの型、検証、値の解決、評価順の決定 | 純粋な TypeScript。Node でもブラウザでも動く |
+| `packages/core/src/render` | WebGL2 レンダラ | ブラウザ専用。Node の API を使わない |
+| `packages/core/src/nodes` | ノード定義（1 ノード 1 ファイル） | 定義の形式は SPEC 7 章 |
+| `packages/cli` | `fxgraph` コマンド | Playwright でヘッドレス Chromium を起動し、core のレンダラを実行する |
+| `packages/editor` | GUI エディタ | Phase 2 で作る |
+| `examples/` | サンプルのグラフと基準画像 | ノードごとに最低 1 つ。`recipe-*.fx.json` はスキルのレシピの原本 |
+| `skills/fxgraph/` | スキル（手順、形式の説明、レシピ） | このフォルダだけで閉じる。ゲーム側のリポジトリの `.claude/skills/` へ、フォルダごと持ち出す |
+
+言語は TypeScript（strict）、パッケージ管理は pnpm workspaces、テストは Vitest。
+
+## コマンド
+
+pnpm が入っていなければ、Node 同梱の corepack で有効にする（`corepack enable pnpm`）。
+
+```sh
+pnpm install
+pnpm --filter fxgraph exec playwright install --only-shell chromium   # 初回だけ。ヘッドレス Chromium を入れる
+pnpm build                                         # バンドル（esbuild）と型検査
+pnpm typecheck                                     # 型検査だけ
+pnpm test                                          # バンドル、型検査、全テスト。描画のテストはヘッドレス Chromium を使う
+UPDATE_EXPECTED=1 pnpm test                        # 基準画像（examples/expected/）を作り直す
+pnpm docs:nodes                                    # docs/NODES.md を作り直す
+pnpm skill:sync                                    # スキルのレシピを examples/recipe-*.fx.json から写す
+pnpm fxgraph new out/try/spark.fx.json             # ひな形を作る（--template loop、--image <png>）
+pnpm fxgraph validate examples/shockwave.fx.json
+pnpm fxgraph render examples/shockwave.fx.json    # out/shockwave/ に出力
+pnpm fxgraph render examples/shockwave.fx.json --node ring   # 途中のノードの出力を描く
+pnpm fxgraph render examples/shockwave.fx.json --set power=2 # params を一時的に変えて描く（ファイルは変えない）
+pnpm fxgraph nodes                                 # ノード一覧
+pnpm fxgraph nodes shape.ring                      # 1 ノードの詳細
+```
+
+- `pnpm fxgraph` は、ソースがバンドルより新しければ、まとめ直してから実行する。ノード定義を直した後に `pnpm build` を挟まなくてよい。
+- 基準画像は、コンタクトシートを Read で確認してから作り直す。
+- `render` は、コンタクトシートを暗い背景（`*.contact.png`）と明るい背景（`*.contact.light.png`）の 2 枚出す。両方を見る。
+
+## 作業のルール
+
+- 描画に関わる変更をしたら `render` を実行し、出力されたコンタクトシート PNG を Read で開いて確認する。テストが通っただけでは完了にしない。
+- ノードを追加・変更するときは、定義ファイル、`examples/` のグラフ、テストをまとめて更新する。`docs/NODES.md` は生成物なので手で編集しない（`pnpm docs:nodes`）。
+- 形式、ノード、CLI を変えたら、スキル（`skills/fxgraph/`）の説明も同じ変更の中で直す。レシピを変えたら `pnpm skill:sync`。
+- 仕様と実装が食い違ったら、どちらを正とするか決め、同じ変更の中で `docs/SPEC.md` を直す。理由を SPEC 末尾の「決定の記録」に 1 行足す。
+- SPEC に書かれていない細部は自分で決めてよい。決めた内容は SPEC に書き足す。
+- 依存パッケージを入れるときは、最新の安定版と現行のドキュメントを確認する。記憶に頼らない。
+- 現在のフェーズにない機能は作らない。必要だと思ったら提案にとどめる。
+
+## 規約
+
+- `any` を使わない。型で表せない箇所は理由をコメントに書く。
+- ノードの実装で `Math.random`、`Date`、`performance.now` を使わない。乱数は `seed` から整数ハッシュで作る（SPEC 6 章）。
+- CLI のエラーは「コード（英語の定数）、場所、メッセージ（日本語）、直し方」の 4 点を出す（SPEC 10 章）。
+- ヘッドレスブラウザで開くのはローカルのバンドルだけ。外部の URL を読み込まない。

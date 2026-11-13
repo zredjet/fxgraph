@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "description": "毒。キャラクターに重ねて表示し続ける状態異常のエフェクト。足元に紫の霧がよどんで沸き、泡がゆっくり昇ってはじける。ループ素材で、最後のフレームが最初につながる",
+  "canvas": { "size": [128, 128], "frames": 20, "fps": 12, "loop": true },
+  "params": {
+    "color": { "type": "color", "value": "#b44dff", "label": "毒の色（主役）" },
+    "shade": { "type": "color", "value": "#2b0a45", "label": "影の色（泡の縁、霧の暗い所）" },
+    "size": { "type": "number", "value": 0.42, "min": 0.25, "max": 0.46, "label": "全体の大きさ（中心から端まで）" },
+    "mist": { "type": "number", "value": 0.6, "min": 0, "max": 1, "label": "霧の濃さ" },
+    "glow": { "type": "number", "value": 0.8, "min": 0, "max": 2, "label": "泡のにじみの強さ" },
+    "seed": { "type": "int", "value": 5, "min": 0, "max": 99, "label": "霧の模様" }
+  },
+  "nodes": {
+    "mistWobble": { "type": "noise.fbm", "scale": "1.68 / $size", "octaves": 2, "evolve": "0.5 + 0.5 * sin(t * TAU)", "seed": "$seed", "comment": "霧の輪郭をゆらす模様。evolve を sin で往復させて、ゆっくり沸かせる（1 周で元に戻るので、ループの継ぎ目がつながる）。scale は size に反比例させて、size を変えても霧の中の模様の数が変わらないようにする（既定の size で 4）" },
+    "mistArea": { "type": "shape.rect", "center": [0.5, "0.5 + $size * 0.6"], "width": "$size * 1.75", "height": "$size * 0.62", "cornerRadius": "$size * 0.31", "softness": "$size * 0.3", "comment": "霧のたまる範囲。足元の、低く横に長い形" },
+    "mistWarp": { "type": "distort.displace", "in": "mistArea", "map": "mistWobble", "amount": "$size * 0.16" },
+    "mistWisp": { "type": "noise.fbm", "scale": "2.1 / $size", "stretch": [1.6, 1], "offset": ["$size * 0.07 * cos(t * TAU)", "$size * 0.07 * sin(t * TAU)"], "evolve": "0.4 + 0.4 * sin(t * TAU)", "seed": "$seed", "comment": "霧の中の濃淡。横にたなびく。小さな円を描いて流れながら、ゆっくり沸く" },
+    "mistDensity": { "type": "color.levels", "in": "mistWisp", "inMin": 0.25, "inMax": 0.7, "outMin": 0.15, "outMax": 0.85 },
+    "mistShape": { "type": "composite.mask", "in": "mistWarp", "mask": "mistDensity", "channel": "luminance" },
+    "mistTint": { "type": "color.ramp", "in": "mistShape", "stops": [[0, "#00000000"], [0.18, "$shade"], [0.55, "$color"], [0.7, "$color"], [1, "#ffffff"]], "comment": "薄い所は影の色、中ほどは毒の色。最も濃い所（0.85）だけ、白へ半分寄せた明るい色にする" },
+    "mistThin": { "type": "color.opacity", "in": "mistTint", "opacity": "$mist" },
+
+    "bubbleA": { "type": "shape.circle", "center": ["0.5 + $size * (-0.55 + 0.05 * sin((t + 0.00) * TAU * 2))", "0.5 + $size * (0.55 - 1.15 * fract(t + 0.00))"], "radius": "$size * 0.21 * smoothstep(0, 0.25, fract(t + 0.00)) * step(fract(t + 0.00), 0.82)", "softness": "max(radius, 0.002)", "comment": "泡 1 つ。fract(t + 位相) が泡の一生（0 で生まれ、0.82 ではじける）。位相をずらして 7 つ置く" },
+    "bubbleB": { "type": "shape.circle", "center": ["0.5 + $size * (0.50 + 0.05 * sin((t + 0.45) * TAU * 2))", "0.5 + $size * (0.60 - 1.25 * fract(t + 0.45))"], "radius": "$size * 0.25 * smoothstep(0, 0.25, fract(t + 0.45)) * step(fract(t + 0.45), 0.82)", "softness": "max(radius, 0.002)" },
+    "bubbleC": { "type": "shape.circle", "center": ["0.5 + $size * (-0.10 + 0.04 * sin((t + 0.25) * TAU * 2))", "0.5 + $size * (0.50 - 0.95 * fract(t + 0.25))"], "radius": "$size * 0.16 * smoothstep(0, 0.25, fract(t + 0.25)) * step(fract(t + 0.25), 0.82)", "softness": "max(radius, 0.002)" },
+    "bubbleD": { "type": "shape.circle", "center": ["0.5 + $size * (0.15 + 0.04 * sin((t + 0.70) * TAU * 2))", "0.5 + $size * (0.65 - 1.35 * fract(t + 0.70))"], "radius": "$size * 0.14 * smoothstep(0, 0.25, fract(t + 0.70)) * step(fract(t + 0.70), 0.82)", "softness": "max(radius, 0.002)" },
+    "bubbleE": { "type": "shape.circle", "center": ["0.5 + $size * (-0.75 + 0.03 * sin((t + 0.60) * TAU * 2))", "0.5 + $size * (0.45 - 0.80 * fract(t + 0.60))"], "radius": "$size * 0.11 * smoothstep(0, 0.25, fract(t + 0.60)) * step(fract(t + 0.60), 0.82)", "softness": "max(radius, 0.002)" },
+    "bubbleF": { "type": "shape.circle", "center": ["0.5 + $size * (0.78 + 0.03 * sin((t + 0.12) * TAU * 2))", "0.5 + $size * (0.50 - 0.85 * fract(t + 0.12))"], "radius": "$size * 0.12 * smoothstep(0, 0.25, fract(t + 0.12)) * step(fract(t + 0.12), 0.82)", "softness": "max(radius, 0.002)" },
+    "bubbleG": { "type": "shape.circle", "center": ["0.5 + $size * (-0.30 + 0.03 * sin((t + 0.88) * TAU * 2))", "0.5 + $size * (0.60 - 1.30 * fract(t + 0.88))"], "radius": "$size * 0.10 * smoothstep(0, 0.25, fract(t + 0.88)) * step(fract(t + 0.88), 0.82)", "softness": "max(radius, 0.002)" },
+    "bubbles": { "type": "composite.layers", "in1": "bubbleA", "in2": "bubbleB", "in3": "bubbleC", "in4": "bubbleD", "in5": "bubbleE", "in6": "bubbleF", "in7": "bubbleG", "mode": "max", "comment": "中心が 1、縁が 0 の放射グラデーションの集まり。色は次の ramp で付ける" },
+    "bubbleTint": { "type": "color.ramp", "in": "bubbles", "stops": [[0, "#00000000"], [0.03, "$shade"], [0.1, "$color"], [0.25, "$color"], [1, "#00000000"]], "comment": "外から、暗い縁、毒の色の輪、中心へ向けて透ける" },
+    "shineCore": { "type": "filter.threshold", "in": "bubbles", "level": 0.35, "softness": 0.05, "comment": "泡の内側の円（半径の 6 割）" },
+    "shineShift": { "type": "transform.affine", "in": "shineCore", "translate": ["$size * 0.035", "$size * 0.035"] },
+    "shine": { "type": "composite.mask", "in": "shineCore", "mask": "shineShift", "invert": true, "comment": "内側の円から、右下へずらした円を引く。左上に三日月形のつやが残る" },
+
+    "popA": { "type": "shape.ring", "center": ["0.5 + $size * (-0.55 + 0.05 * sin((t + 0.00) * TAU * 2))", "0.5 + $size * (0.55 - 1.15 * fract(t + 0.00))"], "radius": "$size * 0.21 * (1 + 0.4 * smoothstep(0.75, 1, fract(t + 0.00)))", "width": "$size * 0.09 * (1 - 0.75 * smoothstep(0.82, 1, fract(t + 0.00))) * step(0.82, fract(t + 0.00))", "softness": "$size * 0.014", "comment": "泡 A がはじけた跡。泡が消える 0.82 から、輪が広がりながら細る。中心と位相は bubbleA と同じ式" },
+    "popB": { "type": "shape.ring", "center": ["0.5 + $size * (0.50 + 0.05 * sin((t + 0.45) * TAU * 2))", "0.5 + $size * (0.60 - 1.25 * fract(t + 0.45))"], "radius": "$size * 0.25 * (1 + 0.4 * smoothstep(0.75, 1, fract(t + 0.45)))", "width": "$size * 0.09 * (1 - 0.75 * smoothstep(0.82, 1, fract(t + 0.45))) * step(0.82, fract(t + 0.45))", "softness": "$size * 0.014" },
+    "popC": { "type": "shape.ring", "center": ["0.5 + $size * (-0.10 + 0.04 * sin((t + 0.25) * TAU * 2))", "0.5 + $size * (0.50 - 0.95 * fract(t + 0.25))"], "radius": "$size * 0.16 * (1 + 0.4 * smoothstep(0.75, 1, fract(t + 0.25)))", "width": "$size * 0.09 * (1 - 0.75 * smoothstep(0.82, 1, fract(t + 0.25))) * step(0.82, fract(t + 0.25))", "softness": "$size * 0.014" },
+    "popD": { "type": "shape.ring", "center": ["0.5 + $size * (0.15 + 0.04 * sin((t + 0.70) * TAU * 2))", "0.5 + $size * (0.65 - 1.35 * fract(t + 0.70))"], "radius": "$size * 0.14 * (1 + 0.4 * smoothstep(0.75, 1, fract(t + 0.70)))", "width": "$size * 0.09 * (1 - 0.75 * smoothstep(0.82, 1, fract(t + 0.70))) * step(0.82, fract(t + 0.70))", "softness": "$size * 0.014" },
+    "pops": { "type": "composite.layers", "in1": "popA", "in2": "popB", "in3": "popC", "in4": "popD", "mode": "max", "comment": "はじける輪は、大きい泡 4 つ（A〜D）にだけ付ける。小さい泡 E〜G は消えるだけ" },
+    "popBits": { "type": "filter.dissolve", "in": "pops", "amount": 0.5, "softness": 0.04, "scale": "3.78 / $size", "seed": 3, "comment": "輪をちぎって、飛び散るしぶきにする" },
+    "popTint": { "type": "color.ramp", "in": "popBits", "stops": [[0, "#00000000"], [0.4, "$shade"], [0.9, "$color"]], "comment": "かけらは、暗い縁と毒の色。明るい背景でも見える" },
+
+    "bubblesLit": { "type": "composite.layers", "in1": "bubbleTint", "in2": "popTint", "in3": "shine", "mode": "normal" },
+    "bubblesGlow": { "type": "filter.glow", "in": "bubblesLit", "radiusPx": "$size * 10", "strength": "$glow", "color": "$color", "mode": "behind", "comment": "泡の後ろにだけ、毒の色のにじみを置く。半径（px）も size に比例させる" },
+    "poison": { "type": "composite.blend", "a": "mistThin", "b": "bubblesGlow", "mode": "normal", "comment": "霧を下に敷いて、泡を上に重ねる" },
+    "out": { "type": "output.spritesheet", "in": "poison" }
+  }
+}

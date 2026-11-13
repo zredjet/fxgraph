@@ -1,0 +1,329 @@
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { registry, validateText } from "@fxgraph/core";
+import { afterAll, describe, expect, it } from "vitest";
+import { root, runCli } from "./helpers";
+
+const temp = mkdtempSync(join(tmpdir(), "fxgraph-cli-"));
+afterAll(() => rmSync(temp, { recursive: true, force: true }));
+
+function write(name: string, graph: unknown): string {
+  const path = join(temp, name);
+  writeFileSync(path, typeof graph === "string" ? graph : JSON.stringify(graph, null, 2));
+  return path;
+}
+
+/** SPEC 10.1 の例と同じ誤り。filter.glow に radius と書いている。 */
+const broken = {
+  version: 1,
+  canvas: { size: [32, 32], frames: 2 },
+  nodes: {
+    circle: { type: "shape.circle" },
+    glow: { type: "filter.glow", in: "circle", radius: 6 },
+    out: { type: "output.spritesheet", in: "glow" },
+  },
+};
+
+describe("fxgraph validate", () => {
+  it("問題がなければ終了コード 0", () => {
+    const result = runCli("validate", "examples/shockwave.fx.json");
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe("ok examples/shockwave.fx.json（警告 0 件）\n");
+  });
+
+  it("エラーがあれば終了コード 1。コード、場所、メッセージ、直し方を出す（SPEC 10.1）", () => {
+    const file = write("broken.fx.json", broken);
+    const result = runCli("validate", file);
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe(
+      [
+        "error E_UNKNOWN_KEY nodes.glow.radius",
+        '  ノード "glow"（filter.glow）に "radius" というパラメータはありません。',
+        '  直し方: "radiusPx" を使う。',
+        `ng ${file}（エラー 1 件、警告 0 件）`,
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("--json は SPEC 10.1 の形で出す", () => {
+    const result = runCli("validate", write("broken-json.fx.json", broken), "--json");
+    expect(result.status).toBe(1);
+    expect(JSON.parse(result.stdout)).toEqual({
+      ok: false,
+      issues: [
+        {
+          severity: "error",
+          code: "E_UNKNOWN_KEY",
+          path: "nodes.glow.radius",
+          message: 'ノード "glow"（filter.glow）に "radius" というパラメータはありません。',
+          hint: '"radiusPx" を使う。',
+        },
+      ],
+    });
+  });
+
+  it("警告だけなら終了コード 0", () => {
+    const graph = { ...broken, nodes: { circle: { type: "shape.circle", radius: 2 }, out: { type: "output.spritesheet", in: "circle" } } };
+    const result = runCli("validate", write("warning.fx.json", graph));
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain("warning W_RANGE nodes.circle.radius");
+  });
+
+  it("JSON の構文エラーは 行:列 で示す", () => {
+    const result = runCli("validate", write("syntax.fx.json", '{\n  "version": 1,\n}'));
+    expect(result.status).toBe(1);
+    // 場所は、閉じ括弧ではなくカンマを指す。
+    expect(result.stdout).toContain("error E_PARSE 2:15");
+    expect(result.stdout).toContain("直し方: 末尾のカンマを消す。");
+  });
+
+  it("ファイルがなければ終了コード 1", () => {
+    const result = runCli("validate", join(temp, "nothing.fx.json"));
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("error E_FILE");
+  });
+
+  it("examples のグラフは、どれもエラーも警告もない", () => {
+    const examples = readdirSync(join(root, "examples")).filter((name) => name.endsWith(".fx.json"));
+    expect(examples.length).toBeGreaterThanOrEqual(2);
+    for (const name of examples) {
+      const result = runCli("validate", `examples/${name}`);
+      expect(result.stdout, name).toBe(`ok examples/${name}（警告 0 件）\n`);
+    }
+  });
+});
+
+describe("fxgraph nodes", () => {
+  it("引数なしは、全ノードの type と summary の一覧", () => {
+    const result = runCli("nodes");
+    expect(result.status).toBe(0);
+    const types = result.stdout.split("\n").map((line) => line.split(/\s+/)[0]).filter((word) => word?.includes("."));
+    expect(types).toEqual([...registry.keys()]);
+    expect(types).toHaveLength(34);
+  });
+
+  it("type を指定すると、入力、パラメータ、使用例を出す", () => {
+    const result = runCli("nodes", "filter.glow");
+    expect(result.status).toBe(0);
+    const words = [
+      "filter.glow",
+      "必須",
+      "radiusPx",
+      "厳密 0〜64",
+      "strength",
+      "0〜4",
+      '"glow": { "type": "filter.glow", "in": "<接続元のノード ID>" }',
+      '"glow": { "type": "filter.glow", "in": "<接続元のノード ID>", "radiusPx": 8, "strength": 1.2, "color": "#3aa0ff", "mode": "behind" }',
+      "式で使える関数: min、max、clamp",
+    ];
+    for (const word of words) {
+      expect(result.stdout).toContain(word);
+    }
+  });
+
+  it("--json で機械可読にする", () => {
+    const list = JSON.parse(runCli("nodes", "--json").stdout) as { type: string; summary: string }[];
+    expect(list).toHaveLength(registry.size);
+    const detail = JSON.parse(runCli("nodes", "noise.fbm", "--json").stdout) as { params: Record<string, { type: string; default: unknown; animatable: boolean; hardMax?: number }> };
+    expect(detail.params.octaves).toMatchObject({ type: "int", default: 4, hardMin: 1, hardMax: 8, animatable: false });
+    expect(detail.params.scale).toMatchObject({ type: "number", default: 4, min: 0.1, max: 64, animatable: true });
+  });
+
+  it("未知の type には候補を示す", () => {
+    const result = runCli("nodes", "shape.rign");
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('直し方: "shape.ring" を使う。');
+  });
+
+  it("file 型のパラメータは「必須」と出し、使用例に仮のパスを入れる", () => {
+    const result = runCli("nodes", "image.load");
+    expect(result.stdout).toMatch(/path\s+file\s+必須/);
+    expect(result.stdout).toContain('"load": { "type": "image.load", "path": "<画像のパス>" }');
+  });
+
+  it("任意の入力は、よく使う形の例に仮の名前で出す", () => {
+    expect(runCli("nodes", "composite.layers").stdout).toContain('"in1": "<接続元のノード ID>", "in2": "<2 枚目のノード ID>", "in3": "<3 枚目のノード ID>", "mode": "add"');
+  });
+
+  it("--all は、全ノードの詳細を 1 回で出す", () => {
+    const result = runCli("nodes", "--all");
+    expect(result.status).toBe(0);
+    for (const type of registry.keys()) expect(result.stdout).toContain(`\n${type}\n`.slice(type === "shape.circle" ? 1 : 0));
+  });
+
+  it("docs/NODES.md は、ノード定義から生成したものと一致する（作り直すには pnpm docs:nodes）", () => {
+    const result = runCli("nodes", "--markdown");
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe(readFileSync(join(root, "docs/NODES.md"), "utf8"));
+  });
+});
+
+describe("画像の読み込み（image.load）", () => {
+  const graph = (path: unknown): unknown => ({
+    version: 1,
+    canvas: { size: [20, 20], frames: 1 },
+    nodes: { sprite: { type: "image.load", path }, out: { type: "output.spritesheet", in: "sprite" } },
+  });
+
+  it("パスは、グラフファイルのあるフォルダからの相対パスで探す", () => {
+    mkdirSync(join(temp, "art"), { recursive: true });
+    copyFileSync(join(root, "examples/assets/slime.png"), join(temp, "art/slime.png"));
+    const result = runCli("validate", write("image-ok.fx.json", graph("art/slime.png")));
+    expect(result.stdout, result.stderr).toContain("（警告 0 件）");
+    expect(result.status).toBe(0);
+  });
+
+  it("E_IMAGE: 画像がない。探した場所を示す", () => {
+    const result = runCli("validate", write("image-missing.fx.json", graph("art/nothing.png")));
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain("error E_IMAGE nodes.sprite.path");
+    expect(result.stdout).toContain(`画像 "art/nothing.png" がありません（探した場所: `);
+    expect(result.stdout).toContain("直し方: パスは、グラフファイルのあるフォルダからの相対パスで書く。");
+  });
+
+  it("E_IMAGE: PNG として読めない", () => {
+    writeFileSync(join(temp, "broken.png"), "これは PNG ではない");
+    const result = runCli("validate", write("image-broken.fx.json", graph("broken.png")));
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain('画像 "broken.png" を読めません。PNG ではありません。');
+  });
+
+  it.each([
+    ["絶対パス", "/tmp/a.png", "絶対パスと URL は書けません"],
+    ["URL", "https://example.com/a.png", "絶対パスと URL は書けません"],
+    ["PNG 以外", "art/a.jpg", "読み込めるのは PNG だけです"],
+  ])("E_IMAGE: %s", (_name, path, message) => {
+    const result = runCli("validate", write("image-path.fx.json", graph(path)));
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain("error E_IMAGE nodes.sprite.path");
+    expect(result.stdout).toContain(message);
+  });
+
+  it("バックスラッシュの区切りには、直し方を示す", () => {
+    const result = runCli("validate", write("image-backslash.fx.json", graph("art\\slime.png")));
+    expect(result.stdout).toContain('直し方: "art/slime.png" と書く。');
+  });
+
+  it("E_MISSING_PARAM: path がない", () => {
+    const result = runCli("validate", write("image-nopath.fx.json", graph(undefined)));
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain("error E_MISSING_PARAM nodes.sprite.path");
+  });
+});
+
+describe("examples", () => {
+  const graphs = readdirSync(join(root, "examples"))
+    .filter((name) => name.endsWith(".fx.json"))
+    .map((name) => JSON.parse(readFileSync(join(root, "examples", name), "utf8")) as { nodes: Record<string, { type: string }> });
+
+  it("全ノードに、それを使う examples/ のグラフがある（SPEC 13 章）", () => {
+    const used = new Set(graphs.flatMap((graph) => Object.values(graph.nodes).map((node) => node.type)));
+    expect([...registry.keys()].filter((type) => !used.has(type))).toEqual([]);
+  });
+});
+
+describe("スキル（skills/fxgraph）", () => {
+  const skill = join(root, "skills/fxgraph");
+
+  it("レシピは、examples/ の recipe-*.fx.json の写し（作り直すには pnpm skill:sync）", () => {
+    const sources = readdirSync(join(root, "examples")).filter((name) => name.startsWith("recipe-") && name.endsWith(".fx.json"));
+    expect(sources.map((name) => name.replace(/^recipe-/, "")).sort()).toEqual(readdirSync(join(skill, "recipes")).sort());
+    expect(sources).toHaveLength(7);
+    for (const name of sources) {
+      expect(readFileSync(join(skill, "recipes", name.replace(/^recipe-/, "")), "utf8"), name).toBe(readFileSync(join(root, "examples", name), "utf8"));
+    }
+  });
+
+  it("説明の中の、グラフ全体の例は検証を通る", () => {
+    for (const file of ["SKILL.md", "format.md"]) {
+      const text = readFileSync(join(skill, file), "utf8");
+      const blocks = [...text.matchAll(/```json\n([\s\S]*?)```/g)].map((match) => match[1]!).filter((block) => block.includes('"version"'));
+      expect(blocks.length, file).toBeGreaterThanOrEqual(1);
+      for (const block of blocks) {
+        // 画像のパスは仮のものなので、ファイルがあるかどうかは調べない。
+        expect(validateText(block, registry).issues, `${file}: ${block.slice(0, 60)}`).toEqual([]);
+      }
+    }
+  });
+
+  it("説明に出てくるノードの種類は、すべて登録されている", () => {
+    for (const file of ["SKILL.md", "format.md"]) {
+      const text = readFileSync(join(skill, file), "utf8");
+      const categories = [...new Set([...registry.keys()].map((type) => type.slice(0, type.indexOf("."))))].join("|");
+      const mentioned = new Set([...text.matchAll(new RegExp(`\\b(?:${categories})\\.[a-z][a-zA-Z]*`, "g"))].map((match) => match[0]));
+      expect([...mentioned].filter((type) => !registry.has(type)), file).toEqual([]);
+    }
+  });
+});
+
+describe("Phase 1 の検証で作られたグラフ（examples/verification）", () => {
+  it.each(["heal", "poison", "ice"])("%s は、エラーも警告もなく検証を通る", (name) => {
+    const result = runCli("validate", `examples/verification/${name}.fx.json`);
+    expect(result.stdout).toBe(`ok examples/verification/${name}.fx.json（警告 0 件）\n`);
+  });
+});
+
+describe("fxgraph new", () => {
+  it.each(["effect", "loop"])("ひな形 %s を作る。そのまま検証を通り、警告もない", (template) => {
+    const file = join(temp, `new-${template}.fx.json`);
+    const created = runCli("new", file, "--template", template, "--size", "64x48", "--frames", "6");
+    expect(created.status, created.stderr).toBe(0);
+    expect(created.stdout).toContain(`created ${file}（ひな形 ${template}）`);
+    const graph = JSON.parse(readFileSync(file, "utf8")) as { canvas: { size: number[]; frames: number } };
+    expect(graph.canvas).toMatchObject({ size: [64, 48], frames: 6 });
+    expect(runCli("validate", file).stdout).toBe(`ok ${file}（警告 0 件）\n`);
+  });
+
+  it("--image を付けると、スプライトの加工のひな形になる。パスは相対パスで、キャンバスは画像より 4px 大きい", () => {
+    mkdirSync(join(temp, "sprites"), { recursive: true });
+    copyFileSync(join(root, "examples/assets/slime.png"), join(temp, "sprites/slime.png"));
+    const file = join(temp, "fx/new-sprite.fx.json");
+    expect(runCli("new", file, "--image", join(temp, "sprites/slime.png")).status).toBe(0);
+    const graph = JSON.parse(readFileSync(file, "utf8")) as { canvas: { size: number[] }; nodes: { sprite: { path: string } } };
+    expect(graph.canvas.size).toEqual([20, 20]);
+    expect(graph.nodes.sprite.path).toBe("../sprites/slime.png");
+    expect(runCli("validate", file).stdout).toBe(`ok ${file}（警告 0 件）\n`);
+  });
+
+  it("すでにあるファイルは上書きしない。--force で上書きする", () => {
+    const file = write("new-exists.fx.json", "{}");
+    const refused = runCli("new", file);
+    expect(refused.status).toBe(1);
+    expect(refused.stderr).toContain("error E_FILE");
+    expect(readFileSync(file, "utf8")).toBe("{}");
+    expect(runCli("new", file, "--force").status).toBe(0);
+    expect(readFileSync(file, "utf8")).toContain('"version": 1');
+  });
+
+  it("引数の誤りは終了コード 1", () => {
+    expect(runCli("new", join(temp, "new-bad.json")).stderr).toContain("拡張子は .fx.json です");
+    expect(runCli("new", join(temp, "new-bad.fx.json"), "--template", "efect").stderr).toContain("--template effect と書く。");
+    expect(runCli("new", join(temp, "new-bad.fx.json"), "--size", "big").status).toBe(1);
+    expect(runCli("new", join(temp, "new-bad.fx.json"), "--template", "sprite").stderr).toContain("--image");
+    expect(existsSync(join(temp, "new-bad.fx.json"))).toBe(false);
+  });
+});
+
+describe("fxgraph（その他）", () => {
+  it("未知のコマンドは終了コード 1", () => {
+    const result = runCli("draw");
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("error E_ARGS draw");
+  });
+
+  it("render は検証エラーがあれば描画しない。終了コード 1", () => {
+    const out = join(temp, "out-broken");
+    const result = runCli("render", write("broken-render.fx.json", broken), "--out", out);
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain("error E_UNKNOWN_KEY nodes.glow.radius");
+    expect(existsSync(out)).toBe(false);
+  });
+
+  it("render の引数の誤りは終了コード 1", () => {
+    expect(runCli("render", "examples/shockwave.fx.json", "--scale", "0").status).toBe(1);
+    expect(runCli("render", "examples/shockwave.fx.json", "--bg", "red").status).toBe(1);
+    expect(runCli("render", "examples/shockwave.fx.json", "--nope").status).toBe(1);
+  });
+});

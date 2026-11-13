@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "description": "既存のスプライトを、決まった 4 色に塗り替える。明るさの順にグラデーションの色を当て、形（アルファ）は保つ。黒い縁取りつき",
+  "canvas": { "size": [20, 20], "frames": 1 },
+  "params": {
+    "dark": { "type": "color", "value": "#0f380f", "label": "最も暗い色" },
+    "light": { "type": "color", "value": "#9bbc0f", "label": "最も明るい色" }
+  },
+  "nodes": {
+    "sprite": { "type": "image.load", "path": "assets/slime.png" },
+    "mono": { "type": "color.ramp", "in": "sprite", "keepAlpha": true, "stops": [[0, "$dark"], [0.33, "$dark"], [0.33, "#306230"], [0.6, "#306230"], [0.6, "#8bac0f"], [0.85, "#8bac0f"], [0.85, "$light"], [1, "$light"]], "comment": "同じ位置に 2 色を続けて書いて、段のある塗りにする" },
+    "edged": { "type": "filter.outline", "in": "mono", "widthPx": 1, "color": "#0f380f", "shape": "square" },
+    "sheet": { "type": "output.spritesheet", "in": "edged", "scale": 4 }
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "description": "ヒット。攻撃が当たった瞬間の、十字の閃光と飛び散る火花、広がる輪",
+  "canvas": { "size": [128, 128], "frames": 10, "fps": 24, "loop": false },
+  "params": {
+    "color": { "type": "color", "value": "#ffb030", "label": "色" },
+    "size": { "type": "number", "value": 0.36, "min": 0.2, "max": 0.38, "label": "大きさ" },
+    "angle": { "type": "number", "value": 20, "min": 0, "max": 90, "label": "傾き（度）" },
+    "sparks": { "type": "int", "value": 9, "min": 4, "max": 16, "label": "火花の数" },
+    "seed": { "type": "int", "value": 2, "min": 0, "max": 99, "label": "火花の散り方" }
+  },
+  "nodes": {
+    "starBig": { "type": "shape.polygon", "sides": 4, "star": 0.88, "radius": { "keys": [[0, "$size * 0.3", "outExpo"], [0.3, "$size * 1.2", "inQuad"], [0.8, "$size * 0.5"]] }, "rotate": "$angle", "softness": 0.01, "comment": "細い十字の閃光" },
+    "starSmall": { "type": "shape.polygon", "sides": 4, "star": 0.8, "radius": { "keys": [[0, "$size * 0.2", "outExpo"], [0.3, "$size * 0.6", "inQuad"], [0.7, "$size * 0.2"]] }, "rotate": "$angle + 45", "softness": 0.01 },
+    "core": { "type": "shape.circle", "radius": { "keys": [[0, "$size * 0.35"], [0.5, "$size * 0.12"]] }, "softness": "radius" },
+    "burst": { "type": "composite.layers", "in1": "starBig", "in2": "starSmall", "in3": "core", "mode": "add" },
+    "burstFade": { "type": "color.opacity", "in": "burst", "opacity": { "keys": [[0, 1], [0.35, 1], [0.8, 0]] } },
+
+    "ring": { "type": "shape.ring", "radius": { "from": "$size * 0.25", "to": "$size * 1.15", "ease": "outCubic" }, "width": { "from": "$size * 0.14", "to": "$size * 0.01" }, "softness": 0.01 },
+    "ringFade": { "type": "color.opacity", "in": "ring", "opacity": { "keys": [[0, 0.9], [0.9, 0]] } },
+
+    "spark": { "type": "shape.line", "start": { "from": ["0.5 + $size * 0.25", 0.5], "to": ["0.5 + $size * 1.0", 0.5], "ease": "outCubic" }, "end": { "from": ["0.5 + $size * 0.7", 0.5], "to": ["0.5 + $size * 1.15", 0.5], "ease": "outCubic" }, "width": "$size * 0.05", "taper": 1 },
+    "sparkRing": { "type": "transform.radial", "in": "spark", "count": "$sparks", "rotate": "$angle + 22", "angleJitter": 0.9, "scaleJitter": 0.55, "mode": "max", "seed": "$seed" },
+    "sparkFade": { "type": "color.opacity", "in": "sparkRing", "opacity": { "keys": [[0, 1], [0.5, 1], [1, 0]] } },
+
+    "shape": { "type": "composite.layers", "in1": "ringFade", "in2": "sparkFade", "in3": "burstFade", "mode": "add" },
+    "tint": { "type": "color.ramp", "in": "shape", "stops": [[0, "#00000000"], [0.45, "$color"], [0.85, "#fff2c8"], [1, "#ffffff"]] },
+    "aura": { "type": "filter.glow", "in": "tint", "radiusPx": 5, "strength": 1.1, "color": "$color", "mode": "behind" },
+    "out": { "type": "output.spritesheet", "in": "aura" }
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "description": "斬撃。左上から右下へ三日月形の光が走り、軌跡が薄れて消える",
+  "canvas": {"size": [128, 128], "frames": 16, "fps": 24, "loop": false},
+  "params": {
+    "color": {"type": "color", "value": "#3fb8ff", "label": "色"},
+    "coreColor": {"type": "color", "value": "#ffffff", "label": "芯の色（外縁）"},
+    "power": {"type": "number", "value": 1.2, "min": 0, "max": 3, "label": "光の強さ"},
+    "glowSize": {"type": "number", "value": 7, "min": 0, "max": 12, "label": "光のにじみ（px）"},
+    "center": {"type": "vec2", "value": [0.41, 0.565], "label": "弧の中心"},
+    "reach": {"type": "number", "value": 0.38, "min": 0.15, "max": 0.4, "label": "弧の半径"},
+    "thickness": {"type": "number", "value": 0.28, "min": 0.12, "max": 0.4, "label": "太さ"}
+  },
+  "nodes": {
+    "arc": {"type": "shape.ring", "comment": "中心線が最も濃く、内外へ薄れる太い弧。t=0.2 までに先端が走り切り、その後は尾が追いながら細くなる。外側半分は outerCut で落とすので、見える太さは thickness の半分", "center": "$center", "radius": "$reach", "width": {"keys": [[0, 0.1], [0.15, "$thickness"], [1, 0.07]], "ease": "outQuad"}, "softness": 0.12, "arcStart": {"keys": [[0, -125], [0.2, -125], [0.4, -90], [0.7, -40], [1, 0]]}, "arcLength": {"keys": [[0, 35], [0.0667, 95], [0.1333, 145], [0.2, 170], [0.4, 135], [0.7, 85], [1, 45]]}, "taper": 1},
+    "outerCut": {"type": "shape.circle", "comment": "弧の外側半分を切り落として、外縁を鋭くする", "center": "$center", "radius": "$reach", "softness": 0.01},
+    "blade": {"type": "composite.blend", "a": "arc", "b": "outerCut", "mode": "multiply"},
+    "tailMask": {"type": "shape.ring", "comment": "尾の側だけを弧に沿って薄くするマスク。先端側は弧より 70 度長くして、ぼかしが先端に掛からないようにする", "center": "$center", "radius": "$reach", "width": 1.0, "softness": {"keys": [[0, 0.12], [0.2, 0.38], [0.6, 0.3], [1, 0.15]]}, "arcStart": {"keys": [[0, -125], [0.2, -125], [0.4, -90], [0.7, -40], [1, 0]]}, "arcLength": {"keys": [[0, 105], [0.0667, 165], [0.1333, 215], [0.2, 240], [0.4, 205], [0.7, 155], [1, 115]]}},
+    "body": {"type": "composite.blend", "a": "blade", "b": "tailMask", "mode": "multiply"},
+    "edge": {"type": "shape.ring", "comment": "外縁に沿う細く鋭い線。本体より前後に 10 度長く、両端が針のようにとがる", "center": "$center", "radius": "$reach", "width": {"keys": [[0, 0.035], [0.2, 0.04], [1, 0.014]]}, "softness": 0.006, "arcStart": {"keys": [[0, -135], [0.2, -135], [0.4, -100], [0.7, -50], [1, -10]]}, "arcLength": {"keys": [[0, 55], [0.0667, 115], [0.1333, 165], [0.2, 190], [0.4, 155], [0.7, 105], [1, 65]]}, "taper": 1},
+    "slash": {"type": "composite.blend", "a": "body", "b": "edge", "mode": "add", "comment": "本体に外縁の線を足す。線は後半で薄くして、白から色へ落とす", "opacity": {"keys": [[0, 1], [0.3, 1], [0.55, 0.55], [1, 0.4]]}},
+    "auraTint": {"type": "color.ramp", "comment": "光のにじみ用。白を含めず色だけで塗って、にじみが白く飛ばないようにする", "in": "slash", "stops": ["#00000000", "$color"]},
+    "aura": {"type": "filter.glow", "in": "auraTint", "radiusPx": "$glowSize", "strength": "$power"},
+    "tint": {"type": "color.ramp", "comment": "本体。薄い所は色、濃い所（外縁）は白", "in": "slash", "stops": [[0, "#00000000"], [0.45, "$color"], [0.9, "$coreColor"], [1, "$coreColor"]]},
+    "lit": {"type": "composite.blend", "a": "aura", "b": "tint", "mode": "normal"},
+    "fade": {"type": "color.opacity", "in": "lit", "opacity": {"keys": [[0, 1], [0.4, 1], [0.7, 0.75], [0.9333, 0.25], [1, 0]]}},
+    "out": {"type": "output.spritesheet", "in": "fade"}
+  }
+}

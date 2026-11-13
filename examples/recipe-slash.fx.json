@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "description": "斬撃。三日月形の弧が一気に走り、尾が縮みながら消える。弧に沿った筋が入る",
+  "canvas": { "size": [128, 128], "frames": 12, "fps": 24, "loop": false },
+  "params": {
+    "color": { "type": "color", "value": "#4aa8ff", "label": "色" },
+    "angle": { "type": "number", "value": -150, "min": -360, "max": 360, "label": "振り始めの向き（度）" },
+    "sweep": { "type": "number", "value": 160, "min": 60, "max": 240, "label": "振る角度（度）" },
+    "radius": { "type": "number", "value": 0.33, "min": 0.2, "max": 0.35, "label": "大きさ" },
+    "speed": { "type": "number", "value": 0.3, "min": 0.15, "max": 0.6, "label": "振り切るまでの時間" },
+    "glow": { "type": "number", "value": 1.2, "min": 0, "max": 2, "label": "にじみの強さ" }
+  },
+  "nodes": {
+    "blade": {
+      "type": "shape.ring",
+      "radius": "$radius",
+      "width": "$radius * 0.42",
+      "softness": 0.012,
+      "arcStart": { "from": "$angle", "to": "$angle + $sweep * 0.75", "start": "$speed", "end": 1, "ease": "inOutQuad" },
+      "arcLength": { "keys": [[0, 8, "outExpo"], ["$speed", "$sweep", "inOutQuad"], [1, "$sweep * 0.25"]] },
+      "taper": 1,
+      "comment": "弧の終わり（arcStart + arcLength）が刃先。振り切った後は、始まりの側（尾）だけが縮む"
+    },
+    "grain": { "type": "noise.fbm", "scale": 14, "stretch": [7, 1], "octaves": 3, "tile": true, "seed": 5, "comment": "横に長い筋。streaks で輪に巻くと、弧に沿った筋になる" },
+    "streaks": { "type": "distort.polar", "in": "grain", "radius": "$radius * 1.4", "innerRadius": "$radius * 0.5", "rotate": { "from": "$angle", "to": "$angle + 40" } },
+    "streakContrast": { "type": "color.levels", "in": "streaks", "inMin": 0.25, "inMax": 0.75 },
+    "bladeGrain": { "type": "composite.blend", "a": "blade", "b": "streakContrast", "mode": "multiply", "opacity": 0.65 },
+    "dim": { "type": "color.opacity", "in": "bladeGrain", "opacity": { "keys": [[0, 1], ["$speed", 1, "inQuad"], [1, 0]] }, "comment": "tint の前で暗くする。白から色へ落ちてから消える" },
+    "tint": { "type": "color.ramp", "in": "dim", "stops": [[0, "#00000000"], [0.3, "$color"], [0.7, "#d8f0ff"], [1, "#ffffff"]] },
+    "aura": { "type": "filter.glow", "in": "tint", "radiusPx": 6, "strength": "$glow", "color": "$color", "mode": "behind" },
+    "out": { "type": "output.spritesheet", "in": "aura" }
+  }
+}

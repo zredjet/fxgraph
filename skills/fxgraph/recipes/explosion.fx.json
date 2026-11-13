@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "description": "爆発。閃光、火球、衝撃波、火花、煙の順に出て、虫食い状に消える",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 24, "loop": false },
+  "params": {
+    "size": { "type": "number", "value": 0.26, "min": 0.14, "max": 0.27, "label": "大きさ" },
+    "fireColor": { "type": "color", "value": "#ff7a1a", "label": "炎の色" },
+    "smokeColor": { "type": "color", "value": "#6e6874", "label": "煙の色" },
+    "glow": { "type": "number", "value": 0.7, "min": 0, "max": 2, "label": "光の強さ" },
+    "seed": { "type": "int", "value": 4, "min": 0, "max": 99, "label": "模様" }
+  },
+  "nodes": {
+    "turbulence": { "type": "noise.fbm", "scale": "1.3 / $size", "evolve": { "from": 0, "to": 1.4 }, "seed": "$seed", "comment": "火球と煙の輪郭を乱す。模様の細かさを size に反比例させて、大きさを変えても乱れ方が同じに見えるようにする" },
+
+    "fireShape": { "type": "shape.circle", "radius": { "keys": [[0, "$size * 0.3", "outExpo"], [0.35, "$size"], [0.9, "$size * 1.2"]] }, "softness": "radius * 0.7" },
+    "fireWarp": { "type": "distort.displace", "in": "fireShape", "map": "turbulence", "amount": "$size * 0.35" },
+    "fireColor": { "type": "color.ramp", "in": "fireWarp", "stops": [[0, "#00000000"], [0.25, "#7a1200"], [0.5, "$fireColor"], [0.8, "#ffe9a0"], [1, "#ffffff"]] },
+    "fire": { "type": "filter.dissolve", "in": "fireColor", "amount": { "from": 0, "to": 1, "start": 0.3, "end": 0.85, "ease": "inQuad" }, "softness": 0.1, "edgeWidth": 0.12, "edgeColor": "#ff3a00", "scale": "1.3 / $size", "seed": "$seed" },
+
+    "smokeShape": { "type": "shape.circle", "center": { "from": [0.5, 0.5], "to": [0.5, 0.42], "start": 0.4 }, "radius": { "from": "$size * 0.6", "to": "$size * 1.5", "ease": "outCubic", "start": 0.15 }, "softness": "radius * 0.8" },
+    "smokeWarp": { "type": "distort.displace", "in": "smokeShape", "map": "turbulence", "amount": "$size * 0.5" },
+    "smokeColor": { "type": "color.ramp", "in": "smokeWarp", "stops": [[0, "#00000000"], [0.35, "#2a2830c0"], [1, "$smokeColor"]] },
+    "smokeIn": { "type": "color.opacity", "in": "smokeColor", "opacity": { "keys": [[0.15, 0], [0.45, 0.95]] } },
+    "smoke": { "type": "filter.dissolve", "in": "smokeIn", "amount": { "from": 0, "to": 1, "start": 0.62, "end": 1 }, "softness": 0.3, "scale": "1.04 / $size", "seed": 9 },
+
+    "shock": { "type": "shape.ring", "radius": { "from": "$size * 0.5", "to": "$size * 1.7", "ease": "outCubic", "end": 0.6 }, "width": { "from": "$size * 0.16", "to": "$size * 0.02", "end": 0.6 }, "softness": 0.02 },
+    "shockColor": { "type": "color.ramp", "in": "shock", "stops": ["#00000000", "#ffd9a0"] },
+    "shockFade": { "type": "color.opacity", "in": "shockColor", "opacity": { "keys": [[0, 0], [0.07, 0.75], [0.5, 0]] } },
+
+    "spark": { "type": "shape.line", "start": { "from": ["0.5 + $size * 0.3", 0.5], "to": ["0.5 + $size * 1.5", 0.5], "ease": "outCubic", "end": 0.7 }, "end": { "from": ["0.5 + $size * 0.8", 0.5], "to": ["0.5 + $size * 1.75", 0.5], "ease": "outCubic", "end": 0.7 }, "width": "$size * 0.07", "taper": 1, "comment": "右向きの火花 1 本。sparks で放射状に複製する" },
+    "sparks": { "type": "transform.radial", "in": "spark", "count": 11, "rotate": 17, "angleJitter": 0.8, "scaleJitter": 0.5, "mode": "max", "seed": "$seed" },
+    "sparkColor": { "type": "color.ramp", "in": "sparks", "stops": ["#00000000", "#ffb347", "#fff4d0"] },
+    "sparkFade": { "type": "color.opacity", "in": "sparkColor", "opacity": { "keys": [[0.05, 0], [0.12, 1], [0.45, 1], [0.75, 0]] } },
+
+    "flash": { "type": "shape.circle", "radius": { "from": "$size * 0.5", "to": "$size * 1.2", "end": 0.2 }, "softness": "radius" },
+    "flashFade": { "type": "color.opacity", "in": "flash", "opacity": { "from": 1, "to": 0, "end": 0.22 } },
+
+    "light": { "type": "composite.layers", "in1": "fire", "in2": "shockFade", "in3": "sparkFade", "in4": "flashFade", "mode": "add", "comment": "光るものを加算でまとめる" },
+    "lightGlow": { "type": "filter.glow", "in": "light", "radiusPx": "$size * 19", "strength": "$glow", "color": "$fireColor", "mode": "behind" },
+    "all": { "type": "composite.blend", "a": "smoke", "b": "lightGlow", "mode": "normal" },
+    "out": { "type": "output.spritesheet", "in": "all" }
+  }
+}

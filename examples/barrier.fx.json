@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "description": "バリア。六角形の格子が流れる、半透明の球。ループ素材。transform.tile で 1 つの図形を格子状に並べる例",
+  "canvas": { "size": [128, 128], "frames": 12, "fps": 12, "loop": true },
+  "params": {
+    "color": { "type": "color", "value": "#58e0c0", "label": "色" },
+    "radius": { "type": "number", "value": 0.4, "min": 0.2, "max": 0.44, "label": "大きさ" },
+    "cells": { "type": "int", "value": 5, "min": 3, "max": 9, "label": "格子の細かさ" }
+  },
+  "nodes": {
+    "hexagon": { "type": "shape.polygon", "sides": 6, "radius": 0.46, "softness": 0.02, "rotate": 30 },
+    "hexagonEdge": { "type": "filter.outline", "in": "hexagon", "widthPx": 5, "color": "#ffffff", "only": true, "comment": "六角形の輪郭だけ。grid で縮めて並べるので、太めにしておく" },
+    "grid": { "type": "transform.tile", "in": "hexagonEdge", "columns": "$cells", "rows": "$cells", "offset": { "from": [0, 0], "to": [1, 1] }, "comment": "斜めに 1 コマ分流すと、元の並びに戻る" },
+    "ball": { "type": "shape.circle", "radius": "$radius", "softness": 0.02 },
+    "rim": { "type": "shape.ring", "radius": "$radius", "width": "$radius * 0.08", "softness": 0.01 },
+    "shade": { "type": "gradient.radial", "radius": "$radius", "comment": "中心で 0、縁で 1。縁ほど濃くして、球に見せる" },
+    "gridOnBall": { "type": "composite.mask", "in": "grid", "mask": "ball" },
+    "gridShaded": { "type": "composite.mask", "in": "gridOnBall", "mask": "shade", "channel": "luminance" },
+    "body": { "type": "color.opacity", "in": "ball", "opacity": 0.12, "comment": "球の中の、ごく薄い色" },
+    "lines": { "type": "composite.layers", "in1": "body", "in2": "gridShaded", "in3": "rim", "mode": "add" },
+    "pulse": { "type": "color.opacity", "in": "lines", "opacity": "0.8 + 0.2 * sin(t * TAU)" },
+    "tint": { "type": "color.ramp", "in": "pulse", "stops": [[0, "#00000000"], [0.6, "$color"], [1, "#ffffff"]] },
+    "aura": { "type": "filter.glow", "in": "tint", "radiusPx": 4, "strength": 0.9, "color": "$color", "mode": "behind" },
+    "out": { "type": "output.spritesheet", "in": "aura" }
+  }
+}

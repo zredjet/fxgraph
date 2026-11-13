@@ -1,0 +1,226 @@
+# グラフファイルの書き方
+
+`*.fx.json` は UTF-8 の JSON。コメントと末尾のカンマは書けない。ノードごとの入力とパラメータは `fxgraph nodes <type>` で確かめる。
+
+## 全体
+
+```json
+{
+  "version": 1,
+  "description": "中心から広がって消える衝撃波",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 24, "loop": false },
+  "params": {
+    "color": { "type": "color", "value": "#ffb347", "label": "色" },
+    "size": { "type": "number", "value": 0.36, "min": 0.1, "max": 0.45, "label": "大きさ" }
+  },
+  "nodes": {
+    "ring": { "type": "shape.ring", "radius": { "from": "$size * 0.15", "to": "$size", "ease": "outCubic" }, "width": { "from": 0.08, "to": 0.01 } },
+    "tint": { "type": "color.ramp", "in": "ring", "stops": ["#00000000", "$color", "#ffffff"] },
+    "glow": { "type": "filter.glow", "in": "tint", "radiusPx": 6, "color": "$color", "mode": "behind" },
+    "fade": { "type": "color.opacity", "in": "glow", "opacity": { "from": 1, "to": 0, "start": 0.5, "end": 1 } },
+    "out": { "type": "output.spritesheet", "in": "fade" }
+  }
+}
+```
+
+| キー | 内容 |
+|---|---|
+| `version` | 必ず `1` |
+| `description` | 何のエフェクトか。任意 |
+| `canvas` | `size` は `[幅, 高さ]`（px、各 1〜2048）。`frames` はフレーム数（1〜256）。`fps` は再生速度（既定 24）。`loop` はループ素材なら `true` |
+| `params` | 人間が後から調整する値。ノードから `"$名前"` で参照する |
+| `nodes` | ノード ID をキーにしたノードの一覧 |
+| `layout` | GUI が書くノードの位置。**書かない、触らない** |
+
+1 フレームの大きさは 64〜256px、フレーム数は 8〜24 が普通。攻撃のエフェクトは 8〜16 フレームで足りる。
+ファイルは、params とノードを 1 行に 1 つずつ書く（上の例の書き方）。
+
+## nodes
+
+```json
+"fade": { "type": "color.opacity", "in": "glow", "opacity": 0.5, "comment": "消え際を薄くする" }
+```
+
+- キーがノード ID。英小文字で始め、英数字と `_`。役割が分かる名前にする（`fireBall`、`shockRing`）。
+- `type` はノードの種類。必須。
+- 入力（`in`、`a`、`b`、`map`、`mask` など）には、**接続元のノード ID を文字列で**書く。
+- それ以外のキーはパラメータ。省略すると既定値。**定義にないキーはエラー**になる。
+- `comment` は意図を書く欄。どのノードにも書ける。
+- ノードの出力は 1 つ。1 つの出力を、いくつのノードにつないでもよい。循環は不可。
+- 書く順番は自由（評価の順は、つなぎ方で決まる）。
+- 出力ノード（`output.*`）が 1 つ以上要る。種類ごとに 1 つまで。どれも同じノードを `in` にする。
+- 出力につながらないノードは警告になる（`W_UNREACHABLE`）。試しに外したノードは消す。
+
+## 値の型
+
+| 型 | 書き方 | 例 |
+|---|---|---|
+| `number` | 数値か、式 | `0.5`、`"$size * 0.5"` |
+| `int` | 整数 | `4` |
+| `bool` | 真偽値 | `true` |
+| `vec2` | 2 要素の配列。要素は数値か式 | `[0.5, 0.5]`、`["0.5 + $size", 0.5]` |
+| `color` | `#rgb`、`#rgba`、`#rrggbb`、`#rrggbbaa` | `"#ffb347"`、`"#00000000"`（透明） |
+| `enum` | 選択肢の文字列 | `"add"` |
+| `gradient` | 色の配列か、`[位置, 色]` の配列 | 下 |
+| `file` | 画像のパス | `"sprites/hero.png"` |
+| 入力 | 接続元のノード ID | `"ring"` |
+
+色の名前（`"white"`、`"transparent"`）は書けない。
+
+`gradient` は 2 通り。色だけを並べると等間隔。位置（0〜1、昇順）を付けると、色の変わる場所を決められる。停止点は 2 個以上。
+
+```json
+"stops": ["#00000000", "#ffb347", "#ffffff"]
+"stops": [[0, "#00000000"], [0.3, "#ff5500"], [0.7, "#ffb347"], [1, "#ffffff"]]
+```
+
+同じ位置に 2 色を続けて書くと、そこで色が切り替わる段になる（`[0.5, "#ff0000"], [0.5, "#0000ff"]`）。
+位置は 0 から始めなくても、1 で終わらなくてもよい。最初の停止点より前と、最後の停止点より後は、端の色になる。
+
+## params
+
+```json
+"params": {
+  "power": 1.0,
+  "color": { "type": "color", "value": "#ffb347", "label": "色" },
+  "size": { "type": "number", "value": 0.36, "min": 0.1, "max": 0.45, "label": "大きさ" },
+  "count": { "type": "int", "value": 8, "min": 3, "max": 16, "label": "数" }
+}
+```
+
+- 短い書き方（値だけ）と、長い書き方（`type` と `value` が必須。`min`、`max`、`label` は任意）がある。人間が触る値は、長い書き方にして `label`、`min`、`max` を付ける。
+- 型は `number`、`int`、`bool`、`vec2`、`color`。`int` は長い書き方でだけ書ける。
+- params の値は定数。アニメーションも式も書けない。
+- どのノードからも使われない params は警告になる（`W_UNUSED_PARAM`）。
+
+参照の規則:
+
+- 数値を書く場所には `"$名前"` と、それを使った式を書ける（次の節）。`int` の params も数値の場所で使える。
+- `color`、`int`、`bool` の場所には `"$名前"` だけを書ける。型は一致が必要（`int` の場所に `number` の params は書けない）。
+- gradient は、色の 1 つずつに `"$名前"` を書ける。
+- `enum` と入力には書けない。
+
+## 式
+
+数値を書く場所に、文字列で計算を書ける。
+
+```json
+"radius": "$size * 0.3"
+"width": "max($size * 0.05, 0.01)"
+"center": ["0.5 + $offset", 0.5]
+```
+
+| 書けるもの | 内容 |
+|---|---|
+| 数値、`$名前` | `$名前` は `number` か `int` の params |
+| `+ - * /`、かっこ | 四則演算。数値や `$名前` の前の `-` も書ける（`"$size * -0.5"`、`"-$rise"`） |
+| `PI`、`TAU` | 円周率と、その 2 倍 |
+| `min(a, b, ...)`、`max(a, b, ...)`、`clamp(x, 下限, 上限)` | 範囲に収める |
+| `mix(a, b, 割合)` | a から b へ、割合（0〜1）で混ぜる |
+| `abs(x)`、`sign(x)`、`floor(x)`、`ceil(x)`、`round(x)`、`fract(x)`、`mod(x, 周期)` | |
+| `sqrt(x)`、`pow(x, 指数)` | `^` は使えない |
+| `sin(x)`、`cos(x)` | 角度は**ラジアン**。1 周は `TAU` |
+| `step(境界, x)`、`smoothstep(下端, 上端, x)` | x が境界以上なら 1。smoothstep はなめらかに 0→1 |
+
+式を書ける場所: `number` のパラメータ、vec2 の要素、tween の `from`、`to`、`start`、`end`、keys の時刻と値、gradient の位置。
+
+**時間と、同じノードのパラメータを使う式**。「動かせる」パラメータ（`fxgraph nodes <type>` の表で ○）に、定数の代わりとして式を書くときだけ、次の名前も使える。
+
+| 名前 | 内容 |
+|---|---|
+| `t` | 時間。0〜1（下の「時間」） |
+| `frame`、`frames` | フレーム番号（0 始まり）と、フレーム数 |
+| 同じノードの、`number` か `int` のパラメータ名 | そのフレームでの値。参照先が動けば、一緒に動く |
+
+```json
+"opacity": "0.85 + 0.15 * sin(t * TAU * 3)"
+"softness": "radius * 0.75"
+"center": ["0.5 + 0.2 * cos(t * TAU)", "0.5 + 0.2 * sin(t * TAU)"]
+"hue": "frame * 90"
+```
+
+- `t`、`frame`、同じノードのパラメータ名は、tween の `from` や `to`、keys の中では使えない。
+- ほかのノードのパラメータは参照できない。共有したい値は params に出す。
+- 式の結果は、全フレームで範囲を調べる。厳密な範囲を外れるとエラーになるので、`clamp` で囲む。
+
+## アニメーション
+
+「動かせる」パラメータには、定数の代わりに次のどれかを書ける。
+
+**tween**: 2 つの値の間を動く。
+
+```json
+"radius": { "from": 0.05, "to": 0.36, "ease": "outCubic" }
+"opacity": { "from": 1, "to": 0, "start": 0.5, "end": 1 }
+```
+
+`start`、`end` は動く時間の範囲（既定は 0 と 1）。範囲の外では端の値を保つ。`start` < `end`。
+
+**keys**: いくつかの値を、順に通る。`[時刻, 値]` を時刻の順に並べる。キーは 1 個以上（2 個なら、時刻を指定した tween と同じ）。
+
+```json
+"opacity": { "keys": [[0, 0], [0.2, 1], [1, 0]], "ease": "outQuad" }
+"radius": { "keys": [[0, 0.05, "outExpo"], [0.3, 0.3, "linear"], [1, 0.35]] }
+"center": { "keys": [[0, [0.3, 0.5]], [1, [0.7, 0.5]]] }
+```
+
+- キーの 3 つ目に、**そのキーから次のキーまで**の ease を書ける。書かなければ、keys 全体の `ease`。
+- 最初のキーより前と、最後のキーより後は、端の値を保つ。
+- 同じ時刻のキーを続けて書くと、そこで値が跳ぶ（`[[0, 0], [0.5, 0], [0.5, 1], [1, 1]]`）。ちょうどその時刻のフレームは、後に書いたキーの値になる。
+
+**式**: 上の節の、`t` を使う式。
+
+`ease` の名前: `linear`（既定）、`inQuad`、`outQuad`、`inOutQuad`、`inCubic`、`outCubic`、`inOutCubic`、`inExpo`、`outExpo`、`step`（区間の終わりで切り替わる）。
+`out…` は速く始まってゆっくり止まる。`in…` はゆっくり始まって加速する。`Expo` が最も急。
+
+`int`、`bool`、`enum`、`gradient` と、`seed` のような一部のパラメータは動かせない。
+
+## 時間
+
+フレーム番号を i（0 始まり）、フレーム数を N とする。
+
+| 条件 | t |
+|---|---|
+| `loop: false` | i / (N − 1)。最後のフレームで t = 1 |
+| `loop: true` | i / N。最後のフレームは 1 の手前。その次が先頭につながる |
+| N = 1 | 0 |
+
+## 座標と単位
+
+- **位置**（`center`、`start`、`end`、`pivot`）は UV。左上が `[0, 0]`、右下が `[1, 1]`。x は右、y は**下**が正。中央は `[0.5, 0.5]`。
+- **長さ**（`radius`、`width`、`softness`、`amount`、`translate` など）は、キャンバスの**短辺を 1.0** とする。半径 0.5 の円は、短辺いっぱい。
+- 名前が `Px` で終わるパラメータ（`radiusPx`、`widthPx`、`sizePx`）は px。
+- **角度**は度。0 度が右向きで、**時計回り**が正。上向きは −90（か 270）。式の `sin`、`cos` だけはラジアン。
+- 図形（`shape.*`）の出力は白で、アルファが形。ノイズとグラデーション（`noise.*`、`gradient.*`）の出力は不透明なグレースケール。色は `color.ramp` で付ける。
+- 色は内部で 1.0 を超えられる（`filter.glow` や加算）。書き出すときに 1.0 で切られ、超えた分は白く飛ぶ。
+
+## 検証のメッセージ
+
+`validate` と `render` は、問題を次の形で出す。
+
+```text
+error E_UNKNOWN_KEY nodes.glow.radius
+  ノード "glow"（filter.glow）に "radius" というパラメータはありません。
+  直し方: "radiusPx" を使う。
+```
+
+2 行目が場所（JSON の経路）、「直し方」があればそのとおりに直す。`error` があると描画されない。`warning` は描画されるが、読んで直す。
+
+よく出るもの:
+
+| コード | 意味 |
+|---|---|
+| `E_UNKNOWN_KEY` | そのノードにないパラメータ名。`fxgraph nodes <type>` で確かめる |
+| `E_UNKNOWN_TYPE` | ないノードの種類。`fxgraph nodes` で確かめる |
+| `E_MISSING_INPUT`、`E_BAD_REF` | 入力がつながっていない。指すノードや params がない |
+| `E_TYPE` | 型が違う。動かせないパラメータに tween を書いた |
+| `E_RANGE` | 厳密な範囲の外 |
+| `E_ANIM` | tween、keys の形が違う（時刻が昇順でない、など） |
+| `E_EXPR` | 式の誤り |
+| `E_OUTPUT` | 出力ノードがない。同じ種類が 2 つある。`in` がそろっていない |
+| `E_IMAGE` | 画像がない、読めない、パスの形が違う |
+| `W_RANGE` | 目安の範囲の外。値はそのまま使われる |
+| `W_PARAM_RANGE` | params をスライダーの端（`min`、`max`）にするとエラーになる。`min`、`max` を狭めるか、式を `clamp` で囲む |
+| `W_UNREACHABLE`、`W_UNUSED_PARAM` | 使われていないノード、params |
+
+`W_PARAM_RANGE` が調べるのは、端でエラーになるかどうかだけ。端で絵が切れる、小さすぎて形がつぶれる、は分からない。`fxgraph render <file> --set <名前>=<値>` で描いて確かめる。

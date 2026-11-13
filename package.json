@@ -1,0 +1,23 @@
+{
+  "name": "fxgraph-workspace",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.18.0",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs && node scripts/typecheck.mjs",
+    "typecheck": "node scripts/typecheck.mjs",
+    "test": "node scripts/build.mjs && node scripts/typecheck.mjs && vitest run",
+    "fxgraph": "node scripts/build.mjs --if-stale && node packages/cli/dist/fxgraph.js",
+    "docs:nodes": "node scripts/build.mjs --if-stale && node packages/cli/dist/fxgraph.js nodes --markdown > docs/NODES.md",
+    "skill:sync": "node scripts/sync-skill.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.2",
+    "esbuild": "0.28.2",
+    "typescript": "7.0.2",
+    "vitest": "5.1.0"
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "description": "中心から広がって消える衝撃波",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 24, "loop": false },
+  "params": {
+    "color": { "type": "color", "value": "#ffb347", "label": "色" },
+    "power": { "type": "number", "value": 1.0, "min": 0, "max": 3, "label": "光の強さ" }
+  },
+  "nodes": {
+    "ring":  { "type": "shape.ring", "radius": { "from": 0.05, "to": 0.36, "ease": "outCubic" }, "width": { "from": 0.08, "to": 0.01 }, "softness": 0.02 },
+    "noise": { "type": "noise.fbm", "scale": 6, "seed": 42 },
+    "warp":  { "type": "distort.displace", "in": "ring", "map": "noise", "amount": 0.03 },
+    "tint":  { "type": "color.ramp", "in": "warp", "stops": ["#00000000", "$color", "#ffffff"] },
+    "glow":  { "type": "filter.glow", "in": "tint", "radiusPx": 6, "strength": "$power" },
+    "fade":  { "type": "color.opacity", "in": "glow", "opacity": { "from": 1, "to": 0, "start": 0.5, "end": 1.0 } },
+    "out":   { "type": "output.spritesheet", "in": "fade" }
+  }
+}

@@ -1,0 +1,289 @@
+// ノード定義の仕組み（SPEC 7 章）。
+// 検証、`fxgraph nodes` の出力、シェーダーの uniform 宣言は、すべてここで作った定義から生成する。
+// このファイルは DOM にも Node の API にも触れない。レンダラはテクスチャを Tex という不透明な型で渡す。
+
+import type { CompiledCanvas, FileRef, Gradient, JsonValue, ResolvedValue, Rgba, ValueExpr, Vec2 } from "../graph/types";
+
+// ---- パラメータ ----
+
+interface NumericOptions {
+  /** GUI のスライダー範囲。外れても警告だけ。 */
+  min?: number;
+  max?: number;
+  /** 厳密な制約。外れたらエラー。 */
+  hardMin?: number;
+  hardMax?: number;
+  /** GUI に表示する単位。値の扱いは変えない。 */
+  unit?: string;
+}
+
+export interface NumberParam extends NumericOptions {
+  kind: "number";
+  default: number;
+  animatable: boolean;
+  doc: string;
+}
+export interface IntParam extends NumericOptions {
+  kind: "int";
+  default: number;
+  doc: string;
+}
+export interface BoolParam {
+  kind: "bool";
+  default: boolean;
+  doc: string;
+}
+export interface Vec2Param {
+  kind: "vec2";
+  default: Vec2;
+  animatable: boolean;
+  doc: string;
+}
+export interface ColorParam {
+  kind: "color";
+  /** ファイルに書くのと同じ書き方（`#rrggbb` など）。 */
+  default: string;
+  animatable: boolean;
+  doc: string;
+}
+export interface EnumParam {
+  kind: "enum";
+  default: string;
+  options: readonly string[];
+  doc: string;
+}
+export interface GradientParam {
+  kind: "gradient";
+  /** ファイルに書くのと同じ書き方（色の配列、または [位置, 色] の配列）。 */
+  default: JsonValue;
+  doc: string;
+}
+/** 画像ファイル。値は、グラフファイルのあるフォルダからの相対パス。既定値はなく、必ず書く（SPEC 3.5）。 */
+export interface FileParam {
+  kind: "file";
+  /** 既定値はない。ノード一覧に出すために空文字を持つ。 */
+  default: "";
+  doc: string;
+}
+export type ParamDef = NumberParam | IntParam | BoolParam | Vec2Param | ColorParam | EnumParam | GradientParam | FileParam;
+
+export const p = {
+  number: (options: NumericOptions & { default: number; animatable?: boolean; doc: string }): NumberParam => ({
+    kind: "number",
+    animatable: true,
+    ...options,
+  }),
+  int: (options: NumericOptions & { default: number; doc: string }): IntParam => ({ kind: "int", ...options }),
+  bool: (options: { default: boolean; doc: string }): BoolParam => ({ kind: "bool", ...options }),
+  vec2: (options: { default: Vec2; animatable?: boolean; doc: string }): Vec2Param => ({
+    kind: "vec2",
+    animatable: true,
+    ...options,
+  }),
+  color: (options: { default: string; animatable?: boolean; doc: string }): ColorParam => ({
+    kind: "color",
+    animatable: true,
+    ...options,
+  }),
+  enum: (options: { default: string; options: readonly string[]; doc: string }): EnumParam => ({ kind: "enum", ...options }),
+  gradient: (options: { default: JsonValue; doc: string }): GradientParam => ({ kind: "gradient", ...options }),
+  file: (options: { doc: string }): FileParam => ({ kind: "file", default: "", ...options }),
+};
+
+/** アニメーション（tween、keys、t を使う式）を書けるか。int、bool、enum、gradient、file は常に不可。 */
+export function isAnimatable(def: ParamDef): boolean {
+  return (def.kind === "number" || def.kind === "vec2" || def.kind === "color") && def.animatable;
+}
+
+// ---- 入力 ----
+
+export type Wrap = "clamp" | "repeat" | "mirror";
+export type Filter = "linear" | "nearest";
+
+export interface InputSpec {
+  doc: string;
+  /** つながなくてもよい入力。つないでいなければ透明な画像として読める。 */
+  optional?: boolean;
+  /** 端の扱い。延長（clamp。既定）、繰り返し（repeat）、折り返し（mirror）。 */
+  wrap?: Wrap;
+  /** 補間。既定は線形（linear）。 */
+  filter?: Filter;
+}
+export type InputDef = Required<InputSpec>;
+
+// ---- 実装 ----
+
+/** レンダラが持つテクスチャ。ノードからは中身が見えない。 */
+export interface Tex {
+  readonly __brand: "fxgraph.Tex";
+}
+
+export interface PassInput {
+  tex: Tex;
+  wrap?: Wrap;
+  filter?: Filter;
+}
+
+export type UniformValue = number | boolean | readonly number[];
+
+type ResolvedOf<D> = D extends NumberParam | IntParam | EnumParam
+  ? number
+  : D extends BoolParam
+    ? boolean
+    : D extends Vec2Param
+      ? Vec2
+      : D extends ColorParam
+        ? Rgba
+        : D extends GradientParam
+          ? Gradient
+          : D extends FileParam
+            ? FileRef
+            : never;
+
+type InputTex<I> = I extends { optional: true } ? Tex | null : Tex;
+
+/** 複数パスのノードが `render(ctx)` で受け取るもの。 */
+export interface RenderContext<
+  I extends Record<string, InputSpec> = Record<string, InputSpec>,
+  P extends Record<string, ParamDef> = Record<string, ParamDef>,
+> {
+  /** このフレームでの具体的な値。enum は選択肢の番号、color はプリマルチプライド。 */
+  readonly params: { readonly [K in keyof P]: ResolvedOf<P[K]> };
+  readonly inputs: { readonly [K in keyof I]: InputTex<I[K]> };
+  /** キャンバスの大きさ（px）。 */
+  readonly size: Vec2;
+  readonly t: number;
+  readonly frame: number;
+  readonly frames: number;
+  /** file 型のパラメータが指す画像。名前はパラメータ名。 */
+  readonly images: { readonly [K in keyof P as P[K] extends FileParam ? K : never]: Tex };
+  /**
+   * シェーダーを 1 回実行し、結果のテクスチャを返す。
+   * シェーダーには `vec4 node(vec2 uv)` を書く。uniform と sampler2D は自分で宣言する。
+   * 組み込みの uniform と共通関数（SPEC 7 章）はそのまま使える。
+   */
+  pass(fragment: string, uniforms: Record<string, UniformValue>, inputs: Record<string, Tex | PassInput>): Tex;
+}
+
+export type NodeImpl =
+  | { kind: "fragment"; fragment: string }
+  | { kind: "render"; render: (ctx: RenderContext) => Tex }
+  | { kind: "output" };
+
+/** ノード固有の検証。定義だけでは表せない制約（シートの大きさなど）に使う。 */
+export interface NodeCheckArgs {
+  canvas: CompiledCanvas;
+  /** 定数のパラメータだけが入る。アニメーションするものは含まない。 */
+  params: Record<string, ResolvedValue>;
+}
+export interface NodeCheckIssue {
+  code: string;
+  /** グラフの先頭からの経路。 */
+  path: string;
+  message: string;
+  hint?: string;
+}
+
+interface NodeSpecBase<I, P> {
+  /** `カテゴリ.名前`。 */
+  type: string;
+  /** 1 行の説明。何に使うかを書く。`fxgraph nodes` で Claude が読む。 */
+  summary: string;
+  inputs: I;
+  params: P;
+  /**
+   * よく使う書き方の例。パラメータだけを書く（type と必須の入力は自動で足す）。
+   * `fxgraph nodes <type>` に出る。テストで検証を通している。
+   */
+  example?: Record<string, JsonValue>;
+  check?: (args: NodeCheckArgs) => NodeCheckIssue[];
+}
+
+export type NodeSpec<I extends Record<string, InputSpec>, P extends Record<string, ParamDef>> = NodeSpecBase<I, P> &
+  (
+    | { /** 単一パス。`vec4 node(vec2 uv)` を書く。uniform は枠組みが宣言する。 */ fragment: string }
+    | { /** 複数パス。 */ render: (ctx: RenderContext<I, P>) => Tex }
+    | { /** 出力ノード。描画はしない。 */ output: true }
+  );
+
+export interface NodeDef {
+  type: string;
+  category: string;
+  summary: string;
+  inputs: Record<string, InputDef>;
+  params: Record<string, ParamDef>;
+  impl: NodeImpl;
+  example?: Record<string, JsonValue>;
+  check?: (args: NodeCheckArgs) => NodeCheckIssue[];
+}
+
+const NAME = /^[a-z][a-zA-Z0-9_]*$/;
+const TYPE = /^[a-z][a-zA-Z0-9]*\.[a-z][a-zA-Z0-9]*$/;
+/** ノードのキーとして使えない名前。ノード共通のキーと、組み込みの uniform（u_t など）にぶつかるもの。 */
+const RESERVED = new Set(["type", "comment", "t", "frame", "frames", "size"]);
+
+function fail(type: string, message: string): never {
+  throw new Error(`ノード定義 "${type}": ${message}`);
+}
+
+/** ノードを定義する。定義そのものの誤りは、読み込んだ時点で例外にする。 */
+export function defineNode<const I extends Record<string, InputSpec>, const P extends Record<string, ParamDef>>(
+  spec: NodeSpec<I, P>,
+): NodeDef {
+  const { type } = spec;
+  if (!TYPE.test(type)) fail(type, "type は「カテゴリ.名前」の形にする。");
+  if (spec.summary.trim() === "") fail(type, "summary を書く。");
+
+  const inputs: Record<string, InputDef> = {};
+  for (const [name, input] of Object.entries(spec.inputs)) {
+    if (!NAME.test(name) || RESERVED.has(name)) fail(type, `入力名 "${name}" は使えない。`);
+    inputs[name] = { doc: input.doc, optional: input.optional ?? false, wrap: input.wrap ?? "clamp", filter: input.filter ?? "linear" };
+  }
+
+  for (const [name, def] of Object.entries(spec.params)) {
+    if (!NAME.test(name) || RESERVED.has(name)) fail(type, `パラメータ名 "${name}" は使えない。`);
+    if (name in inputs) fail(type, `"${name}" が入力とパラメータの両方にある。`);
+    if (def.kind === "number" || def.kind === "int") {
+      if (def.kind === "int" && !Number.isInteger(def.default)) fail(type, `"${name}" の既定値が整数でない。`);
+      if ((def.hardMin !== undefined && def.default < def.hardMin) || (def.hardMax !== undefined && def.default > def.hardMax)) {
+        fail(type, `"${name}" の既定値が hardMin〜hardMax の外にある。`);
+      }
+    }
+    if (def.kind === "enum" && !def.options.includes(def.default)) fail(type, `"${name}" の既定値が選択肢にない。`);
+  }
+
+  let impl: NodeImpl;
+  if ("fragment" in spec) {
+    impl = { kind: "fragment", fragment: spec.fragment };
+  } else if ("render" in spec) {
+    // 個々のノードは自分の入力とパラメータの型で render を書く。レジストリでは型を消して持つ。
+    // レンダラは定義どおりの値を渡すので、この変換は安全。
+    impl = { kind: "render", render: spec.render as unknown as (ctx: RenderContext) => Tex };
+  } else {
+    impl = { kind: "output" };
+  }
+  const isOutput = type.startsWith("output.");
+  if (isOutput !== (impl.kind === "output")) fail(type, "出力ノードは type を output. で始め、output: true を付ける。");
+
+  return {
+    type,
+    category: type.slice(0, type.indexOf(".")),
+    summary: spec.summary,
+    inputs,
+    params: spec.params,
+    impl,
+    ...(spec.example ? { example: spec.example } : {}),
+    ...(spec.check ? { check: spec.check } : {}),
+  };
+}
+
+/** パラメータの定数値を取り出す。アニメーションしているものは除く。 */
+export function constParams(params: Record<string, ValueExpr>): Record<string, ResolvedValue> {
+  const result: Record<string, ResolvedValue> = {};
+  for (const [name, expr] of Object.entries(params)) {
+    if (expr.kind === "const") result[name] = expr.value;
+    else if (expr.kind === "gradient") result[name] = expr.gradient;
+    else if (expr.kind === "file") result[name] = expr.file;
+  }
+  return result;
+}

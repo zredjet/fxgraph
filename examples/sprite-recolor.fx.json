@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "description": "既存のスプライトの色替え。スライムの色相を 90 度ずつずらし、4 色ぶんを 1 枚のシートに並べる。フレームを「色違いの番号」として使う",
+  "canvas": { "size": [18, 18], "frames": 4, "fps": 4, "loop": true },
+  "params": {
+    "step": { "type": "number", "value": 90, "min": 0, "max": 180, "label": "色相をずらす角度（度）" },
+    "vivid": { "type": "number", "value": 1.1, "min": 0, "max": 2, "label": "鮮やかさ" }
+  },
+  "nodes": {
+    "sprite": { "type": "image.load", "path": "assets/slime.png" },
+    "recolor": { "type": "color.hsv", "in": "sprite", "hue": "frame * $step", "saturation": "$vivid", "comment": "frame はフレーム番号（0、1、2、3）。フレームごとに色相が step 度ずつずれる" },
+    "sheet": { "type": "output.spritesheet", "in": "recolor", "columns": 4, "scale": 4 }
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "description": "脈打つ光の玉。ループ素材",
+  "canvas": { "size": [96, 96], "frames": 12, "fps": 12, "loop": true },
+  "params": {
+    "coreColor": { "type": "color", "value": "#7fe0ff", "label": "芯の色" },
+    "haloColor": { "type": "color", "value": "#2a6cff", "label": "外側の色" },
+    "small": { "type": "number", "value": 0.15, "min": 0.05, "max": 0.3, "label": "縮んだときの大きさ" },
+    "large": { "type": "number", "value": 0.22, "min": 0.05, "max": 0.3, "label": "膨らんだときの大きさ" }
+  },
+  "nodes": {
+    "core":     { "type": "shape.circle", "radius": { "keys": [[0, "$small"], [0.5, "$large"], [1, "$small"]], "ease": "inOutQuad" }, "softness": 0.12 },
+    "coreTint": { "type": "color.ramp", "in": "core", "stops": ["#00000000", "$coreColor", "#ffffff"] },
+    "halo":     { "type": "shape.circle", "radius": 0.44, "softness": 0.44, "comment": "softness を radius と同じにして、放射グラデーションにする" },
+    "haloTint": { "type": "color.ramp", "in": "halo", "stops": ["#00000000", "$haloColor"] },
+    "haloFade": { "type": "color.opacity", "in": "haloTint", "opacity": { "keys": [[0, 0.45], [0.5, 0.9], [1, 0.45]], "ease": "inOutQuad" } },
+    "orb":      { "type": "composite.blend", "a": "haloFade", "b": "coreTint", "mode": "add" },
+    "out":      { "type": "output.spritesheet", "in": "orb", "columns": 6, "paddingPx": 2 }
+  }
+}

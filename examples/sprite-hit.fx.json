@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "description": "既存のスプライトの加工。はねるスライム（4 コマのシート）に、白い縁取りを付け、攻撃が当たった瞬間に白く光らせる",
+  "canvas": { "size": [20, 20], "frames": 8, "fps": 8, "loop": true },
+  "params": {
+    "outline": { "type": "color", "value": "#ffffff", "label": "縁取りの色" },
+    "flash": { "type": "color", "value": "#ffffff", "label": "光る色" }
+  },
+  "nodes": {
+    "sprite": { "type": "image.load", "path": "assets/slime-bounce.png", "columns": 4, "comment": "16×16 のコマが横に 4 つ。フレーム番号の順に切り出し、4 コマで先頭に戻る。キャンバスは縁取りの分だけ大きい 20×20" },
+    "hit": { "type": "color.fill", "in": "sprite", "color": "$flash", "amount": { "keys": [[0, 0], [0.24, 0, "step"], [0.25, 1], [0.5, 0, "outQuad"]] }, "comment": "フレーム 2 で一瞬白くなり、フレーム 4 までに戻る" },
+    "edged": { "type": "filter.outline", "in": "hit", "widthPx": 1, "color": "$outline", "shape": "diamond" },
+    "sheet": { "type": "output.spritesheet", "in": "edged", "columns": 8 },
+    "preview": { "type": "output.gif", "in": "edged", "scale": 8 }
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "name": "fxgraph",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "fxgraph": "./dist/fxgraph.js"
+  },
+  "dependencies": {
+    "@fxgraph/core": "workspace:*",
+    "playwright": "1.65.0"
+  }
+}

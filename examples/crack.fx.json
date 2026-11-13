@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "description": "地割れ。中心から、ひびが光りながら広がる。noise.voronoi の境界を細い線として取り出す例",
+  "canvas": { "size": [128, 128], "frames": 12, "fps": 20, "loop": false },
+  "params": {
+    "color": { "type": "color", "value": "#ff5a1e", "label": "光の色" },
+    "reach": { "type": "number", "value": 0.52, "min": 0.25, "max": 0.56, "label": "広がる範囲" },
+    "detail": { "type": "number", "value": 5, "min": 3, "max": 10, "label": "ひびの細かさ" },
+    "seed": { "type": "int", "value": 3, "min": 0, "max": 99, "label": "ひびの形" }
+  },
+  "nodes": {
+    "cells": { "type": "noise.voronoi", "scale": "$detail", "mode": "edge", "seed": "$seed", "comment": "セルの境界で 0 になる" },
+    "lines": { "type": "filter.threshold", "in": "cells", "level": 0.07, "softness": 0.06, "invert": true, "comment": "境界の近くだけを残して、細い線にする" },
+    "distance": { "type": "gradient.radial", "radius": "$reach", "comment": "中心からの距離。0 が中心" },
+    "front": { "type": "filter.threshold", "in": "distance", "level": { "from": 0.05, "to": 0.72, "ease": "outCubic", "end": 0.6 }, "softness": 0.3, "invert": true, "comment": "ひびが届いた範囲。中心から外へ広がる" },
+    "cracks": { "type": "composite.mask", "in": "lines", "mask": "front" },
+    "hot": { "type": "color.opacity", "in": "cracks", "opacity": { "keys": [[0, 1], [0.5, 1], [1, 0, "linear"]], "ease": "inQuad" }, "comment": "色を付ける前に暗くする。白から色へ落ちてから消える" },
+    "tint": { "type": "color.ramp", "in": "hot", "stops": [[0, "#00000000"], [0.4, "$color"], [0.85, "#ffe0a0"], [1, "#ffffff"]] },
+    "aura": { "type": "filter.glow", "in": "tint", "radiusPx": 4, "strength": 1.4, "color": "$color", "mode": "behind" },
+    "out": { "type": "output.spritesheet", "in": "aura" }
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "description": "魔法陣。二重の輪、文字の帯、六芒星が、互いに逆向きに回る。ループ素材",
+  "canvas": { "size": [128, 128], "frames": 24, "fps": 12, "loop": true },
+  "params": {
+    "color": { "type": "color", "value": "#b070ff", "label": "色" },
+    "radius": { "type": "number", "value": 0.43, "min": 0.25, "max": 0.44, "label": "大きさ" },
+    "glow": { "type": "number", "value": 1.2, "min": 0, "max": 2, "label": "にじみの強さ" },
+    "seed": { "type": "int", "value": 6, "min": 0, "max": 99, "label": "文字の模様" }
+  },
+  "nodes": {
+    "outer": { "type": "shape.ring", "radius": "$radius", "width": 0.014, "softness": 0.004 },
+    "inner": { "type": "shape.ring", "radius": "$radius * 0.8", "width": 0.01, "softness": 0.004 },
+    "middle": { "type": "shape.ring", "radius": "$radius * 0.46", "width": 0.008, "softness": 0.004 },
+
+    "strokes": { "type": "noise.fbm", "scale": 18, "stretch": [1, 9], "octaves": 2, "tile": true, "seed": "$seed", "comment": "文字の代わりの、縦に長いふぞろいな模様。runes で輪に巻く" },
+    "glyphs": { "type": "filter.threshold", "in": "strokes", "level": 0.52, "softness": 0.08 },
+    "runes": { "type": "distort.polar", "in": "glyphs", "radius": "$radius * 0.965", "innerRadius": "$radius * 0.835", "repeat": 2, "rotate": { "from": 0, "to": 180 }, "comment": "repeat が 2 なので、180 度回すと元の並びに戻る" },
+
+    "triangleUp": { "type": "shape.polygon", "sides": 3, "radius": "$radius * 0.78", "softness": 0.004 },
+    "triangleDown": { "type": "shape.polygon", "sides": 3, "radius": "$radius * 0.78", "rotate": 180, "softness": 0.004 },
+    "edgeUp": { "type": "filter.outline", "in": "triangleUp", "widthPx": 1.6, "color": "#ffffff", "only": true },
+    "edgeDown": { "type": "filter.outline", "in": "triangleDown", "widthPx": 1.6, "color": "#ffffff", "only": true },
+    "hexagram": { "type": "composite.layers", "in1": "edgeUp", "in2": "edgeDown", "in3": "middle", "mode": "max" },
+    "hexagramSpin": { "type": "transform.affine", "in": "hexagram", "rotate": { "from": 0, "to": -120 }, "comment": "三角形は 120 度で元に戻る。帯とは逆向きに回す" },
+
+    "tick": { "type": "shape.rect", "center": [0.5, "0.5 - $radius * 0.9"], "width": 0.012, "height": "$radius * 0.07", "softness": 0.003 },
+    "ticks": { "type": "transform.radial", "in": "tick", "count": 12, "mode": "max", "comment": "外周の目盛り" },
+
+    "lines": { "type": "composite.layers", "in1": "outer", "in2": "inner", "in3": "runes", "in4": "hexagramSpin", "in5": "ticks", "mode": "max" },
+    "sweep": { "type": "gradient.angular", "rotate": { "from": 0, "to": 360 }, "mirror": true, "comment": "1 周する明暗。線の明るさにむらを付ける" },
+    "shimmer": { "type": "composite.blend", "a": "lines", "b": "sweep", "mode": "multiply", "opacity": 0.55 },
+    "tint": { "type": "color.ramp", "in": "shimmer", "stops": [[0, "#00000000"], [0.5, "$color"], [1, "#ffffff"]] },
+    "aura": { "type": "filter.glow", "in": "tint", "radiusPx": 4, "strength": "$glow", "color": "$color", "mode": "behind" },
+    "out": { "type": "output.spritesheet", "in": "aura" }
+  }
+}

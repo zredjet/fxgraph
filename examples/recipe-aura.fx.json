@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "description": "オーラ。キャラクターを包んで立ちのぼる気と、足元の輪。ループ素材で、最後のフレームが最初につながる",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 16, "loop": true },
+  "params": {
+    "color": { "type": "color", "value": "#39d0ff", "label": "色" },
+    "width": { "type": "number", "value": 0.62, "min": 0.4, "max": 0.72, "label": "幅" },
+    "height": { "type": "number", "value": 0.82, "min": 0.5, "max": 0.84, "label": "高さ" },
+    "hollow": { "type": "number", "value": 0.17, "min": 0.05, "max": 0.25, "label": "中の空洞（キャラクターの幅の半分）" },
+    "glow": { "type": "number", "value": 1.0, "min": 0, "max": 2, "label": "にじみの強さ" }
+  },
+  "nodes": {
+    "flow": { "type": "noise.fbm", "scale": 7, "stretch": [1, 2.5], "tile": true, "offset": { "from": [0, 0], "to": [0, -1] }, "evolve": { "from": 0, "to": 2 }, "evolveLoop": 2, "seed": 8, "comment": "縦に長い模様を上へ流す。tile と evolveLoop で、ループの継ぎ目がつながる" },
+    "tongues": { "type": "color.levels", "in": "flow", "inMin": 0.25, "inMax": 0.68 },
+
+    "outside": { "type": "shape.rect", "center": [0.5, "0.94 - $height / 2"], "width": "$width", "height": "$height", "cornerRadius": "$width / 2", "softness": "$width * 0.3", "comment": "オーラが出る範囲。縦に長い、角の丸い形" },
+    "inside": { "type": "shape.rect", "center": [0.5, "0.94 - $height * 0.36"], "width": "$hollow * 2", "height": "$height * 0.72", "cornerRadius": "$hollow", "softness": "$hollow * 0.9", "comment": "キャラクターが立つ所" },
+    "band": { "type": "composite.mask", "in": "outside", "mask": "inside", "invert": true },
+    "upward": { "type": "gradient.linear", "start": [0.5, "0.94 - $height"], "end": [0.5, "0.94 - $height * 0.35"], "comment": "上へ行くほど薄くする" },
+    "bandFade": { "type": "composite.mask", "in": "band", "mask": "upward", "channel": "luminance" },
+    "flames": { "type": "composite.mask", "in": "bandFade", "mask": "tongues", "channel": "luminance" },
+
+    "ground": { "type": "shape.ring", "center": [0.5, 0.5], "radius": "$width * 0.4", "width": "$width * 0.09", "softness": "$width * 0.04" },
+    "groundFlat": { "type": "transform.affine", "in": "ground", "stretch": [1, 0.26], "translate": [0, 0.37], "comment": "輪を縦につぶして、足元に置く" },
+
+    "shape": { "type": "composite.layers", "in1": "flames", "in2": "groundFlat", "mode": "add" },
+    "pulse": { "type": "color.opacity", "in": "shape", "opacity": "0.85 + 0.15 * sin(t * TAU)" },
+    "tint": { "type": "color.ramp", "in": "pulse", "stops": [[0, "#00000000"], [0.35, "$color"], [0.8, "#e8fbff"], [1, "#ffffff"]] },
+    "aura": { "type": "filter.glow", "in": "tint", "radiusPx": 5, "strength": "$glow", "color": "$color", "mode": "behind" },
+    "out": { "type": "output.spritesheet", "in": "aura" }
+  }
+}

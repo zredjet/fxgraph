@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "description": "氷の攻撃魔法。氷の結晶が足元から一気に突き出して凍りつき、ひびが入って砕け散る",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 24, "loop": false },
+  "params": {
+    "color": { "type": "color", "value": "#4fc3f7", "label": "氷の色" },
+    "edgeColor": { "type": "color", "value": "#1d4fa3", "label": "縁と影の色" },
+    "size": { "type": "number", "value": 0.26, "min": 0.12, "max": 0.28, "label": "大きさ" },
+    "glow": { "type": "number", "value": 0.8, "min": 0, "max": 2, "label": "にじみの強さ" },
+    "seed": { "type": "int", "value": 3, "min": 0, "max": 99, "label": "並びと割れ方" }
+  },
+  "nodes": {
+    "column": { "type": "shape.rect", "center": ["0.5 + $size * 0.69", 0.5], "width": "$size * 1.58", "height": "$size * 0.5", "softness": 0.004, "comment": "結晶の柱。根元がキャンバスの中心、右へ伸びる" },
+    "tip": { "type": "shape.polygon", "sides": 3, "radius": "$size * 0.289", "center": ["0.5 + $size * 1.594", 0.5], "rotate": 90, "softness": 0.004, "comment": "結晶のとがった先。柱の右端に、同じ太さで付く" },
+    "crystal": { "type": "composite.layers", "in1": "column", "in2": "tip", "mode": "max", "comment": "右向きの結晶 1 本。長さは $size の約 1.9 倍" },
+    "crystalGrow": { "type": "transform.affine", "in": "crystal", "scale": { "keys": [[0, 0.2, "outExpo"], [0.2, 1.06, "linear"], [0.3, 1]] }, "comment": "根元から一気に伸びて、少し行きすぎてから止まる" },
+    "facetCut": { "type": "shape.rect", "center": ["0.5 + $size", "0.5 - $size * 0.5"], "width": "$size * 4", "height": "$size", "softness": 0, "comment": "結晶の軸より上側だけを覆う板。明るい面を切り出す" },
+    "crystalLit": { "type": "composite.mask", "in": "crystalGrow", "mask": "facetCut" },
+    "crystalDim": { "type": "color.fill", "in": "crystalGrow", "color": "#8c8c8c", "comment": "暗い面。不透明なグレーにして、重なった結晶が下の結晶を隠すようにする" },
+    "crystalTone": { "type": "composite.blend", "a": "crystalDim", "b": "crystalLit", "mode": "normal", "comment": "片側が明るく、片側が暗い 2 面の結晶" },
+    "crystalOuter": { "type": "transform.affine", "in": "crystalTone", "scale": 0.55 },
+    "outerSpikes": { "type": "transform.radial", "in": "crystalOuter", "count": 2, "rotate": -146, "spread": 224, "angleJitter": 0.1, "scaleJitter": 0.2, "mode": "normal", "seed": "$seed", "comment": "外側の短い 1 対。真上から左右へ約 56 度" },
+    "crystalInner": { "type": "transform.affine", "in": "crystalTone", "scale": 0.78 },
+    "innerSpikes": { "type": "transform.radial", "in": "crystalInner", "count": 2, "rotate": -114, "spread": 96, "angleJitter": 0.25, "scaleJitter": 0.2, "mode": "normal", "seed": "$seed", "comment": "内側の 1 対。真上から左右へ約 24 度" },
+    "mainSpike": { "type": "transform.affine", "in": "crystalTone", "rotate": -90, "comment": "中央の、真上を向いた最も高い結晶" },
+    "cluster": { "type": "composite.layers", "in1": "outerSpikes", "in2": "innerSpikes", "in3": "mainSpike", "mode": "normal" },
+    "clusterPlaced": { "type": "transform.affine", "in": "cluster", "translate": [0, "$size * 0.78"], "comment": "根元を下げて、結晶の群れをキャンバスの中央に置く" },
+
+    "cells": { "type": "noise.voronoi", "scale": "2.08 / $size", "mode": "cell", "seed": "$seed", "comment": "割れる破片の区画。ずらす量と、消える順番の両方に使う。scale の式は、大きさを変えても破片の数が変わらないようにするため" },
+    "clusterShifted": { "type": "distort.displace", "in": "clusterPlaced", "map": "cells", "amount": { "keys": [[0.42, 0, "linear"], [0.5, "$size * 0.04", "outCubic"], [1, "$size * 0.26"]] }, "comment": "区画ごとに別の向きへずらして、破片に割る" },
+    "crackEdges": { "type": "noise.voronoi", "scale": "2.08 / $size", "mode": "edge", "seed": "$seed", "comment": "cells と同じ scale と seed にして、ひびを区画の境界に合わせる" },
+    "crackLines": { "type": "filter.threshold", "in": "crackEdges", "level": { "keys": [[0.28, 0], [0.45, 0.05], [0.9, 0.14]] }, "invert": true, "comment": "区画の境界の細い線。凍りついた後に現れて、太っていく" },
+    "clusterCracked": { "type": "composite.mask", "in": "clusterShifted", "mask": "crackLines", "invert": true, "comment": "線の所を切り抜いて、ひびにする" },
+    "clusterBroken": { "type": "filter.dissolve", "in": "clusterCracked", "map": "cells", "amount": { "from": 0, "to": 1, "start": 0.5, "end": 0.92 }, "softness": 0, "edgeWidth": 0.06, "edgeColor": "#ffffff", "comment": "破片が区画ごとに、白く光ってから消える" },
+    "clusterBurst": { "type": "transform.affine", "in": "clusterBroken", "scale": { "from": 1, "to": 1.2, "start": 0.5, "end": 1, "ease": "outCubic" }, "comment": "砕けた破片が外へ広がる" },
+
+    "fragment": { "type": "shape.polygon", "sides": 3, "radius": { "keys": [[0.5, "$size * 0.3"], [1, "$size * 0.06"]] }, "center": { "from": ["0.5 + $size * 0.4", 0.5], "to": ["0.5 + $size * 1.45", 0.5], "start": 0.5, "end": 1, "ease": "outQuad" }, "rotate": { "from": 0, "to": 300, "start": 0.5, "end": 1 }, "softness": 0.004, "comment": "回りながら右へ飛び、小さくなる三角の破片 1 つ。fragmentsFar と fragmentsNear で放射状に複製する" },
+    "fragmentShow": { "type": "color.opacity", "in": "fragment", "opacity": { "keys": [[0.5, 0], [0.54, 1], [0.95, 1], [1, 0]] }, "comment": "砕ける瞬間に現れ、明るいまま小さくなって消える" },
+    "fragmentsFar": { "type": "transform.radial", "in": "fragmentShow", "count": 7, "rotate": 20, "angleJitter": 0.9, "scaleJitter": 0.5, "mode": "normal", "seed": "$seed", "comment": "遠くまで飛ぶ破片" },
+    "fragmentNear": { "type": "transform.affine", "in": "fragmentShow", "scale": 0.6 },
+    "fragmentsNear": { "type": "transform.radial", "in": "fragmentNear", "count": 5, "rotate": 65, "angleJitter": 0.9, "scaleJitter": 0.4, "mode": "normal", "seed": "$seed", "comment": "近くに散る小さな破片。遠い組と距離を変えて、輪に並んで見えないようにする" },
+
+    "frostRing": { "type": "shape.ring", "radius": { "from": "$size * 0.5", "to": "$size * 1.45", "ease": "outCubic", "end": 0.25 }, "width": { "from": "$size * 0.16", "to": "$size * 0.07", "end": 0.25 }, "softness": 0.004 },
+    "frostRingCut": { "type": "color.opacity", "in": "frostRing", "opacity": { "keys": [[0.25, 1], [0.25, 0]] }, "comment": "広がりきったら、細い破線になる前に消す" },
+    "frostRingFlat": { "type": "transform.affine", "in": "frostRingCut", "stretch": [1, 0.38], "translate": [0, "$size * 0.78"], "comment": "つぶして足元に置く。凍る瞬間に地面を走る冷気の輪" },
+
+    "glintFreeze": { "type": "shape.polygon", "sides": 4, "star": 0.78, "center": [0.5, "0.5 - $size * 1.08"], "radius": { "keys": [[0.15, 0], [0.27, "$size * 0.42"], [0.42, 0]] }, "softness": 0.004, "comment": "凍りついた瞬間に、中央の結晶の先端で光る十字のきらめき。結晶の明るい面に重なると見えないので、先端に置く" },
+    "glintBreakA": { "type": "shape.polygon", "sides": 4, "star": 0.78, "center": ["0.5 + $size * 0.75", "0.5 + $size * 0.05"], "radius": { "keys": [[0.58, 0], [0.7, "$size * 0.36"], [0.84, 0]] }, "softness": 0.004, "comment": "砕けた後のきらめき（右）" },
+    "glintBreakB": { "type": "shape.polygon", "sides": 4, "star": 0.78, "center": ["0.5 - $size * 0.65", "0.5 - $size * 0.45"], "radius": { "keys": [[0.72, 0], [0.85, "$size * 0.4"], [0.99, 0]] }, "softness": 0.004, "comment": "砕けた後のきらめき（左上）。最後まで残る" },
+
+    "iceGray": { "type": "composite.layers", "in1": "frostRingFlat", "in2": "clusterBurst", "in3": "fragmentsNear", "in4": "fragmentsFar", "in5": "glintFreeze", "in6": "glintBreakA", "in7": "glintBreakB", "mode": "normal", "comment": "白とグレーの段階で全部を重ねる。色と縁はこの後でまとめて付ける" },
+    "tint": { "type": "color.ramp", "in": "iceGray", "stops": [[0, "#00000000"], [0.18, "$edgeColor"], [0.5, "$color"], [0.65, "$color"], [1, "#eaf8ff"]] },
+    "edged": { "type": "filter.outline", "in": "tint", "widthPx": 1, "color": "$edgeColor", "comment": "明るい背景でも形が読めるように、濃い色の縁を付ける" },
+    "aura": { "type": "filter.glow", "in": "edged", "radiusPx": "$size * 20", "strength": "$glow", "color": "$color", "mode": "behind", "comment": "氷の色の冷たいにじみを、像の後ろに置く" },
+    "out": { "type": "output.spritesheet", "in": "aura" }
+  }
+}
