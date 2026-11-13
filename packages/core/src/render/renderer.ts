@@ -64,6 +64,47 @@ vec4 node(vec2 uv) {
 }
 `;
 
+/**
+ * サムネイル用の読み出し（エディタ。SPEC 14.1）。縮めながら読むので、1 画素につき最大 4×4 か所を平均する。
+ * 切り詰めとアンプリマルチプライは、最終読み出しと同じ。
+ */
+const THUMBNAIL = /* glsl */ `
+uniform sampler2D u_src;
+uniform vec2 u_texel;
+uniform int u_taps;
+
+vec4 node(vec2 uv) {
+  vec4 sum = vec4(0.0);
+  for (int y = 0; y < 4; y++) {
+    for (int x = 0; x < 4; x++) {
+      if (x >= u_taps || y >= u_taps) continue;
+      vec2 offset = (vec2(float(x), float(y)) + 0.5) / float(u_taps) - 0.5;
+      sum += clamp(texture(u_src, uv + offset * u_texel), 0.0, 1.0);
+    }
+  }
+  vec4 c = sum / float(u_taps * u_taps);
+  if (c.a < 0.5 / 255.0) return vec4(0.0);
+  return vec4(min(c.rgb / c.a, 1.0), c.a);
+}
+`;
+
+/** 評価するノードの順と、各ノードの出力を使う箇所の数。 */
+interface Plan {
+  order: string[];
+  /** ノード ID → その出力を入力に使う箇所の数。0 になった時点でテクスチャを返す。 */
+  consumers: Map<string, number>;
+}
+
+/** `renderFrameWithThumbnails` の結果。どれも RGBA（8 ビット、ストレートアルファ）で、行 0 が上端。 */
+export interface FrameWithThumbnails {
+  /** 最終の絵。`renderFrame` と同じ。 */
+  pixels: Uint8Array;
+  /** ノード ID → そのノードの出力を縮めた絵。出力ノードは含まない。 */
+  thumbnails: Map<string, Uint8Array>;
+  thumbnailWidth: number;
+  thumbnailHeight: number;
+}
+
 export class Renderer {
   /** WebGL の実装名。 */
   readonly rendererName: string;
@@ -84,15 +125,20 @@ export class Renderer {
   private readonly allTargets: Target[] = [];
   private readonly readTarget: Target;
   private readonly emptyTexture: WebGLTexture;
-  /** ノード ID → その出力を入力に使う箇所の数。0 になった時点でテクスチャを返す。 */
-  private readonly consumers = new Map<string, number>();
+  private graph: CompiledGraph;
+  /** 出力につながるノードだけを評価する計画。 */
+  private plan: Plan;
+  /** 出力につながらないノードも評価する計画（サムネイル用）。使うときに作る。 */
+  private fullPlan: Plan | null = null;
+  private thumbnailTarget: (Target & { width: number; height: number }) | null = null;
 
   constructor(
     canvas: HTMLCanvasElement | OffscreenCanvas,
-    private readonly graph: CompiledGraph,
+    graph: CompiledGraph,
     private readonly registry: Registry,
     images: ReadonlyMap<string, SourceImage> = new Map(),
   ) {
+    this.graph = graph;
     this.width = graph.canvas.width;
     this.height = graph.canvas.height;
     canvas.width = this.width;
@@ -121,18 +167,102 @@ export class Renderer {
     this.emptyTexture = empty;
 
     for (const [path, image] of images) this.images.set(path, this.imageTexture(path, image));
+    this.plan = this.makePlan(graph.order);
+  }
 
-    for (const id of graph.order) {
-      for (const source of Object.values(graph.nodes[id]!.inputs)) {
-        if (source) this.consumers.set(source, (this.consumers.get(source) ?? 0) + 1);
-      }
+  /**
+   * グラフを差し替える（エディタ用）。キャンバスの大きさが同じときだけ使える。
+   * コンパイル済みのシェーダーは使い回すので、スライダーを動かすたびに作り直すより速い。
+   * images を渡すと、読み込んだ画像も差し替える。
+   */
+  setGraph(graph: CompiledGraph, images?: ReadonlyMap<string, SourceImage>): void {
+    const gl = this.gl;
+    if (graph.canvas.width !== this.width || graph.canvas.height !== this.height) {
+      throw new RenderError("E_RENDER", "キャンバスの大きさが違うグラフには差し替えられません。レンダラを作り直してください。");
     }
-    // 最終読み出しも、source の出力を使う 1 か所と数える。
-    this.consumers.set(graph.source, (this.consumers.get(graph.source) ?? 0) + 1);
+    // グラデーションの表は、前のグラフの値をキーにしている。使い回せないので捨てる。
+    for (const lut of this.luts.values()) gl.deleteTexture(lut);
+    this.luts.clear();
+    if (images) {
+      for (const texture of this.images.values()) gl.deleteTexture(texture);
+      this.images.clear();
+      for (const [path, image] of images) this.images.set(path, this.imageTexture(path, image));
+    }
+    this.graph = graph;
+    this.plan = this.makePlan(graph.order);
+    this.fullPlan = null;
   }
 
   /** 1 フレームを描き、RGBA（8 ビット、ストレートアルファ）を返す。行 0 が画像の上端。 */
   renderFrame(frame: number): Uint8Array {
+    return this.run(frame, this.plan, null);
+  }
+
+  /**
+   * 1 フレームを描き、最終の絵と、各ノードの出力を縮めた絵を返す（エディタのサムネイル用）。
+   * 出力につながっていないノードも描く。縮めた絵は、長辺が maxSize 以下（キャンバスより大きくはしない）。
+   */
+  renderFrameWithThumbnails(frame: number, maxSize: number): FrameWithThumbnails {
+    const gl = this.gl;
+    const scale = Math.min(1, maxSize / Math.max(this.width, this.height));
+    const width = Math.max(1, Math.round(this.width * scale));
+    const height = Math.max(1, Math.round(this.height * scale));
+    if (!this.thumbnailTarget || this.thumbnailTarget.width !== width || this.thumbnailTarget.height !== height) {
+      if (this.thumbnailTarget) {
+        gl.deleteFramebuffer(this.thumbnailTarget.framebuffer);
+        gl.deleteTexture(this.thumbnailTarget.texture);
+      }
+      this.thumbnailTarget = { ...this.createTarget(gl.RGBA8, width, height), width, height };
+    }
+    const target = this.thumbnailTarget;
+    const program = this.program(fragmentSource(THUMBNAIL), "サムネイルの読み出し");
+    const uniforms: Record<string, UniformValue> = {
+      u_texel: [1 / width, 1 / height],
+      u_taps: Math.min(4, Math.max(1, Math.ceil(this.width / width))),
+    };
+    this.fullPlan ??= this.makePlan(this.fullOrder());
+    const thumbnails = new Map<string, Uint8Array>();
+    const pixels = this.run(frame, this.fullPlan, (id, output) => {
+      this.draw(program, target, uniforms, { u_src: { texture: output.texture, wrap: "clamp", filter: "linear" } }, [width, height]);
+      const data = new Uint8Array(width * height * 4);
+      gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, data);
+      thumbnails.set(id, data);
+    });
+    return { pixels, thumbnails, thumbnailWidth: width, thumbnailHeight: height };
+  }
+
+  /** 出力ノードを除く全ノードの評価順。出力につながるノード（graph.order）を先に、同じ順で並べる。 */
+  private fullOrder(): string[] {
+    const { nodes, order } = this.graph;
+    const result = [...order];
+    const visited = new Set(order);
+    const visit = (id: string): void => {
+      const node = nodes[id];
+      if (!node || visited.has(id)) return;
+      const kind = this.registry.get(node.type)?.impl.kind;
+      if (kind === undefined || kind === "output") return;
+      visited.add(id);
+      for (const input of Object.values(node.inputs)) if (input) visit(input);
+      result.push(id);
+    };
+    for (const id of Object.keys(nodes)) visit(id);
+    return result;
+  }
+
+  private makePlan(order: string[]): Plan {
+    const consumers = new Map<string, number>();
+    for (const id of order) {
+      for (const source of Object.values(this.graph.nodes[id]!.inputs)) {
+        if (source) consumers.set(source, (consumers.get(source) ?? 0) + 1);
+      }
+    }
+    // 最終読み出しも、source の出力を使う 1 か所と数える。
+    consumers.set(this.graph.source, (consumers.get(this.graph.source) ?? 0) + 1);
+    return { order, consumers };
+  }
+
+  /** plan の順にノードを実行し、最終の絵を読み出す。onNode は、各ノードの出力ができるたびに呼ぶ。 */
+  private run(frame: number, plan: Plan, onNode: ((id: string, output: Target) => void) | null): Uint8Array {
     const gl = this.gl;
     const { canvas } = this.graph;
     const time = timeAt(frame, canvas);
@@ -142,10 +272,11 @@ export class Renderer {
       u_frame: frame,
       u_frames: canvas.frames,
       u_size: [this.width, this.height],
+      u_loop: canvas.loop,
     };
 
     const outputs = new Map<string, Target>();
-    const remaining = new Map(this.consumers);
+    const remaining = new Map(plan.consumers);
     const done = (source: string): void => {
       const left = (remaining.get(source) ?? 0) - 1;
       remaining.set(source, left);
@@ -156,14 +287,21 @@ export class Renderer {
       }
     };
 
-    for (const id of this.graph.order) {
+    for (const id of plan.order) {
       const node = this.graph.nodes[id]!;
       const def = this.registry.get(node.type);
       if (!def) throw new RenderError("E_RENDER", `ノードの種類 "${node.type}" が登録されていません。`);
       const inputs: Record<string, Target | null> = {};
       for (const [name, source] of Object.entries(node.inputs)) inputs[name] = source ? (outputs.get(source) ?? null) : null;
-      outputs.set(id, this.runNode(def, id, resolveParams(node, time), inputs, builtins, frame, t));
+      const output = this.runNode(def, id, resolveParams(node, time), inputs, builtins, frame, t);
+      outputs.set(id, output);
+      onNode?.(id, output);
       for (const source of Object.values(node.inputs)) if (source) done(source);
+      // どこからも使われないノード（出力につながっていないノード）の出力は、ここで返す。
+      if ((remaining.get(id) ?? 0) <= 0) {
+        this.pool.push(output);
+        outputs.delete(id);
+      }
     }
 
     const final = outputs.get(this.graph.source);
@@ -185,7 +323,7 @@ export class Renderer {
 
   dispose(): void {
     const gl = this.gl;
-    for (const target of [...this.allTargets, this.readTarget]) {
+    for (const target of [...this.allTargets, this.readTarget, ...(this.thumbnailTarget ? [this.thumbnailTarget] : [])]) {
       gl.deleteFramebuffer(target.framebuffer);
       gl.deleteTexture(target.texture);
     }
@@ -266,6 +404,7 @@ export class Renderer {
         t,
         frame,
         frames: this.graph.canvas.frames,
+        loop: this.graph.canvas.loop,
         pass,
       } as unknown as RenderContext;
       let result = impl.render(ctx) as unknown as Target;
@@ -284,10 +423,16 @@ export class Renderer {
     throw new RenderError("E_RENDER", `${label}は出力ノードなので、描画できません。`);
   }
 
-  private draw(program: Program, target: Target, uniforms: Record<string, UniformValue>, textures: Record<string, TextureBinding>): void {
+  private draw(
+    program: Program,
+    target: Target,
+    uniforms: Record<string, UniformValue>,
+    textures: Record<string, TextureBinding>,
+    size: readonly [number, number] = [this.width, this.height],
+  ): void {
     const gl = this.gl;
     gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
-    gl.viewport(0, 0, this.width, this.height);
+    gl.viewport(0, 0, size[0], size[1]);
     gl.useProgram(program.program);
     let unit = 0;
     for (const [name, { location, type }] of program.uniforms) {
@@ -327,18 +472,18 @@ export class Renderer {
     return target;
   }
 
-  private createTarget(internalFormat: number): Target {
+  private createTarget(internalFormat: number, width = this.width, height = this.height): Target {
     const gl = this.gl;
     const texture = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, texture);
-    gl.texStorage2D(gl.TEXTURE_2D, 1, internalFormat, this.width, this.height);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, internalFormat, width, height);
     // 読み方はサンプラーで決めるが、ミップマップなしで完全なテクスチャにしておく。
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     const framebuffer = gl.createFramebuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
     if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
-      throw new RenderError("E_WEBGL", `描画先のテクスチャ（${this.width}×${this.height}）を用意できませんでした。`);
+      throw new RenderError("E_WEBGL", `描画先のテクスチャ（${width}×${height}）を用意できませんでした。`);
     }
     return { texture, framebuffer };
   }

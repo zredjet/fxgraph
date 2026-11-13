@@ -1,6 +1,6 @@
 // グラフの型。ファイルに書かれた形（JSON）と、検証を通った後の形（Compiled*）を分ける。
 
-import type { ExprAst } from "./expr";
+import type { ColorAst, ExprAst } from "./expr";
 
 export type JsonValue = null | boolean | number | string | JsonValue[] | JsonObject;
 export type JsonObject = { [key: string]: JsonValue };
@@ -73,6 +73,8 @@ export type ValueExpr =
   | { kind: "keys"; keys: readonly KeyFrame[]; ease: EaseName }
   /** t や、同じノードの別のパラメータを使う式（SPEC 3.4）。parts が 1 個なら number、2 個なら vec2。 */
   | { kind: "expr"; parts: readonly ExprAst[] }
+  /** t や、同じノードの別のパラメータを使う色の式（SPEC 3.6）。 */
+  | { kind: "colorExpr"; color: ColorAst }
   | { kind: "gradient"; gradient: Gradient }
   | { kind: "file"; file: FileRef };
 

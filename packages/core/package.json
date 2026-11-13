@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./edit": "./src/edit/index.ts",
     "./render": "./src/render/index.ts"
   }
 }

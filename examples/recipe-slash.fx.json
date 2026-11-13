@@ -26,7 +26,7 @@
     "streakContrast": { "type": "color.levels", "in": "streaks", "inMin": 0.25, "inMax": 0.75 },
     "bladeGrain": { "type": "composite.blend", "a": "blade", "b": "streakContrast", "mode": "multiply", "opacity": 0.65 },
     "dim": { "type": "color.opacity", "in": "bladeGrain", "opacity": { "keys": [[0, 1], ["$speed", 1, "inQuad"], [1, 0]] }, "comment": "tint の前で暗くする。白から色へ落ちてから消える" },
-    "tint": { "type": "color.ramp", "in": "dim", "stops": [[0, "#00000000"], [0.3, "$color"], [0.7, "#d8f0ff"], [1, "#ffffff"]] },
+    "tint": { "type": "color.ramp", "in": "dim", "stops": [[0, "#00000000"], [0.3, "$color"], [0.7, "lighten($color, 0.77)"], [1, "#ffffff"]] },
     "aura": { "type": "filter.glow", "in": "tint", "radiusPx": 6, "strength": "$glow", "color": "$color", "mode": "behind" },
     "out": { "type": "output.spritesheet", "in": "aura" }
   }

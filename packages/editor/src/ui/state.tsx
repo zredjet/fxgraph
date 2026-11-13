@@ -1,0 +1,175 @@
+// 画面の状態。グラフの状態はファイルにしかないので（設計の柱 1）、ここにあるのは、見え方だけ
+// （どの画面か、どのノードを選んでいるか、何フレーム目か、背景、明るさ）。
+
+import { createContext, useContext, useEffect, useSyncExternalStore } from "react";
+import type { SourceImage } from "@fxgraph/core/render";
+import type { GraphModel } from "../model/graph";
+import type { PreviewEngine } from "../preview/engine";
+import type { DocState, DocumentStore, EditOp } from "../sync/document";
+
+export type Screen = "tune" | "graph";
+export type Background = "dark" | "light" | "checker";
+export type Theme = "dark" | "light";
+
+export interface UiState {
+  screen: Screen;
+  /** 選んでいるノード。 */
+  selected: string | null;
+  theme: Theme;
+  /** プレビューの背景。 */
+  background: Background;
+  /** 「調整」画面のプレビューの拡大率。null なら、画面に合わせる。 */
+  zoom: number | null;
+  /** 「調整」画面で、調整値の一覧の中から目立たせる調整値（「グラフ」画面から移ってきたとき）。 */
+  focusParam: string | null;
+  /** 何フレーム目か（0 始まり）。 */
+  frame: number;
+  playing: boolean;
+  /** 「グラフ」画面で見ていた所。まだ開いていなければ null。 */
+  graphView: { x: number; y: number; zoom: number } | null;
+}
+
+const THEME_KEY = "fxgraph.editor.theme";
+
+function storedTheme(): Theme {
+  try {
+    return localStorage.getItem(THEME_KEY) === "light" ? "light" : "dark";
+  } catch {
+    return "dark";
+  }
+}
+
+export class UiStore {
+  private state: UiState = {
+    screen: "tune",
+    selected: null,
+    theme: storedTheme(),
+    background: "dark",
+    zoom: null,
+    focusParam: null,
+    frame: 0,
+    playing: false,
+    graphView: null,
+  };
+  private readonly listeners = new Set<() => void>();
+  private timer: ReturnType<typeof setInterval> | undefined;
+  private frames = 1;
+  private fps = 24;
+
+  constructor() {
+    document.documentElement.dataset.theme = this.state.theme;
+  }
+
+  getState = (): UiState => this.state;
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
+  set(patch: Partial<UiState>): void {
+    this.state = { ...this.state, ...patch };
+    if (patch.theme !== undefined) {
+      document.documentElement.dataset.theme = patch.theme;
+      try {
+        localStorage.setItem(THEME_KEY, patch.theme);
+      } catch {
+        // 保存できない環境では、開いている間だけ切り替わる。
+      }
+    }
+    for (const listener of this.listeners) listener();
+  }
+
+  /** プレビューのフレーム数と速さ。変わったら、再生の間隔を合わせる。 */
+  setTiming(frames: number, fps: number): void {
+    if (frames === this.frames && fps === this.fps) return;
+    this.frames = frames;
+    this.fps = fps;
+    if (this.state.frame >= frames) this.set({ frame: 0 });
+    if (this.state.playing) this.startTimer();
+  }
+
+  setFrame(frame: number): void {
+    const wrapped = ((frame % this.frames) + this.frames) % this.frames;
+    if (wrapped !== this.state.frame) this.set({ frame: wrapped });
+  }
+
+  /** フレーム送り。再生中なら、止めてから送る。 */
+  step(delta: number): void {
+    this.setPlaying(false);
+    this.setFrame(this.state.frame + delta);
+  }
+
+  setPlaying(playing: boolean): void {
+    if (playing === this.state.playing) return;
+    clearInterval(this.timer);
+    this.set({ playing });
+    if (playing) this.startTimer();
+  }
+
+  private startTimer(): void {
+    clearInterval(this.timer);
+    this.timer = setInterval(() => this.setFrame(this.state.frame + 1), 1000 / this.fps);
+  }
+}
+
+export interface Editor {
+  doc: DocumentStore;
+  ui: UiStore;
+  engine: PreviewEngine;
+}
+
+export const EditorContext = createContext<Editor | null>(null);
+
+export function useEditor(): Editor {
+  const editor = useContext(EditorContext);
+  if (!editor) throw new Error("EditorContext がありません。");
+  return editor;
+}
+
+export function useDoc(): DocState {
+  const { doc } = useEditor();
+  return useSyncExternalStore(doc.subscribe, doc.getState);
+}
+
+export function useUi(): UiState {
+  const { ui } = useEditor();
+  return useSyncExternalStore(ui.subscribe, ui.getState);
+}
+
+/** プレビューの内容が変わるたびに増える数。これを依存に入れると、描き直せる。 */
+export function usePreviewVersion(): number {
+  const { engine } = useEditor();
+  return useSyncExternalStore(engine.subscribe, engine.getVersion);
+}
+
+/** 今の中身から作った、画面用の形。 */
+export interface Session {
+  model: GraphModel;
+  /** グラフが読み込む画像。読み込みが済んでいなければ null。 */
+  images: ReadonlyMap<string, SourceImage> | null;
+  /** 編集できるか。 */
+  editable: boolean;
+  /** 編集する。できなければ、理由を返す。できたら null。 */
+  edit(op: EditOp): string | null;
+}
+
+export const SessionContext = createContext<Session | null>(null);
+
+export function useSession(): Session {
+  const session = useContext(SessionContext);
+  if (!session) throw new Error("SessionContext がありません。");
+  return session;
+}
+
+/** 選んでいるノードが、なくなったり名前が変わったりしたら、選択を外す。 */
+export function useValidSelection(): string | null {
+  const { ui } = useEditor();
+  const { selected } = useUi();
+  const { model } = useSession();
+  const exists = selected !== null && model.nodes.some((node) => node.id === selected);
+  useEffect(() => {
+    if (selected !== null && !exists) ui.set({ selected: null });
+  }, [selected, exists, ui]);
+  return exists ? selected : null;
+}

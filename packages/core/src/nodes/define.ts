@@ -155,6 +155,8 @@ export interface RenderContext<
   readonly t: number;
   readonly frame: number;
   readonly frames: number;
+  /** ループ素材か（canvas.loop）。 */
+  readonly loop: boolean;
   /** file 型のパラメータが指す画像。名前はパラメータ名。 */
   readonly images: { readonly [K in keyof P as P[K] extends FileParam ? K : never]: Tex };
   /**
@@ -220,7 +222,7 @@ export interface NodeDef {
 const NAME = /^[a-z][a-zA-Z0-9_]*$/;
 const TYPE = /^[a-z][a-zA-Z0-9]*\.[a-z][a-zA-Z0-9]*$/;
 /** ノードのキーとして使えない名前。ノード共通のキーと、組み込みの uniform（u_t など）にぶつかるもの。 */
-const RESERVED = new Set(["type", "comment", "t", "frame", "frames", "size"]);
+const RESERVED = new Set(["type", "comment", "t", "frame", "frames", "size", "loop"]);
 
 function fail(type: string, message: string): never {
   throw new Error(`ノード定義 "${type}": ${message}`);

@@ -1,5 +1,5 @@
 import { parseArgs } from "node:util";
-import { EXPR_FUNCTIONS, isAnimatable, registry, suggest, type NodeDef, type ParamDef } from "@fxgraph/core";
+import { COLOR_EXPR_FUNCTIONS, COLOR_SIGNATURES, EXPR_FUNCTIONS, isAnimatable, registry, suggest, type NodeDef, type ParamDef } from "@fxgraph/core";
 import { CliError } from "../errors";
 import { formatTable, inlineJson } from "../format";
 
@@ -46,10 +46,13 @@ function example(def: NodeDef, extra: Record<string, unknown> = {}): string {
 const VALUE_NOTES = [
   "範囲: 「厳密」は外れるとエラー。それ以外は目安で、外れても警告だけ。",
   '動かせる: ○ のパラメータには、定数の代わりに { "from": a, "to": b, "ease": "outCubic" } や { "keys": [[0, a], [0.5, b], [1, c]] }、',
-  '          t（0〜1 の時間）、frame（フレーム番号）、同じノードの別のパラメータ名を使った式（"0.8 + 0.2 * sin(t * TAU)"、"radius * 0.5"）を書ける。',
+  '          t（0〜1 の時間）、frame（フレーム番号）、同じノードの別のパラメータ名を使った式（"0.8 + 0.2 * sin(t * TAU)"、"radius * 0.5"、色なら "alpha($color, 1 - t)"）を書ける。',
   '数値を書く場所（from、to、start、end、keys の時刻と値、vec2 の要素を含む）には、"$名前" と式（"$size * 0.5"）を書ける。',
   `式で使える関数: ${EXPR_FUNCTIONS.join("、")}。定数: PI、TAU。`,
-  'color、int、bool の場所には "$名前" だけを書ける（gradient は色の 1 つずつに書ける）。',
+  '色を書く場所（color のパラメータ、from、to、keys の値、gradient の色の 1 つずつ）には、色の値、"$名前"、色の式（"darken($color, 0.4)"）を書ける。',
+  `色の式の関数: ${COLOR_EXPR_FUNCTIONS.map((name) => COLOR_SIGNATURES[name]).join("、")}。数値の引数には、数値の式を書ける。`,
+  "          mix、darken、lighten、alpha の割合、量、倍率は 0〜1（外は丸める）。hue の度は、色相を回す角度（負も書ける）。saturate の倍率は、彩度に掛ける値（0 で灰色、1 でそのまま、1 より大きくてもよい）。",
+  'int、bool の場所には "$名前" だけを書ける。',
 ];
 
 function describe(def: NodeDef, withNotes = true): string {
@@ -109,6 +112,7 @@ const CATEGORY_TITLES: Record<string, string> = {
   image: "画像の読み込み（image）",
   transform: "変形（transform）",
   distort: "ゆがみ（distort）",
+  particle: "粒（particle）",
   filter: "フィルタ（filter）",
   color: "色（color）",
   composite: "合成（composite）",
@@ -172,14 +176,14 @@ function markdown(defs: readonly NodeDef[]): string {
   return `${lines.join("\n")}\n`;
 }
 
-/** `fxgraph nodes [<type>] [--json] [--all] [--markdown]`（SPEC 10.3）。 */
+/** `fxgraph nodes [<type>...] [--json] [--all] [--markdown]`（SPEC 10.3）。 */
 export function runNodes(args: string[]): number {
   const { values, positionals } = parseArgs({
     args,
     options: { json: { type: "boolean" }, all: { type: "boolean" }, markdown: { type: "boolean" } },
     allowPositionals: true,
   });
-  const type = positionals[0];
+  const types = positionals;
   const defs = [...registry.values()];
 
   if (values.markdown) {
@@ -187,7 +191,7 @@ export function runNodes(args: string[]): number {
     return 0;
   }
 
-  if (type === undefined) {
+  if (types.length === 0) {
     if (values.all) {
       if (values.json) {
         console.log(JSON.stringify(defs.map(toJson), null, 2));
@@ -201,16 +205,29 @@ export function runNodes(args: string[]): number {
     } else {
       console.log(formatTable(defs.map((def) => [def.type, def.summary]), ""));
       console.log("");
-      console.log("入力、パラメータ、使用例は `fxgraph nodes <type>` で見る。全ノードの詳細をまとめて見るには `fxgraph nodes --all`。");
+      console.log("入力、パラメータ、使用例は `fxgraph nodes <type>` で見る（種類は、いくつでも並べて書ける）。全ノードの詳細をまとめて見るには `fxgraph nodes --all`。");
     }
     return 0;
   }
 
-  const def = registry.get(type);
-  if (!def) {
-    const near = suggest(type, registry.keys());
-    throw new CliError("E_UNKNOWN_TYPE", type, `"${type}" というノードの種類はありません。`, near ? `"${near}" を使う。` : "`fxgraph nodes` で一覧を見る。");
+  // 種類は、いくつでも並べて書ける。どれか 1 つでも未知なら、何も出さずにエラーにする。
+  const found = types.map((type) => {
+    const def = registry.get(type);
+    if (!def) {
+      const near = suggest(type, registry.keys());
+      throw new CliError("E_UNKNOWN_TYPE", type, `"${type}" というノードの種類はありません。`, near ? `"${near}" を使う。` : "`fxgraph nodes` で一覧を見る。");
+    }
+    return def;
+  });
+  const [first, ...rest] = found;
+  if (rest.length === 0) {
+    console.log(values.json ? JSON.stringify(toJson(first!), null, 2) : describe(first!));
+  } else if (values.json) {
+    console.log(JSON.stringify(found.map(toJson), null, 2));
+  } else {
+    // 値の書き方の注記は、どのノードにも共通なので、最後に 1 回だけ出す（ノードごとに繰り返すと、数個で長くなる）。
+    console.log(found.map((def) => describe(def, false)).join("\n\n────────\n\n"));
+    console.log(`\n────────\n\nパラメータの表の読み方（上のノードに共通）:\n${VALUE_NOTES.map((note) => `  ${note}`).join("\n")}`);
   }
-  console.log(values.json ? JSON.stringify(toJson(def), null, 2) : describe(def));
   return 0;
 }

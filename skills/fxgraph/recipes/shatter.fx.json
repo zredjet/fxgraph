@@ -1,12 +1,13 @@
 {
   "version": 1,
-  "description": "砕ける結晶。氷、岩、宝石のような、輪郭が硬く面のある物の例。足元から突き出し、ひびが入り、区画ごとにずれて崩れ、消える",
+  "description": "砕ける結晶。氷、岩、宝石のような、輪郭が硬く面のある物の例。足元から突き出し、ひびが入り、区画ごとにずれて崩れ、破片を飛び散らせて消える",
   "canvas": { "size": [128, 128], "frames": 16, "fps": 20, "loop": false },
   "params": {
     "color": { "type": "color", "value": "#58b8ff", "label": "色" },
-    "shade": { "type": "color", "value": "#1c3f8c", "label": "影と縁の色" },
+    "shade": { "type": "number", "value": 0.45, "min": 0.25, "max": 0.7, "label": "影と縁の濃さ" },
     "size": { "type": "number", "value": 0.28, "min": 0.18, "max": 0.3, "label": "大きさ" },
-    "pieces": { "type": "number", "value": 2.4, "min": 1.5, "max": 4, "label": "破片の細かさ" },
+    "pieces": { "type": "number", "value": 2.4, "min": 2, "max": 4, "label": "割れ目の細かさ" },
+    "shards": { "type": "int", "value": 9, "min": 4, "max": 16, "label": "飛び散る破片の数" },
     "seed": { "type": "int", "value": 5, "min": 0, "max": 99, "label": "割れ方" }
   },
   "nodes": {
@@ -18,15 +19,41 @@
     "grow": { "type": "transform.affine", "in": "faces", "scale": { "keys": [[0, 0.15, "outExpo"], [0.2, 1]] }, "pivot": [0.5, "0.5 + $size * 1.1"], "comment": "下の頂点を中心に、一気に大きくする" },
 
     "cellEdges": { "type": "noise.voronoi", "scale": "$pieces / $size", "mode": "edge", "seed": "$seed" },
-    "cracks": { "type": "filter.threshold", "in": "cellEdges", "level": { "from": 0, "to": 0.06, "start": 0.25, "end": 0.45 }, "softness": "level * 0.5", "invert": true, "comment": "区画の境界を細い線にする。level を上げて、ひびを太らせる。level が 0 の間は、線が出ない" },
+    "cracks": { "type": "filter.threshold", "in": "cellEdges", "level": { "from": 0, "to": "0.007 * $pieces / $size", "start": 0.25, "end": 0.45 }, "softness": "level * 0.5", "invert": true, "comment": "区画の境界を細い線にする。level を上げて、ひびを太らせる。level が 0 の間は、線が出ない。level は区画の幅に対する割合なので、区画の細かさ（pieces / size）に比例させて、ひびの太さを px でほぼ一定に保つ（固定の値だと、size を下げたときに 1px を切って点線になる）" },
     "cracked": { "type": "composite.mask", "in": "grow", "mask": "cracks", "invert": true, "comment": "ひびの線の所を切り抜く" },
 
     "cellValues": { "type": "noise.voronoi", "scale": "$pieces / $size", "mode": "cell", "seed": "$seed", "comment": "ひびと同じ区画に、区画ごとの乱数を入れる" },
     "slide": { "type": "distort.displace", "in": "cracked", "map": "cellValues", "amount": { "from": 0, "to": "$size * 0.35", "start": 0.45, "end": 1, "ease": "outCubic" }, "comment": "区画ごとに別の向きへずらす。割れて崩れる" },
     "vanish": { "type": "filter.dissolve", "in": "slide", "map": "cellValues", "amount": { "from": 0, "to": 1, "start": 0.55, "end": 1 }, "softness": 0.02, "edgeWidth": 0.08, "edgeColor": "#ffffff", "comment": "区画ごとに、白く光ってから消える" },
 
-    "tint": { "type": "color.ramp", "in": "vanish", "stops": [[0, "#00000000"], [0.25, "$shade"], [0.55, "$color"], [1, "#f2fbff"]] },
-    "edged": { "type": "filter.outline", "in": "tint", "widthPx": 1.2, "color": "$shade", "comment": "濃い色の縁。明るい背景でも輪郭が読める" },
+    "shard": { "type": "shape.polygon", "sides": 3, "radius": "$size * 0.27", "rotate": 90, "softness": 0.004, "comment": "飛び散る破片 1 つ。頂点の 1 つを右へ向けて、キャンバスの中央に描く" },
+    "shardLong": { "type": "transform.affine", "in": "shard", "stretch": [1.5, 0.6], "comment": "進む向き（右）に長く伸ばす" },
+    "shardFaces": { "type": "composite.blend", "a": "shardLong", "b": "lightLevels", "mode": "multiply", "comment": "結晶と同じく、2 面に塗り分ける（根元が明るく、先が暗い）" },
+    "shards": {
+      "type": "particle.emit",
+      "in": "shardFaces",
+      "count": "$shards",
+      "area": ["$size * 0.3", "$size * 0.5"],
+      "spread": 360,
+      "distance": "$size * 1.15",
+      "distanceJitter": 0.4,
+      "start": 0.45,
+      "life": 1,
+      "stagger": 0,
+      "ease": "outCubic",
+      "scaleStart": 1,
+      "scaleEnd": 0.55,
+      "scaleJitter": 0.4,
+      "fadeIn": 0,
+      "fadeOut": 0.25,
+      "align": true,
+      "seed": "$seed",
+      "comment": "砕ける瞬間（start 0.45。slide が始まる時刻）に、結晶のあった範囲から、全方向へ一斉に飛ばす（stagger 0）。life 1 は、start から最後まで。勢いよく出て減速し、縮みながら消える"
+    },
+    "broken": { "type": "composite.layers", "in1": "shards", "in2": "vanish", "comment": "崩れる結晶の後ろに、飛び散る破片を置く。破片は、結晶の輪郭の外へ出た所から見える" },
+
+    "tint": { "type": "color.ramp", "in": "broken", "stops": [[0, "#00000000"], [0.25, "darken(saturate(hue($color, 16), 1.22), $shade)"], [0.55, "$color"], [1, "lighten($color, 0.92)"]], "comment": "影と明るい面の色は、主役の色から作る。色を変えると、影も縁も追従する。影は、暗くするだけでなく、色相を少し回して彩度を上げると、濁らない" },
+    "edged": { "type": "filter.outline", "in": "tint", "widthPx": 1.2, "color": "darken(saturate(hue($color, 16), 1.22), $shade)", "comment": "濃い色の縁。影と同じ色。明るい背景でも輪郭が読める" },
     "aura": { "type": "filter.glow", "in": "edged", "radiusPx": 4, "strength": 0.8, "color": "$color", "mode": "behind" },
     "out": { "type": "output.spritesheet", "in": "aura" }
   }

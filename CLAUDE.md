@@ -13,10 +13,13 @@ Claude（CLI 経由）と人間（GUI エディタ経由）が、同じグラフ
 
 ## 現在のフェーズ
 
-Phase 1（コアと CLI）が終わったところ。2026-11-13 に、人間が完了条件を満たしたと判定した。Phase 2（エディタ）には、まだ着手していない。人間の指示を待つ。
-Phase 1 で作ったのは、ノード 31 個と出力ノード 3 個、式、画像の読み込み、GIF と連番の書き出し、スキル（`skills/fxgraph/`）。
-結果は `docs/PHASE0_REPORT.md` と `docs/PHASE1_REPORT.md`。Phase 1 の報告書の 9 章に、Phase 2 の前に決めることが残っている。
-GUI エディタ、パーティクル、残像、MCP サーバーはまだ作らない。フェーズが進んだらこの節を書き換える。
+Phase 2（エディタ）。2026-11-13 に、人間の指示で着手した。
+GUI の画面（配置、操作、見た目）は、人間と一緒に設計した。設計は 2026-11-13 に決まり、人間が実装へ進むと決めた。
+画面（`packages/editor`）は、2026-11-13 に実装した。完了条件は、画面を操作するテストで確かめた。人間の確認は、まだ（ROADMAP の Phase 2）。
+画面は、SPEC 14.1「画面の設計」と、そこに URL のある設計キャンバスに従う。実装のときに決めた細部は、SPEC 14.1「画面の実装」。設計にない画面や操作を足すときは、先に人間へ確認する。
+Phase 1 の報告書 9 章で人間が決めた追加（粒を次々に出すノード `particle.emit`、色の式、再検証）は終えた。結果は `docs/PHASE1_REPORT.md` の 11 章。
+Phase 0 と Phase 1 の結果は `docs/PHASE0_REPORT.md` と `docs/PHASE1_REPORT.md`。
+状態を持つパーティクル、残像、MCP サーバーはまだ作らない。フェーズが進んだらこの節を書き換える。
 
 ## 設計の柱
 
@@ -35,8 +38,10 @@ GUI エディタ、パーティクル、残像、MCP サーバーはまだ作ら
 | `packages/core/src/graph` | グラフの型、検証、値の解決、評価順の決定 | 純粋な TypeScript。Node でもブラウザでも動く |
 | `packages/core/src/render` | WebGL2 レンダラ | ブラウザ専用。Node の API を使わない |
 | `packages/core/src/nodes` | ノード定義（1 ノード 1 ファイル） | 定義の形式は SPEC 7 章 |
+| `packages/core/src/edit` | エディタの画面に依らない部分。書き戻し、編集の操作、自動配置 | 純粋な TypeScript。変える値の文字だけを置き換える（SPEC 14.1） |
 | `packages/cli` | `fxgraph` コマンド | Playwright でヘッドレス Chromium を起動し、core のレンダラを実行する |
-| `packages/editor` | GUI エディタ | Phase 2 で作る |
+| `packages/cli/src/editor` | `fxgraph editor` のサーバーと、画面を読み込むページ | 127.0.0.1 でだけ待ち受ける。状態はファイルにしか持たない |
+| `packages/editor` | GUI エディタの画面（React、React Flow） | ブラウザ専用。状態はファイルにしか持たない。編集は `core/src/edit` の操作を通す。外部から何も読み込まない。色や余白は Aizome のトークンを使う（SPEC 14.1） |
 | `examples/` | サンプルのグラフと基準画像 | ノードごとに最低 1 つ。`recipe-*.fx.json` はスキルのレシピの原本 |
 | `skills/fxgraph/` | スキル（手順、形式の説明、レシピ） | このフォルダだけで閉じる。ゲーム側のリポジトリの `.claude/skills/` へ、フォルダごと持ち出す |
 
@@ -49,7 +54,7 @@ pnpm が入っていなければ、Node 同梱の corepack で有効にする（
 ```sh
 pnpm install
 pnpm --filter fxgraph exec playwright install --only-shell chromium   # 初回だけ。ヘッドレス Chromium を入れる
-pnpm build                                         # バンドル（esbuild）と型検査
+pnpm build                                         # バンドル（esbuild。CLI、レンダラ、エディタの画面）と型検査
 pnpm typecheck                                     # 型検査だけ
 pnpm test                                          # バンドル、型検査、全テスト。描画のテストはヘッドレス Chromium を使う
 UPDATE_EXPECTED=1 pnpm test                        # 基準画像（examples/expected/）を作り直す
@@ -61,16 +66,20 @@ pnpm fxgraph render examples/shockwave.fx.json    # out/shockwave/ に出力
 pnpm fxgraph render examples/shockwave.fx.json --node ring   # 途中のノードの出力を描く
 pnpm fxgraph render examples/shockwave.fx.json --set power=2 # params を一時的に変えて描く（ファイルは変えない）
 pnpm fxgraph nodes                                 # ノード一覧
-pnpm fxgraph nodes shape.ring                      # 1 ノードの詳細
+pnpm fxgraph nodes shape.ring                      # 1 ノードの詳細（種類をいくつでも並べて書ける）
+pnpm fxgraph editor examples/shockwave.fx.json     # エディタを起動して、ブラウザで開く（--no-open で開かない。Ctrl+C で終わる）
+FXGRAPH_EDITOR_DEV=1 pnpm build                    # エディタの画面を、縮めずに、React の開発用の検査つきでまとめる（不具合を調べるとき）
 ```
 
-- `pnpm fxgraph` は、ソースがバンドルより新しければ、まとめ直してから実行する。ノード定義を直した後に `pnpm build` を挟まなくてよい。
+- `pnpm fxgraph` は、ソースがバンドルより新しければ、まとめ直してから実行する。ノード定義やエディタの画面を直した後に `pnpm build` を挟まなくてよい。
 - 基準画像は、コンタクトシートを Read で確認してから作り直す。
 - `render` は、コンタクトシートを暗い背景（`*.contact.png`）と明るい背景（`*.contact.light.png`）の 2 枚出す。両方を見る。
 
 ## 作業のルール
 
 - 描画に関わる変更をしたら `render` を実行し、出力されたコンタクトシート PNG を Read で開いて確認する。テストが通っただけでは完了にしない。
+- エディタの画面を変えたら、ヘッドレス Chromium で画面を開いてスクリーンショットを撮り、Read で開いて、設計キャンバスの絵と見比べる。
+  `EDITOR_SCREENSHOT=out/editor pnpm exec vitest run packages/cli/test/editor.test.ts` で、`out/editor-tune.png` などが出る。
 - ノードを追加・変更するときは、定義ファイル、`examples/` のグラフ、テストをまとめて更新する。`docs/NODES.md` は生成物なので手で編集しない（`pnpm docs:nodes`）。
 - 形式、ノード、CLI を変えたら、スキル（`skills/fxgraph/`）の説明も同じ変更の中で直す。レシピを変えたら `pnpm skill:sync`。
 - 仕様と実装が食い違ったら、どちらを正とするか決め、同じ変更の中で `docs/SPEC.md` を直す。理由を SPEC 末尾の「決定の記録」に 1 行足す。

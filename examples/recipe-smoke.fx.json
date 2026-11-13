@@ -4,7 +4,7 @@
   "canvas": { "size": [128, 128], "frames": 20, "fps": 20, "loop": false },
   "params": {
     "color": { "type": "color", "value": "#c8c4d0", "label": "煙の色" },
-    "shade": { "type": "color", "value": "#4a4654", "label": "影の色" },
+    "shade": { "type": "number", "value": 0.6, "min": 0.3, "max": 0.85, "label": "影の濃さ" },
     "size": { "type": "number", "value": 0.3, "min": 0.15, "max": 0.32, "label": "広がる大きさ" },
     "rise": { "type": "number", "value": 0.3, "min": 0, "max": 0.34, "label": "のぼる高さ" },
     "seed": { "type": "int", "value": 11, "min": 0, "max": 99, "label": "模様" }
@@ -17,7 +17,7 @@
     "wispContrast": { "type": "color.levels", "in": "wisp", "inMin": 0.2, "inMax": 0.8, "outMin": 0.5 },
     "body": { "type": "composite.mask", "in": "puffWarp", "mask": "wispContrast", "channel": "luminance" },
     "soft": { "type": "filter.blur", "in": "body", "radiusPx": 2 },
-    "tint": { "type": "color.ramp", "in": "soft", "stops": [[0, "#00000000"], [0.25, "$shade"], [0.8, "$color"]] },
+    "tint": { "type": "color.ramp", "in": "soft", "stops": [[0, "#00000000"], [0.25, "darken(saturate($color, 3), $shade)"], [0.8, "$color"]], "comment": "影の色は、煙の色から作る。暗くするだけだと灰色に濁るので、彩度も上げて、煙の色味を影に残す" },
     "thin": { "type": "filter.dissolve", "in": "tint", "amount": { "from": 0, "to": 1, "start": 0.35, "end": 1, "ease": "inQuad" }, "softness": 0.5, "scale": 4, "seed": "$seed" },
     "out": { "type": "output.spritesheet", "in": "thin" }
   }

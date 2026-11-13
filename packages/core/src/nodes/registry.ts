@@ -27,6 +27,7 @@ import noiseVoronoi from "./noise/voronoi";
 import outputGif from "./output/gif";
 import outputSequence from "./output/sequence";
 import outputSpritesheet from "./output/spritesheet";
+import particleEmit from "./particle/emit";
 import shapeCircle from "./shape/circle";
 import shapeLine from "./shape/line";
 import shapePolygon from "./shape/polygon";
@@ -36,7 +37,7 @@ import transformAffine from "./transform/affine";
 import transformRadial from "./transform/radial";
 import transformTile from "./transform/tile";
 
-/** 並び順は `fxgraph nodes` の表示順。生成、変形、フィルタ、色、合成、出力の順。 */
+/** 並び順は `fxgraph nodes` の表示順。生成、変形、粒、フィルタ、色、合成、出力の順。 */
 const all: NodeDef[] = [
   shapeCircle,
   shapeRing,
@@ -54,6 +55,7 @@ const all: NodeDef[] = [
   transformTile,
   distortDisplace,
   distortPolar,
+  particleEmit,
   filterGlow,
   filterBlur,
   filterOutline,

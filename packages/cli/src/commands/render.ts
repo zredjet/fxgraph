@@ -353,7 +353,9 @@ export async function runRender(args: string[]): Promise<number> {
     for (const { node, frames } of passes) {
       const stats = frames.map((frame, i) => frameStats(i, frame, width, height));
       const seam = loop ? loopSeam(frames) : null;
-      const warnings: RenderWarning[] = renderWarnings(stats, loop, seam);
+      // 途中のノード（--node）は、消す前の絵なので、最後まで見えているのが普通。W_ENDS_VISIBLE は出さない。
+      // 端で切れていること（W_CLIPPED）は、途中のノードでも原因の手がかりになるので、出す。
+      const warnings: RenderWarning[] = renderWarnings(stats, loop, seam).filter((warning) => node === null || warning.code !== "W_ENDS_VISIBLE");
       if (!floatTargets) {
         warnings.push({
           code: "W_NO_FLOAT",

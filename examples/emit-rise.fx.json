@@ -1,0 +1,72 @@
+{
+  "version": 1,
+  "description": "回復。足元に輪が広がり、十字と光の粒が次々に昇って消える。particle.emit の例（下から上へ昇る）",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 16, "loop": false },
+  "params": {
+    "color": { "type": "color", "value": "#3fd870", "label": "色" },
+    "size": { "type": "number", "value": 0.065, "min": 0.045, "max": 0.085, "label": "十字の大きさ" },
+    "crosses": { "type": "int", "value": 7, "min": 3, "max": 16, "label": "十字の数" },
+    "rise": { "type": "number", "value": 0.5, "min": 0.25, "max": 0.6, "label": "昇る高さ" },
+    "seed": { "type": "int", "value": 3, "min": 0, "max": 99, "label": "十字の出方" }
+  },
+  "nodes": {
+    "crossBarH": { "type": "shape.rect", "width": "$size * 2", "height": "$size * 0.64", "softness": 0.004, "comment": "十字 1 つを、キャンバスの中央に描く" },
+    "crossBarV": { "type": "shape.rect", "width": "$size * 0.64", "height": "$size * 2", "softness": 0.004 },
+    "cross": { "type": "composite.layers", "in1": "crossBarH", "in2": "crossBarV", "mode": "max" },
+    "crosses": {
+      "type": "particle.emit",
+      "in": "cross",
+      "count": "$crosses",
+      "origin": [0.5, 0.8],
+      "area": [0.62, 0.08],
+      "direction": -90,
+      "spread": 12,
+      "distance": "$rise",
+      "distanceJitter": 0.35,
+      "life": 0.55,
+      "stagger": 1,
+      "ease": "outQuad",
+      "scaleStart": 0.4,
+      "scaleEnd": 1,
+      "scaleJitter": 0.35,
+      "fadeIn": 0.15,
+      "fadeOut": 0.35,
+      "mode": "max",
+      "seed": "$seed",
+      "comment": "足元の横長の範囲から、ほぼ真上へ。loop: false なので、出る時刻は 0〜(1 − life) に散り、最後の十字も t = 1 までに消える"
+    },
+
+    "mote": { "type": "shape.circle", "radius": "$size * 0.32", "softness": "radius * 0.8", "comment": "光の粒 1 つ" },
+    "motes": {
+      "type": "particle.emit",
+      "in": "mote",
+      "count": 26,
+      "origin": [0.5, 0.82],
+      "area": [0.72, 0.1],
+      "direction": -90,
+      "spread": 24,
+      "distance": "$rise * 1.15",
+      "distanceJitter": 0.6,
+      "life": 0.45,
+      "stagger": 1,
+      "scaleStart": 1,
+      "scaleEnd": 0.4,
+      "scaleJitter": 0.5,
+      "fadeIn": 0.1,
+      "fadeOut": 0.5,
+      "mode": "max",
+      "seed": 21,
+      "comment": "十字より細かく、数が多く、速さがふぞろいな粒。seed を十字と変えて、別の出方にする"
+    },
+
+    "ground": { "type": "shape.ring", "radius": { "from": 0.08, "to": 0.3, "ease": "outCubic", "end": 0.6 }, "width": 0.03, "softness": 0.012 },
+    "groundFlat": { "type": "transform.affine", "in": "ground", "stretch": [1, 0.3], "translate": [0, 0.34], "comment": "輪を縦につぶして、足元に置く" },
+    "groundFade": { "type": "color.opacity", "in": "groundFlat", "opacity": { "keys": [[0, 0.9], [0.5, 0.7], [0.9, 0]] } },
+
+    "shape": { "type": "composite.layers", "in1": "groundFade", "in2": "motes", "in3": "crosses", "mode": "max" },
+    "tint": { "type": "color.ramp", "in": "shape", "stops": [[0, "#00000000"], [0.3, "darken($color, 0.35)"], [0.6, "$color"], [1, "lighten($color, 0.8)"]] },
+    "edged": { "type": "filter.outline", "in": "tint", "widthPx": 1, "color": "darken($color, 0.55)", "comment": "濃い色の縁。明るい背景でも、白っぽい十字が読める" },
+    "aura": { "type": "filter.glow", "in": "edged", "radiusPx": 4, "strength": 0.9, "color": "$color", "mode": "behind" },
+    "out": { "type": "output.spritesheet", "in": "aura" }
+  }
+}

@@ -1,16 +1,18 @@
-// バンドルを 2 本作る。
+// バンドルを 3 本作る。
 //   packages/cli/dist/renderer.js  ブラウザ用。core のレンダラ（SPEC 10.2 の手順 1）
 //   packages/cli/dist/fxgraph.js   Node 用。CLI 本体
+//   packages/cli/dist/editor.js    ブラウザ用。エディタの画面（SPEC 14.1）。スタイルは editor.css に出る
 //
 // --if-stale を付けると、ソースがバンドルより新しいときだけ作り直す。
 import { build } from "esbuild";
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { tokensToCss } from "./aizome-tokens.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const dist = join(root, "packages/cli/dist");
-const outputs = [join(dist, "renderer.js"), join(dist, "fxgraph.js")];
+const outputs = [join(dist, "renderer.js"), join(dist, "fxgraph.js"), join(dist, "editor.js"), join(dist, "editor.css")];
 
 /** ディレクトリ以下で最も新しい更新時刻（ミリ秒）。 */
 function newestIn(dir) {
@@ -28,7 +30,8 @@ function isStale() {
   const sources = Math.max(
     newestIn(join(root, "packages/core/src")),
     newestIn(join(root, "packages/cli/src")),
-    statSync(fileURLToPath(import.meta.url)).mtimeMs,
+    newestIn(join(root, "packages/editor/src")),
+    newestIn(join(root, "scripts")),
     statSync(join(root, "pnpm-lock.yaml")).mtimeMs,
   );
   return sources > built;
@@ -36,11 +39,31 @@ function isStale() {
 
 if (process.argv.includes("--if-stale") && !isStale()) process.exit(0);
 
+// FXGRAPH_EDITOR_DEV=1 を付けると、エディタの画面を、縮めずに、React の開発用の検査つきでまとめる（不具合を調べるとき用）。
+const editorDev = process.env.FXGRAPH_EDITOR_DEV === "1";
+
 const common = {
   bundle: true,
   absWorkingDir: root,
   legalComments: "none",
   logLevel: "warning",
+};
+
+/**
+ * `aizome-tokens.css` を、Aizome の tokens.json から作る。
+ * 色、余白、角丸などの値を手で写さないため（scripts/aizome-tokens.mjs）。
+ */
+const aizomeTokens = {
+  name: "aizome-tokens",
+  setup(builder) {
+    const source = join(root, "packages/editor/src/aizome/tokens.json");
+    builder.onResolve({ filter: /^aizome-tokens\.css$/ }, () => ({ path: source, namespace: "aizome-tokens" }));
+    builder.onLoad({ filter: /.*/, namespace: "aizome-tokens" }, () => ({
+      contents: tokensToCss(readFileSync(source, "utf8")),
+      loader: "css",
+      watchFiles: [source],
+    }));
+  },
 };
 
 await Promise.all([
@@ -61,5 +84,18 @@ await Promise.all([
     target: "node22",
     external: ["playwright"],
     banner: { js: "#!/usr/bin/env node" },
+  }),
+  build({
+    ...common,
+    entryPoints: ["packages/editor/src/main.tsx"],
+    outfile: outputs[2],
+    format: "iife",
+    platform: "browser",
+    target: "es2022",
+    jsx: "automatic",
+    minify: !editorDev,
+    // React は、この値で開発用の検査を外す。ページは外部から何も読み込めないので、ここで 1 本にまとめる。
+    define: { "process.env.NODE_ENV": editorDev ? '"development"' : '"production"' },
+    plugins: [aizomeTokens],
   }),
 ]);

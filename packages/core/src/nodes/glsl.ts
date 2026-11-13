@@ -25,6 +25,7 @@ uniform float u_t;      // 正規化時間 0〜1
 uniform int u_frame;    // フレーム番号
 uniform int u_frames;   // フレーム数
 uniform vec2 u_size;    // キャンバスの大きさ（px）
+uniform bool u_loop;    // ループ素材か（canvas.loop）。true なら、t は 1 の手前まで進み、先頭に続く
 
 in vec2 v_uv;
 out vec4 fx_fragColor;

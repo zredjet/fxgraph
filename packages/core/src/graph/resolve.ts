@@ -1,7 +1,7 @@
 // 値の解決。フレームごとに、パラメータを具体的な値にする（SPEC 3 章、4 章、6 章）。
 
 import { ease } from "./easing";
-import { evalAst, type FrameTime } from "./expr";
+import { evalAst, evalColorAst, type FrameTime } from "./expr";
 import type { CompiledNode, Gradient, Lerpable, ResolvedValue, ValueExpr } from "./types";
 
 /** フレーム番号から正規化時間 t を求める（SPEC 4 章）。 */
@@ -45,6 +45,8 @@ export function evalExpr(expr: ValueExpr, time: number | FrameTime, local: (name
       const values = expr.parts.map((part) => evalAst(part, at, local));
       return values.length === 1 ? values[0]! : values;
     }
+    case "colorExpr":
+      return evalColorAst(expr.color, at, local);
     case "tween": {
       const u = Math.min(1, Math.max(0, (t - expr.start) / (expr.end - expr.start)));
       return lerp(expr.from, expr.to, ease(expr.ease, u));

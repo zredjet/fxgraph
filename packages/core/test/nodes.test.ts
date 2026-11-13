@@ -3,7 +3,7 @@ import { compileGraph, createRegistry, defineNode, isAnimatable, p, registry, ty
 import { fragmentSource, uniformDeclarations } from "../src/nodes/glsl";
 
 describe("レジストリ", () => {
-  it("Phase 0 の 8 個、Phase 1 の 23 個、出力ノード 3 個が登録されている（SPEC 8 章）", () => {
+  it("Phase 0 の 8 個、Phase 1 の 23 個、particle.emit、出力ノード 3 個が登録されている（SPEC 8 章）", () => {
     expect([...registry.keys()]).toEqual([
       "shape.circle",
       "shape.ring",
@@ -21,6 +21,7 @@ describe("レジストリ", () => {
       "transform.tile",
       "distort.displace",
       "distort.polar",
+      "particle.emit",
       "filter.glow",
       "filter.blur",
       "filter.outline",
@@ -107,6 +108,7 @@ describe("defineNode", () => {
     ["type の形が違う", () => defineNode({ type: "nodot", summary: "x", inputs: {}, params: {}, fragment })],
     ["summary が空", () => defineNode({ type: "test.node", summary: " ", inputs: {}, params: {}, fragment })],
     ["予約された名前", () => defineNode({ type: "test.node", summary: "x", inputs: {}, params: { size: p.number({ default: 1, doc: "x" }) }, fragment })],
+    ["予約された名前（組み込みの uniform u_loop にぶつかる）", () => defineNode({ type: "test.node", summary: "x", inputs: {}, params: { loop: p.bool({ default: false, doc: "x" }) }, fragment })],
     ["入力とパラメータが同じ名前", () => defineNode({ type: "test.node", summary: "x", inputs: { amount: { doc: "x" } }, params: { amount: p.number({ default: 1, doc: "x" }) }, fragment })],
     ["既定値が厳密な範囲の外", () => defineNode({ type: "test.node", summary: "x", inputs: {}, params: { amount: p.number({ default: 2, hardMax: 1, doc: "x" }) }, fragment })],
     ["enum の既定値が選択肢にない", () => defineNode({ type: "test.node", summary: "x", inputs: {}, params: { mode: p.enum({ default: "c", options: ["a", "b"], doc: "x" }) }, fragment })],

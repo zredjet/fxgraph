@@ -24,7 +24,7 @@
     "sparkFade": { "type": "color.opacity", "in": "sparkRing", "opacity": { "keys": [[0, 1], [0.5, 1], [1, 0]] } },
 
     "shape": { "type": "composite.layers", "in1": "ringFade", "in2": "sparkFade", "in3": "burstFade", "mode": "add" },
-    "tint": { "type": "color.ramp", "in": "shape", "stops": [[0, "#00000000"], [0.45, "$color"], [0.85, "#fff2c8"], [1, "#ffffff"]] },
+    "tint": { "type": "color.ramp", "in": "shape", "stops": [[0, "#00000000"], [0.45, "$color"], [0.85, "lighten($color, 0.75)"], [1, "#ffffff"]] },
     "aura": { "type": "filter.glow", "in": "tint", "radiusPx": 5, "strength": 1.1, "color": "$color", "mode": "behind" },
     "out": { "type": "output.spritesheet", "in": "aura" }
   }

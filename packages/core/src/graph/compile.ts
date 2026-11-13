@@ -2,8 +2,22 @@
 // 規則はノード定義から作る。ノードごとの手書きの規則はここに置かない。
 
 import { constParams, isAnimatable, type ColorParam, type NodeDef, type NumberParam, type ParamDef, type Vec2Param } from "../nodes/define";
-import { parseColor, premultiply } from "./color";
-import { evalAst, isConstantExpr, exprLocals, parseExpr, type ExprAst, type ExprScope } from "./expr";
+import { COLOR_FORMATS, NAMED_COLORS, parseColor, premultiply } from "./color";
+import {
+  COLOR_EXPR_FUNCTIONS,
+  colorLocals,
+  evalAst,
+  evalColorAst,
+  exprLocals,
+  isConstantColor,
+  isConstantExpr,
+  parseColorExpr,
+  parseExpr,
+  type ColorAst,
+  type ExprAst,
+  type ExprProblem,
+  type ExprScope,
+} from "./expr";
 import { parseJson } from "./json";
 import { resolveParams, timeAt } from "./resolve";
 import { suggest } from "./suggest";
@@ -88,11 +102,21 @@ const WANT: Record<ParamType, string> = {
   int: "整数",
   bool: "true か false",
   vec2: "[x, y] の形の数値 2 つ",
-  color: '色（"#rgb"、"#rgba"、"#rrggbb"、"#rrggbbaa" のどれか）',
+  color: `色（${COLOR_FORMATS} のどれか）`,
 };
 
-/** 色の名前で書かれたときに示す書き方。CSS の色名は使えない。 */
-const NAMED_COLORS: Record<string, string> = { transparent: "#00000000", white: "#ffffff", black: "#000000" };
+/**
+ * 色を書く場所の文字列を、色の式（SPEC 3.6）として読むか。
+ * 英数字だけの文字列は、色の値の書き損じ（"ffb347"、"white"、"#12345"）として扱い、式としては読まない。
+ */
+function isColorExpr(text: string): boolean {
+  const trimmed = text.trim();
+  return trimmed !== "" && (!/^#?[A-Za-z0-9_]*$/.test(trimmed) || (COLOR_EXPR_FUNCTIONS as readonly string[]).includes(trimmed));
+}
+
+function toRgba(value: readonly number[]): Rgba {
+  return [value[0] ?? 0, value[1] ?? 0, value[2] ?? 0, value[3] ?? 0];
+}
 
 function isObject(value: JsonValue | undefined): value is JsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -429,7 +453,11 @@ class Compiler {
       else if (typeof raw === "boolean") type = "bool";
       else if (Array.isArray(raw)) type = "vec2";
       else if (typeof raw === "string" && raw.startsWith("#")) type = "color";
-      else {
+      else if (typeof raw === "string" && (raw.startsWith("$") || isColorExpr(raw))) {
+        // params は定数（SPEC 2.3）。ほかの params の参照も、式（3.4、3.6）も書けない。
+        this.error("E_TYPE", path, `params の値に、"$名前" や式は書けません（実際は ${show(raw)}）。params は定数です。`, "値を直接書く。計算は、ノードのパラメータの側に式で書く。");
+        return null;
+      } else {
         const hint = typeof raw === "string" ? typeHint("color", raw) : undefined;
         this.error("E_TYPE", path, `params の値は、数値、真偽値、[x, y]、"#rrggbb" などの色、または { "type": ..., "value": ... } です（実際は ${show(raw)}）。`, hint);
         return null;
@@ -612,10 +640,14 @@ class Compiler {
    * 式どうしの循環と、全フレームでの値（数値になるか、範囲に入っているか）を見る。
    */
   private dynamicParams(node: CompiledNode, def: NodeDef, path: string, canvas: CompiledCanvas | null): void {
-    const dynamic = Object.entries(node.params).flatMap(([name, expr]) => (expr.kind === "expr" ? [{ name, parts: expr.parts }] : []));
+    const dynamic = Object.entries(node.params).flatMap(([name, expr]) => {
+      if (expr.kind === "expr") return [{ name, deps: expr.parts.reduce((into, part) => exprLocals(part, into), new Set<string>()) }];
+      if (expr.kind === "colorExpr") return [{ name, deps: colorLocals(expr.color) }];
+      return [];
+    });
     if (dynamic.length === 0) return;
 
-    const deps = new Map(dynamic.map(({ name, parts }) => [name, parts.reduce((into, part) => exprLocals(part, into), new Set<string>())]));
+    const deps = new Map(dynamic.map((entry) => [entry.name, entry.deps]));
     const state = new Map<string, "visiting" | "done">();
     const stack: string[] = [];
     let cyclic = false;
@@ -733,6 +765,12 @@ class Compiler {
           if (parts.every((part) => typeof part === "number")) return { kind: "const", value: parts as number[] };
           return { kind: "expr", parts: parts.map((part): ExprAst => (typeof part === "number" ? { op: "num", value: part } : part!)) };
         }
+        // 色の式（SPEC 3.6）。t と同じノードのパラメータ名を使える場所は、数値の式と同じ。
+        if (def.kind === "color" && typeof raw === "string" && !PLAIN_REF.test(raw) && parseColor(raw) === null && isColorExpr(raw)) {
+          const result = this.colorExpression(raw, path, scope);
+          if (result === null) return null;
+          return "op" in result ? { kind: "colorExpr", color: result } : { kind: "const", value: result };
+        }
         const value = this.constant(def.kind, raw, path, true, name);
         if (value === null) return null;
         this.range(def, value, path, name);
@@ -816,6 +854,50 @@ class Compiler {
     const value = evalAst(result.ast, { t: 0, frame: 0, frames: 1 }, () => 0);
     if (!Number.isFinite(value)) {
       this.error("E_EXPR", path, `式 ${JSON.stringify(text)} の結果が数値になりません。0 での割り算や、負の数の sqrt がないか確かめます。`);
+      return null;
+    }
+    return value;
+  }
+
+  /**
+   * 色の式（SPEC 3.6）を読む。t にも同じノードのパラメータにも依存しなければ、計算した色を返す。
+   * locals が null の場所では、常に色（か null）を返す。
+   */
+  private colorExpression(text: string, path: string, locals: Locals): Rgba | ColorAst | null {
+    // 色の式の中は、場所ごとに要る型が違う。`$名前` の型が合わないときは、何文字目かを示せるように、式の誤りとして報告する。
+    const wrongType = (refName: string, want: "color" | "number"): ExprProblem | null => {
+      const param = this.params.get(refName);
+      if (!param) return null;
+      const matches = want === "color" ? param.type === "color" : param.type === "number" || param.type === "int";
+      return matches ? null : { pos: -1, message: `ここには${want === "color" ? "色" : "数値"}が必要です。"$${refName}" は ${param.type} の params です。` };
+    };
+    const result = parseColorExpr(text, {
+      ref: (refName) => {
+        const problem = wrongType(refName, "number");
+        if (problem) return problem;
+        const value = this.reference("number", refName, path);
+        return typeof value === "number" ? value : null;
+      },
+      colorRef: (refName) => {
+        const problem = wrongType(refName, "color");
+        if (problem) return problem;
+        const value = this.reference("color", refName, path);
+        return value !== null && typeof value === "object" ? toRgba(value) : null;
+      },
+      isParam: (refName) => this.params.has(refName),
+      locals,
+    });
+    if (!result.ok) {
+      for (const problem of result.problems) {
+        const where = problem.pos >= 0 ? `の ${problem.pos + 1} 文字目` : "";
+        this.error("E_EXPR", path, `式 ${JSON.stringify(text)} ${where}: ${problem.message}`, problem.hint);
+      }
+      return null;
+    }
+    if (!isConstantColor(result.ast)) return result.ast;
+    const value = evalColorAst(result.ast, { t: 0, frame: 0, frames: 1 }, () => 0);
+    if (!value.every(Number.isFinite)) {
+      this.error("E_EXPR", path, `式 ${JSON.stringify(text)} の結果が色になりません。量や割合の式に、0 での割り算や、負の数の sqrt がないか確かめます。`);
       return null;
     }
     return value;
@@ -1010,7 +1092,8 @@ class Compiler {
 
   /**
    * 定数 1 つを読む。`$名前` は params の値に置き換える（SPEC 3.2）。
-   * 数値の場所には、t を含まない式も書ける（SPEC 3.4）。allowRef が false なら、どちらも書けない（params の定義の中）。
+   * 数値の場所には、t を含まない式も書ける（SPEC 3.4）。色の場所には、t を含まない色の式も書ける（SPEC 3.6）。
+   * allowRef が false なら、どれも書けない（params の定義の中）。
    */
   private constant(kind: ParamType, raw: JsonValue, path: string, allowRef: boolean, name = ""): ConstValue | null {
     if (typeof raw === "string" && raw.startsWith("$")) {
@@ -1020,9 +1103,12 @@ class Compiler {
       }
       if (kind !== "number") {
         if (PLAIN_REF.test(raw)) return this.reference(kind, raw.slice(1), path);
-        const hint = kind === "vec2" ? '[x の式, y の式] のように、要素ごとに式を書く。' : undefined;
-        this.error("E_TYPE", path, `${kind} の場所に式は書けません。書けるのは "$名前" だけです（実際は ${show(raw)}）。`, hint);
-        return null;
+        // color の場所には、色の式を書ける（下で読む）。
+        if (kind !== "color") {
+          const hint = kind === "vec2" ? '[x の式, y の式] のように、要素ごとに式を書く。' : undefined;
+          this.error("E_TYPE", path, `${kind} の場所に式は書けません。書けるのは "$名前" だけです（実際は ${show(raw)}）。`, hint);
+          return null;
+        }
       }
     }
     switch (kind) {
@@ -1053,6 +1139,15 @@ class Compiler {
         if (typeof raw === "string") {
           const color = parseColor(raw);
           if (color) return premultiply(color);
+          if (isColorExpr(raw)) {
+            if (!allowRef) {
+              this.error("E_TYPE", path, `params の値に、色の式は書けません（実際は ${show(raw)}）。params は定数です。`, "色の値を直接書く。色の式は、ノードのパラメータの側に書く。");
+              return null;
+            }
+            // tween の from や to、keys、gradient の停止点の中。params だけの定数の式を書ける。
+            const value = this.colorExpression(raw, path, null);
+            return value !== null && !("op" in value) ? value : null;
+          }
         }
         break;
     }

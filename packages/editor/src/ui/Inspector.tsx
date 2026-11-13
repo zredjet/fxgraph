@@ -1,0 +1,130 @@
+// 選んだノードのインスペクタ（SPEC 14.1。キャンバスの「C 画面を切り替える（グラフ）」の右の列）。
+// 欄は、ノード定義（入力とパラメータ）から作る。ノードごとの手書きの画面は持たない（設計の柱 4）。
+
+import { useMemo, type ReactNode } from "react";
+import { registry, resolveParams, timeAt } from "@fxgraph/core";
+import { connectInput } from "@fxgraph/core/edit";
+import { Button } from "../aizome/components";
+import type { NodeView } from "../model/graph";
+import { shortLabel, shortSummary } from "../model/labels";
+import { connectOp } from "../model/ops";
+import { Layer, useLayer } from "./common";
+import { FieldContext, FieldHead, ParamField, type FieldContextValue } from "./fields";
+import { useDoc, useSession, useUi } from "./state";
+
+export function Inspector({ selected }: { selected: string | null }): ReactNode {
+  const { model } = useSession();
+  const { frame } = useUi();
+  const view = model.nodes.find((node) => node.id === selected);
+  const compiled = view ? model.compiled?.nodes[view.id] : undefined;
+  const canvas = model.compiled?.canvas;
+
+  const context = useMemo<FieldContextValue | null>(() => {
+    if (!view) return null;
+    const frames = canvas?.frames ?? model.canvas.frames;
+    const time = timeAt(Math.min(frame, frames - 1), { frames, loop: canvas?.loop ?? model.canvas.loop });
+    let resolved: FieldContextValue["resolved"] = null;
+    if (compiled) {
+      try {
+        resolved = resolveParams(compiled, time);
+      } catch {
+        resolved = null;
+      }
+    }
+    return { view, compiled, canvas, resolved, time };
+  }, [view, compiled, canvas, frame, model.canvas.frames, model.canvas.loop]);
+
+  if (!view || !context) {
+    return (
+      <aside className="fx-side fx-side--inspector" aria-label="インスペクタ">
+        <p className="fx-empty">ノードを選ぶと、ここに設定を表示します。</p>
+      </aside>
+    );
+  }
+
+  const { def } = view;
+  return (
+    <aside className="fx-side fx-side--inspector" aria-label="インスペクタ">
+      <div className="fx-inspector__head">
+        <div className="fx-inspector__title">
+          <h2>{view.id}</h2>
+          <span className="fx-field__key">{view.type}</span>
+        </div>
+        {def && <p className="fx-caption">{shortSummary(def.summary)}。</p>}
+      </div>
+      {def ? (
+        <FieldContext.Provider value={context}>
+          {/* ノードを切り替えたら、欄の中の状態（選んだ種類など）を持ち越さない。 */}
+          <div className="fx-inspector__body" key={view.id}>
+            {Object.entries(def.inputs).map(([name, input]) => (
+              <InputField key={name} view={view} name={name} label={shortLabel(input.doc)} optional={input.optional} />
+            ))}
+            {Object.entries(def.params).map(([name, param]) => (
+              <ParamField key={name} name={name} def={param} />
+            ))}
+          </div>
+        </FieldContext.Provider>
+      ) : (
+        <p className="fx-empty">「{view.type}」という種類のノードはありません。問題の一覧を確かめてください。</p>
+      )}
+    </aside>
+  );
+}
+
+/** 入力。つなぐノードを、一覧から選ぶ。 */
+function InputField({ view, name, label, optional }: { view: NodeView; name: string; label: string; optional: boolean }): ReactNode {
+  const { model, editable, edit } = useSession();
+  const { text } = useDoc();
+  const layer = useLayer();
+  const source = view.inputs[name] ?? null;
+
+  // つなげるノード。出力ノード、自分自身、つなぐと循環になるノードは除く。
+  const candidates = layer.open
+    ? model.nodes.filter((node) => {
+        if (node.id === source) return true;
+        try {
+          connectInput(text, registry, view.id, name, node.id);
+          return true;
+        } catch {
+          return false;
+        }
+      })
+    : [];
+  const pick = (id: string | null): void => {
+    if (id !== source) edit(connectOp(view.id, name, id));
+    layer.setOpen(false);
+  };
+
+  return (
+    <div className="fx-field">
+      <FieldHead label={label} name={name} />
+      <div className="fx-row">
+        <span ref={layer.setAnchor}>
+          <Button variant="secondary" size="sm" iconEnd="chevron-down" aria-label="つなぐノード" aria-haspopup="menu" aria-expanded={layer.open} disabled={!editable} onClick={() => layer.setOpen(!layer.open)}>
+            <span className="fx-mono">{source ?? "なし"}</span>
+          </Button>
+        </span>
+      </div>
+      {layer.open && (
+        <Layer anchor={layer.anchor} onClose={() => layer.setOpen(false)}>
+          <div className="fx-menu" role="menu" aria-label="つなぐノード" style={{ minWidth: 200 }}>
+            {candidates.map((node) => (
+              <button key={node.id} type="button" className="fx-menu__item" role="menuitemradio" aria-checked={node.id === source} onClick={() => pick(node.id)}>
+                <span className="fx-mono fx-grow">{node.id}</span>
+                <span className="fx-menu__hint">{node.type}</span>
+              </button>
+            ))}
+            {(optional || source !== null) && (
+              <>
+                <span className="fx-menu__rule" />
+                <button type="button" className="fx-menu__item" role="menuitemradio" aria-checked={source === null} onClick={() => pick(null)}>
+                  つながない
+                </button>
+              </>
+            )}
+          </div>
+        </Layer>
+      )}
+    </div>
+  );
+}

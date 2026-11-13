@@ -1,3 +1,4 @@
+import { runEditor } from "./commands/editor";
 import { runNew } from "./commands/new";
 import { runNodes } from "./commands/nodes";
 import { runRender } from "./commands/render";
@@ -13,6 +14,8 @@ const USAGE = `使い方:
                                           検証して描画する。--node は、途中のノードの出力を描く。
                                           --set は、params を一時的に変えて描く（ファイルは変えない）
   fxgraph nodes [<type>] [--json] [--all] ノードの一覧、または 1 ノードの詳細。--all は全ノードの詳細
+  fxgraph editor <file> [--port <n>] [--no-open]
+                                          エディタのサーバーを起動する。ファイルの変更を見張り、ブラウザへ反映する
 
 終了コード: 0 成功、1 入力の誤り（検証エラー、引数、ファイル）、2 描画時のエラー`;
 
@@ -27,6 +30,8 @@ async function main(argv: string[]): Promise<number> {
       return runNodes(rest);
     case "new":
       return runNew(rest);
+    case "editor":
+      return runEditor(rest);
     case undefined:
     case "help":
     case "--help":
@@ -34,7 +39,7 @@ async function main(argv: string[]): Promise<number> {
       console.log(USAGE);
       return command === undefined ? 1 : 0;
     default:
-      throw new CliError("E_ARGS", command, `"${command}" というコマンドはありません。`, "new、validate、render、nodes のどれかを使う。");
+      throw new CliError("E_ARGS", command, `"${command}" というコマンドはありません。`, "new、validate、render、nodes、editor のどれかを使う。");
   }
 }
 

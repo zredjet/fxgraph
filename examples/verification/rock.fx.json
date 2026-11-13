@@ -1,0 +1,71 @@
+{
+  "version": 1,
+  "description": "岩の攻撃魔法。地面から岩の柱が 3 本突き出し、ひびが入り、砕けて、破片が飛び散る。足元に地割れと土煙。地面は y = 0.82",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 20, "loop": false },
+  "params": {
+    "color": { "type": "color", "value": "#967d5f", "label": "岩の色" },
+    "shade": { "type": "number", "value": 0.5, "min": 0.3, "max": 0.65, "label": "影と縁の濃さ" },
+    "size": { "type": "number", "value": 0.28, "min": 0.18, "max": 0.31, "label": "大きさ" },
+    "pieces": { "type": "number", "value": 1.4, "min": 1, "max": 2.5, "label": "割れ方の細かさ" },
+    "scatter": { "type": "number", "value": 1, "min": 0.5, "max": 1.1, "label": "破片の飛ぶ距離" },
+    "debris": { "type": "int", "value": 12, "min": 4, "max": 24, "label": "細かい破片の数" },
+    "dust": { "type": "number", "value": 0.7, "min": 0, "max": 1, "label": "土煙の濃さ" },
+    "seed": { "type": "int", "value": 3, "min": 0, "max": 99, "label": "割れ方の模様" }
+  },
+  "nodes": {
+    "rockShape": { "type": "shape.polygon", "sides": 5, "radius": "$size", "rotate": 20, "softness": 0.004, "comment": "五角形を少し回して、左右非対称にする。先細りの針ではなく、欠けた塊にしたい" },
+    "rockBody": { "type": "transform.affine", "in": "rockShape", "stretch": [0.55, 1.3], "translate": [0, "0.32 - $size * 0.55"], "comment": "縦に伸ばして岩の柱にする。下の 3 割は、地面（y = 0.82）より下に埋める" },
+    "facetCells": { "type": "noise.voronoi", "scale": "$pieces / $size", "mode": "cell", "seed": "$seed", "comment": "区画ごとの乱数。面の明るさ、ずれる向き、消える順に使う" },
+    "facetTone": { "type": "color.levels", "in": "facetCells", "outMin": 0.6, "outMax": 1 },
+    "faceted": { "type": "composite.blend", "a": "rockBody", "b": "facetTone", "mode": "multiply", "comment": "区画ごとに明るさを変えて、削れた面にする" },
+    "sideLight": { "type": "gradient.linear", "start": ["0.5 + $size * 0.22", 0.5], "end": ["0.5 + $size * 0.1", 0.5], "comment": "稜線より左が 1（光の当たる面）、右が 0（影の面）" },
+    "sideTone": { "type": "color.levels", "in": "sideLight", "outMin": 0.5, "outMax": 1 },
+    "shaded": { "type": "composite.blend", "a": "faceted", "b": "sideTone", "mode": "multiply", "comment": "岩の柱 1 本の絵（グレー）。これを 3 本に使い回す" },
+
+    "spikeMain": { "type": "transform.affine", "in": "shaded", "stretch": { "keys": [[0, [0.8, 0.15], "outCubic"], [0.2, [1, 1.08], "inOutQuad"], [0.32, [1, 1]]] }, "pivot": [0.5, 0.82], "comment": "中央の柱。地面の点を軸に、縦へ一気に伸ばす。少し行き過ぎてから戻る" },
+    "spikeLeft": { "type": "transform.affine", "in": "shaded", "stretch": { "keys": [[0.07, [0.8, 0.001], "outCubic"], [0.27, [1, 1]]] }, "scale": 0.68, "rotate": -32, "translate": ["$size * -0.3", 0], "pivot": [0.5, 0.82], "comment": "左へ傾いた小さい柱。中央より 1 フレーム遅れて出る" },
+    "spikeRight": { "type": "transform.affine", "in": "shaded", "stretch": { "keys": [[0.13, [0.8, 0.001], "outCubic"], [0.33, [1, 1]]] }, "scale": 0.8, "rotate": 27, "translate": ["$size * 0.32", 0], "pivot": [0.5, 0.82], "comment": "右へ傾いた柱。さらに 1 フレーム遅れて出る" },
+    "spikesBack": { "type": "composite.blend", "a": "spikeLeft", "b": "spikeRight", "mode": "normal" },
+    "backTone": { "type": "color.levels", "in": "spikesBack", "outMax": 0.8, "comment": "後ろの 2 本を少し暗くして、中央の柱と見分ける" },
+    "cluster": { "type": "composite.blend", "a": "backTone", "b": "spikeMain", "mode": "normal" },
+
+    "cellEdges": { "type": "noise.voronoi", "scale": "$pieces / $size", "mode": "edge", "seed": "$seed" },
+    "cracks": { "type": "filter.threshold", "in": "cellEdges", "level": { "from": 0, "to": "0.0117 * $pieces / $size", "start": 0.27, "end": 0.45 }, "softness": "level * 0.5", "invert": true, "comment": "区画の境界のひび。level が 0 の間は出ない。level は区画の幅に対する割合なので、区画の細かさ（pieces / size）に比例させて、太さを約 1.5px に保つ" },
+    "cracked": { "type": "composite.mask", "in": "cluster", "mask": "cracks", "invert": true },
+    "slide": { "type": "distort.displace", "in": "cracked", "map": "facetCells", "amount": { "from": 0, "to": "$size * 0.4", "start": 0.45, "end": 0.85, "ease": "outCubic" }, "comment": "区画ごとに別の向きへずれて、崩れる" },
+    "vanish": { "type": "filter.dissolve", "in": "slide", "map": "facetCells", "amount": { "from": 0, "to": 1, "start": 0.5, "end": 0.75 }, "softness": 0.01, "comment": "区画ごとに、いきなり消える。softness を上げると、消えかけの区画が ramp の影の色を通って、濃い板として残る" },
+    "collapse": { "type": "transform.affine", "in": "vanish", "translate": { "keys": [[0.5, [0, 0], "inQuad"], [0.9, [0, "$size * 0.3"]]] }, "comment": "崩れながら沈む。重さを出す" },
+    "aboveGround": { "type": "shape.rect", "center": [0.5, 0.41], "width": 1.2, "height": 0.82, "softness": 0.004, "comment": "地面（y = 0.82）より上" },
+    "groundCut": { "type": "composite.mask", "in": "collapse", "mask": "aboveGround", "comment": "地面より下を隠す。岩が地面から出てくるように見せる" },
+
+    "chipShape": { "type": "shape.polygon", "sides": 5, "radius": "$size * 0.2", "rotate": 20, "softness": 0.004, "comment": "破片 1 つ。中央に小さく描く" },
+    "chipBody": { "type": "transform.affine", "in": "chipShape", "stretch": [1.2, 0.85], "comment": "少しつぶして、ふぞろいな塊にする" },
+    "chipLight": { "type": "gradient.linear", "start": [0.5, "0.5 + $size * 0.03"], "end": [0.5, "0.5 - $size * 0.03"] },
+    "chipTone": { "type": "color.levels", "in": "chipLight", "outMin": 0.4, "outMax": 0.85 },
+    "chip": { "type": "composite.blend", "a": "chipBody", "b": "chipTone", "mode": "multiply", "comment": "破片も、明るい面と影の面に塗り分ける" },
+    "debrisBig": { "type": "particle.emit", "in": "chip", "count": 6, "origin": { "keys": [[0.45, [0.5, "0.82 - $size * 0.75"], "inQuad"], [1, [0.5, "0.82 - $size * 0.2"]]] }, "area": ["$size * 1.3", "$size * 0.9"], "direction": -90, "spread": 160, "distance": { "keys": [[0.45, 0, "outQuad"], [1, "$size * 0.8 * $scatter"]] }, "distanceJitter": 0.3, "life": 1, "stagger": 0, "scaleStart": { "keys": [[0.45, 1.1], [0.75, 0.9], [1, 0.35]] }, "scaleEnd": { "keys": [[0.45, 1.1], [0.75, 0.9], [1, 0.35]] }, "scaleJitter": 0.35, "fadeIn": 0, "fadeOut": 0.05, "align": true, "mode": "normal", "seed": "$seed", "comment": "砕けた大きい塊。t = 0.45 に一斉に飛ばしたいが、粒は t = 0 にしか一斉に出せない。全部を最初から出しておき、distance を 0.45 まで 0 にして、その場に留める。origin を inQuad で下げて、全部の粒に同じ落下を掛ける（重力の代わり）。scaleStart と scaleEnd に同じ keys を書いて、大きさを時刻で決める" },
+    "debrisSmall": { "type": "particle.emit", "in": "chip", "count": "$debris", "origin": { "keys": [[0.45, [0.5, "0.82 - $size * 0.75"], "inQuad"], [1, [0.5, "0.82 - $size * 0.25"]]] }, "area": ["$size * 0.5", "$size * 0.9"], "direction": -90, "spread": 170, "distance": { "keys": [[0.45, 0, "outQuad"], [1, "$size * 1.25 * $scatter"]] }, "distanceJitter": 0.35, "life": 1, "stagger": 0, "scaleStart": { "keys": [[0.45, 0.75], [0.8, 0.6], [1, 0.25]] }, "scaleEnd": { "keys": [[0.45, 0.75], [0.8, 0.6], [1, 0.25]] }, "scaleJitter": 0.5, "fadeIn": 0, "fadeOut": 0.05, "align": true, "mode": "normal", "seed": 17, "comment": "細かい破片。大きい塊より遠くへ飛ぶ。書き方は debrisBig と同じ" },
+    "debrisAll": { "type": "composite.blend", "a": "debrisSmall", "b": "debrisBig", "mode": "normal" },
+    "debrisGate": { "type": "color.opacity", "in": "debrisAll", "opacity": { "keys": [[0.45, 0], [0.45, 1]] }, "comment": "砕けるまで、破片を隠す" },
+    "pebbles": { "type": "particle.emit", "in": "chip", "count": 7, "origin": [0.5, 0.82], "area": ["$size * 1.6", 0], "direction": -90, "spread": 110, "distance": "$size", "distanceJitter": 0.6, "life": 0.42, "stagger": 0, "ease": "outCubic", "scaleStart": 0.7, "scaleEnd": 0.3, "scaleJitter": 0.4, "fadeIn": 0, "fadeOut": 0.2, "align": true, "mode": "normal", "seed": 21, "comment": "突き出すときに、地面から跳ね上がる小石" },
+
+    "solid": { "type": "composite.layers", "in1": "pebbles", "in2": "groundCut", "in3": "debrisGate", "mode": "normal", "comment": "小石、岩、破片を、グレーのまま 1 枚にまとめる" },
+    "tint": { "type": "color.ramp", "in": "solid", "stops": [[0, "#00000000"], [0.25, "darken(saturate(hue($color, -14), 1.25), $shade)"], [0.62, "$color"], [1, "lighten(hue($color, 8), 0.42)"]], "comment": "影と明るい面の色は、岩の色から作る" },
+    "edged": { "type": "filter.outline", "in": "tint", "widthPx": "$size * 4.5", "color": "darken(saturate(hue($color, -14), 1.25), $shade * 1.4)", "comment": "濃い縁。ひびのすき間も、この色で埋まる" },
+
+    "dustNoise": { "type": "noise.fbm", "scale": "2 / $size", "evolve": { "from": 0, "to": 0.6 }, "seed": "$seed" },
+    "puff": { "type": "shape.circle", "radius": "$size * 0.36", "softness": "radius * 0.5", "comment": "土煙のかたまり 1 つ。中央に描く" },
+    "dustPuffs": { "type": "particle.emit", "in": "puff", "count": 28, "origin": [0.5, "0.82 - $size * 0.08"], "area": ["$size * 2", "$size * 0.08"], "direction": -90, "spread": 60, "distance": "$size * 0.3", "distanceJitter": 0.5, "life": 0.45, "stagger": 1, "ease": "outCubic", "scaleStart": 0.45, "scaleEnd": 1.2, "scaleJitter": 0.4, "fadeIn": 0.1, "fadeOut": 0.6, "mode": "max", "seed": 9, "comment": "足元から、土煙が次々に湧く。重なって、もこもこした帯になる。t = 0〜0.55 の間に出るので、砕ける頃に最も多く、最後は空になる" },
+    "dustWarp": { "type": "distort.displace", "in": "dustPuffs", "map": "dustNoise", "amount": "$size * 0.1", "comment": "円の輪郭を、もくもくさせる" },
+    "dustTint": { "type": "color.ramp", "in": "dustWarp", "stops": [[0, "#00000000"], [0.25, "alpha(darken(saturate($color, 1.2), 0.25), 0.75)"], [0.7, "lighten(saturate($color, 0.75), 0.25)"]], "comment": "土煙の色も、岩の色から作る（淡く、彩度を落とす）" },
+    "dustLevel": { "type": "color.opacity", "in": "dustTint", "opacity": "$dust" },
+
+    "fissureShape": { "type": "shape.polygon", "sides": 6, "radius": "$size", "rotate": 30, "softness": 0.01, "comment": "左右がとがった六角形" },
+    "fissure": { "type": "transform.affine", "in": "fissureShape", "stretch": { "keys": [[0, [0.3, 0.1], "outExpo"], [0.15, [1, 0.11]]] }, "translate": [0, 0.32], "comment": "薄くつぶして、地面の割れ目にする。一気に左右へ走る" },
+    "fissureTint": { "type": "color.ramp", "in": "fissure", "stops": ["#00000000", "darken(saturate(hue($color, -14), 1.25), $shade * 1.5)"] },
+    "fissureFade": { "type": "color.opacity", "in": "fissureTint", "opacity": { "keys": [[0.75, 0.9], [1, 0]] } },
+
+    "all": { "type": "composite.layers", "in1": "fissureFade", "in2": "edged", "in3": "dustLevel", "mode": "normal", "comment": "下から、地割れ、岩と破片、土煙" },
+    "out": { "type": "output.spritesheet", "in": "all" }
+  }
+}

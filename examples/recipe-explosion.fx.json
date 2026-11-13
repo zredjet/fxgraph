@@ -14,22 +14,22 @@
 
     "fireShape": { "type": "shape.circle", "radius": { "keys": [[0, "$size * 0.3", "outExpo"], [0.35, "$size"], [0.9, "$size * 1.2"]] }, "softness": "radius * 0.7" },
     "fireWarp": { "type": "distort.displace", "in": "fireShape", "map": "turbulence", "amount": "$size * 0.35" },
-    "fireColor": { "type": "color.ramp", "in": "fireWarp", "stops": [[0, "#00000000"], [0.25, "#7a1200"], [0.5, "$fireColor"], [0.8, "#ffe9a0"], [1, "#ffffff"]] },
-    "fire": { "type": "filter.dissolve", "in": "fireColor", "amount": { "from": 0, "to": 1, "start": 0.3, "end": 0.85, "ease": "inQuad" }, "softness": 0.1, "edgeWidth": 0.12, "edgeColor": "#ff3a00", "scale": "1.3 / $size", "seed": "$seed" },
+    "fireColor": { "type": "color.ramp", "in": "fireWarp", "stops": [[0, "#00000000"], [0.25, "darken(saturate(hue($fireColor, -16), 1.2), 0.52)"], [0.5, "$fireColor"], [0.8, "lighten(hue($fireColor, 21), 0.59)"], [1, "#ffffff"]], "comment": "暗い縁と明るい芯の色は、炎の色から作る。暗い縁は、色相を少し戻して（橙なら赤へ）、彩度を上げて、暗くする。明るい芯は、色相を少し進めて（橙なら黄へ）、白へ寄せる。明るさだけを変えるより、炎らしくなる" },
+    "fire": { "type": "filter.dissolve", "in": "fireColor", "amount": { "from": 0, "to": 1, "start": 0.3, "end": 0.85, "ease": "inQuad" }, "softness": 0.1, "edgeWidth": 0.12, "edgeColor": "saturate(hue($fireColor, -12), 1.2)", "scale": "1.3 / $size", "seed": "$seed" },
 
     "smokeShape": { "type": "shape.circle", "center": { "from": [0.5, 0.5], "to": [0.5, 0.42], "start": 0.4 }, "radius": { "from": "$size * 0.6", "to": "$size * 1.5", "ease": "outCubic", "start": 0.15 }, "softness": "radius * 0.8" },
     "smokeWarp": { "type": "distort.displace", "in": "smokeShape", "map": "turbulence", "amount": "$size * 0.5" },
-    "smokeColor": { "type": "color.ramp", "in": "smokeWarp", "stops": [[0, "#00000000"], [0.35, "#2a2830c0"], [1, "$smokeColor"]] },
+    "smokeColor": { "type": "color.ramp", "in": "smokeWarp", "stops": [[0, "#00000000"], [0.35, "alpha(darken(saturate($smokeColor, 1.6), 0.59), 0.75)"], [1, "$smokeColor"]], "comment": "煙の影は、彩度を上げてから暗くして、半透明にする" },
     "smokeIn": { "type": "color.opacity", "in": "smokeColor", "opacity": { "keys": [[0.15, 0], [0.45, 0.95]] } },
     "smoke": { "type": "filter.dissolve", "in": "smokeIn", "amount": { "from": 0, "to": 1, "start": 0.62, "end": 1 }, "softness": 0.3, "scale": "1.04 / $size", "seed": 9 },
 
     "shock": { "type": "shape.ring", "radius": { "from": "$size * 0.5", "to": "$size * 1.7", "ease": "outCubic", "end": 0.6 }, "width": { "from": "$size * 0.16", "to": "$size * 0.02", "end": 0.6 }, "softness": 0.02 },
-    "shockColor": { "type": "color.ramp", "in": "shock", "stops": ["#00000000", "#ffd9a0"] },
+    "shockColor": { "type": "color.ramp", "in": "shock", "stops": ["#00000000", "lighten(hue($fireColor, 11), 0.59)"] },
     "shockFade": { "type": "color.opacity", "in": "shockColor", "opacity": { "keys": [[0, 0], [0.07, 0.75], [0.5, 0]] } },
 
     "spark": { "type": "shape.line", "start": { "from": ["0.5 + $size * 0.3", 0.5], "to": ["0.5 + $size * 1.5", 0.5], "ease": "outCubic", "end": 0.7 }, "end": { "from": ["0.5 + $size * 0.8", 0.5], "to": ["0.5 + $size * 1.75", 0.5], "ease": "outCubic", "end": 0.7 }, "width": "$size * 0.07", "taper": 1, "comment": "右向きの火花 1 本。sparks で放射状に複製する" },
     "sparks": { "type": "transform.radial", "in": "spark", "count": 11, "rotate": 17, "angleJitter": 0.8, "scaleJitter": 0.5, "mode": "max", "seed": "$seed" },
-    "sparkColor": { "type": "color.ramp", "in": "sparks", "stops": ["#00000000", "#ffb347", "#fff4d0"] },
+    "sparkColor": { "type": "color.ramp", "in": "sparks", "stops": ["#00000000", "lighten(hue($fireColor, 10), 0.2)", "lighten(hue($fireColor, 21), 0.8)"] },
     "sparkFade": { "type": "color.opacity", "in": "sparkColor", "opacity": { "keys": [[0.05, 0], [0.12, 1], [0.45, 1], [0.75, 0]] } },
 
     "flash": { "type": "shape.circle", "radius": { "from": "$size * 0.5", "to": "$size * 1.2", "end": 0.2 }, "softness": "radius" },

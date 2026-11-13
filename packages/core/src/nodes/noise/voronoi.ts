@@ -5,7 +5,7 @@ export default defineNode({
   summary: "セル状のノイズ（ボロノイ）。出力は不透明なグレースケール。mode で、点からの距離（泡、うろこ）、セルの境界（ひび、氷、網目）、セルごとの乱数（モザイク、結晶）を選ぶ",
   inputs: {},
   params: {
-    scale: p.number({ default: 6, min: 0.5, max: 64, doc: "短辺あたりのセルの数。大きいほど細かい" }),
+    scale: p.number({ default: 6, min: 0.5, max: 64, doc: "短辺あたりのセルの数。大きいほど細かい。模様の位置は、キャンバスの左上が基準（noise.fbm と同じ）。scale を変えると、左上を中心にセルが伸び縮みするので、キャンバスの中央の図形に掛かるセルの並びも変わる。図形の大きさを params で変えるときは、\"2.4 / $size\" のように反比例させると、図形に対するセルの細かさが保たれる" }),
     mode: p.enum({
       default: "distance",
       options: ["distance", "edge", "cell"],

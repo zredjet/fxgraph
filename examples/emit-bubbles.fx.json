@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "description": "沸き続ける泡。足元のよどみから、泡が次々に昇り、ふくらんで、はじける。毒のような、キャラクターに重ね続ける状態異常のループ素材。particle.emit の例（ループ）",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 12, "loop": true },
+  "params": {
+    "color": { "type": "color", "value": "#b44dff", "label": "色" },
+    "size": { "type": "number", "value": 0.075, "min": 0.045, "max": 0.1, "label": "泡の大きさ" },
+    "count": { "type": "int", "value": 9, "min": 3, "max": 24, "label": "泡の数" },
+    "rise": { "type": "number", "value": 0.5, "min": 0.2, "max": 0.6, "label": "昇る高さ" },
+    "seed": { "type": "int", "value": 4, "min": 0, "max": 99, "label": "泡の出方" }
+  },
+  "nodes": {
+    "bubbleBody": { "type": "shape.circle", "radius": "$size", "softness": "$size * 0.15", "comment": "泡 1 つを、キャンバスの中央に描く。bubbles が、これを粒の位置へ動かして複製する" },
+    "bubbleBodyDim": { "type": "color.opacity", "in": "bubbleBody", "opacity": 0.3, "comment": "中は薄く。tint で、半透明の暗い色になる" },
+    "bubbleRim": { "type": "shape.ring", "radius": "$size * 0.85", "width": "$size * 0.3", "softness": "$size * 0.12" },
+    "bubbleShine": { "type": "shape.circle", "center": ["0.5 - $size * 0.3", "0.5 - $size * 0.3"], "radius": "$size * 0.25", "softness": "radius * 0.5", "comment": "左上のつや" },
+    "bubble": { "type": "composite.layers", "in1": "bubbleBodyDim", "in2": "bubbleRim", "in3": "bubbleShine", "mode": "max" },
+    "bubbles": {
+      "type": "particle.emit",
+      "in": "bubble",
+      "count": "$count",
+      "origin": [0.5, 0.8],
+      "area": [0.6, 0.05],
+      "direction": -90,
+      "spread": 16,
+      "distance": "$rise",
+      "distanceJitter": 0.45,
+      "life": 0.6,
+      "stagger": 1,
+      "scaleStart": 0.35,
+      "scaleEnd": 1.15,
+      "scaleJitter": 0.5,
+      "fadeIn": 0.12,
+      "fadeOut": 0.08,
+      "mode": "max",
+      "seed": "$seed",
+      "comment": "足元の横長の範囲から、ほぼ真上へ。stagger が 1 なので、1 周の間に均等に散って出て、継ぎ目をまたいで続く。小さく出て、ふくらみ、fadeOut を短くして、はじけるように消す"
+    },
+
+    "poolShape": { "type": "shape.rect", "center": [0.5, 0.85], "width": 0.72, "height": 0.11, "cornerRadius": 0.055, "softness": 0.05, "comment": "足元のよどみ" },
+    "poolWobble": { "type": "noise.fbm", "scale": 4, "octaves": 2, "evolve": "0.4 + 0.4 * sin(t * TAU)", "seed": "$seed", "comment": "evolve を往復させて、ゆっくり沸かせる。1 周で元に戻る" },
+    "pool": { "type": "distort.displace", "in": "poolShape", "map": "poolWobble", "amount": 0.03 },
+    "poolDim": { "type": "color.opacity", "in": "pool", "opacity": 0.6 },
+
+    "shape": { "type": "composite.layers", "in1": "poolDim", "in2": "bubbles", "mode": "max" },
+    "tint": { "type": "color.ramp", "in": "shape", "stops": [[0, "#00000000"], [0.3, "alpha(darken($color, 0.5), 0.6)"], [0.65, "$color"], [1, "lighten($color, 0.5)"]], "comment": "薄い所（泡の中）は半透明の暗い色、濃い所（泡の縁、つや）は明るい色。どれも主役の色から作る" },
+    "aura": { "type": "filter.glow", "in": "tint", "radiusPx": 3, "strength": 0.8, "color": "$color", "mode": "behind" },
+    "out": { "type": "output.spritesheet", "in": "aura" }
+  }
+}

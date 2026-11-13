@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "description": "風のオーラ。キャラクターのまわりを、風の筋が回りながら巻き上がる。木の葉と塵が風に乗る。ループ素材で、最後のフレームが最初につながる",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 16, "loop": true },
+  "params": {
+    "color": { "type": "color", "value": "#86e3b0", "label": "風の色" },
+    "leaf": { "type": "color", "value": "#9ad63c", "label": "木の葉の色" },
+    "size": { "type": "number", "value": 0.36, "min": 0.24, "max": 0.4, "label": "大きさ（渦の半径）" },
+    "flat": { "type": "number", "value": 0.32, "min": 0.2, "max": 0.4, "label": "輪のつぶし（見下ろす角度）" },
+    "tilt": { "type": "number", "value": 12, "min": -16, "max": 16, "label": "渦の傾き（度）" },
+    "length": { "type": "number", "value": 220, "min": 90, "max": 300, "label": "風の筋の長さ（度）" },
+    "thickness": { "type": "number", "value": 0.12, "min": 0.05, "max": 0.16, "label": "風の筋の太さ" },
+    "leafSize": { "type": "number", "value": 1, "min": 0.5, "max": 1.6, "label": "木の葉の大きさ" },
+    "dust": { "type": "int", "value": 8, "min": 1, "max": 24, "label": "塵の数（手前と奥のそれぞれ）" },
+    "glow": { "type": "number", "value": 1, "min": 0, "max": 2, "label": "にじみの強さ" }
+  },
+  "nodes": {
+    "streakA": { "type": "shape.ring", "radius": "$size * (0.55 + 0.45 * fract(t))", "arcStart": "360 * t", "arcLength": "$length * sqrt(sin(PI * fract(t)))", "width": "$size * $thickness * sqrt(sin(PI * fract(t))) * (0.78 + 0.22 * sin((arcStart + arcLength / 2) * PI / 180)) / sqrt(0.5 * (1 + $flat * $flat) + 0.5 * (1 - $flat * $flat) * cos((2 * arcStart + arcLength) * PI / 180))", "softness": "width * 0.4", "taper": 0.7, "comment": "風の筋 1 本。真上から見た弧。fract(t + 位相) が筋の一生（0 で足元に生まれ、1 で頭上で消える）。弧は 1 ループで 1 周する。width の式: 一生の始めと終わりで細く、手前（下半分）で太く、奥で細く。最後の割り算は、bandA でつぶすと手前と奥の太さが flat 倍に減るので、その分を先に太らせる補正" },
+    "bandA": { "type": "transform.affine", "in": "streakA", "stretch": [1, "$flat"], "rotate": "$tilt", "translate": [0, "$size * (0.8 - 1.5 * fract(t))"], "comment": "縦につぶして楕円の軌道にし、一生に合わせて足元から頭上へ運ぶ" },
+    "streakB": { "type": "shape.ring", "radius": "$size * (0.55 + 0.45 * fract(t + 0.333))", "arcStart": "360 * t + 240", "arcLength": "$length * sqrt(sin(PI * fract(t + 0.333)))", "width": "$size * $thickness * sqrt(sin(PI * fract(t + 0.333))) * (0.78 + 0.22 * sin((arcStart + arcLength / 2) * PI / 180)) / sqrt(0.5 * (1 + $flat * $flat) + 0.5 * (1 - $flat * $flat) * cos((2 * arcStart + arcLength) * PI / 180))", "softness": "width * 0.4", "taper": 0.7, "comment": "streakA と同じ。一生の位相を 1/3、弧の向きを 240 度ずらす（3 本が、同じ高さを別々の向きで通る）" },
+    "bandB": { "type": "transform.affine", "in": "streakB", "stretch": [1, "$flat"], "rotate": "$tilt", "translate": [0, "$size * (0.8 - 1.5 * fract(t + 0.333))"] },
+    "streakC": { "type": "shape.ring", "radius": "$size * (0.55 + 0.45 * fract(t + 0.667))", "arcStart": "360 * t + 120", "arcLength": "$length * sqrt(sin(PI * fract(t + 0.667)))", "width": "$size * $thickness * sqrt(sin(PI * fract(t + 0.667))) * (0.78 + 0.22 * sin((arcStart + arcLength / 2) * PI / 180)) / sqrt(0.5 * (1 + $flat * $flat) + 0.5 * (1 - $flat * $flat) * cos((2 * arcStart + arcLength) * PI / 180))", "softness": "width * 0.4", "taper": 0.7, "comment": "streakA と同じ。一生の位相を 2/3、弧の向きを 120 度ずらす" },
+    "bandC": { "type": "transform.affine", "in": "streakC", "stretch": [1, "$flat"], "rotate": "$tilt", "translate": [0, "$size * (0.8 - 1.5 * fract(t + 0.667))"] },
+
+    "dustDash": { "type": "shape.line", "start": ["0.5 - max($size, 0.3) * 0.1", 0.5], "end": ["0.5 + max($size, 0.3) * 0.1", 0.5], "width": "max($size, 0.3) * 0.055", "softness": "width * 0.4", "taper": 1, "comment": "塵 1 つ。流れて見えるように、短い線にする。中央に右向きで描く。渦を小さくしても点につぶれないように、size 0.3 のときより小さくしない" },
+    "dustFront": { "type": "particle.emit", "in": "dustDash", "count": "$dust", "origin": ["0.5 + $size * 0.75", "0.5 + $size * 0.2"], "area": ["$size * 0.5", "$size * 1.3"], "direction": "$tilt - 172", "spread": 14, "distance": "$size * 1.6", "distanceJitter": 0.4, "life": 0.45, "scaleStart": 0.7, "scaleEnd": 1.1, "scaleJitter": 0.4, "fadeIn": 0.2, "fadeOut": 0.4, "align": true, "mode": "max", "seed": 5, "comment": "手前を、右から左へ流れる塵。風の筋が手前を通る向きに合わせる。粒はまっすぐにしか飛ばないので、軌道の手前側だけを直線で近似する" },
+    "dustBack": { "type": "particle.emit", "in": "dustDash", "count": "$dust", "origin": ["0.5 - $size * 0.7", "0.5 - $size * 0.1"], "area": ["$size * 0.5", "$size * 1.2"], "direction": "$tilt - 20", "spread": 14, "distance": "$size * 1.3", "distanceJitter": 0.4, "life": 0.45, "scaleStart": 0.5, "scaleEnd": 0.8, "scaleJitter": 0.4, "fadeIn": 0.2, "fadeOut": 0.4, "align": true, "mode": "max", "seed": 11, "comment": "奥を、左から右へ流れる塵。奥なので小さく" },
+
+    "windBands": { "type": "composite.layers", "in1": "bandA", "in2": "bandB", "in3": "bandC", "mode": "max" },
+    "thinLines": { "type": "color.ramp", "in": "windBands", "stops": [[0.5, "#00000000"], [1, "#ffffffb0"]], "comment": "筋の芯だけを残して細くし、少し暗くする。色はまだ付けない（白のまま）" },
+    "sideLines": { "type": "transform.affine", "in": "thinLines", "translate": ["$size * 0.03", "$size * 0.15"], "comment": "細くした筋を少し下へずらして、太い筋に沿う細い筋にする。1 本の線ではなく、線の束に見せる" },
+    "windLines": { "type": "composite.layers", "in1": "windBands", "in2": "sideLines", "mode": "max" },
+    "windSoft": { "type": "filter.blur", "in": "windLines", "radiusPx": "$size * 2.8", "comment": "つぶした輪の細い所は点線になるので、わずかにぼかして線をつなぐ" },
+    "windShape": { "type": "composite.layers", "in1": "windSoft", "in2": "dustBack", "in3": "dustFront", "mode": "max" },
+    "windTint": { "type": "color.ramp", "in": "windShape", "stops": [[0, "#00000000"], [0.2, "alpha(darken(saturate(hue($color, 18), 1.3), 0.45), 0.75)"], [0.45, "$color"], [0.75, "lighten($color, 0.5)"], [1, "lighten($color, 0.88)"]], "comment": "縁は、風の色から作った濃い色（色相を青へ少し回す）。明るい背景でも筋が読める。芯は白の手前で止めて、風の色を残す" },
+    "windGlow": { "type": "filter.glow", "in": "windTint", "radiusPx": "$size * 11", "strength": "$glow", "color": "$color", "mode": "behind" },
+
+    "leafShape": { "type": "shape.line", "start": ["0.5 - max($size, 0.3) * $leafSize * 0.15", 0.5], "end": ["0.5 + max($size, 0.3) * $leafSize * 0.15", 0.5], "width": "max($size, 0.3) * $leafSize * 0.13", "softness": "width * 0.5", "taper": 1, "comment": "木の葉 1 枚。両端のとがった形を、中央に右向きで描く。渦を小さくしても葉の形が読めるように、size 0.3 のときより小さくしない" },
+    "leafA": { "type": "transform.affine", "in": "leafShape", "translate": ["$size * (0.45 + 0.5 * fract(t + 0.1)) * cos(TAU * (t + 0.05))", "$size * (0.8 - 1.5 * fract(t + 0.1)) + $flat * $size * (0.45 + 0.5 * fract(t + 0.1)) * sin(TAU * (t + 0.05))"], "rotate": "360 * t + 20", "scale": "(0.8 + 0.2 * sin(TAU * (t + 0.05))) * sqrt(sin(PI * fract(t + 0.1)))", "comment": "葉を、つぶした円の軌道で 1 周させながら、足元から頭上へ運ぶ。奥では小さく。fract(t + 位相) が葉の一生で、生まれるときと消えるときに大きさが 0 になる。粒ごとに軌道を回る動きは particle.emit では書けないので、1 枚を 1 ノードにして、位相をずらして並べる" },
+    "leafB": { "type": "transform.affine", "in": "leafShape", "translate": ["$size * (0.45 + 0.5 * fract(t + 0.35)) * cos(TAU * (t + 0.6))", "$size * (0.8 - 1.5 * fract(t + 0.35)) + $flat * $size * (0.45 + 0.5 * fract(t + 0.35)) * sin(TAU * (t + 0.6))"], "rotate": "-360 * t + 80", "scale": "(0.8 + 0.2 * sin(TAU * (t + 0.6))) * sqrt(sin(PI * fract(t + 0.35)))" },
+    "leafC": { "type": "transform.affine", "in": "leafShape", "translate": ["$size * (0.45 + 0.5 * fract(t + 0.6)) * cos(TAU * (t + 0.3))", "$size * (0.8 - 1.5 * fract(t + 0.6)) + $flat * $size * (0.45 + 0.5 * fract(t + 0.6)) * sin(TAU * (t + 0.3))"], "rotate": "360 * t + 140", "scale": "(0.8 + 0.2 * sin(TAU * (t + 0.3))) * sqrt(sin(PI * fract(t + 0.6)))" },
+    "leafD": { "type": "transform.affine", "in": "leafShape", "translate": ["$size * (0.45 + 0.5 * fract(t + 0.85)) * cos(TAU * (t + 0.8))", "$size * (0.8 - 1.5 * fract(t + 0.85)) + $flat * $size * (0.45 + 0.5 * fract(t + 0.85)) * sin(TAU * (t + 0.8))"], "rotate": "-360 * t + 200", "scale": "(0.8 + 0.2 * sin(TAU * (t + 0.8))) * sqrt(sin(PI * fract(t + 0.85)))" },
+    "leaves": { "type": "composite.layers", "in1": "leafA", "in2": "leafB", "in3": "leafC", "in4": "leafD", "mode": "max" },
+    "leafTint": { "type": "color.ramp", "in": "leaves", "stops": [[0, "#00000000"], [0.3, "darken(saturate(hue($leaf, 20), 1.2), 0.55)"], [0.6, "$leaf"], [1, "lighten(hue($leaf, -12), 0.4)"]], "comment": "葉の縁は濃い緑、中央の筋は明るい黄緑。どちらも葉の色から作る" },
+
+    "windAndLeaves": { "type": "composite.blend", "a": "windGlow", "b": "leafTint", "mode": "normal" },
+    "out": { "type": "output.spritesheet", "in": "windAndLeaves" }
+  }
+}

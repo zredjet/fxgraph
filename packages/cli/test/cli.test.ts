@@ -101,7 +101,7 @@ describe("fxgraph nodes", () => {
     expect(result.status).toBe(0);
     const types = result.stdout.split("\n").map((line) => line.split(/\s+/)[0]).filter((word) => word?.includes("."));
     expect(types).toEqual([...registry.keys()]);
-    expect(types).toHaveLength(34);
+    expect(types).toHaveLength(35);
   });
 
   it("type を指定すると、入力、パラメータ、使用例を出す", () => {
@@ -117,10 +117,30 @@ describe("fxgraph nodes", () => {
       '"glow": { "type": "filter.glow", "in": "<接続元のノード ID>" }',
       '"glow": { "type": "filter.glow", "in": "<接続元のノード ID>", "radiusPx": 8, "strength": 1.2, "color": "#3aa0ff", "mode": "behind" }',
       "式で使える関数: min、max、clamp",
+      "色の式の関数: mix(色, 色, 割合)、darken(色, 量)、lighten(色, 量)、alpha(色, 倍率)",
     ];
     for (const word of words) {
       expect(result.stdout).toContain(word);
     }
+  });
+
+  it("type は、いくつでも並べて書ける。値の書き方の注記は、最後に 1 回だけ出す", () => {
+    const result = runCli("nodes", "shape.ring", "transform.affine", "particle.emit");
+    expect(result.status).toBe(0);
+    for (const type of ["shape.ring", "transform.affine", "particle.emit"]) expect(result.stdout).toContain(`${type}\n  `);
+    expect(result.stdout.split("式で使える関数:")).toHaveLength(2);
+    expect(result.stdout.indexOf("式で使える関数:")).toBeGreaterThan(result.stdout.indexOf('"emit": { "type": "particle.emit"'));
+    // 1 つずつ呼ぶより短い。
+    const separate = ["shape.ring", "transform.affine", "particle.emit"].map((type) => runCli("nodes", type).stdout.length);
+    expect(result.stdout.length).toBeLessThan(separate.reduce((sum, length) => sum + length, 0));
+    // --json は配列になる。
+    const list = JSON.parse(runCli("nodes", "shape.ring", "transform.affine", "--json").stdout) as { type: string }[];
+    expect(list.map((item) => item.type)).toEqual(["shape.ring", "transform.affine"]);
+    // どれか 1 つでも未知なら、エラーにする。
+    const unknown = runCli("nodes", "shape.ring", "transform.afine");
+    expect(unknown.status).toBe(1);
+    expect(unknown.stdout).toBe("");
+    expect(unknown.stderr).toContain('直し方: "transform.affine" を使う。');
   });
 
   it("--json で機械可読にする", () => {
@@ -258,8 +278,53 @@ describe("スキル（skills/fxgraph）", () => {
   });
 });
 
+describe("レシピの色（色の式で作った影、縁、明るい色）", () => {
+  type Stops = { kind: string; gradient?: { stops: { color: readonly number[] }[] }; value?: unknown };
+  /** 検証を通した後の、ノードのパラメータ。 */
+  function params(recipe: string, node: string): Record<string, Stops> {
+    const result = validateText(readFileSync(join(root, `examples/recipe-${recipe}.fx.json`), "utf8"), registry);
+    expect(result.issues, recipe).toEqual([]);
+    return result.graph!.nodes[node]!.params as unknown as Record<string, Stops>;
+  }
+  /** プリマルチプライドの色を、ファイルに書く形（8 ビット、ストレートアルファ）にする。 */
+  function bytes(color: readonly number[]): number[] {
+    const alpha = color[3]!;
+    return [0, 1, 2].map((i) => Math.round((alpha > 0 ? color[i]! / alpha : 0) * 255)).concat(Math.round(alpha * 255));
+  }
+  function parse(hex: string): number[] {
+    const digits = hex.slice(1).padEnd(8, "f");
+    return [0, 2, 4, 6].map((i) => parseInt(digits.slice(i, i + 2), 16));
+  }
+  /** 色の式に書き換える前に、手で決めてあった色に近いこと。各チャンネル 3 階調以内。 */
+  function near(actual: readonly number[], hex: string, what: string): void {
+    const got = bytes(actual);
+    parse(hex).forEach((value, i) => expect(Math.abs(got[i]! - value), `${what}: ${got.join(",")} と ${hex}`).toBeLessThanOrEqual(3));
+  }
+  const stop = (param: Stops, index: number): readonly number[] => param.gradient!.stops[index]!.color;
+
+  it("爆発: 既定の炎の色（#ff7a1a）では、暗い赤の縁、赤い残り火、黄の芯になる", () => {
+    const fire = params("explosion", "fireColor").stops!;
+    near(stop(fire, 1), "#7a1200", "炎の暗い縁");
+    near(stop(fire, 3), "#ffe9a0", "炎の明るい芯");
+    near(params("explosion", "fire").edgeColor!.value as number[], "#ff3a00", "溶ける縁");
+    near(stop(params("explosion", "shockColor").stops!, 1), "#ffd9a0", "衝撃波");
+    const spark = params("explosion", "sparkColor").stops!;
+    near(stop(spark, 1), "#ffb347", "火花");
+    near(stop(spark, 2), "#fff4d0", "火花の明るい所");
+    near(stop(params("explosion", "smokeColor").stops!, 1), "#2a2830c0", "煙の影");
+  });
+
+  it("結晶と煙: 既定の色では、影の色が、深い青（#1c3f8c）と、紫がかった灰色（#4a4654）になる", () => {
+    const crystal = params("shatter", "tint").stops!;
+    near(stop(crystal, 1), "#1c3f8c", "結晶の影");
+    near(stop(crystal, 3), "#f2fbff", "結晶の明るい面");
+    near(params("shatter", "edged").color!.value as number[], "#1c3f8c", "結晶の縁");
+    near(stop(params("smoke", "tint").stops!, 1), "#4a4654", "煙の影");
+  });
+});
+
 describe("Phase 1 の検証で作られたグラフ（examples/verification）", () => {
-  it.each(["heal", "poison", "ice"])("%s は、エラーも警告もなく検証を通る", (name) => {
+  it.each(["heal", "poison", "ice", "thunder", "rock", "wind"])("%s は、エラーも警告もなく検証を通る", (name) => {
     const result = runCli("validate", `examples/verification/${name}.fx.json`);
     expect(result.stdout).toBe(`ok examples/verification/${name}.fx.json（警告 0 件）\n`);
   });

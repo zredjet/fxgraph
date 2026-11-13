@@ -1,0 +1,666 @@
+import { spawn } from "node:child_process";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium, type Browser, type Page } from "playwright";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { registry } from "@fxgraph/core";
+import { addNode, autoLayout, clearLayout, removeNode, setGraphParamValue, setLayout, type LayoutNode } from "@fxgraph/core/edit";
+import { CHROMIUM_ARGS } from "../src/browser";
+import { startEditorServer, type ChangeEvent, type EditorServer, type GraphResponse } from "../src/editor/server";
+import { root, runCli } from "./helpers";
+
+const cli = fileURLToPath(new URL("../dist/fxgraph.js", import.meta.url));
+const shockwave = readFileSync(join(root, "examples/shockwave.fx.json"), "utf8");
+
+/** 「数秒以内に反映される」（ROADMAP の Phase 2 の完了条件）の上限。 */
+const REFLECT_MS = 3000;
+
+async function getGraph(server: EditorServer): Promise<GraphResponse> {
+  const response = await fetch(`${server.url}api/graph`);
+  expect(response.status).toBe(200);
+  return (await response.json()) as GraphResponse;
+}
+
+function put(server: EditorServer, body: unknown, headers: Record<string, string> = {}): Promise<Response> {
+  return fetch(`${server.url}api/graph`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", ...headers },
+    body: typeof body === "string" ? body : JSON.stringify(body),
+  });
+}
+
+/** /api/events を読む。next() は、次の通知が来るまで待つ。 */
+async function openEvents(server: EditorServer): Promise<{ next(timeoutMs?: number): Promise<ChangeEvent>; close(): Promise<void> }> {
+  const controller = new AbortController();
+  const response = await fetch(`${server.url}api/events`, { signal: controller.signal });
+  const reader = response.body!.getReader();
+  const decoder = new TextDecoder();
+  const queue: ChangeEvent[] = [];
+  let wake: (() => void) | undefined;
+  const pump = (async () => {
+    let buffer = "";
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        for (let end = buffer.indexOf("\n\n"); end >= 0; end = buffer.indexOf("\n\n")) {
+          const data = buffer
+            .slice(0, end)
+            .split("\n")
+            .find((line) => line.startsWith("data: "));
+          buffer = buffer.slice(end + 2);
+          if (data) {
+            queue.push(JSON.parse(data.slice(6)) as ChangeEvent);
+            wake?.();
+          }
+        }
+      }
+    } catch {
+      // close() で中断した。
+    }
+  })();
+  return {
+    async next(timeoutMs = REFLECT_MS) {
+      const deadline = Date.now() + timeoutMs;
+      while (queue.length === 0) {
+        const left = deadline - Date.now();
+        if (left <= 0) throw new Error("変更の通知が来ませんでした。");
+        await new Promise<void>((resolve) => {
+          wake = resolve;
+          setTimeout(resolve, left);
+        });
+      }
+      return queue.shift()!;
+    },
+    async close() {
+      controller.abort();
+      await pump;
+    },
+  };
+}
+
+describe("エディタのサーバー", () => {
+  let dir: string;
+  let file: string;
+  let server: EditorServer;
+
+  beforeEach(async () => {
+    dir = mkdtempSync(join(tmpdir(), "fxgraph-editor-"));
+    file = join(dir, "shockwave.fx.json");
+    writeFileSync(file, shockwave);
+    server = await startEditorServer({ file, port: 0 });
+  });
+
+  afterEach(async () => {
+    await server.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("ファイルの中身と、そのハッシュを返す", async () => {
+    const graph = await getGraph(server);
+    expect(graph.text).toBe(shockwave);
+    expect(graph.name).toBe("shockwave.fx.json");
+    expect(graph.revision).toMatch(/^[0-9a-f]{16}$/);
+    expect(graph.images).toEqual({});
+  });
+
+  it("書き戻すと、ファイルが変わる。変えていない行は変わらない", async () => {
+    const graph = await getGraph(server);
+    const edited = setGraphParamValue(graph.text, "power", 2);
+    const response = await put(server, { text: edited, baseRevision: graph.revision });
+    expect(response.status).toBe(200);
+    const { revision } = (await response.json()) as { revision: string };
+    expect(readFileSync(file, "utf8")).toBe(edited);
+    expect((await getGraph(server)).revision).toBe(revision);
+
+    const before = shockwave.split("\n");
+    const after = edited.split("\n");
+    expect(after).toHaveLength(before.length);
+    expect(after.filter((line, index) => line !== before[index])).toEqual(['    "power": { "type": "number", "value": 2, "min": 0, "max": 3, "label": "光の強さ" }']);
+    // 途中の書きかけのファイルを残さない。
+    expect(readdirSync(dir)).toEqual(["shockwave.fx.json"]);
+  });
+
+  it("外部でファイルが変わると、数秒以内に知らせる", async () => {
+    const events = await openEvents(server);
+    const first = await events.next();
+    expect(first.revision).toBe((await getGraph(server)).revision);
+
+    const started = Date.now();
+    writeFileSync(file, setGraphParamValue(shockwave, "power", 3));
+    const changed = await events.next();
+    expect(Date.now() - started).toBeLessThan(REFLECT_MS);
+    expect(changed.revision).not.toBe(first.revision);
+    expect((await getGraph(server)).revision).toBe(changed.revision);
+    await events.close();
+  });
+
+  it("自分の書き込みも知らせる。中身が同じ書き込みは知らせない", async () => {
+    const events = await openEvents(server);
+    const first = await events.next();
+    const edited = setGraphParamValue(shockwave, "power", 2);
+    const response = await put(server, { text: edited, baseRevision: first.revision });
+    const { revision } = (await response.json()) as { revision: string };
+    expect((await events.next()).revision).toBe(revision);
+
+    writeFileSync(file, edited);
+    await expect(events.next(1500)).rejects.toThrow();
+    await events.close();
+  });
+
+  it("古い中身を元にした書き込みは断り、今の中身を返す（外部の変更を上書きしない）", async () => {
+    const graph = await getGraph(server);
+    const external = setGraphParamValue(shockwave, "color", "#40a0ff");
+    writeFileSync(file, external);
+    const response = await put(server, { text: setGraphParamValue(graph.text, "power", 2), baseRevision: graph.revision });
+    expect(response.status).toBe(409);
+    const current = (await response.json()) as GraphResponse;
+    expect(current.text).toBe(external);
+    expect(readFileSync(file, "utf8")).toBe(external);
+
+    // 返ってきた中身を元にやり直せば、書ける。
+    const retried = await put(server, { text: setGraphParamValue(current.text, "power", 2), baseRevision: current.revision });
+    expect(retried.status).toBe(200);
+    expect(readFileSync(file, "utf8")).toContain('"value": "#40a0ff"');
+    expect(readFileSync(file, "utf8")).toContain('"value": 2,');
+  });
+
+  it("JSON として読めない中身と、形の違う本文は書かない", async () => {
+    const { revision } = await getGraph(server);
+    expect((await put(server, { text: '{ "version": 1, ', baseRevision: revision })).status).toBe(422);
+    expect((await put(server, { text: 5, baseRevision: revision })).status).toBe(400);
+    expect((await put(server, { baseRevision: revision })).status).toBe(400);
+    expect((await put(server, "{ broken")).status).toBe(400);
+    expect((await put(server, { text: shockwave, baseRevision: revision }, { "Content-Type": "text/plain" })).status).toBe(415);
+    expect(readFileSync(file, "utf8")).toBe(shockwave);
+  });
+
+  it("検証エラーのあるグラフは書ける（編集の途中の状態）", async () => {
+    const { revision } = await getGraph(server);
+    const broken = shockwave.replace('"in": "ring", ', "");
+    expect((await put(server, { text: broken, baseRevision: revision })).status).toBe(200);
+    expect(readFileSync(file, "utf8")).toBe(broken);
+  });
+
+  it("別のサイトからの書き込みを断る", async () => {
+    const { revision } = await getGraph(server);
+    const response = await put(server, { text: setGraphParamValue(shockwave, "power", 2), baseRevision: revision }, { Origin: "http://evil.example" });
+    expect(response.status).toBe(403);
+    expect(readFileSync(file, "utf8")).toBe(shockwave);
+    const own = await put(server, { text: setGraphParamValue(shockwave, "power", 2), baseRevision: revision }, { Origin: `http://127.0.0.1:${server.port}` });
+    expect(own.status).toBe(200);
+  });
+
+  it("127.0.0.1 と localhost 以外の名前でのアクセスを断る", async () => {
+    const status = await new Promise<number>((resolve, reject) => {
+      const outgoing = request({ host: "127.0.0.1", port: server.port, path: "/api/graph", headers: { Host: "evil.example" } }, (response) => {
+        response.resume();
+        resolve(response.statusCode ?? 0);
+      });
+      outgoing.on("error", reject);
+      outgoing.end();
+    });
+    expect(status).toBe(403);
+  });
+
+  it("ファイルが消えると知らせ、戻るとまた知らせる", async () => {
+    const events = await openEvents(server);
+    const first = await events.next();
+    rmSync(file);
+    expect((await events.next()).revision).toBeNull();
+    expect((await fetch(`${server.url}api/graph`)).status).toBe(404);
+    writeFileSync(file, shockwave);
+    expect((await events.next()).revision).toBe(first.revision);
+    await events.close();
+  });
+
+  it("ページには、外部を読み込ませない設定を付ける", async () => {
+    const page = await fetch(server.url);
+    expect(page.status).toBe(200);
+    expect(page.headers.get("content-type")).toContain("text/html");
+    expect(page.headers.get("content-security-policy")).toContain("default-src 'self'");
+    const html = await page.text();
+    expect(html).not.toMatch(/https?:\/\//);
+    // 画面のバンドル。ページが読み込むのは、この 2 つだけ。
+    const script = await fetch(`${server.url}editor.js`);
+    expect(script.status).toBe(200);
+    expect(script.headers.get("content-type")).toContain("text/javascript");
+    const style = await fetch(`${server.url}editor.css`);
+    expect(style.status).toBe(200);
+    expect(style.headers.get("content-type")).toContain("text/css");
+    // スタイルは、外部の書体やスタイルシートを読み込まない。
+    expect(await style.text()).not.toMatch(/@import|url\(\s*["']?https?:/);
+    expect((await fetch(`${server.url}nothing`)).status).toBe(404);
+    expect((await fetch(`${server.url}fxgraph.js`)).status).toBe(404);
+  });
+});
+
+describe("エディタのサーバー: 画像", () => {
+  let dir: string;
+  let server: EditorServer;
+
+  beforeEach(async () => {
+    dir = mkdtempSync(join(tmpdir(), "fxgraph-editor-"));
+    cpSync(join(root, "examples/sprite-hit.fx.json"), join(dir, "sprite-hit.fx.json"));
+    mkdirSync(join(dir, "assets"));
+    cpSync(join(root, "examples/assets/slime-bounce.png"), join(dir, "assets/slime-bounce.png"));
+    server = await startEditorServer({ file: join(dir, "sprite-hit.fx.json"), port: 0 });
+  });
+
+  afterEach(async () => {
+    await server.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("グラフが読み込む画像だけを渡す", async () => {
+    const graph = await getGraph(server);
+    const entry = graph.images["assets/slime-bounce.png"]!;
+    expect(entry).toMatchObject({ width: 64, height: 16 });
+    if (!("key" in entry)) throw new Error("画像を読めていません。");
+    const image = (await (await fetch(`${server.url}api/image/${entry.key}`)).json()) as { width: number; height: number; data: string };
+    expect(image.width).toBe(64);
+    expect(Buffer.from(image.data, "base64")).toHaveLength(64 * 16 * 4);
+    expect((await fetch(`${server.url}api/image/0000000000000000`)).status).toBe(404);
+    expect((await fetch(`${server.url}api/image/..%2F..%2Fpackage.json`)).status).toBe(404);
+  });
+
+  it("画像が変わると知らせる。画像がなければ、理由を返す", async () => {
+    const events = await openEvents(server);
+    const first = await events.next();
+    cpSync(join(root, "examples/assets/slime.png"), join(dir, "assets/slime-bounce.png"));
+    const changed = await events.next();
+    expect(changed.revision).toBe(first.revision);
+    expect(changed.imagesRevision).not.toBe(first.imagesRevision);
+
+    rmSync(join(dir, "assets/slime-bounce.png"));
+    await events.next();
+    const entry = (await getGraph(server)).images["assets/slime-bounce.png"]!;
+    expect("error" in entry && entry.error).toContain("assets/slime-bounce.png");
+    await events.close();
+  });
+});
+
+describe("fxgraph editor", () => {
+  it("引数の誤りを 4 点で示す", () => {
+    const none = runCli("editor");
+    expect(none.status).toBe(1);
+    expect(none.stderr).toContain("E_ARGS");
+    const missing = runCli("editor", "out/nothing.fx.json");
+    expect(missing.status).toBe(1);
+    expect(missing.stderr).toContain("E_FILE");
+    expect(missing.stderr).toContain("fxgraph new");
+    const port = runCli("editor", "examples/shockwave.fx.json", "--port", "99999");
+    expect(port.status).toBe(1);
+    expect(port.stderr).toContain("--port");
+  });
+
+  it("起動して URL を表示し、Ctrl+C で終わる", async () => {
+    const child = spawn(process.execPath, [cli, "editor", "examples/shockwave.fx.json", "--no-open"], { cwd: root });
+    let stdout = "";
+    child.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
+    const exit = new Promise<number | null>((resolve) => child.on("exit", (code) => resolve(code)));
+    try {
+      const deadline = Date.now() + 10_000;
+      while (!/エディタ: (http:\/\/127\.0\.0\.1:\d+\/)/.test(stdout)) {
+        if (Date.now() > deadline) throw new Error(`起動しませんでした。出力: ${stdout}`);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      const url = /エディタ: (http:\/\/127\.0\.0\.1:\d+\/)/.exec(stdout)![1]!;
+      const graph = (await (await fetch(`${url}api/graph`)).json()) as GraphResponse;
+      expect(graph.text).toBe(shockwave);
+      expect(stdout).toContain("終了するには Ctrl+C");
+    } finally {
+      child.kill("SIGINT");
+    }
+    expect(await exit).toBe(0);
+  });
+
+  it("使われているポートを指定すると、直し方を示す", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "fxgraph-editor-"));
+    writeFileSync(join(dir, "a.fx.json"), shockwave);
+    const server = await startEditorServer({ file: join(dir, "a.fx.json"), port: 0 });
+    try {
+      const result = runCli("editor", "examples/shockwave.fx.json", "--no-open", "--port", String(server.port));
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("E_PORT");
+    } finally {
+      await server.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+/** examples/ 以下のグラフファイル。フォルダの中も探す。 */
+function graphFiles(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) return graphFiles(path);
+    return entry.name.endsWith(".fx.json") ? [path] : [];
+  });
+}
+
+describe("編集の操作: examples の全グラフ", () => {
+  const files = [...graphFiles(join(root, "examples")), ...graphFiles(join(root, "skills"))].map((path) => path.slice(root.length));
+
+  it.each(files)("%s は、足して消す、位置を書いて消す、で元の文字列に戻る", (name) => {
+    const text = readFileSync(join(root, name), "utf8");
+    const added = addNode(text, registry, "shape.circle", { values: { radius: 0.1 } });
+    expect(added.text.split("\n").length).toBe(text.split("\n").length + 1);
+    expect(removeNode(added.text, registry, added.id)).toBe(text);
+
+    const json = JSON.parse(text) as { nodes: Record<string, Record<string, unknown>> };
+    const nodes: LayoutNode[] = Object.entries(json.nodes).map(([id, node]) => ({
+      id,
+      inputs: Object.keys(registry.get(String(node.type))?.inputs ?? {}).flatMap((input) => (typeof node[input] === "string" ? [node[input] as string] : [])),
+    }));
+    const placed = setLayout(text, autoLayout(nodes));
+    expect(Object.keys((JSON.parse(placed) as { layout: object }).layout)).toEqual(Object.keys(json.nodes));
+    // ノードの行は、位置を書いても変わらない。
+    expect(placed.startsWith(text.slice(0, text.lastIndexOf("}", text.lastIndexOf("}") - 1)))).toBe(true);
+    expect(clearLayout(placed)).toBe(text);
+  });
+});
+
+describe("エディタの画面（ヘッドレス Chromium）", () => {
+  let browser: Browser;
+  let dir: string;
+  let file: string;
+  let server: EditorServer;
+  let page: Page;
+  /** ページが、このサーバー以外へ出したリクエスト。 */
+  let external: string[];
+  /** ページの中で起きたエラー。 */
+  let failures: string[];
+
+  beforeAll(async () => {
+    browser = await chromium.launch({ headless: true, args: CHROMIUM_ARGS });
+  });
+
+  afterAll(async () => {
+    await browser.close();
+  });
+
+  async function openEditor(example: string): Promise<void> {
+    const text = readFileSync(join(root, "examples", example), "utf8");
+    file = join(dir, example);
+    writeFileSync(file, text);
+    server = await startEditorServer({ file, port: 0 });
+    page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    page.setDefaultTimeout(10_000);
+    page.on("request", (outgoing) => {
+      if (!outgoing.url().startsWith(server.url)) external.push(outgoing.url());
+    });
+    page.on("pageerror", (error) => failures.push(error.message));
+    await page.goto(server.url);
+    await page.locator('.fx-app[data-phase="ready"]').waitFor();
+    await page.locator(".fx-view__canvas").waitFor();
+  }
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "fxgraph-editor-"));
+    external = [];
+    failures = [];
+  });
+
+  afterEach(async () => {
+    // どのテストでも、ページは外部へ何も読みに行かず、エラーも起こさない。
+    expect(external).toEqual([]);
+    expect(failures).toEqual([]);
+    await page.close();
+    await server.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  /** 書き込みが済むまで待って、ファイルの中身を返す。 */
+  const saved = async (): Promise<string> => {
+    await page.locator('.fx-app[data-sync="synced"]').waitFor();
+    return readFileSync(file, "utf8");
+  };
+  /** before と after で、中身が違う行（after の側）。 */
+  const changedLines = (before: string, after: string): string[] => {
+    const rest = before.split("\n");
+    return after.split("\n").filter((line) => {
+      const index = rest.indexOf(line);
+      if (index < 0) return true;
+      rest.splice(index, 1);
+      return false;
+    });
+  };
+  /** 「調整」画面のプレビューの絵。 */
+  const preview = (): Promise<string> => page.evaluate('document.querySelector(".fx-view__canvas").toDataURL()');
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+
+  it("開くと「調整」画面を出す。調整値を変えると、プレビューが変わり、ファイルの、その値の行だけが変わる", async () => {
+    await openEditor("shockwave.fx.json");
+    expect(await page.title()).toBe("fxgraph editor");
+    expect(await page.locator(".fx-bar__file").textContent()).toBe("shockwave.fx.json");
+    expect(await page.locator('[data-testid="validation"]').textContent()).toBe("検証は問題なし");
+    expect(await page.locator('[data-testid="sync"]').textContent()).toBe("ファイルと同期済み");
+    expect(await page.evaluate('[document.querySelector(".fx-view__canvas").width, document.querySelector(".fx-view__canvas").height]')).toEqual([128, 128]);
+    // 既定はダーク。
+    expect(await page.evaluate("document.documentElement.dataset.theme")).toBe("dark");
+    expect(await page.locator(".fx-frame").count()).toBe(16);
+
+    await button("フレーム 7").click();
+    expect(await page.locator('[data-testid="frame-count"]').textContent()).toBe("7 / 16");
+    const before = await preview();
+
+    // 色を変える（色のコードの欄）。
+    await page.getByLabel("色のコード").fill("#2060ff");
+    await page.keyboard.press("Enter");
+    let text = await saved();
+    expect(changedLines(shockwave, text)).toEqual(['    "color": { "type": "color", "value": "#2060ff", "label": "色" },']);
+    expect(await preview()).not.toBe(before);
+
+    // 光の強さを変える（スライダー）。矢印キーで 1 刻み動かす。
+    await page.getByLabel("光の強さ", { exact: true }).focus();
+    await page.keyboard.press("ArrowRight");
+    text = await saved();
+    expect(changedLines(shockwave, text)).toEqual([
+      '    "color": { "type": "color", "value": "#2060ff", "label": "色" },',
+      '    "power": { "type": "number", "value": 1.01, "min": 0, "max": 3, "label": "光の強さ" }',
+    ]);
+
+    // キャンバスの設定。
+    await page.getByLabel("フレーム数").fill("12");
+    await page.keyboard.press("Enter");
+    text = await saved();
+    expect(text).toContain('"canvas": { "size": [128, 128], "frames": 12, "fps": 24, "loop": false }');
+    await page.locator(".fx-frame").nth(11).waitFor();
+    expect(await page.locator(".fx-frame").count()).toBe(12);
+
+    // 元に戻す。3 回で、元のファイルと 1 バイトも違わなくなる。
+    for (let i = 0; i < 3; i++) await button("元に戻す").click();
+    expect(await saved()).toBe(shockwave);
+    expect(await button("元に戻す").isDisabled()).toBe(true);
+
+    // 明るい表示に切り替えられる。
+    await button("明るい表示に切り替える").click();
+    expect(await page.evaluate("document.documentElement.dataset.theme")).toBe("light");
+    if (process.env.EDITOR_SCREENSHOT) await page.screenshot({ path: `${process.env.EDITOR_SCREENSHOT}-tune.png` });
+  });
+
+  it("開いたままファイルが外部で変わると、数秒以内に反映し、何が変わったかを知らせる。検証を通らない間は、直前の絵のまま", async () => {
+    await openEditor("shockwave.fx.json");
+    await button("フレーム 7").click();
+    const before = await preview();
+
+    // Claude がファイルを編集した、という想定。色を青に変える。
+    const edited = setGraphParamValue(shockwave, "color", "#2060ff");
+    const started = Date.now();
+    writeFileSync(file, edited);
+    await page.locator(".fx-notice").waitFor({ timeout: REFLECT_MS });
+    expect(Date.now() - started).toBeLessThan(REFLECT_MS);
+    expect(await page.locator(".fx-notice__title").textContent()).toBe("ファイルが外部で変更されました");
+    expect(await page.locator(".fx-notice__line").allTextContents()).toEqual(["調整値「色」が #ffb347 から #2060ff になりました。"]);
+    expect(await page.getByLabel("色のコード").inputValue()).toBe("#2060ff");
+    const after = await preview();
+    expect(after).not.toBe(before);
+
+    // 検証を通らない中身になった。件数と一覧を出し、絵は直前のまま。
+    writeFileSync(file, edited.replace('"radiusPx": 6', '"radius": 6'));
+    await page.locator('[data-testid="validation"]', { hasText: "エラー 1 件" }).waitFor({ timeout: REFLECT_MS });
+    expect(await page.locator(".fx-view__note").textContent()).toBe("検証を通るまで、プレビューは直前に描けた絵を表示します。");
+    expect(await preview()).toBe(after);
+    await page.locator('[data-testid="validation"]').click();
+    const problem = page.locator(".fx-problem");
+    // コード、場所、メッセージ、直し方の 4 点（`fxgraph validate` と同じ）。
+    expect(await problem.locator(".fx-problem__code").textContent()).toBe("エラーE_UNKNOWN_KEY");
+    expect(await problem.locator(".fx-problem__path").textContent()).toBe("nodes.glow.radius");
+    expect(await problem.locator("p").allTextContents()).toEqual(['ノード "glow"（filter.glow）に "radius" というパラメータはありません。', '直し方: "radiusPx" を使う。']);
+    // そのノードを開く。「グラフ」画面へ移り、ノードに「エラー」の印が付いている。
+    await button("glow を開く").click();
+    expect(await page.locator(".fx-inspector__title h2").textContent()).toBe("glow");
+    expect(await page.locator('[data-node="glow"] .az-badge').textContent()).toBe("エラー");
+    await button("調整").click();
+
+    // JSON として読めない中身になった。場所を知らせ、直前の内容を出したまま、編集を止める。
+    writeFileSync(file, edited.replace('"version": 1,', '"version": 1,,'));
+    await page.locator(".fx-banners .az-alert__title", { hasText: "ファイルを JSON として読めません" }).waitFor({ timeout: REFLECT_MS });
+    expect(await page.locator(".fx-banners .az-alert__body").textContent()).toContain("2 行 16 列に構文エラーがあります。");
+    expect(await page.getByLabel("色のコード").isDisabled()).toBe(true);
+    expect(await page.locator('[data-testid="sync"]').textContent()).toBe("編集できません");
+    expect(await preview()).toBe(after);
+
+    // 直ると、読み直して、また描く。
+    writeFileSync(file, shockwave);
+    await page.locator(".fx-banners").waitFor({ state: "detached", timeout: REFLECT_MS });
+    await page.locator('[data-testid="validation"]', { hasText: "検証は問題なし" }).waitFor({ timeout: REFLECT_MS });
+    expect(await page.getByLabel("色のコード").isDisabled()).toBe(false);
+    expect(await preview()).toBe(before);
+  });
+
+  it("「グラフ」画面で、ノードのパラメータと配線を変えられる。差分に、関係のない行が出ない", async () => {
+    await openEditor("shockwave.fx.json");
+    await button("グラフ").click();
+    await page.locator('[data-node="out"] canvas').waitFor();
+    expect(await page.locator(".fx-node").count()).toBe(7);
+    // どのノードにも、サムネイル（そのノードの出力）が描かれている。
+    expect(await page.evaluate('[...document.querySelectorAll(".fx-node canvas")].every((canvas) => canvas.width > 1)')).toBe(true);
+
+    // ノードを選ぶと、インスペクタに、ノード定義から作った欄が出る。
+    await page.locator('[data-node="glow"]').click();
+    expect(await page.locator(".fx-inspector__title").textContent()).toBe("glowfilter.glow");
+    expect(await page.locator(".fx-inspector__body .fx-field__key").allTextContents()).toEqual(["in", "radiusPx", "strength", "color"]);
+    expect(await page.locator(".fx-inspector__body legend").textContent()).toBe("にじみの足し方（mode）");
+
+    // パラメータを変える。
+    await page.getByLabel("ぼかしの半径の値").fill("9");
+    await page.keyboard.press("Enter");
+    await page.getByLabel("behind").check();
+    let text = await saved();
+    expect(changedLines(shockwave, text)).toEqual(['    "glow":  { "type": "filter.glow", "in": "tint", "radiusPx": 9, "strength": "$power", "mode": "behind" },']);
+
+    // 値の種類を変える。定数を、トゥイーンに。
+    await page.locator('[data-field="radiusPx"]').getByLabel("値の種類").click();
+    await page.getByRole("menuitemradio", { name: /トゥイーン/ }).click();
+    await page.getByLabel("終了値").fill("2");
+    await page.keyboard.press("Enter");
+    text = await saved();
+    expect(text).toContain('"radiusPx": { "from": 9, "to": 2 }');
+    expect(await page.locator('[data-field="radiusPx"] .fx-curve').count()).toBe(1);
+
+    // 配線を変える。noise の出力から、tint の in へ線を引く。
+    const from = (await page.locator('[data-node="noise"] .react-flow__handle.source').boundingBox())!;
+    const to = (await page.locator('[data-node="tint"] .react-flow__handle.target').boundingBox())!;
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(from.x + 40, from.y + 20, { steps: 4 });
+    // 引いている間、つなげる入力を強調する。自分自身や、循環になる入力は強調しない。
+    expect(await page.locator('[data-node="tint"] .fx-handle--target').count()).toBe(1);
+    expect(await page.locator('[data-node="noise"] .fx-handle--target').count()).toBe(0);
+    await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 6 });
+    await page.mouse.up();
+    text = await saved();
+    expect(text).toContain('"tint":  { "type": "color.ramp", "in": "noise", "stops": ["#00000000", "$color", "#ffffff"] },');
+    // 変わったのは、glow と tint の 2 行だけ。
+    expect(changedLines(shockwave, text)).toHaveLength(2);
+    expect(text.split("\n")).toHaveLength(shockwave.split("\n").length);
+
+    // 書き戻したファイルは、Claude がそのまま続きを編集できる（検証を通る）。
+    expect(runCli("validate", file).stdout).toContain("ok ");
+    if (process.env.EDITOR_SCREENSHOT) await page.screenshot({ path: `${process.env.EDITOR_SCREENSHOT}-graph.png` });
+  });
+
+  it("ノードを足す、名前を変える、動かす、消す。動かしたノードの位置だけを、ファイルに書く", async () => {
+    await openEditor("shockwave.fx.json");
+    await button("グラフ").click();
+    await page.locator('[data-node="out"] canvas').waitFor();
+
+    // 足す。検索の欄と、種類別の一覧。
+    await button("ノードを追加").click();
+    expect(await page.locator(".fx-palette__item").count()).toBe(registry.size);
+    await page.getByLabel("ノードの種類を探す").fill("ぼかす");
+    await page.locator(".fx-palette__item", { hasText: "filter.blur" }).click();
+    let text = await saved();
+    expect(changedLines(shockwave, text)).toEqual(['    "blur": { "type": "filter.blur" },']);
+    // 足したノードを選んでいる。必須の入力がまだつながっていないので、「エラー」の印が付く。
+    expect(await page.locator(".fx-inspector__title h2").textContent()).toBe("blur");
+    expect(await page.locator('[data-node="blur"] .az-badge').textContent()).toBe("エラー");
+
+    // 名前を変える。使えない名前には、理由を出す。
+    await page.locator('[data-node="blur"]').click({ button: "right" });
+    await page.getByRole("menuitem", { name: "名前を変える" }).click();
+    await page.getByLabel("ノードの名前").fill("tint");
+    expect(await page.locator(".fx-pop .az-field__error").textContent()).toBe("「tint」は、すでに使われています。別の名前にしてください。");
+    expect(await button("変更").isDisabled()).toBe(true);
+    await page.getByLabel("ノードの名前").fill("soften");
+    await button("変更").click();
+    text = await saved();
+    expect(text).toContain('    "soften": { "type": "filter.blur" },');
+
+    // 動かす。動かしたノードの位置だけが、layout に入る。
+    const others = async (): Promise<unknown[]> => Promise.all(["ring", "noise", "warp", "fade", "out"].map((id) => page.locator(`[data-node="${id}"]`).boundingBox()));
+    const placed = await others();
+    const box = (await page.locator('[data-node="soften"]').boundingBox())!;
+    await page.mouse.move(box.x + 40, box.y + 14);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 20, box.y + 80, { steps: 4 });
+    await page.mouse.move(box.x + 0, box.y + 150, { steps: 4 });
+    const dropped = (await page.locator('[data-node="soften"]').boundingBox())!;
+    expect(dropped.y - box.y).toBeGreaterThan(100);
+    await page.mouse.up();
+    text = await saved();
+    expect(Object.keys((JSON.parse(text) as { layout: object }).layout)).toEqual(["soften"]);
+    // 動かしたノードは、置いた所にある。ほかのノードは、動かない（自動配置のまま）。
+    expect(await page.locator('[data-node="soften"]').boundingBox()).toEqual(dropped);
+    expect(await others()).toEqual(placed);
+
+    // 消す。確認は出さない。layout の位置も消える。
+    await page.locator('[data-node="soften"]').click({ button: "right" });
+    await page.getByRole("menuitem", { name: "削除する" }).click();
+    expect(await saved()).toBe(shockwave);
+    expect(await page.locator(".fx-node").count()).toBe(7);
+
+    // 元に戻すと、消したノードが、位置ごと戻る。
+    await button("元に戻す").click();
+    text = await saved();
+    expect(text).toContain('"soften": { "type": "filter.blur" }');
+    expect(text).toContain('"soften": [');
+  });
+
+  it("爆発のレシピ（23 ノード）が、1440×900 の「グラフ」画面に収まる", async () => {
+    await openEditor("recipe-explosion.fx.json");
+    await button("グラフ").click();
+    await page.locator('[data-node="out"] canvas').waitFor();
+    expect(await page.locator(".fx-node").count()).toBe(23);
+    expect(await page.locator(".fx-head__count").first().textContent()).toBe("23 ノード");
+    // 設計キャンバスの絵と同じ、76% の縮小。
+    expect(await page.getByLabel("グラフの拡大率").textContent()).toBe("76%");
+    const area = (await page.locator(".fx-graph").boundingBox())!;
+    for (const node of await page.locator(".fx-node").all()) {
+      const box = (await node.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(area.x);
+      expect(box.y).toBeGreaterThanOrEqual(area.y);
+      expect(box.x + box.width).toBeLessThanOrEqual(area.x + area.width);
+      expect(box.y + box.height).toBeLessThanOrEqual(area.y + area.height);
+    }
+    // つないでいない任意の入力は、出さない（composite.layers は、つないである 4 つだけ）。
+    expect(await page.locator('[data-node="light"] .fx-node__inputs span').allTextContents()).toEqual(["in1", "in2", "in3", "in4"]);
+    if (process.env.EDITOR_SCREENSHOT) await page.screenshot({ path: `${process.env.EDITOR_SCREENSHOT}-explosion.png` });
+  });
+});

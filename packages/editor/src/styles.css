@@ -1,0 +1,1294 @@
+/*
+ * エディタの画面のスタイル（SPEC 14.1「画面の設計」）。
+ * 配置と大きさは、設計キャンバス（https://claude.ai/artifact/8PGKuu2ZaiszZpC8jswf82）の絵のとおり。
+ * 色、余白、角丸、影は、Aizome のトークン（var(--…)）だけを使う。絵の地の色（黒、白、市松）だけは、
+ * エフェクトを見るための背景なので、トークンではなく値を直接書いている。
+ */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  overflow: hidden;
+}
+
+.fx-app {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.fx-mono,
+.fx-mono .az-input__control {
+  font-family: var(--font-mono);
+}
+
+/* 式や色のコードを書く欄。Aizome の code（13px）で出す。 */
+.fx-mono .az-input__control {
+  font-size: 13px;
+}
+
+.fx-grow {
+  flex-grow: 1;
+}
+
+.fx-caption {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  letter-spacing: 0.02em;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.fx-empty {
+  margin: 0;
+  padding: 16px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--text-muted);
+}
+
+/* ---------- 上部のバー ---------- */
+
+.fx-bar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  min-height: 48px;
+  padding: 8px 16px;
+  background: var(--nav-bg);
+  color: var(--nav-text);
+  border-bottom: 1px solid var(--nav-border);
+}
+
+.fx-bar__name {
+  font-size: 15px;
+  line-height: 24px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.fx-bar__tabs {
+  display: flex;
+  gap: 4px;
+}
+
+.fx-bar__tab {
+  display: flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--nav-text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.fx-bar__tab:hover {
+  background: var(--nav-hover);
+}
+
+.fx-bar__tab[aria-pressed="true"] {
+  background: var(--nav-active);
+  font-weight: 600;
+}
+
+.fx-bar__rule {
+  width: 1px;
+  height: 20px;
+  background: var(--nav-border);
+}
+
+.fx-bar__file {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.fx-bar__desc {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--nav-text-muted);
+}
+
+.fx-bar__group {
+  display: flex;
+  gap: 4px;
+}
+
+.fx-bar__icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--nav-text);
+  cursor: pointer;
+}
+
+.fx-bar__icon:hover:not(:disabled) {
+  background: var(--nav-hover);
+}
+
+.fx-bar__icon:disabled {
+  color: var(--nav-text-muted);
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.fx-bar__status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--nav-text-muted);
+}
+
+button.fx-bar__status {
+  height: 32px;
+  padding: 0 8px;
+  margin: 0 -8px;
+  border-radius: var(--radius-md);
+  color: var(--nav-text);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+button.fx-bar__status:hover {
+  background: var(--nav-hover);
+}
+
+.fx-bar__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: var(--nav-text-muted);
+}
+
+/* バーの中のフォーカスは、Aizome のサイドナビと同じ（nav-text の 2px の線）。 */
+.fx-bar button:focus-visible {
+  outline: 2px solid var(--nav-text);
+  outline-offset: -2px;
+}
+
+/* ---------- 画面の骨組み ---------- */
+
+.fx-banners {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.fx-main {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+}
+
+.fx-stage {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+}
+
+.fx-side {
+  flex: none;
+  width: 360px;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  background: var(--surface);
+  border-left: 1px solid var(--border);
+}
+
+.fx-side--inspector {
+  width: 320px;
+}
+
+.fx-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 8px 0 16px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.fx-head h2 {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 600;
+}
+
+.fx-head__count {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 880px) {
+  .fx-main {
+    flex-direction: column;
+    overflow-y: auto;
+  }
+  .fx-stage {
+    flex: none;
+    min-height: 480px;
+  }
+  .fx-side,
+  .fx-side--inspector {
+    width: auto;
+    overflow-y: visible;
+    border-left: 0;
+    border-top: 1px solid var(--border);
+  }
+}
+
+/* ---------- プレビュー ---------- */
+
+.fx-segment {
+  display: flex;
+  height: 28px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.fx-segment button {
+  padding: 0 10px;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.fx-segment button + button {
+  border-left: 1px solid var(--border);
+}
+
+.fx-segment button[aria-pressed="true"] {
+  background: var(--primary-soft);
+  color: var(--primary-text);
+  font-weight: 500;
+}
+
+.fx-segment button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.fx-view {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  overflow: auto;
+}
+
+/* 絵の地。エフェクトを重ねて見るための色。 */
+.fx-view[data-background="dark"],
+.fx-frame[data-background="dark"] {
+  background-color: #000000;
+}
+
+.fx-view[data-background="light"],
+.fx-frame[data-background="light"] {
+  background-color: #ffffff;
+}
+
+.fx-view[data-background="checker"],
+.fx-frame[data-background="checker"],
+.fx-checker {
+  background-color: #3a3a3a;
+  background-image:
+    linear-gradient(45deg, #555555 25%, transparent 25%, transparent 75%, #555555 75%), linear-gradient(45deg, #555555 25%, transparent 25%, transparent 75%, #555555 75%);
+  background-size: 12px 12px;
+  background-position:
+    0 0,
+    6px 6px;
+}
+
+.fx-view__canvas {
+  flex: none;
+  margin: auto;
+  image-rendering: pixelated;
+}
+
+.fx-view__note {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 16px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  line-height: 18px;
+  letter-spacing: 0.02em;
+  color: var(--text-muted);
+}
+
+.fx-view__note .az-icon {
+  margin-top: 1px;
+}
+
+.fx-transport {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 44px;
+  padding: 0 12px;
+}
+
+.fx-transport__buttons {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.fx-transport__count {
+  font-size: 13px;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+}
+
+.fx-film {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 202px;
+  padding: 2px 16px 16px;
+  overflow-y: auto;
+}
+
+.fx-frame {
+  display: block;
+  width: 56px;
+  height: 56px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+}
+
+.fx-frame canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border-radius: inherit;
+}
+
+.fx-frame[aria-current="true"] {
+  box-shadow: 0 0 0 2px var(--primary);
+}
+
+.fx-frame:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: var(--focus-ring);
+}
+
+/* ---------- 横の列 ---------- */
+
+.fx-sec__head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 40px;
+  padding: 0 8px 0 4px;
+  border-bottom: 1px solid var(--border);
+}
+
+.fx-sec__title {
+  margin: 0;
+  flex-grow: 1;
+  min-width: 0;
+  display: flex;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 600;
+}
+
+.fx-sec__toggle {
+  flex-grow: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.fx-sec__toggle:hover {
+  background: var(--surface-hover);
+}
+
+.fx-sec__toggle:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: var(--focus-ring);
+}
+
+.fx-sec__key {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.fx-sec__body {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.fx-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.fx-field__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  margin-bottom: -2px;
+}
+
+.fx-field__label {
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
+}
+
+.fx-field__key {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-muted);
+}
+
+.fx-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.fx-row--top {
+  align-items: flex-end;
+}
+
+.fx-row > .az-field {
+  flex: 1 1 0;
+}
+
+.fx-row > .fx-w52 {
+  flex: none;
+  width: 52px;
+}
+
+.fx-row > .fx-w64 {
+  flex: none;
+  width: 64px;
+}
+
+.fx-row > .fx-w72 {
+  flex: none;
+  width: 72px;
+}
+
+.fx-row > .fx-w96 {
+  flex: none;
+  width: 96px;
+}
+
+.fx-row > .fx-w104 {
+  flex: none;
+  width: 104px;
+}
+
+.fx-row > .fx-flex2 {
+  flex: 2 1 0;
+}
+
+.fx-axis {
+  flex: none;
+  width: 12px;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.fx-columns {
+  display: flex;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 18px;
+  letter-spacing: 0.02em;
+  color: var(--text-muted);
+}
+
+.fx-columns > span {
+  flex: 1 1 0;
+  white-space: nowrap;
+}
+
+.fx-columns > .fx-w52,
+.fx-columns > .fx-w64,
+.fx-columns > .fx-w96 {
+  flex: none;
+}
+
+.fx-w52 {
+  width: 52px;
+}
+
+.fx-w64 {
+  width: 64px;
+}
+
+.fx-w96 {
+  width: 96px;
+}
+
+.fx-range {
+  flex-grow: 1;
+  min-width: 0;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--primary);
+}
+
+.fx-range:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.fx-swatch {
+  position: relative;
+  flex: none;
+  display: block;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.fx-swatch--small {
+  width: 20px;
+  height: 20px;
+}
+
+.fx-swatch > span {
+  position: absolute;
+  inset: 0;
+}
+
+.fx-swatch > input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.fx-swatch:focus-within {
+  box-shadow: var(--focus-ring);
+}
+
+.fx-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--primary-soft);
+  color: var(--primary-text);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.fx-chip:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: var(--focus-ring);
+}
+
+.fx-value {
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.fx-curve {
+  display: block;
+  width: 100%;
+  height: 56px;
+  background: var(--bg-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.fx-band {
+  position: relative;
+  height: 24px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.fx-band > span {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.fx-band__mark {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--text);
+}
+
+/* ---------- インスペクタ ---------- */
+
+.fx-inspector__head {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 16px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.fx-inspector__title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.fx-inspector__title h2 {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 600;
+}
+
+.fx-inspector__body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 16px;
+}
+
+/* ---------- メニューと、浮いている面 ---------- */
+
+.fx-layer {
+  position: fixed;
+  z-index: var(--z-dropdown);
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+}
+
+.fx-menu {
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+}
+
+.fx-menu__item {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.fx-menu__item:hover,
+.fx-menu__item:focus-visible {
+  background: var(--surface-hover);
+  outline: none;
+}
+
+.fx-menu__item[aria-checked="true"] {
+  background: var(--primary-soft);
+  color: var(--primary-text);
+  font-weight: 500;
+}
+
+.fx-menu__item--danger {
+  color: var(--danger);
+}
+
+.fx-menu__hint {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.fx-menu__item[aria-checked="true"] .fx-menu__hint {
+  color: inherit;
+}
+
+.fx-menu__rule {
+  flex: none;
+  height: 1px;
+  margin: 4px 0;
+  background: var(--border);
+}
+
+.fx-menu__note {
+  padding: 2px 8px 6px;
+  font-size: 12px;
+  line-height: 18px;
+  letter-spacing: 0.02em;
+  color: var(--text-muted);
+  white-space: normal;
+}
+
+.fx-pop {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 320px;
+  padding: 16px;
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-md);
+}
+
+.fx-pop__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* ノードの種類の一覧。 */
+.fx-palette {
+  display: flex;
+  flex-direction: column;
+  width: 400px;
+  max-height: min(560px, calc(100vh - 120px));
+  padding: 8px;
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-md);
+}
+
+.fx-palette__list {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.fx-palette__group {
+  flex: none;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 10px 8px 2px;
+  font-size: 12px;
+  line-height: 18px;
+  letter-spacing: 0.02em;
+  color: var(--text-muted);
+}
+
+.fx-palette__group > span:first-child {
+  font-weight: 500;
+}
+
+.fx-palette__item {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.fx-palette__item:hover,
+.fx-palette__item:focus-visible {
+  background: var(--surface-hover);
+  outline: none;
+}
+
+.fx-palette__type {
+  flex: none;
+  width: 128px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+.fx-palette__summary {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+/* 問題の一覧。 */
+.fx-problems {
+  display: flex;
+  flex-direction: column;
+  width: 360px;
+  max-height: min(640px, calc(100vh - 80px));
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-md);
+  color: var(--text);
+}
+
+.fx-problems__head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.fx-problems__head > span:first-child {
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 600;
+}
+
+.fx-problems__list {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.fx-problem {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 16px 16px;
+}
+
+.fx-problem + .fx-problem {
+  border-top: 1px solid var(--border);
+}
+
+.fx-problem__code {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.fx-problem__path {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.fx-problem p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.fx-problem p.fx-problem__hint {
+  color: var(--text-muted);
+}
+
+.fx-problem__open {
+  display: flex;
+  padding-top: 2px;
+}
+
+/* ---------- 知らせ ---------- */
+
+.fx-notices {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: var(--z-toast);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  /* 「グラフ」画面の小さいプレビュー（右から 336px の所で終わる）に重ならない幅。 */
+  width: 320px;
+  max-width: calc(100vw - 32px);
+}
+
+.fx-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 8px 12px 16px;
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-md);
+}
+
+.fx-notice__icon {
+  display: flex;
+  padding-top: 1px;
+  color: var(--primary-text);
+}
+
+/* Aizome の Alert を、浮いている面として出す。地が透けないよう、下に面を敷く。 */
+.fx-notice-alert {
+  background: var(--surface-raised);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-md);
+}
+
+.fx-notice__text {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.fx-notice__title {
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 600;
+}
+
+.fx-notice__line {
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+/* ---------- グラフ ---------- */
+
+.fx-graph {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  background: var(--bg);
+}
+
+.fx-graph .react-flow {
+  --xy-background-color: var(--bg);
+  --xy-background-pattern-color: var(--border);
+  --xy-edge-stroke: var(--border-strong);
+  --xy-edge-stroke-selected: var(--primary);
+  --xy-edge-stroke-width: 1.5;
+  --xy-connectionline-stroke: var(--primary);
+  --xy-connectionline-stroke-width: 1.5;
+  --xy-attribution-background-color: transparent;
+  --xy-selection-background-color: var(--primary-soft);
+  --xy-selection-border: 1px solid var(--primary);
+  --xy-handle-background-color: var(--surface);
+}
+
+.fx-graph .react-flow__attribution {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.fx-graph .react-flow__attribution a {
+  color: inherit;
+}
+
+.fx-graph .react-flow__connection-path {
+  stroke-dasharray: 4 4;
+  stroke-linecap: round;
+}
+
+.fx-graph .react-flow__edge.fx-edge--active .react-flow__edge-path {
+  stroke: var(--primary);
+}
+
+.fx-graph .react-flow__edge:focus-visible .react-flow__edge-path {
+  stroke: var(--focus);
+  stroke-width: 2.5;
+}
+
+.fx-node {
+  position: relative;
+  width: 148px;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  color: var(--text);
+  cursor: default;
+}
+
+.react-flow__node.selected .fx-node {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 1px var(--primary);
+}
+
+.fx-node--error,
+.react-flow__node.selected .fx-node--error {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 1px var(--danger);
+}
+
+.react-flow__node:focus-visible {
+  outline: none;
+}
+
+.react-flow__node:focus-visible .fx-node {
+  box-shadow: var(--focus-ring);
+}
+
+.fx-node__head {
+  display: flex;
+  flex-direction: column;
+  padding: 7px 10px 6px;
+}
+
+.fx-node__id {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fx-node__type {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fx-node__inputs {
+  display: flex;
+  flex-direction: column;
+  padding: 0 10px 6px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-muted);
+}
+
+.fx-node__input--target {
+  font-weight: 500;
+  color: var(--primary-text);
+}
+
+.fx-node__thumb {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 72px;
+  margin: 0 7px 7px;
+  border-radius: var(--radius-xs);
+  background: #000000;
+  overflow: hidden;
+}
+
+.fx-node__thumb canvas {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  width: 72px;
+  height: 72px;
+  object-fit: contain;
+}
+
+.fx-node__badge {
+  position: absolute;
+  right: 6px;
+  top: 6px;
+}
+
+.fx-graph .react-flow__handle {
+  width: 9px;
+  height: 9px;
+  min-width: 0;
+  min-height: 0;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 1.5px solid var(--border-strong);
+}
+
+.fx-graph .react-flow__handle.fx-handle--active {
+  border-color: var(--primary);
+}
+
+/* 線を引いている間の、引き始めの出力と、つなげる入力。 */
+.fx-graph .react-flow__handle.fx-handle--source {
+  background: var(--primary);
+  border-color: var(--primary);
+}
+
+.fx-graph .react-flow__handle.fx-handle--target {
+  width: 13px;
+  height: 13px;
+  background: var(--primary);
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-soft);
+}
+
+.fx-mini {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  z-index: 5;
+  width: 232px;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-md);
+  overflow: hidden;
+}
+
+.fx-mini__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 12px;
+}
+
+.fx-mini__head h2 {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 600;
+}
+
+.fx-mini__view {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 200px;
+  background: #000000;
+}
+
+.fx-mini__view canvas {
+  display: block;
+  width: 192px;
+  height: 192px;
+  object-fit: contain;
+  image-rendering: pixelated;
+}
+
+.fx-mini__buttons {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 40px;
+}
+
+.fx-mini__note {
+  padding: 0 12px 8px;
+}

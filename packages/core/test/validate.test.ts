@@ -237,7 +237,9 @@ describe("検証エラー（コードごとの最小のグラフ）", () => {
     ["数値の場所に色", { type: "shape.circle", radius: "#fff" }, "nodes.circle.radius", undefined],
     ["数値の場所に真偽値", { type: "shape.circle", radius: true }, "nodes.circle.radius", undefined],
     ["int の場所に式", { type: "noise.fbm", octaves: "$detail + 1" }, "nodes.circle.octaves", undefined],
-    ["color の場所に式", { type: "color.ramp", in: "circle", stops: ["#000", "$tint * 2"] }, "nodes.circle.stops[1]", undefined],
+    // color の場所には、色の式を書ける（SPEC 3.6）。その誤りは E_EXPR で、color-expr.test.ts で調べる。
+    ["bool の場所に式", { type: "noise.fbm", tile: "$detail * 1" }, "nodes.circle.tile", undefined],
+    ["color の場所に、$名前 だけを書いて型が違う", { type: "color.ramp", in: "circle", stops: ["#000", "$detail"] }, "nodes.circle.stops[1]", undefined],
     ["vec2 の場所に数値", { type: "shape.circle", center: 0.5 }, "nodes.circle.center", undefined],
     ["整数の場所に小数", { type: "noise.fbm", octaves: 2.5 }, "nodes.circle.octaves", undefined],
     ["アニメーション不可の値に tween", { type: "noise.fbm", seed: { from: 0, to: 9 } }, "nodes.circle.seed", "定数を書く。"],

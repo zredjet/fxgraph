@@ -152,6 +152,9 @@ describe("render のオプション", () => {
     expect(result.stdout).toContain("成果物（スプライトシートなど）は書き出していません");
     // noise.fbm は不透明なので、全フレームで全面が埋まる。
     expect(result.stdout).toMatch(/\n\s+0\s+1\.0000\s+1\.0000/);
+    // 途中のノードは、最後のフレームまで絵が残っていて当たり前なので、W_ENDS_VISIBLE は出さない。端で切れていることは出す。
+    expect(result.stdout).not.toContain("W_ENDS_VISIBLE");
+    expect(result.stdout).toContain("warning W_CLIPPED");
   });
 
   it("--set は、params を一時的に変えて描く。グラフファイルは変えず、成果物は書き出さない", () => {
@@ -202,6 +205,196 @@ describe("render のオプション", () => {
     const output = runCli("render", "examples/shockwave.fx.json", "--out", join(temp, "node-output"), "--node", "out");
     expect(output.status).toBe(1);
     expect(output.stderr).toContain("出力ノードなので");
+  });
+});
+
+describe("色の式（SPEC 3.6）", () => {
+  // 画面いっぱいの長方形を、色の式の色で塗る。中央の画素が、式の結果の色になる。
+  const graph = {
+    version: 1,
+    canvas: { size: [16, 16], frames: 2 },
+    params: { color: "#ff8000" },
+    nodes: {
+      area: { type: "shape.rect", width: 1, height: 1, softness: 0 },
+      // フレーム 0（t = 0）は darken($color, 0.5) そのまま。フレーム 1（t = 1）は、それを白へ半分寄せた色。
+      paint: { type: "color.fill", in: "area", color: "lighten(darken($color, 0.5), t * 0.5)" },
+      out: { type: "output.spritesheet", in: "paint" },
+    },
+  };
+  const file = join(temp, "color-expr.fx.json");
+  const centerOf = (image: { width: number; data: Uint8Array }, x: number, y: number): number[] => [...image.data.subarray((y * image.width + x) * 4, (y * image.width + x) * 4 + 4)];
+  const near = (actual: number[], expected: number[]): void => {
+    actual.forEach((value, i) => expect(Math.abs(value - expected[i]!), `成分 ${i}: ${actual.join(",")}`).toBeLessThanOrEqual(1));
+  };
+
+  it("式の結果の色で描く。時間を使う色の式は、フレームごとに変わる", () => {
+    writeFileSync(file, JSON.stringify(graph));
+    const out = join(temp, "color-expr-out");
+    const result = runCli("render", file, "--out", out);
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    const sheet = decodePng(readFileSync(join(out, "color-expr.sheet.png")));
+    // sRGB の値のまま計算する。#ff8000 を黒へ半分寄せると (127.5, 64, 0)。
+    near(centerOf(sheet, 8, 8), [128, 64, 0, 255]);
+    // フレーム 1 は、白へ半分寄せるので (191, 160, 128)。
+    near(centerOf(sheet, 16 + 8, 8), [191, 160, 128, 255]);
+  });
+
+  it("--set で色の params を変えると、式で作った色も追従する", () => {
+    const out = join(temp, "color-expr-set");
+    const result = runCli("render", file, "--out", out, "--set", "color=#0080ff", "--scale", "1", "--bg", "#000000");
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    // コンタクトシートは、外周に 4px の余白がある。1 コマ目の中央。
+    const contact = decodePng(readFileSync(join(out, "color-expr.set.contact.png")));
+    near(centerOf(contact, 4 + 8, 4 + 8), [0, 64, 128, 255]);
+  });
+});
+
+describe("色の式の hue、saturate と、ノードの color.hsv（SPEC 3.6）", () => {
+  it("同じ色に、同じ角度と倍率を使うと、同じ結果になる", () => {
+    // 左半分は、色の式で作った色で塗る。右半分は、元の色で塗ってから color.hsv に通す。
+    // フレームごとに、色相を 40 度ずつ回し、彩度の倍率を 0 から 2 まで 0.25 ずつ上げる。
+    const graph = {
+      version: 1,
+      canvas: { size: [16, 8], frames: 9 },
+      params: { color: "#3fa8d8" },
+      nodes: {
+        left: { type: "shape.rect", center: [0.25, 0.5], width: 1, height: 1, softness: 0 },
+        right: { type: "shape.rect", center: [0.75, 0.5], width: 1, height: 1, softness: 0 },
+        byExpr: { type: "color.fill", in: "left", color: "saturate(hue($color, frame * 40), frame * 0.25)" },
+        plain: { type: "color.fill", in: "right", color: "$color" },
+        byNode: { type: "color.hsv", in: "plain", hue: "frame * 40", saturation: "frame * 0.25" },
+        both: { type: "composite.layers", in1: "byExpr", in2: "byNode" },
+        out: { type: "output.spritesheet", in: "both" },
+      },
+    };
+    const file = join(temp, "hue-saturate.fx.json");
+    writeFileSync(file, JSON.stringify(graph));
+    const out = join(temp, "hue-saturate-out");
+    const result = runCli("render", file, "--out", out);
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    const sheet = decodePng(readFileSync(join(out, "hue-saturate.sheet.png")));
+    const meta = JSON.parse(readFileSync(join(out, "hue-saturate.sheet.json"), "utf8")) as SheetMeta;
+    const pixel = (x: number, y: number): number[] => [...sheet.data.subarray((y * sheet.width + x) * 4, (y * sheet.width + x) * 4 + 4)];
+    const colors = meta.rects.map(([x, y]) => ({ expr: pixel(x + 4, y + 4), node: pixel(x + 12, y + 4) }));
+    // 式は倍精度、ノードは GPU の単精度で計算する。8 ビットにして、1 階調までの差を許す。
+    colors.forEach(({ expr, node }, frame) => {
+      expr.forEach((value, i) => expect(Math.abs(value - node[i]!), `フレーム ${frame} の成分 ${i}: 式 ${expr.join(",")}、ノード ${node.join(",")}`).toBeLessThanOrEqual(1));
+    });
+    // フレーム 0 は彩度 0 なので灰色（明度は元の色の最大値 0xd8）。フレーム 4 は倍率 1 で、色相だけが 160 度回る。
+    expect(colors[0]!.expr).toEqual([0xd8, 0xd8, 0xd8, 255]);
+    expect(colors[4]!.expr).not.toEqual(colors[0]!.expr);
+    expect(Math.max(...colors[4]!.expr.slice(0, 3))).toBe(0xd8);
+    // フレームごとに、違う色になっている。
+    expect(new Set(colors.map(({ expr }) => expr.join(","))).size).toBe(9);
+  });
+});
+
+describe("particle.emit（SPEC 8.4）", () => {
+  interface Stats {
+    frames: { coverage: number; bbox: [number, number, number, number] | null }[];
+    loopSeam?: { seam: number; typical: number };
+    warnings: { code: string }[];
+  }
+
+  /** 粒だけのグラフ。小さな円を、足元の横長の範囲から、真上へ出す。9 フレームなので、loop: false なら t は 1/8 刻み。 */
+  function render(name: string, loop: boolean, emit: Record<string, unknown> = {}): { stats: Stats; sheet: Buffer } {
+    const graph = {
+      version: 1,
+      canvas: { size: [64, 64], frames: 9, loop },
+      nodes: {
+        dot: { type: "shape.circle", radius: 0.06, softness: 0 },
+        emit: { type: "particle.emit", in: "dot", count: 8, origin: [0.5, 0.85], area: [0.6, 0], spread: 0, distance: 0.6, life: 0.5, stagger: 1, fadeIn: 0, fadeOut: 0, seed: 5, ...emit },
+        out: { type: "output.spritesheet", in: "emit" },
+      },
+    };
+    const file = join(temp, `${name}.fx.json`);
+    writeFileSync(file, JSON.stringify(graph));
+    const out = join(temp, `${name}-out`);
+    const result = runCli("render", file, "--out", out);
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    return { stats: JSON.parse(readFileSync(join(out, `${name}.stats.json`), "utf8")) as Stats, sheet: readFileSync(join(out, `${name}.sheet.png`)) };
+  }
+
+  it("loop: false なら、最初の粒は t = 0 で出て、最後の粒も t = 1 までに消える（最終フレームだけが空）", () => {
+    const { stats } = render("emit-once", false);
+    const visible = stats.frames.map((frame) => frame.coverage > 0);
+    expect(visible).toEqual([true, true, true, true, true, true, true, true, false]);
+  });
+
+  it("stagger が 0 なら、全部が t = 0 で出て、life の長さだけ見えている。絵は、粒の位置へ動く", () => {
+    const { stats } = render("emit-together", false, { stagger: 0 });
+    // life が 0.5 なので、t = 0〜0.375（フレーム 0〜3）で見え、t = 0.5（フレーム 4）からは消えている。
+    expect(stats.frames.map((frame) => frame.coverage > 0)).toEqual([true, true, true, true, false, false, false, false, false]);
+    // 真上（direction −90、spread 0）へ昇るので、絵の上端は、フレームごとに上がる。
+    const tops = stats.frames.slice(0, 4).map((frame) => frame.bbox![1]);
+    expect(tops[0]!).toBeGreaterThan(tops[1]!);
+    expect(tops[1]!).toBeGreaterThan(tops[2]!);
+    expect(tops[2]!).toBeGreaterThan(tops[3]!);
+  });
+
+  it("loop: true なら、どのフレームにも粒があり、継ぎ目がつながる", () => {
+    const { stats } = render("emit-loop", true);
+    expect(stats.frames.every((frame) => frame.coverage > 0)).toBe(true);
+    // 白い円のままなので W_BLOWN_OUT は出る。継ぎ目の警告が出ないことを確かめる。
+    expect(stats.warnings.map((warning) => warning.code)).not.toContain("W_LOOP_SEAM");
+    expect(stats.loopSeam!.seam).toBeLessThan(stats.loopSeam!.typical * 2);
+  });
+
+  it("start: loop: false なら、その時刻より前は何も出ない。stagger が 0 なら、その時刻に一斉に出る", () => {
+    // t = 0.5（フレーム 4）に一斉に出て、life 0.375 の間（フレーム 4〜6）見えている。
+    const { stats } = render("emit-start", false, { start: 0.5, stagger: 0, life: 0.375 });
+    expect(stats.frames.map((frame) => frame.coverage > 0)).toEqual([false, false, false, false, true, true, true, false, false]);
+    // 出た瞬間（フレーム 4）は、どの粒も出る位置（足元の横一列）にある。その後、上へ昇る。
+    const tops = stats.frames.slice(4, 7).map((frame) => frame.bbox![1]);
+    expect(tops[0]!).toBeGreaterThan(tops[1]!);
+    expect(tops[1]!).toBeGreaterThan(tops[2]!);
+  });
+
+  it("start: stagger の幅は、残りの時間（start〜1 − life）に対して決まる", () => {
+    // start 0.25、life 0.5 なので、出る時刻は 0.25〜0.5。最初の粒が t = 0.25（フレーム 2）に出て、最後の粒は t = 1 の手前で消える。
+    const { stats } = render("emit-start-stagger", false, { start: 0.25, stagger: 1, life: 0.5 });
+    expect(stats.frames.map((frame) => frame.coverage > 0)).toEqual([false, false, true, true, true, true, true, true, false]);
+  });
+
+  it("start + life が 1 を超えるときは、life を 1 − start に縮める。エラーにせず、最終フレームは空になる", () => {
+    // life 1 は 0.5 に縮む。stagger 1 でも、出せる時間が残らないので、全部が t = 0.5 に出る。
+    const long = render("emit-start-long", false, { start: 0.5, stagger: 1, life: 1 });
+    expect(long.stats.frames.map((frame) => frame.coverage > 0)).toEqual([false, false, false, false, true, true, true, true, false]);
+    // life を、縮めた後の値（0.5）で書いたものと、同じ絵になる。
+    expect(render("emit-start-fit", false, { start: 0.5, stagger: 0, life: 0.5 }).sheet.equals(long.sheet)).toBe(true);
+    // start が 1 なら、何も出ない。
+    expect(render("emit-start-end", false, { start: 1 }).stats.frames.every((frame) => frame.coverage === 0)).toBe(true);
+  });
+
+  it("start: loop: true なら、出る時刻の全体が、その分だけ後ろへずれる（継ぎ目はつながったまま）", () => {
+    const base = render("emit-loop-base", true).stats;
+    // 9 フレームなので、1/3 周は 3 フレーム分。フレーム f の絵は、start が 0 のときのフレーム f − 3 と同じになる。
+    const shifted = render("emit-loop-shifted", true, { start: "1 / 3" }).stats;
+    shifted.frames.forEach((frame, index) => {
+      const same = base.frames[(index + 6) % 9]!;
+      // 時刻の引き算の丸めが違うので、バイト単位では一致しない。画素数と、絵を囲む矩形（1px まで）で比べる。
+      expect(Math.abs(frame.coverage - same.coverage), `フレーム ${index}`).toBeLessThan(0.002);
+      frame.bbox!.forEach((value, i) => expect(Math.abs(value - same.bbox![i]!), `フレーム ${index} の bbox`).toBeLessThanOrEqual(1));
+    });
+    expect(shifted.warnings.map((warning) => warning.code)).not.toContain("W_LOOP_SEAM");
+  });
+
+  it("同じ seed なら同じ絵、seed を変えると別の絵", () => {
+    const first = render("emit-seed-a", false);
+    expect(render("emit-seed-b", false).sheet.equals(first.sheet)).toBe(true);
+    expect(render("emit-seed-c", false, { seed: 6 }).sheet.equals(first.sheet)).toBe(false);
+  });
+
+  it("examples の例は、loop: false なら最終フレームが空、loop: true なら継ぎ目がつながる", () => {
+    const stats = (name: string): Stats => JSON.parse(readFileSync(join(temp, `${name}-1/${name}.stats.json`), "utf8")) as Stats;
+    for (const name of ["emit-rise", "emit-burst"]) {
+      const { frames } = stats(name);
+      expect(frames[frames.length - 1]!.coverage, name).toBe(0);
+      expect(frames[frames.length - 2]!.coverage, name).toBeGreaterThan(0);
+    }
+    const bubbles = stats("emit-bubbles");
+    expect(bubbles.warnings).toEqual([]);
+    expect(bubbles.loopSeam!.seam).toBeLessThan(bubbles.loopSeam!.typical * 2);
   });
 });
 

@@ -16,7 +16,7 @@ declare global {
  * --enable-unsafe-swiftshader は信頼できる内容を描く前提のフラグなので、
  * ページにはローカルのバンドル以外を読み込まない。
  */
-const CHROMIUM_ARGS = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"];
+export const CHROMIUM_ARGS = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"];
 
 function bundlePath(): string {
   // ビルド後は dist/fxgraph.js の隣。テストでソースから直接読み込んだときは ../dist。

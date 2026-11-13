@@ -1,4 +1,4 @@
 {
   "extends": "../../tsconfig.base.json",
-  "include": ["src/index.ts", "src/graph", "src/nodes", "test"]
+  "include": ["src/index.ts", "src/graph", "src/nodes", "src/edit", "test"]
 }

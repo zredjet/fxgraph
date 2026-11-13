@@ -25,7 +25,7 @@
 
     "shape": { "type": "composite.layers", "in1": "flames", "in2": "groundFlat", "mode": "add" },
     "pulse": { "type": "color.opacity", "in": "shape", "opacity": "0.85 + 0.15 * sin(t * TAU)" },
-    "tint": { "type": "color.ramp", "in": "pulse", "stops": [[0, "#00000000"], [0.35, "$color"], [0.8, "#e8fbff"], [1, "#ffffff"]] },
+    "tint": { "type": "color.ramp", "in": "pulse", "stops": [[0, "#00000000"], [0.35, "$color"], [0.8, "lighten($color, 0.85)"], [1, "#ffffff"]] },
     "aura": { "type": "filter.glow", "in": "tint", "radiusPx": 5, "strength": "$glow", "color": "$color", "mode": "behind" },
     "out": { "type": "output.spritesheet", "in": "aura" }
   }

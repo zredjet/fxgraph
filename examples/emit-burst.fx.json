@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "description": "砕け散る。閃光の後、とがった破片と火花が、中心から外へ飛び散る。ヒットや、硬い物が砕ける瞬間に重ねる。particle.emit の例（中心から外へ飛び散る）",
+  "canvas": { "size": [128, 128], "frames": 12, "fps": 24, "loop": false },
+  "params": {
+    "color": { "type": "color", "value": "#ffa028", "label": "色" },
+    "reach": { "type": "number", "value": 0.36, "min": 0.2, "max": 0.4, "label": "飛ぶ距離" },
+    "shards": { "type": "int", "value": 10, "min": 4, "max": 24, "label": "破片の数" },
+    "seed": { "type": "int", "value": 8, "min": 0, "max": 99, "label": "散り方" }
+  },
+  "nodes": {
+    "triangle": { "type": "shape.polygon", "sides": 3, "radius": 0.055, "rotate": 90, "softness": 0.004, "comment": "破片 1 つ。頂点の 1 つを右へ向けて、キャンバスの中央に描く" },
+    "shard": { "type": "transform.affine", "in": "triangle", "stretch": [1.5, 0.6], "comment": "進む向き（右）に長く伸ばす" },
+    "shards": {
+      "type": "particle.emit",
+      "in": "shard",
+      "count": "$shards",
+      "spread": 360,
+      "distance": "$reach",
+      "distanceJitter": 0.5,
+      "life": 1,
+      "stagger": 0,
+      "ease": "outCubic",
+      "scaleStart": 1,
+      "scaleEnd": 0.3,
+      "scaleJitter": 0.4,
+      "fadeIn": 0,
+      "fadeOut": 0.35,
+      "align": true,
+      "mode": "max",
+      "seed": "$seed",
+      "comment": "全方向へ、同時に（stagger 0）。align で、とがった先を進む向きへ向ける。勢いよく出て減速し、縮みながら消える"
+    },
+
+    "streak": { "type": "shape.line", "start": [0.5, 0.5], "end": [0.57, 0.5], "width": 0.014, "taper": 1, "comment": "火花 1 本。右向きに描く" },
+    "sparks": {
+      "type": "particle.emit",
+      "in": "streak",
+      "count": 22,
+      "spread": 360,
+      "distance": "$reach * 1.2",
+      "distanceJitter": 0.6,
+      "life": 0.55,
+      "stagger": 0.5,
+      "ease": "outExpo",
+      "scaleEnd": 0.4,
+      "fadeIn": 0,
+      "fadeOut": 0.5,
+      "align": true,
+      "mode": "max",
+      "seed": 31,
+      "comment": "破片より細く、速い。stagger を上げて、少しずつ遅れて出す"
+    },
+
+    "pieces": { "type": "composite.layers", "in1": "sparks", "in2": "shards", "mode": "max" },
+    "tint": { "type": "color.ramp", "in": "pieces", "stops": [[0, "#00000000"], [0.3, "darken($color, 0.4)"], [0.6, "$color"], [1, "lighten($color, 0.85)"]] },
+    "edged": { "type": "filter.outline", "in": "tint", "widthPx": 1, "color": "darken($color, 0.6)", "comment": "濃い色の縁。明るい背景でも、破片の形が読める" },
+
+    "flash": { "type": "shape.circle", "radius": { "from": 0.05, "to": "$reach * 0.5", "ease": "outExpo", "end": 0.22 }, "softness": "radius" },
+    "flashFade": { "type": "color.opacity", "in": "flash", "opacity": { "from": 1, "to": 0, "end": 0.22 } },
+    "flashTint": { "type": "color.ramp", "in": "flashFade", "stops": ["#00000000", "lighten($color, 0.5)", "#ffffff"], "comment": "閃光は、縁へ向けて透ける" },
+
+    "all": { "type": "composite.layers", "in1": "edged", "in2": "flashTint", "mode": "add" },
+    "aura": { "type": "filter.glow", "in": "all", "radiusPx": 4, "strength": 1, "color": "mix(#ffffff, $color, clamp(t * 4, 0, 1))", "mode": "behind", "comment": "にじみの色は、白から主役の色へ変わる（時間を使う色の式）" },
+    "out": { "type": "output.spritesheet", "in": "aura" }
+  }
+}
