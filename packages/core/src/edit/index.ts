@@ -1,26 +1,43 @@
 // エディタのうち、画面に依らない部分（SPEC 14.1）。Node でもブラウザでも動く。
 
 export { findMember, nodeAt, parseCst, valueOf, type CstArray, type CstLeaf, type CstMember, type CstNode, type CstObject } from "./cst";
-export { formatValue, insertMember, patchValue, removeMember, renameKey, replaceValue, type InsertOptions } from "./patch";
+export { appendItem, formatValue, insertMember, insertRawMember, patchValue, removeItem, removeMember, renameKey, replaceValue, type InsertOptions } from "./patch";
 export {
   EditError,
   addGraphParam,
   addNode,
+  addPartInput,
+  addPartParam,
   clearLayout,
   connectInput,
+  createPart,
+  dissolvePart,
   inlineGraphParam,
+  partPlan,
+  partUses,
   removeGraphParam,
   removeNode,
+  removePart,
+  removePartInput,
+  removePartParam,
   renameGraphParam,
   renameNode,
+  renamePartInput,
+  renamePartParam,
   setCanvasValue,
   setDescription,
   setGraphParamMeta,
   setGraphParamValue,
   setLayout,
   setNodeValue,
+  setPartMeta,
+  setPartOut,
+  setPartParamMeta,
+  setPartParamValue,
   type AddNodeOptions,
   type EditErrorCode,
+  type EditScope,
   type GraphParamMeta,
+  type PartPlan,
 } from "./ops";
 export { autoLayout, type LayoutNode, type LayoutOptions, type Position } from "./layout";

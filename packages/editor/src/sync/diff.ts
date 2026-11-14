@@ -1,7 +1,8 @@
 // ファイルが外部で変わったときに、どのノードの何が変わったかを文にする（SPEC 14.1「外部の変更の通知」）。
 
-import { registry, type JsonObject, type JsonValue } from "@fxgraph/core";
+import type { JsonObject, JsonValue } from "@fxgraph/core";
 import { shortLabel } from "../model/labels";
+import { partName, registryFor } from "../model/parts";
 
 export interface Changes {
   /** 知らせに出す文。 */
@@ -83,7 +84,8 @@ export function describeChanges(beforeText: string, afterText: string): Changes 
       lines.push(`${id} の種類が ${String(old.type)} から ${String(node.type)} になりました。`);
       continue;
     }
-    const def = registry.get(String(node.type));
+    // 部品を使っているノード（SPEC 2.6）の欄の名前は、部品の定義（新しい中身）から引く。
+    const def = registryFor(afterText).get(String(node.type));
     for (const key of new Set([...Object.keys(old), ...Object.keys(node)])) {
       if (same(old[key], node[key])) continue;
       if (key === "comment") {
@@ -92,7 +94,8 @@ export function describeChanges(beforeText: string, afterText: string): Changes 
       }
       const input = def?.inputs[key];
       const param = def?.params[key];
-      const label = input ? shortLabel(input.doc) : param ? shortLabel(param.doc) : key;
+      // 部品の調整値の名前は、部品に書いたラベルそのまま。
+      const label = input ? shortLabel(input.doc) : param ? (partName(String(node.type)) !== null ? param.doc : shortLabel(param.doc)) : key;
       if (input) {
         const from = typeof old[key] === "string" ? old[key] : "なし";
         const to = typeof node[key] === "string" ? node[key] : "なし";
@@ -106,6 +109,22 @@ export function describeChanges(beforeText: string, afterText: string): Changes 
   }
   for (const id of Object.keys(oldNodes)) {
     if (newNodes[id] === undefined) lines.push(`ノード ${id} がなくなりました。`);
+  }
+
+  // 部品。中が変わったら、その部品を使っているノードにも、変更の印を付ける。
+  const oldParts = section(before, "parts");
+  const newParts = section(after, "parts");
+  const partLabel = (name: string, part: JsonValue | undefined): string => (isObject(part) && typeof part.label === "string" ? `部品「${part.label}」` : `部品 ${name} `);
+  for (const [name, part] of Object.entries(newParts)) {
+    const old = oldParts[name];
+    if (same(old, part)) continue;
+    lines.push(old === undefined ? `${partLabel(name, part)}が追加されました。` : `${partLabel(name, part)}の中が変わりました。`);
+    for (const [id, node] of Object.entries(newNodes)) {
+      if (isObject(node) && partName(String(node.type)) === name && !nodes.includes(id)) nodes.push(id);
+    }
+  }
+  for (const name of Object.keys(oldParts)) {
+    if (newParts[name] === undefined) lines.push(`${partLabel(name, oldParts[name])}がなくなりました。`);
   }
 
   // 調整値。

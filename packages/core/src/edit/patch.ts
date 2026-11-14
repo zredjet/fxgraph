@@ -4,7 +4,7 @@
 // 足す要素の置き方は、足す先のオブジェクトの書き方に合わせる（要素ごとに改行しているなら、同じ字下げで 1 行足す）。
 
 import type { JsonValue } from "../graph/types";
-import type { CstMember, CstObject, CstNode } from "./cst";
+import type { CstArray, CstMember, CstObject, CstNode } from "./cst";
 
 /** 値を 1 行で書く。 */
 export function formatValue(value: JsonValue): string {
@@ -95,34 +95,87 @@ export interface InsertOptions {
   multiline?: boolean;
 }
 
-/** オブジェクトに要素を足す。 */
-export function insertMember(text: string, object: CstObject, key: string, value: JsonValue, options: InsertOptions = {}): string {
-  const entry = `${JSON.stringify(key)}: ${formatValue(value)}`;
+/**
+ * オブジェクトに、1 つの要素（`"キー": 値` の文字列）を足す。entry には、その要素を置く行の字下げを渡す
+ * （値が複数の行にわたるときに、2 行目からの字下げを合わせるため）。
+ */
+function insertEntry(text: string, object: CstObject, entry: (indent: string) => string, options: InsertOptions): string {
   const count = object.members.length;
   const index = Math.min(options.index ?? count, count);
   const newline = newlineOf(text);
 
   if (count === 0) {
-    if (!options.multiline) return splice(text, object.start, object.end, `{ ${entry} }`);
     const indent = indentAt(text, object.start);
-    return splice(text, object.start, object.end, `{${newline}${indent}  ${entry}${newline}${indent}}`);
+    if (!options.multiline) return splice(text, object.start, object.end, `{ ${entry(indent)} }`);
+    return splice(text, object.start, object.end, `{${newline}${indent}  ${entry(`${indent}  `)}${newline}${indent}}`);
   }
 
   if (isMultiline(text, object)) {
     if (index === count) {
       const last = object.members[count - 1]!;
-      return splice(text, last.value.end, last.value.end, `,${newline}${indentAt(text, last.keyStart)}${entry}`);
+      const indent = indentAt(text, last.keyStart);
+      return splice(text, last.value.end, last.value.end, `,${newline}${indent}${entry(indent)}`);
     }
     const next = object.members[index]!;
-    return splice(text, next.keyStart, next.keyStart, `${entry},${newline}${indentAt(text, next.keyStart)}`);
+    const indent = indentAt(text, next.keyStart);
+    return splice(text, next.keyStart, next.keyStart, `${entry(indent)},${newline}${indent}`);
   }
 
   if (index === count) {
     const last = object.members[count - 1]!;
-    return splice(text, last.value.end, last.value.end, `, ${entry}`);
+    return splice(text, last.value.end, last.value.end, `, ${entry(indentAt(text, last.keyStart))}`);
   }
   const next = object.members[index]!;
-  return splice(text, next.keyStart, next.keyStart, `${entry}, `);
+  return splice(text, next.keyStart, next.keyStart, `${entry(indentAt(text, next.keyStart))}, `);
+}
+
+/** オブジェクトに要素を足す。 */
+export function insertMember(text: string, object: CstObject, key: string, value: JsonValue, options: InsertOptions = {}): string {
+  const entry = `${JSON.stringify(key)}: ${formatValue(value)}`;
+  return insertEntry(text, object, () => entry, options);
+}
+
+/**
+ * オブジェクトに要素を足す。値は、すでに書かれている JSON の文字列（raw）を、書き方のまま使う。
+ * ノードを、別の場所へ移すとき（部品にする、解く。SPEC 14.5）に、中の書き方（`1.0`、空白、改行）を変えないため。
+ * raw が複数の行にわたるときは、2 行目からの字下げを、移した先に合わせる。fromIndent は、raw が元あった行の字下げ。
+ */
+export function insertRawMember(text: string, object: CstObject, key: string, raw: string, fromIndent: string, options: InsertOptions = {}): string {
+  return insertEntry(
+    text,
+    object,
+    (indent) => {
+      const lines = raw.split("\n");
+      const moved = lines.map((line, index) => (index > 0 && line.startsWith(fromIndent) ? indent + line.slice(fromIndent.length) : line));
+      return `${JSON.stringify(key)}: ${moved.join("\n")}`;
+    },
+    options,
+  );
+}
+
+/** pos を含む行の、行頭の空白（公開用）。値を、書き方のまま移すときに使う。 */
+export function lineIndent(text: string, pos: number): string {
+  return indentAt(text, pos);
+}
+
+/** 配列の末尾に、要素を足す。すでにある要素の書き方は、変えない。 */
+export function appendItem(text: string, array: CstArray, value: JsonValue): string {
+  const last = array.items[array.items.length - 1];
+  if (!last) return splice(text, array.start, array.end, `[${formatValue(value)}]`);
+  const first = array.items[0]!;
+  const multiline = text.slice(array.start, first.start).includes("\n");
+  const separator = multiline ? `,${newlineOf(text)}${indentAt(text, last.start)}` : ", ";
+  return splice(text, last.end, last.end, `${separator}${formatValue(value)}`);
+}
+
+/** 配列から、要素を消す。区切りのカンマも消す。最後の 1 つを消すと、空の配列になる。 */
+export function removeItem(text: string, array: CstArray, index: number): string {
+  const item = array.items[index];
+  if (!item) return text;
+  const count = array.items.length;
+  if (count === 1) return splice(text, array.start, array.end, "[]");
+  if (index < count - 1) return splice(text, item.start, array.items[index + 1]!.start, "");
+  return splice(text, array.items[index - 1]!.end, item.end, "");
 }
 
 /** オブジェクトから要素を消す。区切りのカンマと、その要素だけの行も消す。 */

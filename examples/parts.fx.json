@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "description": "まわりを回る 3 つの光の玉。同じ玉を、回り始める位置と大きさを変えて、3 回使う。ループ素材。parts（部品）の例",
+  "canvas": { "size": [128, 128], "frames": 24, "fps": 24, "loop": true },
+  "params": {
+    "color": { "type": "color", "value": "#6fd0ff", "label": "色" },
+    "reach": { "type": "number", "value": 0.3, "min": 0.15, "max": 0.36, "label": "回る半径" },
+    "flat": { "type": "number", "value": 0.45, "min": 0.2, "max": 1, "label": "輪のつぶし（見下ろす角度）" },
+    "tail": { "type": "number", "value": 0.22, "min": 0, "max": 0.4, "label": "尾の長さ" }
+  },
+  "parts": {
+    "orb": {
+      "label": "回る玉",
+      "comment": "だ円の上を 1 周する玉と、そのまわりの輪。奥（上）へ回ると、小さくなる",
+      "params": {
+        "phase": { "type": "number", "value": 0, "min": 0, "max": 1, "label": "回り始める位置" },
+        "size": { "type": "number", "value": 0.05, "min": 0.02, "max": 0.08, "label": "玉の大きさ" }
+      },
+      "nodes": {
+        "ball": {
+          "type": "shape.circle",
+          "center": ["0.5 + $reach * cos(TAU * (t + $phase))", "0.5 + $reach * $flat * sin(TAU * (t + $phase))"],
+          "radius": "$size * (0.8 + 0.2 * sin(TAU * (t + $phase)))",
+          "softness": "radius * 0.5"
+        },
+        "halo": {
+          "type": "shape.ring",
+          "center": ["0.5 + $reach * cos(TAU * (t + $phase))", "0.5 + $reach * $flat * sin(TAU * (t + $phase))"],
+          "radius": "$size * 1.7 * (0.8 + 0.2 * sin(TAU * (t + $phase)))",
+          "width": "$size * 0.25",
+          "softness": "width"
+        },
+        "haloDim": { "type": "color.opacity", "in": "halo", "opacity": 0.55 },
+        "body": { "type": "composite.layers", "in1": "haloDim", "in2": "ball", "mode": "max" }
+      },
+      "out": "body"
+    }
+  },
+  "nodes": {
+    "orbA": { "type": "part.orb" },
+    "orbB": { "type": "part.orb", "phase": 0.333, "size": 0.04 },
+    "orbC": { "type": "part.orb", "phase": 0.667, "size": 0.03 },
+    "orbs": { "type": "composite.layers", "in1": "orbA", "in2": "orbB", "in3": "orbC", "mode": "max" },
+    "tails": { "type": "filter.trail", "in": "orbs", "length": "$tail", "mode": "max", "comment": "玉の通った跡が、尾になる" },
+    "tint": { "type": "color.ramp", "in": "tails", "stops": [[0, "#00000000"], [0.15, "darken($color, 0.55)"], [0.5, "$color"], [1, "lighten($color, 0.9)"]] },
+    "aura": { "type": "filter.glow", "in": "tint", "radiusPx": 4, "strength": 0.8, "color": "$color", "mode": "behind" },
+    "out": { "type": "output.spritesheet", "in": "aura" }
+  }
+}

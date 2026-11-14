@@ -108,7 +108,7 @@ function validate(file: string, images: ImageStore, overrides: readonly Override
   const compiled = compileGraph(json, registry, options);
   const issues = [...parsed.issues, ...compiled.issues];
   const ok = !issues.some((issue) => issue.severity === "error");
-  return { ok, issues, graph: ok ? compiled.graph : null, json };
+  return { ok, issues, graph: ok ? compiled.graph : null, parts: compiled.parts, json };
 }
 
 function seconds(ms: number): string {
@@ -249,10 +249,14 @@ const WRITERS: Record<string, (context: OutputContext) => Written[]> = {
 /** --node で指定されたノードを確かめる。 */
 function checkTargets(graph: CompiledGraph, ids: readonly string[]): void {
   for (const id of ids) {
-    const node = graph.nodes[id];
-    const candidates = Object.values(graph.nodes)
-      .filter((candidate) => registry.get(candidate.type)?.impl.kind !== "output")
-      .map((candidate) => candidate.id);
+    // 部品を使っているノードの ID は、その部品の出力にするノードを指す（SPEC 2.6）。
+    const node = graph.nodes[graph.instances[id]?.out ?? id];
+    const candidates = [
+      ...Object.values(graph.nodes)
+        .filter((candidate) => registry.get(candidate.type)?.impl.kind !== "output")
+        .map((candidate) => candidate.id),
+      ...Object.keys(graph.instances),
+    ];
     if (!node) {
       const near = suggest(id, candidates);
       throw new CliError("E_ARGS", "--node", `"${id}" というノードはありません。あるのは ${candidates.join("、")} です。`, near ? `--node ${near} と書く。` : undefined);
@@ -388,7 +392,9 @@ export async function runRender(args: string[]): Promise<number> {
         writeFileSync(statsPath, formatStatsJson(stats, warnings, seam));
         written.push({ path: statsPath, size: "", note: "フレームごとの統計と警告" });
       }
-      const type = node === null ? "" : graph.nodes[node]!.type;
+      // 部品を使っているノードは、部品の出力を描いている（SPEC 2.6）。種類は「part.<部品の名前>」と出す。
+      const instance = node === null ? undefined : graph.instances[node];
+      const type = node === null ? "" : instance ? `part.${instance.part}` : graph.nodes[node]!.type;
       const what = node === null ? `rendered ${file}` : `rendered ${file} のノード "${node}"（${type}）の出力`;
       const withSet = overrides.length > 0 ? `、--set ${overrideText}` : "";
       sections.push({ title: `${what}（${width}×${height}、${frameCount} フレーム、loop ${loop}${withSet}）`, written, stats, warnings, seam });

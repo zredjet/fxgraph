@@ -2,7 +2,7 @@
 // 大きいプレビューとフレームの並び。右の列に、調整値（params）とキャンバスの設定。
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { parseColor, type JsonValue } from "@fxgraph/core";
+import { parseColor, type JsonObject, type JsonValue } from "@fxgraph/core";
 import { Button, Icon, Switch } from "../aizome/components";
 import type { ParamView } from "../model/graph";
 import { addParamOp, canvasOp, descriptionOp, editParamOp, paramValueOp, removeParamOp } from "../model/ops";
@@ -289,9 +289,21 @@ function ParamsSection(): ReactNode {
   );
 }
 
-/** 調整値が、ノードから使われているか。 */
-function isReferenced(nodes: JsonValue | undefined, name: string): boolean {
-  return new RegExp(`\\$${name}(?![a-zA-Z0-9_])`).test(JSON.stringify(nodes ?? null));
+/**
+ * 調整値が、ノードから使われているか。部品（SPEC 2.6）の中のノードも見る。
+ * 部品が、同じ名前の調整値を持つなら、その部品の中の `$名前` は、部品の調整値を指すので、数えない。
+ */
+function isReferenced(json: JsonObject, name: string): boolean {
+  const reference = new RegExp(`\\$${name}(?![a-zA-Z0-9_])`);
+  if (reference.test(JSON.stringify(json.nodes ?? null))) return true;
+  const parts = json.parts;
+  if (typeof parts !== "object" || parts === null || Array.isArray(parts)) return false;
+  return Object.values(parts).some((part) => {
+    if (typeof part !== "object" || part === null || Array.isArray(part)) return false;
+    const own = part.params;
+    const shadowed = typeof own === "object" && own !== null && !Array.isArray(own) && Object.hasOwn(own, name);
+    return !shadowed && reference.test(JSON.stringify(part.nodes ?? null));
+  });
 }
 
 /** 調整値の今の値を、短い文字にする。 */
@@ -379,7 +391,7 @@ function ParamRow({ param, used }: { param: ParamView; used: readonly string[] }
                 >
                   削除する
                 </button>
-                {isReferenced(model.json.nodes, param.name) && <span className="fx-menu__note">使っている所は、今の値（{paramValueText(param)}）に置き換わります。</span>}
+                {isReferenced(model.json, param.name) && <span className="fx-menu__note">使っている所は、今の値（{paramValueText(param)}）に置き換わります。</span>}
               </div>
             )}
           </Layer>

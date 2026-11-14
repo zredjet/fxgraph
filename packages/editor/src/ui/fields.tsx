@@ -6,9 +6,9 @@ import { parseColor, type JsonObject, type JsonValue, type ParamDef, type Resolv
 import { Button, Icon, RadioGroup, Select, Switch } from "../aizome/components";
 import { CURVE_BOX, KEYS_ORDER, curvePath, curveX, curveY, sampleCurve, timeOf, valueAt, withKey, withTweenKey } from "../model/curve";
 import { colorKind, moveStop, readGradient, removeStop, toPairs } from "../model/gradient";
-import type { ParamView } from "../model/graph";
+import { editScope, type ParamView } from "../model/graph";
 import { ordinal, shortLabel } from "../model/labels";
-import { addParamOp, nodeValueOp } from "../model/ops";
+import { addParamOp, addPartParamOp, nodeValueOp } from "../model/ops";
 import {
   KIND_LABELS,
   KIND_MENU,
@@ -49,19 +49,22 @@ function isObject(value: JsonValue | undefined): value is JsonObject {
 
 export function ParamField({ name, def }: { name: string; def: ParamDef }): ReactNode {
   const { view, resolved } = useField();
-  const { editable, edit, preview } = useSession();
+  const { model, editable, edit, preview } = useSession();
+  // 部品の中のノードなら、その部品の中を書き換える（SPEC 14.5）。
+  const scope = editScope(model);
   const raw = view.raw[name];
-  const label = shortLabel(def.doc);
+  // 部品の調整値（SPEC 2.6）の名前は、部品に書いたラベルそのまま。ふつうのノードは、説明の最初の文から作る。
+  const label = view.part !== null ? def.doc : shortLabel(def.doc);
   const kinds = kindsFor(def);
   const actual = classify(def, raw);
   // 「式」を選んだ直後は、値がまだ定数や調整値の形（"0.02"、"$power"）なので、選んだ種類を覚えておく。
   const [forced, setForced] = useState<ValueKind | null>(null);
   const kind = forced === "expr" && typeof raw === "string" ? "expr" : actual;
   const id = useId();
-  const write = (value: JsonValue | undefined): void => void edit(nodeValueOp(view.id, name, label, value));
+  const write = (value: JsonValue | undefined): void => void edit(nodeValueOp(view.id, name, label, value, true, scope));
   // 点をつまんで直す欄（SPEC 14.3）。つまんでいる間は、画面とプレビューだけを変える。指を離した時に、1 回で書く。
-  const commit = (value: JsonValue | undefined): void => void edit(nodeValueOp(view.id, name, label, value, false));
-  const draft = (value: JsonValue | null): void => preview(value === null ? null : nodeValueOp(view.id, name, label, value));
+  const commit = (value: JsonValue | undefined): void => void edit(nodeValueOp(view.id, name, label, value, false, scope));
+  const draft = (value: JsonValue | null): void => preview(value === null ? null : nodeValueOp(view.id, name, label, value, true, scope));
 
   // 選択肢は、ラジオボタンの見出しに名前を出す（キャンバスの「にじみの足し方（mode）」）。
   if (def.kind === "enum") {
@@ -260,24 +263,29 @@ function KindMenu({
   const { view } = useField();
   const { model, editable, edit } = useSession();
   const layer = useLayer();
-  /** メニューの中身。kinds: 種類の一覧、params: つなぐ調整値の一覧、create: 新しい調整値の入力。 */
-  const [page, setPage] = useState<"kinds" | "params" | "create">("kinds");
+  /** メニューの中身。kinds: 種類の一覧、params: つなぐ調整値の一覧、create: 新しい調整値の入力（グラフに作る）、createPart: 部品に作る。 */
+  const [page, setPage] = useState<"kinds" | "params" | "create" | "createPart">("kinds");
   const close = (): void => layer.setOpen(false);
   const constant = constantOf(def, current);
   const constantText = typeof constant === "string" ? constant : typeof constant === "boolean" ? (constant ? "オン" : "オフ") : Array.isArray(constant) ? constant.join(", ") : String(constant);
   const types = compatibleParamTypes(def);
-  const candidates = model.params.filter((param) => types.includes(param.type));
+  // 部品の中のノード（SPEC 14.5）。つなぐ先を、部品の調整値と、グラフの調整値に分ける。
+  // 部品の中では、部品の調整値が先（SPEC 2.6）。同じ名前の、グラフの調整値は、出さない。
+  const scope = editScope(model);
+  const part = model.scope ? model.parts.find((candidate) => candidate.name === model.scope?.part) : undefined;
+  const partCandidates = part ? part.params.filter((param) => types.includes(param.type)) : [];
+  const shadowed = new Set(part?.params.map((param) => param.name) ?? []);
+  const candidates = model.params.filter((param) => types.includes(param.type) && !shadowed.has(param.name));
   const reference = referenceName(raw);
+  /** 新しい調整値に、使えない名前。 */
+  const taken = [...model.params.map((param) => param.name), ...(part ? [...part.params.map((param) => param.name), ...part.inputs] : [])];
 
   const draft = (): ParamDraft => {
     const type = def.kind === "number" || def.kind === "int" || def.kind === "bool" || def.kind === "vec2" || def.kind === "color" ? def.kind : "number";
     const range = def.kind === "number" || def.kind === "int" ? sliderRange(def, typeof constant === "number" ? constant : def.default) : null;
     return {
       ...EMPTY_DRAFT,
-      name: freshName(
-        name,
-        model.params.map((param) => param.name),
-      ),
+      name: freshName(name, taken),
       label,
       type,
       value: typeof constant === "number" || typeof constant === "string" ? String(constant) : "",
@@ -333,7 +341,34 @@ function KindMenu({
           )}
           {page === "params" && (
             <div className="fx-menu" role="menu" aria-label="つなぐ調整値" style={{ width: 288 }}>
-              {candidates.length === 0 && <span className="fx-menu__note">つなげる調整値は、まだありません。</span>}
+              {part && (
+                <>
+                  <span className="fx-menu__group">部品の調整値（使う所ごとに、値を変えられる）</span>
+                  {partCandidates.map((param) => (
+                    <button
+                      key={param.name}
+                      type="button"
+                      className="fx-menu__item"
+                      role="menuitemradio"
+                      aria-checked={param.name === reference}
+                      onClick={() => {
+                        onPick("param", `$${param.name}`);
+                        close();
+                      }}
+                    >
+                      <span className="fx-mono">${param.name}</span>
+                      <span className="fx-grow">{param.label ?? ""}</span>
+                    </button>
+                  ))}
+                  <button type="button" className="fx-menu__item" role="menuitem" onClick={() => setPage("createPart")}>
+                    <Icon name="plus" size={16} />
+                    <span>部品に、新しい調整値を作る</span>
+                  </button>
+                  <span className="fx-menu__rule" />
+                  <span className="fx-menu__group">グラフの調整値（どこでも、同じ値）</span>
+                </>
+              )}
+              {!part && candidates.length === 0 && <span className="fx-menu__note">つなげる調整値は、まだありません。</span>}
               {candidates.map((param) => (
                 <button
                   key={param.name}
@@ -351,10 +386,10 @@ function KindMenu({
                   <span className="fx-menu__hint">{paramValueText(param)}</span>
                 </button>
               ))}
-              <span className="fx-menu__rule" />
+              {!part && <span className="fx-menu__rule" />}
               <button type="button" className="fx-menu__item" role="menuitem" onClick={() => setPage("create")}>
                 <Icon name="plus" size={16} />
-                <span>新しい調整値を作る</span>
+                <span>{part ? "グラフに、新しい調整値を作る" : "新しい調整値を作る"}</span>
               </button>
             </div>
           )}
@@ -362,10 +397,25 @@ function KindMenu({
             <ParamForm
               mode="add"
               initial={draft()}
-              used={model.params.map((param) => param.name)}
+              used={taken}
               onCancel={close}
               onSubmit={(result) => {
-                const error = edit(addParamOp(result.name, { type: result.type, value: result.value, ...result.meta }, { node: view.id, key: name }));
+                const error = edit(addParamOp(result.name, { type: result.type, value: result.value, ...result.meta }, { node: view.id, key: name, scope }));
+                if (error === null) close();
+                return error;
+              }}
+            />
+          )}
+          {page === "createPart" && part && (
+            // 今の値を、既定の値にして作り、その値を $名前 に替える。使っている所の絵は、変わらない（SPEC 14.5）。
+            <ParamForm
+              mode="add"
+              initial={draft()}
+              used={taken}
+              valueLabel="既定の値"
+              onCancel={close}
+              onSubmit={(result) => {
+                const error = edit(addPartParamOp(part.name, result.name, { type: result.type, value: result.value, ...result.meta }, { node: view.id, key: name }));
                 if (error === null) close();
                 return error;
               }}
@@ -381,10 +431,13 @@ function KindMenu({
 function ReferenceChip({ name }: { name: string }): ReactNode {
   const { ui } = useEditor();
   const { model } = useSession();
-  const param: ParamView | undefined = model.params.find((candidate) => candidate.name === name);
+  // 部品の中では、部品の調整値を先に探す（SPEC 2.6）。押すと、部品の設定（ノードを選んでいないときのインスペクタ）へ移る。
+  const part = model.scope ? model.parts.find((candidate) => candidate.name === model.scope?.part) : undefined;
+  const own = part?.params.find((candidate) => candidate.name === name);
+  const param: ParamView | undefined = own ?? model.params.find((candidate) => candidate.name === name);
   return (
     <div className="fx-row" style={{ minHeight: 28 }}>
-      <button type="button" className="fx-chip" onClick={() => ui.set({ screen: "tune", focusParam: name })}>
+      <button type="button" className="fx-chip" onClick={() => (own ? ui.set({ selection: [] }) : ui.set({ screen: "tune", focusParam: name }))}>
         <span className="fx-mono">${name}</span>
         {param?.label && <span>{param.label}</span>}
       </button>
@@ -460,6 +513,7 @@ function cssOf(color: readonly number[] | undefined): string | null {
 
 function ExpressionEditor({ name, raw, label, id, write }: BodyProps): ReactNode {
   const { editable } = useSession();
+  const { view, resolved } = useField();
   return (
     <>
       <CommitField
@@ -476,7 +530,8 @@ function ExpressionEditor({ name, raw, label, id, write }: BodyProps): ReactNode
           return true;
         }}
       />
-      <Curve name={name} label={label} />
+      {/* 部品の調整値は、時間で変わらない（定数の式だけ）。曲線は出さず、式の値だけを出す。 */}
+      {view.part === null ? <Curve name={name} label={label} /> : <span className="fx-value fx-mono">= {typeof resolved?.[name] === "number" ? String(round4(resolved[name])) : "—"}</span>}
     </>
   );
 }

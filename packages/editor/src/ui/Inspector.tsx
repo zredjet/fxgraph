@@ -2,23 +2,28 @@
 // 欄は、ノード定義（入力とパラメータ）から作る。ノードごとの手書きの画面は持たない（設計の柱 4）。
 
 import { useId, useMemo, type ReactNode } from "react";
-import { registry, resolveParams, timeAt } from "@fxgraph/core";
+import { resolveParams, timeAt } from "@fxgraph/core";
 import { connectInput } from "@fxgraph/core/edit";
 import { Button } from "../aizome/components";
-import type { NodeView } from "../model/graph";
+import { compiledId, editScope, type NodeView } from "../model/graph";
 import { shortLabel, shortSummary } from "../model/labels";
 import { connectOp, nodeValueOp } from "../model/ops";
+import { partValues, registryFor } from "../model/parts";
 import { CommitField, FieldHead, Layer, useLayer } from "./common";
 import { FieldContext, ParamField, type FieldContextValue } from "./fields";
-import { useDoc, useSession, useUi } from "./state";
+import { PartSettings } from "./PartSettings";
+import { useDoc, useEditor, useSession, useUi } from "./state";
 
 export function Inspector({ selection }: { selection: readonly string[] }): ReactNode {
+  const { ui } = useEditor();
   const { model } = useSession();
   const { frame } = useUi();
   // 設定を出すのは、1 つだけ選んでいるとき。
   const selected = selection.length === 1 ? selection[0] : null;
   const view = model.nodes.find((node) => node.id === selected);
-  const compiled = view ? model.compiled?.nodes[view.id] : undefined;
+  // 部品の中のノードは、絵を出す所で展開したノード（SPEC 14.5）。値は、その所の値で求める。
+  const target = view ? compiledId(model, view.id) : null;
+  const compiled = target !== null ? model.compiled?.nodes[target] : undefined;
   const canvas = model.compiled?.canvas;
 
   const context = useMemo<FieldContextValue | null>(() => {
@@ -32,11 +37,16 @@ export function Inspector({ selection }: { selection: readonly string[] }): Reac
       } catch {
         resolved = null;
       }
+    } else if (view.part !== null && view.def) {
+      // 部品を使っているノード（SPEC 2.6）は、展開されて、検証を通ったグラフには残らない。今の値は、書いてある値から求める。
+      resolved = partValues(view.def, view.raw, model.params);
     }
     return { view, compiled, canvas, resolved, time };
-  }, [view, compiled, canvas, frame, model.canvas.frames, model.canvas.loop]);
+  }, [view, compiled, canvas, frame, model.canvas.frames, model.canvas.loop, model.params]);
 
   if (!view || !context) {
+    // 部品の中で、ノードを選んでいないときは、部品の設定（SPEC 14.5）。
+    if (model.scope && selection.length === 0) return <PartSettings />;
     return (
       <aside className="fx-side fx-side--inspector" aria-label="インスペクタ">
         <p className="fx-empty">
@@ -49,14 +59,25 @@ export function Inspector({ selection }: { selection: readonly string[] }): Reac
   }
 
   const { def } = view;
+  // 部品を使っているノード（SPEC 2.6）。欄は、部品の調整値と入力から、ふつうのノードと同じ仕組みで作る。
+  const part = view.part !== null ? model.parts.find((candidate) => candidate.name === view.part) : undefined;
   return (
     <aside className="fx-side fx-side--inspector" aria-label="インスペクタ">
       <div className="fx-inspector__head">
         <div className="fx-inspector__title">
           <h2>{view.id}</h2>
           <span className="fx-field__key">{view.type}</span>
+          {part && (
+            <>
+              <span className="fx-grow" />
+              {/* 部品の中を開く。絵は、このノードの値で出す（SPEC 14.5）。 */}
+              <Button variant="secondary" size="sm" onClick={() => ui.set({ openPart: { part: part.name, site: view.id }, selection: [] })}>
+                中を開く
+              </Button>
+            </>
+          )}
         </div>
-        {def && <p className="fx-caption">{shortSummary(def.summary)}。</p>}
+        {part ? part.comment !== "" && <p className="fx-caption">{part.comment.replace(/。$/, "")}。</p> : def && <p className="fx-caption">{shortSummary(def.summary)}。</p>}
       </div>
       {def ? (
         <FieldContext.Provider value={context}>
@@ -69,10 +90,20 @@ export function Inspector({ selection }: { selection: readonly string[] }): Reac
               <ParamField key={name} name={name} def={param} />
             ))}
             <CommentField view={view} />
+            {part && (
+              <div className="fx-part-notes">
+                <p className="fx-caption">部品の調整値に入れられるのは、定数、グラフの調整値、時間を使わない式です。動きは、部品の中で付けます。</p>
+                <p className="fx-caption" data-testid="part-uses">
+                  部品「{part.label}」は、{model.nodes.filter((node) => node.part === part.name).length} か所で使われています。
+                </p>
+              </div>
+            )}
           </div>
         </FieldContext.Provider>
       ) : (
-        <p className="fx-empty">「{view.type}」という種類のノードはありません。問題の一覧を確かめてください。</p>
+        <p className="fx-empty">
+          {view.part !== null ? `「${view.part}」という部品は、使えません（ないか、定義に誤りがあります）。` : `「${view.type}」という種類のノードはありません。`}問題の一覧を確かめてください。
+        </p>
       )}
     </aside>
   );
@@ -80,7 +111,8 @@ export function Inspector({ selection }: { selection: readonly string[] }): Reac
 
 /** ノードのコメント（意図を書く文字列。評価には使わない）。空にすると、ファイルから消す。 */
 function CommentField({ view }: { view: NodeView }): ReactNode {
-  const { editable, edit } = useSession();
+  const { model, editable, edit } = useSession();
+  const scope = editScope(model);
   const id = useId();
   return (
     <div className="fx-field">
@@ -90,7 +122,7 @@ function CommentField({ view }: { view: NodeView }): ReactNode {
         value={typeof view.raw.comment === "string" ? view.raw.comment : ""}
         placeholder="このノードの役割"
         disabled={!editable}
-        onCommit={(text) => void edit(nodeValueOp(view.id, "comment", "コメント", text.trim() === "" ? undefined : text.trim()))}
+        onCommit={(text) => void edit(nodeValueOp(view.id, "comment", "コメント", text.trim() === "" ? undefined : text.trim(), true, scope))}
       />
     </div>
   );
@@ -101,6 +133,7 @@ function InputField({ view, name, label, optional }: { view: NodeView; name: str
   const { model, editable, edit } = useSession();
   const { text } = useDoc();
   const layer = useLayer();
+  const scope = editScope(model);
   const source = view.inputs[name] ?? null;
 
   // つなげるノード。出力ノード、自分自身、つなぐと循環になるノードは除く。
@@ -108,7 +141,7 @@ function InputField({ view, name, label, optional }: { view: NodeView; name: str
     ? model.nodes.filter((node) => {
         if (node.id === source) return true;
         try {
-          connectInput(text, registry, view.id, name, node.id);
+          connectInput(text, registryFor(text), view.id, name, node.id, scope);
           return true;
         } catch {
           return false;
@@ -116,7 +149,7 @@ function InputField({ view, name, label, optional }: { view: NodeView; name: str
       })
     : [];
   const pick = (id: string | null): void => {
-    if (id !== source) edit(connectOp(view.id, name, id));
+    if (id !== source) edit(connectOp(view.id, name, id, scope));
     layer.setOpen(false);
   };
 
@@ -136,7 +169,7 @@ function InputField({ view, name, label, optional }: { view: NodeView; name: str
             {candidates.map((node) => (
               <button key={node.id} type="button" className="fx-menu__item" role="menuitemradio" aria-checked={node.id === source} onClick={() => pick(node.id)}>
                 <span className="fx-mono fx-grow">{node.id}</span>
-                <span className="fx-menu__hint">{node.type}</span>
+                <span className="fx-menu__hint">{node.kind === "input" ? "入力" : node.type}</span>
               </button>
             ))}
             {(optional || source !== null) && (

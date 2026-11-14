@@ -87,17 +87,22 @@ export interface ParamFormResult {
 /**
  * mode が add なら、名前、ラベル、型、値、範囲を入力する。edit なら、名前、ラベル、範囲だけ（型と値は変えない）。
  * used は、すでに使われている調整値の名前（edit のときは、自分の名前を除く）。
+ * editValue が true なら、edit でも、値を直せる（部品の調整値の、既定の値。SPEC 14.5）。valueLabel は、値の欄の名前。
  */
 export function ParamForm({
   mode,
   initial,
   used,
+  editValue = false,
+  valueLabel = "値",
   onSubmit,
   onCancel,
 }: {
   mode: "add" | "edit";
   initial: ParamDraft;
   used: readonly string[];
+  editValue?: boolean;
+  valueLabel?: string;
   onSubmit: (result: ParamFormResult) => string | null;
   onCancel: () => void;
 }): ReactNode {
@@ -112,6 +117,8 @@ export function ParamForm({
   const valueError = "error" in read ? read.error : null;
   const ready = nameProblem(draft.name, used) === null && valueError === null;
   const numeric = draft.type === "number" || draft.type === "int";
+  /** 値の欄を出すか。 */
+  const withValue = mode === "add" || editValue;
 
   const submit = (): void => {
     if (!ready || "error" in read) return;
@@ -142,21 +149,21 @@ export function ParamForm({
       {mode === "add" && <Select size="sm" label="型" options={PARAM_TYPES} value={draft.type} onChange={(event) => set({ type: event.target.value as ParamType })} />}
       {numeric && (
         <div className="fx-row fx-row--top">
-          {mode === "add" && <TextField size="sm" label="値" value={draft.value} onChange={(event) => set({ value: event.target.value })} autoComplete="off" />}
+          {withValue && <TextField size="sm" label={valueLabel} value={draft.value} onChange={(event) => set({ value: event.target.value })} autoComplete="off" />}
           <TextField size="sm" label="最小" value={draft.min} onChange={(event) => set({ min: event.target.value })} autoComplete="off" />
           <TextField size="sm" label="最大" value={draft.max} onChange={(event) => set({ max: event.target.value })} autoComplete="off" />
         </div>
       )}
-      {mode === "add" && draft.type === "color" && (
-        <TextField size="sm" fieldClassName="fx-mono" label="値" value={draft.value} onChange={(event) => set({ value: event.target.value })} autoComplete="off" spellCheck={false} />
+      {withValue && draft.type === "color" && (
+        <TextField size="sm" fieldClassName="fx-mono" label={valueLabel} value={draft.value} onChange={(event) => set({ value: event.target.value })} autoComplete="off" spellCheck={false} />
       )}
-      {mode === "add" && draft.type === "vec2" && (
+      {withValue && draft.type === "vec2" && (
         <div className="fx-row fx-row--top">
           <TextField size="sm" label="X" value={draft.x} onChange={(event) => set({ x: event.target.value })} autoComplete="off" />
           <TextField size="sm" label="Y" value={draft.y} onChange={(event) => set({ y: event.target.value })} autoComplete="off" />
         </div>
       )}
-      {mode === "add" && draft.type === "bool" && <Switch label="値" checked={draft.on} onChange={(on) => set({ on })} />}
+      {withValue && draft.type === "bool" && <Switch label={valueLabel} checked={draft.on} onChange={(on) => set({ on })} />}
       {(valueError ?? failure) && nameError === null && draft.name !== "" && <p className="az-field__error">{valueError ?? failure}</p>}
       <div className="fx-pop__actions">
         <Button variant="ghost" size="sm" onClick={onCancel}>

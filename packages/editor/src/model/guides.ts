@@ -21,8 +21,9 @@ export function hasGuideNodes(graph: CompiledGraph, registry: Registry): boolean
 }
 
 /**
- * 補助線を出すノード。出力につながる、補助線を出せるノードの全部（評価順）。
+ * 補助線を出すノード。出力につながる、補助線を出せるノードの全部（評価順）。部品の中のノード（展開した後の ID）も含む。
  * only を渡したときは、そのノードだけ（補助線を出せるノードなら。出力につながっていなくても出す）。
+ * only が、部品を使っているノードなら、その中の、補助線を出せるノード。
  */
 export function guideTargets(graph: CompiledGraph, registry: Registry, only: string | null = null): string[] {
   const can = (id: string): boolean => {
@@ -30,6 +31,9 @@ export function guideTargets(graph: CompiledGraph, registry: Registry, only: str
     return node !== undefined && registry.get(node.type)?.guides === true;
   };
   if (only !== null && can(only)) return [only];
+  // 部品を使っているノード（SPEC 2.6）を選んでいるときは、その中のノード（展開した後の ID）から探す。
+  const inside = only !== null ? (graph.instances[only]?.nodes.filter(can) ?? []) : [];
+  if (inside.length > 0) return inside;
   return graph.order.filter(can);
 }
 

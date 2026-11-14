@@ -157,6 +157,25 @@ describe("render のオプション", () => {
     expect(result.stdout).toContain("warning W_CLIPPED");
   });
 
+  it("--node には、部品を使っているノードの ID も、部品の中のノード（展開した後の ID）も書ける（SPEC 2.6）", () => {
+    const out = join(temp, "parts-node");
+    const result = runCli("render", "examples/parts.fx.json", "--out", out, "--node", "orbB", "--node", "orbB.halo");
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    expect(listFiles(out)).toEqual([
+      "parts.node.orbB.contact.light.png",
+      "parts.node.orbB.contact.png",
+      "parts.node.orbB.halo.contact.light.png",
+      "parts.node.orbB.halo.contact.png",
+    ]);
+    expect(result.stdout).toContain('のノード "orbB"（part.orb）の出力');
+    expect(result.stdout).toContain('のノード "orbB.halo"（shape.ring）の出力');
+    // ない ID には、部品を使っているノードの ID も、候補に出す。
+    const missing = runCli("render", "examples/parts.fx.json", "--out", out, "--node", "orbD");
+    expect(missing.status).toBe(1);
+    expect(missing.stderr).toContain("orbA.ball");
+    expect(missing.stderr).toContain("orbA、orbB、orbC です。");
+  });
+
   it("--set は、params を一時的に変えて描く。グラフファイルは変えず、成果物は書き出さない", () => {
     const out = join(temp, "shockwave-set");
     const before = readFileSync(join(root, "examples/shockwave.fx.json"), "utf8");

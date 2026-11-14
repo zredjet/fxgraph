@@ -270,6 +270,56 @@ button.fx-bar__status:hover {
   font-variant-numeric: tabular-nums;
 }
 
+/* 部品の中を見ているときの、パンくず（SPEC 14.5）。「グラフ › orbB の中」。 */
+.fx-crumbs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.fx-crumbs__link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--primary-text);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.fx-crumbs__link:hover {
+  text-decoration: underline;
+}
+
+.fx-crumbs__link:focus-visible {
+  outline: none;
+  border-radius: var(--radius-xs);
+  box-shadow: var(--focus-ring);
+}
+
+.fx-crumbs__sep {
+  color: var(--text-muted);
+}
+
+/* 部品の中を見ているときの、帯（SPEC 14.5）。何か所で使われているか、どの値の絵か。 */
+.fx-partbar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  min-height: 36px;
+  padding: 6px 8px 6px 16px;
+  background: var(--primary-soft);
+  color: var(--primary-text);
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+  line-height: 18px;
+  letter-spacing: 0.02em;
+}
+
 @media (max-width: 880px) {
   .fx-main {
     flex-direction: column;
@@ -809,6 +859,91 @@ button.fx-bar__status:hover {
   font-weight: 600;
 }
 
+/* 部品の設定の見出し。部品のラベルは、ふつうの書体で出す（ノードの ID は、等幅）。 */
+.fx-inspector__title--part h2 {
+  font-family: var(--font-sans);
+}
+
+/* 部品の設定の、まとまり（部品の調整値、入力。SPEC 14.5）。 */
+.fx-psec {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  padding: 4px 0 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.fx-psec__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 8px 0 16px;
+}
+
+.fx-psec__head h3 {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 600;
+}
+
+.fx-psec__rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 8px 0 16px;
+}
+
+.fx-psec__item {
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 4px;
+}
+
+.fx-psec__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+}
+
+.fx-psec__label {
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
+}
+
+.fx-psec__note {
+  padding: 0 16px 4px;
+}
+
+.fx-psec__rest {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 16px 16px;
+}
+
+/* 使っている所。押すと、そのノードの値で、絵を出す。 */
+.fx-uses {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fx-uses__label {
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
+}
+
+.fx-uses__list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .fx-inspector__body {
   display: flex;
   flex-direction: column;
@@ -888,6 +1023,15 @@ button.fx-bar__status:hover {
   background: var(--border);
 }
 
+/* メニューの中の、まとまりの見出し（部品の調整値、グラフの調整値。SPEC 14.5）。 */
+.fx-menu__group {
+  padding: 4px 8px 2px;
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
 .fx-menu__note {
   padding: 2px 8px 6px;
   font-size: 12px;
@@ -913,6 +1057,55 @@ button.fx-bar__status:hover {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+}
+
+.fx-pop__title {
+  margin: 0;
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 600;
+}
+
+.fx-pop__text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+/* 部品の名前の前に出す「part.」。入力欄（高さ 32px）と、高さをそろえる。 */
+.fx-pop__prefix {
+  flex: none;
+  font-size: 13px;
+  line-height: 32px;
+  color: var(--text-muted);
+}
+
+.fx-row--start {
+  align-items: flex-start;
+}
+
+/* 部品にするときの、入力と出力。 */
+.fx-pop__facts {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.fx-pop__facts > div {
+  display: flex;
+  gap: 8px;
+}
+
+.fx-pop__facts dt {
+  width: 40px;
+  color: var(--text-muted);
+}
+
+.fx-pop__facts dd {
+  margin: 0;
 }
 
 /* ノードの種類の一覧。 */
@@ -971,6 +1164,65 @@ button.fx-bar__status:hover {
 .fx-palette__item:focus-visible {
   background: var(--surface-hover);
   outline: none;
+}
+
+/* 一覧の、部品の行（SPEC 14.5）。上に部品のラベル、下に種類の名前と、使っている所の数。 */
+.fx-palette__item--part {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 0;
+  height: auto;
+  min-height: 32px;
+  padding: 4px 8px;
+}
+
+/* 部品の行。押すと、その部品を使うノードを足す。右に「中を開く」と「消す」。 */
+.fx-palette__part {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+}
+
+.fx-palette__part-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+}
+
+.fx-palette__part-row > .fx-palette__item {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.fx-palette__item:disabled {
+  color: var(--text-muted);
+  cursor: default;
+}
+
+.fx-palette__part-note {
+  padding: 0 8px 6px;
+}
+
+.fx-palette__part-label {
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
+}
+
+.fx-palette__part-type {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-muted);
+}
+
+/* インスペクタの、部品を使っているノードの欄の下の注意（SPEC 14.5）。 */
+.fx-part-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .fx-palette__type {
@@ -1202,6 +1454,28 @@ button.fx-bar__status:hover {
   box-shadow: 0 0 0 1px var(--danger);
 }
 
+/* 部品を使っているノード（SPEC 14.5）。札を 2 枚重ねた形にして、ふつうのノードと見分ける。 */
+.fx-node--part {
+  box-shadow:
+    4px 4px 0 -1px var(--surface),
+    4px 4px 0 0 var(--border-strong);
+}
+
+.react-flow__node.selected .fx-node--part {
+  box-shadow:
+    0 0 0 1px var(--primary),
+    4px 4px 0 -1px var(--surface),
+    4px 4px 0 0 var(--border-strong);
+}
+
+.fx-node--part.fx-node--error,
+.react-flow__node.selected .fx-node--part.fx-node--error {
+  box-shadow:
+    0 0 0 1px var(--danger),
+    4px 4px 0 -1px var(--surface),
+    4px 4px 0 0 var(--border-strong);
+}
+
 .react-flow__node:focus-visible {
   outline: none;
 }
@@ -1274,6 +1548,30 @@ button.fx-bar__status:hover {
   position: absolute;
   right: 6px;
   top: 6px;
+}
+
+/* 部品の出力にするノードの印（SPEC 14.5）。エラーや変更の印と重なるときは、その下に出す。 */
+.fx-node__out {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  background: var(--primary-soft);
+  color: var(--primary-text);
+  font-size: 11px;
+  line-height: 18px;
+  font-weight: 600;
+}
+
+.fx-node__out:has(+ .fx-node__badge) {
+  top: 28px;
+}
+
+/* 部品の入力（入力だけのノード）。選べないので、押せる手ごたえを付けない。 */
+.fx-node--input {
+  border-style: dashed;
 }
 
 .fx-graph .react-flow__handle {

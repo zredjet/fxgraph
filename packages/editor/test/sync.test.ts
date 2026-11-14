@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { registry, type ChangeEvent, type GraphResponse } from "@fxgraph/core";
 import { removeNode, setGraphParamValue, setNodeValue } from "@fxgraph/core/edit";
-import { addNodeOp, descriptionOp, nodeValueOp, paramValueOp, removeOp, removeParamOp } from "../src/model/ops";
+import { addNodeOp, connectOp, descriptionOp, nodeValueOp, paramValueOp, removeOp, removeParamOp } from "../src/model/ops";
 import { describeChanges } from "../src/sync/diff";
 import { DocumentStore } from "../src/sync/document";
 import type { PutResult, Transport } from "../src/sync/transport";
@@ -328,6 +328,31 @@ describe("外部の変更を、文にする", () => {
     expect(change((text) => text.replace("衝撃波", "波"))).toEqual(["説明が変わりました。"]);
     // 中身が同じで、書き方だけが違う。
     expect(change((text) => text.replace('"value": 1.0', '"value": 1'))).toEqual(["書き方だけが変わりました。グラフの内容は同じです。"]);
+  });
+
+  it("部品（SPEC 2.6）を使っているノードの値は、部品の調整値の名前で書く。部品の中が変わったら、使っているノードの全部に印を付ける", () => {
+    const parts = readFileSync(`${root}examples/parts.fx.json`, "utf8");
+    expect(describeChanges(parts, nodeValueOp("orbB", "size", "玉の大きさ", 0.06).apply(parts))).toEqual({ lines: ["orbB の玉の大きさが 0.04 から 0.06 になりました。"], nodes: ["orbB"] });
+    // 書かれていなかった値は、部品の調整値の既定値から変わったものとして書く。
+    expect(describeChanges(parts, nodeValueOp("orbA", "phase", "回り始める位置", 0.5).apply(parts)).lines).toEqual(["orbA の回り始める位置が 0 から 0.5 になりました。"]);
+    expect(describeChanges(parts, addNodeOp(parts, "part.orb").op.apply(parts))).toEqual({ lines: ["ノード orb が追加されました。"], nodes: ["orb"] });
+    // 部品の中。
+    expect(describeChanges(parts, parts.replace('"opacity": 0.55', '"opacity": 0.8'))).toEqual({ lines: ["部品「回る玉」の中が変わりました。"], nodes: ["orbA", "orbB", "orbC"] });
+    const renamed = parts.replace('"orb": {', '"ball2": {').replaceAll("part.orb", "part.ball2");
+    expect(describeChanges(parts, renamed).lines).toEqual([
+      "orbA の種類が part.orb から part.ball2 になりました。",
+      "orbB の種類が part.orb から part.ball2 になりました。",
+      "orbC の種類が part.orb から part.ball2 になりました。",
+      "ほかに 2 件の変更があります。",
+    ]);
+    // 部品の入力のつなぎ先。
+    const lit = parts
+      .replace('"params": {\n        "phase"', '"inputs": ["in"],\n      "params": {\n        "phase"')
+      .replace('"in1": "haloDim"', '"in1": "in", "in3": "haloDim"')
+      .replace('"orbB": { "type": "part.orb",', '"orbB": { "type": "part.orb", "in": "orbA",')
+      .replace('"orbC": { "type": "part.orb",', '"orbC": { "type": "part.orb", "in": "orbA",')
+      .replace('"orbA": { "type": "part.orb" }', '"dot": { "type": "shape.circle" },\n    "orbA": { "type": "part.orb", "in": "dot" }');
+    expect(describeChanges(lit, connectOp("orbC", "in", "orbB").apply(lit)).lines).toEqual(["orbC の部品の入力（in）のつなぎ先が orbA から orbB になりました。"]);
   });
 
   it("変更が多いときは、件数にまとめる", () => {

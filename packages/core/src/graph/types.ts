@@ -98,6 +98,16 @@ export interface CompiledNode {
   params: Record<string, ValueExpr>;
 }
 
+/** 部品を使っているノード 1 つ（SPEC 2.6）。検証の時点で、中のノードに展開してある。 */
+export interface CompiledInstance {
+  /** 部品の名前。 */
+  part: string;
+  /** 部品の出力にするノードの、展開した後の ID（「<ノード ID>.<中のノード ID>」）。 */
+  out: string;
+  /** 展開した中のノードの ID。部品に書いた順。 */
+  nodes: string[];
+}
+
 /** 検証を通ったグラフ。レンダラはこれだけを見る。 */
 export interface CompiledGraph {
   canvas: CompiledCanvas;
@@ -114,4 +124,9 @@ export interface CompiledGraph {
    * 途中のノードの絵と、絵を描かずに求めた粒の位置（SPEC 14.4）が、最終の絵のときと同じになる。
    */
   pacers: string[];
+  /**
+   * 部品を使っているノード（SPEC 2.6）。キーは、ファイルに書いたノード ID。
+   * nodes と order には、展開した後のノードだけが入る。ここから、ファイルのノード ID と、展開した後の ID を結び付ける。
+   */
+  instances: Record<string, CompiledInstance>;
 }

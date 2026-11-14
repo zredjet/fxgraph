@@ -50,6 +50,8 @@ const CATEGORY_LABELS: Record<string, string> = {
   color: "色",
   composite: "合成",
   output: "出力",
+  // このグラフの部品（SPEC 2.6）。「ノードを追加」の一覧に、ふつうの種類と並べて出す。
+  part: "部品",
 };
 
 export function categoryLabel(category: string): string {

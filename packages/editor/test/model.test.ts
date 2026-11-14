@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { EASE_NAMES, gradientLut, isAnimatable, registry, timeAt, validateText, type GuidePoint, type JsonValue, type ParamDef } from "@fxgraph/core";
+import { EASE_NAMES, evalExpr, gradientLut, isAnimatable, registry, timeAt, validateText, type GuidePoint, type JsonValue, type ParamDef } from "@fxgraph/core";
 import { setNodeValue } from "@fxgraph/core/edit";
 import { tokensToCss } from "../../../scripts/aizome-tokens.mjs";
 import {
@@ -38,7 +38,7 @@ import {
   withTweenKey,
 } from "../src/model/curve";
 import { colorKind, gradientAt, gradientHexAt, insertStop, moveStop, readGradient, removeStop, toPairs } from "../src/model/gradient";
-import { buildModel, issueNode } from "../src/model/graph";
+import { buildModel, compiledId, editScope, issueInner, issueNode, issuePart, scopeModel } from "../src/model/graph";
 import {
   MOVING_CATEGORIES,
   OFFSET_THRESHOLD,
@@ -58,6 +58,8 @@ import {
   splitTrack,
 } from "../src/model/guides";
 import { categoryLabel, sentences, shortLabel, shortSummary } from "../src/model/labels";
+import { addNodeOp, addPartParamOp, connectOp, createPartOp, dissolvePartOp, layoutOp, nodeValueOp, removeOp, removePartOp, renameNodeOp } from "../src/model/ops";
+import { PART_PREFIX, partName, partValues, registryFor, shadowText } from "../src/model/parts";
 import {
   classify,
   colorToHex,
@@ -741,5 +743,335 @@ describe("粒の補助線（SPEC 14.4）", () => {
       title: "補助線は、絵とずれています",
       body: "sparks の後ろの shake（transform.affine）が、絵を動かしています。補助線は、sparks の出力での位置です。",
     });
+  });
+});
+
+describe("部品（SPEC 2.6）を使っているノードを、1 つのノードとして扱う", () => {
+  const parts = readFileSync(`${root}examples/parts.fx.json`, "utf8");
+  // 入力のある部品。lit が、部品 glowing を使っている。
+  const LIT = `{
+  "version": 1,
+  "canvas": { "size": [64, 64], "frames": 8 },
+  "params": { "soft": 2 },
+  "parts": {
+    "glowing": {
+      "label": "光らせる",
+      "inputs": ["in"],
+      "params": {
+        "soft": { "type": "number", "value": 1, "label": "ぼかし" },
+        "amount": { "type": "number", "value": 1, "min": 0, "max": 1, "label": "強さ" }
+      },
+      "nodes": {
+        "blur": { "type": "filter.blur", "in": "in", "radiusPx": "$soft * 2" },
+        "bright": { "type": "color.opacity", "in": "blur", "opacity": "$amount" }
+      },
+      "out": "bright"
+    }
+  },
+  "nodes": {
+    "dot": { "type": "shape.circle", "radius": 0.3 },
+    "pre": { "type": "filter.blur", "in": "dot", "radiusPx": 1 },
+    "lit": { "type": "part.glowing", "in": "pre", "soft": "$soft" },
+    "out": { "type": "output.spritesheet", "in": "lit" }
+  }
+}
+`;
+  // 中に粒のノードがある部品を、2 回使う。
+  const BURST = `{
+  "version": 1,
+  "canvas": { "size": [64, 64], "frames": 8 },
+  "parts": {
+    "burst": {
+      "label": "はじける粒",
+      "params": { "seed": { "type": "int", "value": 1, "label": "散り方" } },
+      "nodes": {
+        "dot": { "type": "shape.circle", "radius": 0.03 },
+        "sim": { "type": "particle.simulate", "in": "dot", "count": 4, "speed": 1, "life": 1, "seed": "$seed" }
+      },
+      "out": "sim"
+    }
+  },
+  "nodes": {
+    "a": { "type": "part.burst" },
+    "b": { "type": "part.burst", "seed": 7 },
+    "mix": { "type": "composite.layers", "in1": "a", "in2": "b", "mode": "max" },
+    "out": { "type": "output.spritesheet", "in": "mix" }
+  }
+}
+`;
+  const errorsOf = (text: string): string[] => validateText(text, registry).issues.flatMap((issue) => (issue.severity === "error" ? [`${issue.code} ${issue.path}`] : []));
+  const changedLines = (before: string, after: string): string[] => after.split("\n").filter((line) => !before.split("\n").includes(line));
+
+  it("種類の名前から、部品の名前が分かる", () => {
+    expect(PART_PREFIX).toBe("part.");
+    expect(partName("part.orb")).toBe("orb");
+    expect(partName("shape.circle")).toBeNull();
+  });
+
+  it("ノード定義の一覧に、そのファイルの部品を足す。部品のないファイルでは、ふつうの一覧そのもの", () => {
+    expect(registryFor(shockwave)).toBe(registry);
+    const merged = registryFor(parts);
+    expect(merged.size).toBe(registry.size + 1);
+    // 部品は、ノード定義の形で入る。調整値の label が、欄の説明になる。アニメーションは書けない。
+    const orb = merged.get("part.orb")!;
+    expect(orb.category).toBe("part");
+    expect(categoryLabel(orb.category)).toBe("部品");
+    expect(orb.summary).toBe("回る玉");
+    expect(Object.keys(orb.inputs)).toEqual([]);
+    expect(Object.entries(orb.params).map(([name, param]) => [name, param.kind, param.doc, isAnimatable(param)])).toEqual([
+      ["phase", "number", "回り始める位置", false],
+      ["size", "number", "玉の大きさ", false],
+    ]);
+    expect(Object.keys(registryFor(LIT).get("part.glowing")!.inputs)).toEqual(["in"]);
+    // 同じ中身なら、作り直さない。
+    expect(registryFor(parts)).toBe(merged);
+    // JSON として読めない中身でも、止まらない。
+    expect(registryFor('{ "parts": ')).toBe(registry);
+    // ふつうのノード定義の一覧には、足さない。
+    expect(registry.has("part.orb")).toBe(false);
+  });
+
+  it("画面用の形。部品の一覧と、部品を使っているノード。欄は、部品の調整値と入力", () => {
+    const model = buildModel(parts)!;
+    expect(model.errors).toEqual([]);
+    expect(model.parts.map((part) => [part.name, part.label, part.comment, part.def?.type])).toEqual([["orb", "回る玉", "だ円の上を 1 周する玉と、そのまわりの輪。奥（上）へ回ると、小さくなる", "part.orb"]]);
+    expect(model.nodes.map((node) => [node.id, node.part])).toEqual([
+      ["orbA", "orb"],
+      ["orbB", "orb"],
+      ["orbC", "orb"],
+      ["orbs", null],
+      ["tails", null],
+      ["tint", null],
+      ["aura", null],
+      ["out", null],
+    ]);
+    const orbB = model.nodes[1]!;
+    expect(orbB.def?.type).toBe("part.orb");
+    expect(orbB.raw).toEqual({ type: "part.orb", phase: 0.333, size: 0.04 });
+    expect(orbB.isOutput).toBe(false);
+    // 部品の出力にするノード（展開した後の ID）。サムネイルは、その絵。
+    expect(model.compiled!.instances.orbB).toEqual({ part: "orb", out: "orbB.body", nodes: ["orbB.ball", "orbB.halo", "orbB.haloDim", "orbB.body"] });
+    // 部品の入力も、ふつうの入力と同じに読む。
+    expect(buildModel(LIT)!.nodes.map((node) => [node.id, node.inputs])).toEqual([
+      ["dot", {}],
+      ["pre", { in: "dot" }],
+      ["lit", { in: "pre" }],
+      ["out", { in: "lit" }],
+    ]);
+  });
+
+  it("部品の中の誤りは、部品の名前で引ける。ない部品を使っているノードは、定義がない", () => {
+    const broken = buildModel(parts.replace('"type": "shape.circle"', '"type": "shape.circl"'))!;
+    expect(broken.compiled).toBeNull();
+    expect(broken.errors.map((issue) => [issue.code, issue.path, issueNode(issue), issuePart(issue)])).toEqual([["E_UNKNOWN_TYPE", "parts.orb.nodes.ball.type", null, "orb"]]);
+    // 中に誤りがあっても、欄（部品の調整値）は出せる。
+    expect(broken.nodes.slice(0, 3).map((node) => node.def?.type)).toEqual(["part.orb", "part.orb", "part.orb"]);
+
+    const unknown = buildModel(parts.replace('"orbA": { "type": "part.orb" }', '"orbA": { "type": "part.nothing" }'))!;
+    expect(unknown.errors.map((issue) => [issue.code, issueNode(issue), issuePart(issue)])).toEqual([["E_UNKNOWN_TYPE", "orbA", null]]);
+    expect([unknown.nodes[0]!.part, unknown.nodes[0]!.def]).toEqual(["nothing", undefined]);
+    expect(issuePart({ severity: "error", code: "E_CANVAS", path: "canvas.size", message: "" })).toBeNull();
+  });
+
+  it("値を書く、つなぐ、足す、消す、名前を変える。どれも、ふつうのノードと同じ操作で、そのノードの行だけが変わる", () => {
+    // 値。部品の調整値の順（soft、amount）に足す。部品にないキーは断る。
+    const valued = nodeValueOp("lit", "amount", "強さ", 0.5).apply(LIT);
+    expect(changedLines(LIT, valued)).toEqual(['    "lit": { "type": "part.glowing", "in": "pre", "soft": "$soft", "amount": 0.5 },']);
+    expect(errorsOf(valued)).toEqual([]);
+    expect(nodeValueOp("lit", "amount", "強さ", undefined).apply(valued)).toBe(LIT);
+    expect(() => nodeValueOp("lit", "nothing", "x", 1).apply(LIT)).toThrow('part.glowing に "nothing" というキーはありません。');
+
+    // つなぐ。部品の入力をたどって、循環を見つける（pre → lit → pre）。
+    expect(changedLines(LIT, connectOp("lit", "in", "dot").apply(LIT))).toEqual(['    "lit": { "type": "part.glowing", "in": "dot", "soft": "$soft" },']);
+    expect(() => connectOp("pre", "in", "lit").apply(LIT)).toThrow('"lit" を "pre" の in につなぐと、循環になります。');
+    expect(() => connectOp("lit", "mask", "dot").apply(LIT)).toThrow('ノード "lit" に "mask" という入力はありません。');
+
+    // 足す。ID は、部品の名前から作る。
+    const added = addNodeOp(LIT, "part.glowing");
+    expect(added.id).toBe("glowing");
+    expect(changedLines(LIT, added.op.apply(LIT))).toEqual(['    "glowing": { "type": "part.glowing" },']);
+    expect(addNodeOp(added.op.apply(LIT), "part.glowing").id).toBe("glowing2");
+    expect(removeOp(["glowing"], []).apply(added.op.apply(LIT))).toBe(LIT);
+    expect(() => addNodeOp(LIT, "part.nothing")).toThrow('"part.nothing" という種類のノードはありません。');
+
+    // 消す。部品を使っているノードにつないでいた入力も、外す。
+    expect(changedLines(LIT, removeOp(["pre"], []).apply(LIT))).toEqual(['    "lit": { "type": "part.glowing", "soft": "$soft" },']);
+    expect(changedLines(LIT, removeOp(["lit"], []).apply(LIT))).toEqual(['    "out": { "type": "output.spritesheet" }']);
+
+    // 名前を変える。つないでいる側も変わる。部品の中は、変わらない。
+    const renamed = renameNodeOp("pre", "before").apply(LIT);
+    expect(changedLines(LIT, renamed)).toEqual(['    "before": { "type": "filter.blur", "in": "dot", "radiusPx": 1 },', '    "lit": { "type": "part.glowing", "in": "before", "soft": "$soft" },']);
+    expect(errorsOf(renamed)).toEqual([]);
+    expect(changedLines(LIT, renameNodeOp("lit", "shine").apply(LIT))).toEqual(['    "shine": { "type": "part.glowing", "in": "pre", "soft": "$soft" },', '    "out": { "type": "output.spritesheet", "in": "shine" }']);
+    // 部品の中のノードと同じ名前（blur）を、グラフのノードに付けられる。部品の中のノードは、変わらない。
+    const same = renameNodeOp("pre", "blur").apply(LIT);
+    expect(errorsOf(same)).toEqual([]);
+    expect(same).toContain('"blur": { "type": "filter.blur", "in": "in", "radiusPx": "$soft * 2" }');
+  });
+
+  it("部品を使っているノードに書いた値から、今の値を求める。値の種類を変えるときに、今の値を引き継ぐ", () => {
+    const orb = registryFor(parts).get("part.orb")!;
+    const params = buildModel(parts)!.params;
+    // 書いてある定数。書かれていない値は、部品の調整値の既定値。
+    expect(partValues(orb, { type: "part.orb", phase: 0.333, size: 0.04 }, params)).toEqual({ phase: 0.333, size: 0.04 });
+    expect(partValues(orb, { type: "part.orb" }, params)).toEqual({ phase: 0, size: 0.05 });
+    // "$名前" は、グラフの調整値の値。定数の式は、計算した値。
+    expect(partValues(orb, { type: "part.orb", phase: "$tail", size: "$reach * 0.2" }, params)).toEqual({ phase: 0.22, size: 0.3 * 0.2 });
+    // 求められない値（ない調整値、時間を使う式）は、入れない。
+    expect(partValues(orb, { type: "part.orb", phase: "$nothing", size: "t * 0.1" }, params)).toEqual({});
+    // 式から定数に変えると、計算した値になる。定数から式に変えると、書いてあった値の文字になる。
+    const size = orb.params.size!;
+    expect(convertValue(size, "$reach * 0.2", "const", partValues(orb, { size: "$reach * 0.2" }, params).size)).toBe(0.06);
+    expect(convertValue(size, 0.04, "expr", partValues(orb, { size: 0.04 }, params).size)).toBe("0.04");
+
+    // 色。値を求めた後の形は、プリマルチプライド。色の式も求める。
+    const tinted = parts.replace('"size": { "type": "number", "value": 0.05,', '"tone": { "type": "color", "value": "#ff000080", "label": "色" },\n        "size": { "type": "number", "value": 0.05,');
+    const tone = registryFor(tinted).get("part.orb")!;
+    expect(Object.keys(tone.params)).toEqual(["phase", "tone", "size"]);
+    const half = 128 / 255;
+    expect(partValues(tone, {}, params).tone).toEqual([half, 0, 0, half]);
+    expect(partValues(tone, { tone: "#00ff00" }, params).tone).toEqual([0, 1, 0, 1]);
+    expect(colorToHex(partValues(tone, { tone: "$color" }, params).tone as number[])).toBe("#6fd0ff");
+    expect(colorToHex(partValues(tone, { tone: "alpha($color, 0.5)" }, params).tone as number[])).toBe("#6fd0ff80");
+    expect(convertValue(tone.params.tone!, "$color", "const", partValues(tone, { tone: "$color" }, params).tone)).toBe("#6fd0ff");
+  });
+
+  it("部品の中を見るときの形。中のノードと、入力だけのノード。絵を出す所から、展開した後の ID が決まる（SPEC 14.5）", () => {
+    const model = buildModel(parts)!;
+    const orb = model.parts[0]!;
+    expect([orb.rawLabel, orb.inputs, orb.params.map((param) => [param.name, param.value, param.min, param.max, param.label]), orb.out, orb.nodes.map((node) => node.id), orb.uses]).toEqual([
+      "回る玉",
+      [],
+      [
+        ["phase", 0, 0, 1, "回り始める位置"],
+        ["size", 0.05, 0.02, 0.08, "玉の大きさ"],
+      ],
+      "body",
+      ["ball", "halo", "haloDim", "body"],
+      ["orbA", "orbB", "orbC"],
+    ]);
+    expect(model.scope).toBeNull();
+    expect(compiledId(model, "orbs")).toBe("orbs");
+    expect(editScope(model)).toBeUndefined();
+
+    // 部品の中。nodes は、中のノード。編集の操作は、その部品の中を書き換える。
+    const inside = scopeModel(model, orb, "orbB", null);
+    expect(inside.nodes.map((node) => [node.id, node.kind, node.def?.type])).toEqual([
+      ["ball", "node", "shape.circle"],
+      ["halo", "node", "shape.ring"],
+      ["haloDim", "node", "color.opacity"],
+      ["body", "node", "composite.layers"],
+    ]);
+    expect(inside.scope).toEqual({ part: "orb", site: "orbB", unused: false, sources: {} });
+    expect(editScope(inside)).toEqual({ part: "orb" });
+    // 中のノードの値は、絵を出す所で展開したノードから求める。
+    expect(compiledId(inside, "ball")).toBe("orbB.ball");
+    expect(inside.compiled!.nodes[compiledId(inside, "ball")!]!.type).toBe("shape.circle");
+    // ない所を渡したら、絵を出す所は、ない。
+    expect(scopeModel(model, orb, "nothing", null).scope!.site).toBeNull();
+    expect(compiledId(scopeModel(model, orb, "nothing", null), "ball")).toBeNull();
+
+    // 入力のある部品。入力は、入力だけのノードとして、先頭に並べる。絵は、絵を出す所で、つないであるノードの絵。
+    const lit = buildModel(LIT)!;
+    const litInside = scopeModel(lit, lit.parts[0]!, "lit", null);
+    expect(litInside.nodes.map((node) => [node.id, node.kind, node.inputs])).toEqual([
+      ["in", "input", {}],
+      ["blur", "node", { in: "in" }],
+      ["bright", "node", { in: "blur" }],
+    ]);
+    expect(litInside.scope!.sources).toEqual({ in: "pre" });
+
+    // 問題の場所から、中のノードを取り出す。
+    const issue = (path: string) => ({ severity: "error" as const, code: "E_RANGE", path, message: "" });
+    expect(issueInner(issue("parts.orb.nodes.ball.radius"), "orb")).toBe("ball");
+    expect(issueInner(issue("parts.orb.nodes.ball.radius"), "other")).toBeNull();
+    expect(issueInner(issue("parts.orb.out"), "orb")).toBeNull();
+    expect(issueInner(issue("nodes.orbB"), "orb")).toBeNull();
+  });
+
+  it("どこでも使っていない部品は、部品を使うノードを仮に足して、絵を出す。最終の絵は、変わらない（SPEC 14.5）", () => {
+    const unused = LIT.replace('    "lit": { "type": "part.glowing", "in": "pre", "soft": "$soft" },\n', "").replace('"in": "lit"', '"in": "pre"');
+    const model = buildModel(unused)!;
+    expect(model.errors).toEqual([]);
+    const part = model.parts[0]!;
+    expect(part.uses).toEqual([]);
+
+    // 仮の中身。部品を使うノードを 1 つ足して、入力に、透明な絵をつなぐ。
+    const stand = shadowText(unused, "glowing", part.inputs)!;
+    expect([stand.site, stand.sources]).toEqual(["glowing", { in: "circle" }]);
+    const shadow = buildModel(stand.text)!;
+    expect(shadow.errors).toEqual([]);
+    expect(Object.keys(shadow.compiled!.nodes).sort()).toEqual(["circle", "dot", "glowing.blur", "glowing.bright", "out", "pre"]);
+    // 透明な絵は、半径 0 の円。
+    expect(shadow.compiled!.nodes["glowing.blur"]!.inputs).toEqual({ in: "circle" });
+    // 足したノードは、出力につながらない。最終の絵を作るノードは、同じ。
+    expect(shadow.compiled!.order).toEqual(model.compiled!.order);
+
+    const inside = scopeModel(model, part, null, { part: "glowing", site: stand.site, sources: stand.sources, compiled: shadow.compiled });
+    expect(inside.scope).toEqual({ part: "glowing", site: "glowing", unused: true, sources: { in: "circle" } });
+    expect(compiledId(inside, "blur")).toBe("glowing.blur");
+    expect(inside.compiled).toBe(shadow.compiled);
+    // 別の部品の仮のグラフは、使わない。使っている部品には、仮のグラフを使わない。
+    expect(scopeModel(model, part, null, { part: "other", site: "x", sources: {}, compiled: null }).scope!.site).toBeNull();
+    const used = buildModel(LIT)!;
+    expect(scopeModel(used, used.parts[0]!, "lit", { part: "glowing", site: "x", sources: {}, compiled: null }).scope!.site).toBe("lit");
+    // ない部品は、作れない。
+    expect(shadowText(unused, "nothing", [])).toBeNull();
+  });
+
+  it("部品の中のノードの操作と、部品にする、解く、消すを、画面の操作から組み立てる（SPEC 14.5）", () => {
+    const orb = { part: "orb" };
+    // 部品の中のノード。書き換えるのは、部品の定義の、その行だけ。
+    expect(changedLines(parts, nodeValueOp("haloDim", "opacity", "不透明度", 0.8, true, orb).apply(parts))).toEqual(['        "haloDim": { "type": "color.opacity", "in": "halo", "opacity": 0.8 },']);
+    // 元に戻すときに、グラフの同じ名前のノードの変更と、まとめない。
+    expect(nodeValueOp("ball", "radius", "半径", 1, true, orb).mergeKey).not.toBe(nodeValueOp("ball", "radius", "半径", 1).mergeKey);
+    expect(changedLines(parts, connectOp("body", "in3", "halo", orb).apply(parts))).toHaveLength(1);
+    const added = addNodeOp(parts, "filter.blur", orb);
+    expect(added.id).toBe("blur");
+    expect(removeOp(["blur"], [], orb).apply(added.op.apply(parts))).toBe(parts);
+    expect(renameNodeOp("body", "whole", orb).apply(parts)).toContain('"out": "whole"');
+    expect((JSON.parse(layoutOp({ ball: [10, 20] }, orb).apply(parts)) as { layout?: object; parts: { orb: { layout: object } } }).parts.orb.layout).toEqual({ ball: [10, 20] });
+
+    // 部品に、新しい調整値を作って、中の値をつなぐ。今の値を既定値にするので、絵は変わらない。
+    const linked = addPartParamOp("orb", "ringGain", { type: "number", value: 0.55, label: "輪の濃さ" }, { node: "haloDim", key: "opacity" }).apply(parts);
+    expect(linked).toContain('"opacity": "$ringGain" },');
+    expect(errorsOf(linked)).toEqual([]);
+    const opacity = (text: string): unknown => validateText(text, registry).graph!.nodes["orbB.haloDim"]!.params.opacity;
+    expect(evalExpr(validateText(linked, registry).graph!.nodes["orbB.haloDim"]!.params.opacity!, 0)).toBe(0.55);
+    expect(opacity(parts)).toEqual({ kind: "const", value: 0.55 });
+
+    // 部品にする。部品を使うノードの ID を、先に決める。解くと、中のノードが、グラフに出る。
+    const made = createPartOp(shockwave, ["ring", "noise", "warp"], "wave", "波");
+    expect(made.id).toBe("wave");
+    const text = made.op.apply(shockwave);
+    expect(errorsOf(text)).toEqual([]);
+    expect(buildModel(text)!.parts.map((part) => [part.name, part.label, part.uses])).toEqual([["wave", "波", ["wave"]]]);
+    expect(() => createPartOp(shockwave, ["ring", "noise"], "pair", "")).toThrow("外へつながるノードが 2 つあります（ring、noise）。");
+    const solved = dissolvePartOp(text, "wave");
+    expect(solved.ids).toEqual(["wave_ring", "wave_noise", "wave_warp"]);
+    const after = solved.op.apply(text);
+    expect(errorsOf(after)).toEqual([]);
+    // 使われている間は、消せない。使われていなければ、消せる。
+    expect(() => removePartOp("wave").apply(text)).toThrow("1 か所で使われているので、消せません。");
+    expect(removePartOp("wave").apply(after)).not.toContain('"parts"');
+  });
+
+  it("粒の補助線は、部品の中の粒のノード（展開した後の ID）にも出す。部品を使っているノードを選ぶと、その中の分だけ", () => {
+    const graph = validateText(BURST, registry).graph!;
+    expect(hasGuideNodes(graph, registry)).toBe(true);
+    expect(guideTargets(graph, registry)).toEqual(["a.sim", "b.sim"]);
+    expect(guideTargets(graph, registry, "a")).toEqual(["a.sim"]);
+    expect(guideTargets(graph, registry, "b")).toEqual(["b.sim"]);
+    // 粒のノードのない部品を選んでいるとき、ほかのノードを選んでいるときは、全部。
+    expect(guideTargets(graph, registry, "mix")).toEqual(["a.sim", "b.sim"]);
+    expect(guideTargets(validateText(parts, registry).graph!, registry, "orbA")).toEqual([]);
+
+    const sets = buildGuides(graph, registry, "b");
+    expect(sets.map((set) => [set.node.id, set.frames.length, set.picture, set.moving])).toEqual([["b.sim", 8, "b.dot", null]]);
+    expect(sets[0]!.frames.some((points) => points.length > 0)).toBe(true);
+    // 使うノードごとに、調整値（seed）が違うので、粒の位置も違う。
+    const all = buildGuides(graph, registry);
+    expect(all.map((set) => set.node.id)).toEqual(["a.sim", "b.sim"]);
+    expect(all[0]!.frames).not.toEqual(all[1]!.frames);
   });
 });

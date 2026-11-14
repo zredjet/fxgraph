@@ -4,7 +4,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExte
 import type { ImageEntry, Issue } from "@fxgraph/core";
 import type { SourceImage } from "@fxgraph/core/render";
 import { Alert, Badge, Button, Icon } from "../aizome/components";
-import { buildModel, issueNode, type GraphModel } from "../model/graph";
+import { buildModel, issueInner, issueNode, issuePart, type GraphModel, type ShadowGraph } from "../model/graph";
+import { shadowText } from "../model/parts";
 import { decodeBase64 } from "../preview/engine";
 import type { DocState, EditOp, Notice } from "../sync/document";
 import type { Transport } from "../sync/transport";
@@ -66,12 +67,23 @@ export function App({ editor, transport }: { editor: Editor; transport: Transpor
   const model = useMemo(() => (text === "" ? null : buildModel(text, doc.images)), [text, doc.images]);
   const images = useImages(transport, doc.images);
 
+  // どこでも使っていない部品を開いている間は、絵を出すために、部品を使うノードを仮に足したグラフを描く（SPEC 14.5）。
+  // 足したノードは、出力につながらないので、最終の絵は変わらない。ファイルには書かない。
+  const opened = useSyncExternalStore(editor.ui.subscribe, () => editor.ui.getState().openPart?.part ?? null);
+  const shadow = useMemo<ShadowGraph | null>(() => {
+    const part = opened === null ? undefined : model?.parts.find((candidate) => candidate.name === opened);
+    if (!part || part.uses.length > 0) return null;
+    const stand = shadowText(text, part.name, part.inputs);
+    return stand ? { part: part.name, site: stand.site, sources: stand.sources, compiled: buildModel(stand.text, doc.images)?.compiled ?? null } : null;
+  }, [opened, model, text, doc.images]);
+
   // 検証を通ったグラフだけを、プレビューへ渡す。通らない間は、直前に描けた絵のまま。
   useLayoutEffect(() => {
-    if (!model?.compiled || !images) return;
-    editor.engine.setGraph(model.compiled, images);
-    editor.ui.setTiming(model.compiled.canvas.frames, model.compiled.canvas.fps);
-  }, [editor, model, images]);
+    const graph = shadow?.compiled ?? model?.compiled;
+    if (!graph || !images) return;
+    editor.engine.setGraph(graph, images);
+    editor.ui.setTiming(graph.canvas.frames, graph.canvas.fps);
+  }, [editor, model, shadow, images]);
 
   const edit = useCallback(
     (op: EditOp): string | null => {
@@ -85,7 +97,7 @@ export function App({ editor, transport }: { editor: Editor; transport: Transpor
     },
     [editor],
   );
-  const session = useMemo<Session | null>(() => (model ? { model, images, editable: doc.editable, edit, preview: setDraft } : null), [model, images, doc.editable, edit]);
+  const session = useMemo<Session | null>(() => (model ? { model, images, editable: doc.editable, edit, preview: setDraft, shadow } : null), [model, images, doc.editable, edit, shadow]);
 
   return (
     <EditorContext.Provider value={editor}>
@@ -211,6 +223,9 @@ function Problems({ issues, model, onOpen }: { issues: Issue[]; model: GraphMode
       <div className="fx-problems__list">
         {issues.map((issue, index) => {
           const node = issueNode(issue);
+          // 部品の中の問題。その部品の中を開いて、そのノードを選ぶ（SPEC 14.5）。
+          const part = model.parts.find((candidate) => candidate.name === issuePart(issue));
+          const inner = part ? issueInner(issue, part.name) : null;
           return (
             <div key={index} className="fx-problem">
               <div className="fx-problem__code">
@@ -232,11 +247,29 @@ function Problems({ issues, model, onOpen }: { issues: Issue[]; model: GraphMode
                     variant="secondary"
                     size="sm"
                     onClick={() => {
-                      ui.set({ screen: "graph", selection: [node] });
+                      ui.set({ screen: "graph", openPart: null, selection: [node] });
                       onOpen();
                     }}
                   >
                     {node} を開く
+                  </Button>
+                </div>
+              )}
+              {part && (
+                <div className="fx-problem__open">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      ui.set({
+                        screen: "graph",
+                        openPart: { part: part.name, site: part.uses[0] ?? null },
+                        selection: inner !== null && part.nodes.some((candidate) => candidate.id === inner) ? [inner] : [],
+                      });
+                      onOpen();
+                    }}
+                  >
+                    部品「{part.label}」の中を開く
                   </Button>
                 </div>
               )}

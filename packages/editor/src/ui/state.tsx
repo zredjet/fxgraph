@@ -3,7 +3,7 @@
 
 import { createContext, useContext, useEffect, useMemo, useSyncExternalStore } from "react";
 import type { SourceImage } from "@fxgraph/core/render";
-import type { GraphModel } from "../model/graph";
+import type { GraphModel, ShadowGraph } from "../model/graph";
 import type { PreviewEngine } from "../preview/engine";
 import type { DocState, DocumentStore, EditOp } from "../sync/document";
 
@@ -29,6 +29,11 @@ export interface UiState {
   graphView: { x: number; y: number; zoom: number } | null;
   /** プレビューに、粒の補助線を重ねるか（SPEC 14.4）。ブラウザに覚えておく。ファイルには書かない。 */
   guides: boolean;
+  /**
+   * 「グラフ」画面で、中を開いている部品（SPEC 14.5）。site は、絵を出す所（部品を使っているノードの ID。どこでも使っていなければ null）。
+   * 開いていなければ null。画面の中だけで持つ（ファイルにも、ブラウザにも書かない。読み込み直すと、グラフに戻る）。
+   */
+  openPart: { part: string; site: string | null } | null;
 }
 
 const THEME_KEY = "fxgraph.editor.theme";
@@ -62,6 +67,7 @@ export class UiStore {
     playing: false,
     graphView: null,
     guides: storedGuides(),
+    openPart: null,
   };
   private readonly listeners = new Set<() => void>();
   private timer: ReturnType<typeof setInterval> | undefined;
@@ -176,6 +182,8 @@ export interface Session {
    * null を渡すと、やめる。
    */
   preview(op: EditOp | null): void;
+  /** どこでも使っていない部品を開いている間の、絵を出すための仮のグラフ（SPEC 14.5）。なければ null。 */
+  shadow: ShadowGraph | null;
 }
 
 export const SessionContext = createContext<Session | null>(null);
