@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { EASE_NAMES, gradientLut, isAnimatable, registry, timeAt, validateText, type JsonValue, type ParamDef } from "@fxgraph/core";
+import { EASE_NAMES, gradientLut, isAnimatable, registry, timeAt, validateText, type GuidePoint, type JsonValue, type ParamDef } from "@fxgraph/core";
 import { setNodeValue } from "@fxgraph/core/edit";
 import { tokensToCss } from "../../../scripts/aizome-tokens.mjs";
 import {
@@ -39,6 +39,24 @@ import {
 } from "../src/model/curve";
 import { colorKind, gradientAt, gradientHexAt, insertStop, moveStop, readGradient, removeStop, toPairs } from "../src/model/gradient";
 import { buildModel, issueNode } from "../src/model/graph";
+import {
+  MOVING_CATEGORIES,
+  OFFSET_THRESHOLD,
+  buildGuides,
+  guideAlign,
+  guideOrigin,
+  guideTargets,
+  guideTracks,
+  hasGuideNodes,
+  movingNodeAfter,
+  movingNote,
+  offsetDirection,
+  offsetLength,
+  offsetNote,
+  pictureCenter,
+  pictureOffset,
+  splitTrack,
+} from "../src/model/guides";
 import { categoryLabel, sentences, shortLabel, shortSummary } from "../src/model/labels";
 import {
   classify,
@@ -580,5 +598,148 @@ describe("vec2 と色の動きを、つまんで直す（SPEC 14.3）", () => {
     // 色でないパラメータには、帯を出さない。
     expect(colorSamples(glow, "radiusPx", canvas)).toBeNull();
     expect(colorHexAt(glow, "radiusPx", 0, canvas)).toBeNull();
+  });
+});
+
+describe("粒の補助線（SPEC 14.4）", () => {
+  const sparks = readFileSync(`${root}examples/sparks.fx.json`, "utf8");
+  const graphOf = (text: string) => validateText(text, registry).graph!;
+  const point = (key: string, x = 0.5, y = 0.5): GuidePoint => ({ key, x, y, heading: 0, angle: 0, size: 1, opacity: 1 });
+  /** 縮めた絵。dots は、不透明な画素の位置。 */
+  const picture = (width: number, height: number, dots: [number, number][]) => {
+    const data = new Uint8Array(width * height * 4);
+    for (const [x, y] of dots) data[(y * width + x) * 4 + 3] = 255;
+    return { width, height, data };
+  };
+
+  it("補助線を出せるノードは、ノード定義の guides で見分ける。出すのは、出力につながるノードの全部", () => {
+    const graph = graphOf(sparks);
+    expect(hasGuideNodes(graph, registry)).toBe(true);
+    expect(hasGuideNodes(graphOf(shockwave), registry)).toBe(false);
+    expect(guideTargets(graph, registry)).toEqual(["sparks"]);
+    // 出力につながらない粒のノードは、選んだときだけ出す。補助線を出せないノードを選んでいるときは、全部。
+    const extra = graphOf(sparks.replace('    "tails": {', '    "extra": { "type": "particle.simulate", "in": "streak", "count": 3 },\n    "tails": {'));
+    expect(guideTargets(extra, registry)).toEqual(["sparks"]);
+    expect(guideTargets(extra, registry, "extra")).toEqual(["extra"]);
+    expect(guideTargets(extra, registry, "tint")).toEqual(["sparks"]);
+    expect(guideTargets(extra, registry, "nothing")).toEqual(["sparks"]);
+  });
+
+  it("道筋は、同じ粒の点を、フレームの順に結ぶ。出たフレームから、消えるフレームまで", () => {
+    const frames = [[point("a")], [point("a"), point("b")], [point("b")], []];
+    expect(guideTracks(frames, false)).toEqual([
+      { key: "a", frames: [0, 1] },
+      { key: "b", frames: [1, 2] },
+    ]);
+    // 同じ粒が、間を空けてもう一度出るときは、道筋を分ける。
+    expect(guideTracks([[point("a")], [], [point("a")]], false)).toEqual([
+      { key: "a", frames: [0] },
+      { key: "a", frames: [2] },
+    ]);
+  });
+
+  it("ループ素材では、最終フレームと先頭のフレームも、同じ粒ならつなぐ", () => {
+    const frames = [[point("a")], [point("a")], [], [point("a")]];
+    expect(guideTracks(frames, true)).toEqual([{ key: "a", frames: [3, 0, 1] }]);
+    expect(guideTracks(frames, false)).toEqual([
+      { key: "a", frames: [0, 1] },
+      { key: "a", frames: [3] },
+    ]);
+    // 一周ずっと見えている粒は、先頭のフレームから。
+    expect(guideTracks([[point("a")], [point("a")], [point("a")]], true)).toEqual([{ key: "a", frames: [0, 1, 2] }]);
+  });
+
+  it("道筋を、通った分（今のフレームまで）と、これからの分に分ける", () => {
+    const track = { key: "a", frames: [2, 3, 4, 5] };
+    expect(splitTrack(track, 4, 10, false)).toEqual({ past: [2, 3, 4], future: [4, 5] });
+    expect(splitTrack(track, 2, 10, false)).toEqual({ past: [2], future: [2, 3, 4, 5] });
+    // 今のフレームに、その粒がいない。前の道筋は通った分、後の道筋はこれからの分。
+    expect(splitTrack(track, 8, 10, false)).toEqual({ past: [2, 3, 4, 5], future: [] });
+    expect(splitTrack(track, 0, 10, false)).toEqual({ past: [], future: [2, 3, 4, 5] });
+    // ループ素材の、継ぎ目をまたぐ道筋。
+    const wrapped = { key: "a", frames: [8, 9, 0, 1] };
+    expect(splitTrack(wrapped, 0, 10, true)).toEqual({ past: [8, 9, 0], future: [0, 1] });
+    expect(splitTrack(wrapped, 2, 10, true)).toEqual({ past: [8, 9, 0, 1], future: [] });
+    expect(splitTrack(wrapped, 7, 10, true)).toEqual({ past: [], future: [8, 9, 0, 1] });
+  });
+
+  it("粒の絵の中心は、不透明度の重心。キャンバスの中央からのずれを、短辺を 1.0 とする長さで返す", () => {
+    // 20×20 の絵の、中央の 4 画素。ずれは 0。
+    expect(pictureOffset(picture(20, 20, [[9, 9], [10, 9], [9, 10], [10, 10]]))).toEqual({ x: 0, y: 0 });
+    // 2 画素だけ下。ずれは 0.10。
+    const down = pictureOffset(picture(20, 20, [[9, 11], [10, 11], [9, 12], [10, 12]]))!;
+    expect(down.x).toBeCloseTo(0, 6);
+    expect(down.y).toBeCloseTo(0.1, 6);
+    expect(offsetLength(down)).toBeGreaterThan(OFFSET_THRESHOLD);
+    expect(offsetDirection(down)).toBe("下");
+    // 横長の絵でも、短辺を 1.0 とする。
+    expect(pictureOffset(picture(40, 20, [[29, 9], [30, 9], [29, 10], [30, 10]]))).toEqual({ x: 0.5, y: 0 });
+    // 絵が空なら、求めない。
+    expect(pictureOffset(picture(20, 20, []))).toBeNull();
+    // 向きは、8 つ。
+    expect([[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]].map(([x, y]) => offsetDirection({ x: x!, y: y! }))).toEqual(["右", "右下", "下", "左下", "左", "左上", "上", "右上"]);
+    expect(offsetDirection({ x: 0.1, y: -0.02 })).toBe("右");
+  });
+
+  it("粒ごとの絵の中心は、粒の位置 + ずれ × 大きさ を、絵の向きだけ回した所", () => {
+    const square = { width: 128, height: 128 };
+    const at = (angle: number, size = 1) => pictureCenter({ ...point("a"), angle, size }, { x: 0, y: 0.1 }, square).map((value) => Number(value.toFixed(4)));
+    // 絵が回っていなければ、そのまま下へ。上へ進む粒（-90 度）では、右へ出る。下へ進む粒（90 度）では、左へ。
+    expect(at(0)).toEqual([0.5, 0.6]);
+    expect(at(-90)).toEqual([0.6, 0.5]);
+    expect(at(90)).toEqual([0.4, 0.5]);
+    expect(at(0, 0.5)).toEqual([0.5, 0.55]);
+    // 横長のキャンバスでは、短辺（縦）を 1.0 とする長さを、UV へ直す。
+    expect(pictureCenter({ ...point("a"), angle: -90 }, { x: 0, y: 0.1 }, { width: 256, height: 128 }).map((value) => Number(value.toFixed(4)))).toEqual([0.55, 0.5]);
+  });
+
+  it("粒のノードの後ろで、絵を動かすノード（変形、ゆがみ、粒）を見つける", () => {
+    expect(movingNodeAfter(graphOf(sparks), registry, "sparks")).toBeNull();
+    const shaken = graphOf(
+      sparks.replace('"tails": { "type": "filter.trail", "in": "sparks",', '"shake": { "type": "transform.affine", "in": "sparks", "translate": [0.09, 0.05] },\n    "tails": { "type": "filter.trail", "in": "shake",'),
+    );
+    expect(movingNodeAfter(shaken, registry, "sparks")?.id).toBe("shake");
+    // 粒のノードより前のノード、出力につながらないノードは、数えない。
+    const before = graphOf(sparks.replace('"in": "streak",', '"in": "turned",').replace('    "sparks": {', '    "turned": { "type": "transform.affine", "in": "streak", "rotate": 10 },\n    "sparks": {'));
+    expect(movingNodeAfter(before, registry, "sparks")).toBeNull();
+    const aside = graphOf(sparks.replace('    "tails": {', '    "aside": { "type": "transform.affine", "in": "sparks" },\n    "tails": {'));
+    expect(movingNodeAfter(aside, registry, "sparks")).toBeNull();
+    expect(MOVING_CATEGORIES).toEqual(["transform", "distort", "particle"]);
+  });
+
+  it("補助線の中身を、全フレームぶん作る。粒が出る所、絵を回すかどうかも、今の値から求める", () => {
+    const graph = graphOf(sparks);
+    const [set] = buildGuides(graph, registry);
+    expect(set!.node.id).toBe("sparks");
+    expect(set!.frames).toHaveLength(20);
+    expect(set!.picture).toBe("streak");
+    expect(set!.moving).toBeNull();
+    // 36 個の粒が、それぞれ 1 本の道筋を持つ（火花は、1 回だけ出る）。
+    expect(set!.tracks).toHaveLength(36);
+    expect(new Set(set!.tracks.map((track) => track.key)).size).toBe(36);
+    expect(set!.points[8]!.size).toBe(set!.frames[8]!.length);
+    expect(guideOrigin(set!.node, graph.canvas, 8)).toEqual([0.5, 0.6]);
+    expect(guideAlign(set!.node, graph.canvas, 8)).toBe(true);
+    expect(guideOrigin(graph.nodes.tint!, graph.canvas, 0)).toBeNull();
+    expect(buildGuides(graphOf(shockwave), registry)).toEqual([]);
+  });
+
+  it("知らせの文言", () => {
+    expect(offsetNote("sparks", "flash", { x: 0, y: 0.1 }, true)).toEqual({
+      kind: "offset",
+      node: "sparks",
+      title: "粒の絵（flash）が、中央から下へ 0.10 ずれています",
+      body: "絵は、粒の位置からずれて出ます。align がオンなので、進む向きに合わせて、粒の位置のまわりを回ります。",
+    });
+    expect(offsetNote("sparks", "flash", { x: -0.05, y: -0.05 }, false)).toMatchObject({ title: "粒の絵（flash）が、中央から左上へ 0.07 ずれています", body: "絵は、粒の位置から、その分だけずれて出ます。" });
+    const shaken = graphOf(
+      sparks.replace('"tails": { "type": "filter.trail", "in": "sparks",', '"shake": { "type": "transform.affine", "in": "sparks", "translate": [0.09, 0.05] },\n    "tails": { "type": "filter.trail", "in": "shake",'),
+    );
+    expect(movingNote("sparks", shaken.nodes.shake!)).toEqual({
+      kind: "moving",
+      node: "sparks",
+      title: "補助線は、絵とずれています",
+      body: "sparks の後ろの shake（transform.affine）が、絵を動かしています。補助線は、sparks の出力での位置です。",
+    });
   });
 });

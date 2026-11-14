@@ -26,6 +26,7 @@ import { issueNode, type NodeView } from "../model/graph";
 import { categoryLabel, shortSummary } from "../model/labels";
 import { addNodeOp, clearLayoutOp, connectOp, layoutOp, removeOp, renameNodeOp } from "../model/ops";
 import { ImageCanvas, Layer, TransportButtons, frameCount, useFrameImage, useLayer } from "./common";
+import { GuideNotes, GuideOverlay, GuideToggle, useGuideView } from "./Guides";
 import { Inspector } from "./Inspector";
 import { nameProblem } from "./ParamForm";
 import { useDoc, useEditor, usePreviewVersion, useSession, useUi, useValidSelection } from "./state";
@@ -345,7 +346,7 @@ function GraphStage({ selection }: { selection: readonly string[] }): ReactNode 
             <Background variant={BackgroundVariant.Dots} gap={20} size={2} />
           </ReactFlow>
         </GraphContext.Provider>
-        <MiniPreview />
+        <MiniPreview selection={selection} />
       </div>
       {menu && menuId !== undefined && (
         <Layer point={menu} onClose={() => setMenu(null)}>
@@ -637,13 +638,21 @@ function RenameForm({ id, used, onSubmit, onCancel }: { id: string; used: readon
 
 // ---- 小さいプレビュー ----
 
-function MiniPreview(): ReactNode {
+/** 小さいプレビューの、絵を出す所の大きさ（px）。 */
+const MINI_SIZE = 192;
+
+function MiniPreview({ selection }: { selection: readonly string[] }): ReactNode {
   const { engine } = useEditor();
   const { frame } = useUi();
   const { model } = useSession();
   usePreviewVersion();
   const image = useFrameImage(frame);
   const info = engine.info;
+  // 粒の補助線（SPEC 14.4）。粒のノードを 1 つだけ選んでいる間は、そのノードの分だけを出す。
+  const guides = useGuideView(selection.length === 1 ? selection[0]! : null);
+  // 絵は、縦横の比を保って、192px の中に収める。補助線は、絵と同じ大きさで重ねる。
+  const fit = info ? Math.min(MINI_SIZE / info.width, MINI_SIZE / info.height) : 1;
+  const shown = info ? { width: info.width * fit, height: info.height * fit } : { width: MINI_SIZE, height: MINI_SIZE };
   return (
     <div className="fx-mini">
       <div className="fx-mini__head">
@@ -653,10 +662,24 @@ function MiniPreview(): ReactNode {
           {frameCount(frame, info?.frames ?? 1)}
         </span>
       </div>
-      <div className="fx-mini__view">{info && <ImageCanvas image={image} label={`${model.description || "プレビュー"}の ${frame + 1} フレーム目`} />}</div>
+      <div className="fx-mini__view">
+        {info && (
+          <div className="fx-mini__frame" style={shown}>
+            <ImageCanvas image={image} label={`${model.description || "プレビュー"}の ${frame + 1} フレーム目`} />
+            <GuideOverlay view={guides} width={shown.width} height={shown.height} />
+          </div>
+        )}
+      </div>
       <div className="fx-mini__buttons">
         <TransportButtons />
+        <span className="fx-grow" />
+        <GuideToggle view={guides} />
       </div>
+      {guides.on && guides.sets.length > 0 && (
+        <div className="fx-mini__guides">
+          <GuideNotes view={guides} />
+        </div>
+      )}
       {info !== null && model.compiled === null && (
         <p className="fx-caption fx-mini__note">
           <Icon name="info" size={16} /> 検証を通るまで、直前に描けた絵を表示します。

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, type Browser, type Page } from "playwright";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { registry, validateText } from "@fxgraph/core";
+import { registry, traceGuides, validateText } from "@fxgraph/core";
 import { addNode, autoLayout, clearLayout, removeNode, setGraphParamValue, setLayout, type LayoutNode } from "@fxgraph/core/edit";
 import { CHROMIUM_ARGS } from "../src/browser";
 import { startEditorServer, type ChangeEvent, type EditorServer, type GraphResponse } from "../src/editor/server";
@@ -1312,6 +1312,197 @@ describe("エディタの画面（ヘッドレス Chromium）", () => {
     expect(changedLines(shockwave, text)).toHaveLength(1);
     expect(runCli("validate", file).stdout).toContain("ok ");
     if (process.env.EDITOR_SCREENSHOT) await page.screenshot({ path: `${process.env.EDITOR_SCREENSHOT}-color-keys.png` });
+  });
+
+  // ---- 粒の補助線（SPEC 14.4） ----
+
+  const LEGEND = "点: 粒の位置　矢印: 進む向き　線: 道筋（実線は通った分、破線はこれから）";
+  const guideToggle = (scope: string) => page.locator(scope).getByRole("button", { name: "補助線", exact: true });
+  /** 重ねてある補助線の、点の位置（絵の大きさに対する割合）。粒の名前（key）の順。 */
+  const guidePoints = (scope: string): Promise<[string, number, number][]> =>
+    page.evaluate(`(() => {
+      const svg = document.querySelector(${JSON.stringify(scope)} + " .fx-guides");
+      if (!svg) return [];
+      const width = Number(svg.getAttribute("width"));
+      const height = Number(svg.getAttribute("height"));
+      return [...svg.querySelectorAll('[data-guide="point"]')]
+        .map((point) => [point.dataset.key, Number(point.getAttribute("cx")) / width, Number(point.getAttribute("cy")) / height])
+        .sort((a, b) => (a[0] < b[0] ? -1 : 1));
+    })()`);
+
+  it("粒の補助線を、プレビューに重ねる。出す、消すを切り替える。絵にも、ファイルにも入らない（SPEC 14.4）", async () => {
+    await openEditor("sparks.fx.json");
+    const original = readFileSync(file, "utf8");
+    const trace = traceGuides(validateText(original, registry).graph!, registry, "sparks")!;
+    const expected = (frame: number): [string, number, number][] => trace.frames[frame]!.map((point): [string, number, number] => [point.key, point.x, point.y]).sort((a, b) => (a[0] < b[0] ? -1 : 1));
+
+    // 既定は、出さない。
+    const toggle = guideToggle(".fx-stage");
+    expect(await toggle.isDisabled()).toBe(false);
+    expect(await toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(await page.locator(".fx-guides").count()).toBe(0);
+    await button("フレーム 9").click();
+    const zoom = await page.getByLabel("拡大率").textContent();
+    const picture = await preview();
+
+    // 出す。粒ごとに、点、矢印、道筋。粒が出る所に、十字。
+    await toggle.click();
+    expect(await toggle.getAttribute("aria-pressed")).toBe("true");
+    const stage = (what: string) => page.locator(`.fx-stage [data-guide="${what}"]`);
+    expect(trace.frames[8]!.length).toBeGreaterThan(20);
+    expect(await stage("point").count()).toBe(trace.frames[8]!.length);
+    expect(await stage("arrow").count()).toBe(trace.frames[8]!.length);
+    expect(await stage("past").count()).toBe(1);
+    expect(await stage("future").count()).toBe(1);
+    expect(await stage("origin").count()).toBe(1);
+    // 粒の絵（streak）は、中央に描いてある。ずれの線も、知らせも出ない。読み方だけが出る。
+    expect(await stage("offset").count()).toBe(0);
+    expect(await page.locator(".fx-guide-note").count()).toBe(0);
+    expect(await page.locator(".fx-stage .fx-guide-legend").textContent()).toBe(LEGEND);
+
+    // 点は、core が求めた粒の位置（そのノードの出力での位置）に出る。
+    const shown = await guidePoints(".fx-stage");
+    const wanted = expected(8);
+    expect(shown.map((point) => point[0])).toEqual(wanted.map((point) => point[0]));
+    shown.forEach((point, index) => {
+      expect(Math.abs(point[1] - wanted[index]![1])).toBeLessThan(0.001);
+      expect(Math.abs(point[2] - wanted[index]![2])).toBeLessThan(0.001);
+    });
+
+    // 絵には入らない（画面に重ねるだけ）。絵の大きさも、ファイルも変わらない。
+    expect(await preview()).toBe(picture);
+    expect(await page.getByLabel("拡大率").textContent()).toBe(zoom);
+    expect(readFileSync(file, "utf8")).toBe(original);
+
+    // フレームを変えると、そのフレームの粒になる。再生している間も出る。
+    await button("フレーム 14").click();
+    expect(await stage("point").count()).toBe(trace.frames[13]!.length);
+    expect(trace.frames[13]!.length).not.toBe(trace.frames[8]!.length);
+    await button("再生").click();
+    await page.waitForTimeout(200);
+    expect(await page.locator(".fx-stage .fx-guides").count()).toBe(1);
+    await button("停止").click();
+
+    // 「グラフ」画面の小さいプレビューにも、同じものが出る。切り替えは、どちらのボタンでもできる。
+    await button("フレーム 9").click();
+    await button("グラフ").click();
+    await page.locator('[data-node="out"] canvas').waitFor();
+    expect(await guideToggle(".fx-mini").getAttribute("aria-pressed")).toBe("true");
+    const mini = await guidePoints(".fx-mini");
+    expect(mini).toHaveLength(wanted.length);
+    mini.forEach((point, index) => {
+      expect(Math.abs(point[1] - wanted[index]![1])).toBeLessThan(0.001);
+      expect(Math.abs(point[2] - wanted[index]![2])).toBeLessThan(0.001);
+    });
+    expect(await page.locator(".fx-mini .fx-guide-legend").count()).toBe(1);
+
+    // 選んだ状態は、ブラウザに覚えておく。読み込み直しても、出たまま。
+    await page.reload();
+    await page.locator('.fx-app[data-phase="ready"]').waitFor();
+    await page.locator(".fx-view__canvas").waitFor();
+    expect(await guideToggle(".fx-stage").getAttribute("aria-pressed")).toBe("true");
+    await page.locator(".fx-stage .fx-guides").waitFor();
+
+    // 消す。
+    await guideToggle(".fx-stage").click();
+    expect(await page.locator(".fx-guides").count()).toBe(0);
+    expect(await page.locator(".fx-guide-legend").count()).toBe(0);
+    expect(readFileSync(file, "utf8")).toBe(original);
+    if (process.env.EDITOR_SCREENSHOT) {
+      await guideToggle(".fx-stage").click();
+      await button("フレーム 9").click();
+      await page.screenshot({ path: `${process.env.EDITOR_SCREENSHOT}-guides.png` });
+    }
+  });
+
+  it("粒の絵がずれているとき、後ろのノードが絵を動かすときに、プレビューの下で知らせる（SPEC 14.4）", async () => {
+    await openEditor("sparks.fx.json");
+    const original = readFileSync(file, "utf8");
+    await button("フレーム 9").click();
+    await button("グラフ").click();
+    await page.locator('[data-node="out"] canvas').waitFor();
+    await guideToggle(".fx-mini").click();
+    const mini = (what: string) => page.locator(`.fx-mini [data-guide="${what}"]`);
+    const points = await mini("point").count();
+    expect(points).toBeGreaterThan(20);
+    expect(await page.locator(".fx-guide-note").count()).toBe(0);
+
+    // 粒の絵を、キャンバスの中央からずれた絵（flash。中心が [0.5, 0.6]）に替える。
+    await page.locator('[data-node="sparks"]').click();
+    await page.getByRole("button", { name: "つなぐノード" }).click();
+    await page.getByRole("menuitemradio", { name: "flash shape.circle", exact: true }).click();
+    let text = await saved();
+    expect(lineOf(text, "sparks")).toBe('"sparks": {');
+    expect(text).toContain('"in": "flash",');
+    const note = page.locator('.fx-mini .fx-guide-note[data-kind="offset"]');
+    await note.waitFor();
+    expect(await note.locator(".fx-guide-note__title").textContent()).toBe("粒の絵（flash）が、中央から下へ 0.10 ずれています");
+    expect(await note.locator(".fx-guide-note__body").textContent()).toBe("絵は、粒の位置からずれて出ます。align がオンなので、進む向きに合わせて、粒の位置のまわりを回ります。");
+    // 粒の位置から、絵の中心まで、線を引く。絵の中心に、輪。
+    expect(await mini("offset").count()).toBe(1);
+    expect(await mini("center").count()).toBe(points);
+    // 絵の中心は、粒の位置から、ずれ × 大きさ だけ離れている（0.10 × 大きさ。192px の絵で、数 px から 19px）。
+    const gaps: number[] = await page.evaluate(`(() => {
+      const svg = document.querySelector(".fx-mini .fx-guides");
+      const at = (kind) => [...svg.querySelectorAll('[data-guide="' + kind + '"]')].map((node) => [Number(node.getAttribute("cx")), Number(node.getAttribute("cy"))]);
+      const from = at("point");
+      return at("center").map((center, index) => Math.hypot(center[0] - from[index][0], center[1] - from[index][1]));
+    })()`);
+    expect(Math.max(...gaps)).toBeLessThan(0.1 * 192 + 0.5);
+    expect(Math.min(...gaps)).toBeGreaterThan(2);
+
+    // align を外すと、絵は回らない。知らせの 2 行目が変わる。
+    await page.locator('[data-field="align"]').getByRole("switch").click();
+    await saved();
+    await page.locator(".fx-mini .fx-guide-note__body", { hasText: "その分だけずれて出ます" }).waitFor();
+    expect(await note.locator(".fx-guide-note__body").textContent()).toBe("絵は、粒の位置から、その分だけずれて出ます。");
+    // 「調整」画面のプレビューの下にも、同じ知らせが出る。
+    await button("調整").click();
+    expect(await page.locator(".fx-stage .fx-guide-note__title").textContent()).toBe("粒の絵（flash）が、中央から下へ 0.10 ずれています");
+    await button("グラフ").click();
+    await page.locator('[data-node="out"] canvas').waitFor();
+
+    // 元に戻すと、知らせも、ずれの線も消える。
+    await button("元に戻す").click();
+    await button("元に戻す").click();
+    expect(await saved()).toBe(original);
+    await page.locator(".fx-mini .fx-guide-note").waitFor({ state: "detached" });
+    expect(await mini("offset").count()).toBe(0);
+
+    // 粒のノードの後ろに、絵を動かすノード（変形）を置く。出力につながらない粒のノードも、足しておく。
+    const moved = original
+      .replace('"tails": { "type": "filter.trail", "in": "sparks",', '"shake": { "type": "transform.affine", "in": "sparks", "translate": [0.09, 0.05] },\n    "tails": { "type": "filter.trail", "in": "shake",')
+      .replace('    "tails": {', '    "extra": { "type": "particle.simulate", "in": "streak", "count": 3, "seed": 2 },\n    "tails": {');
+    expect(moved).toContain('"shake"');
+    expect(moved).toContain('"extra"');
+    writeFileSync(file, moved);
+    const moving = page.locator('.fx-mini .fx-guide-note[data-kind="moving"]');
+    await moving.waitFor();
+    expect(await moving.locator(".fx-guide-note__title").textContent()).toBe("補助線は、絵とずれています");
+    expect(await moving.locator(".fx-guide-note__body").textContent()).toBe("sparks の後ろの shake（transform.affine）が、絵を動かしています。補助線は、sparks の出力での位置です。");
+
+    // 出すのは、出力につながる粒のノードの全部。粒のノードを選んでいる間は、そのノードだけ（出力につながっていなくても出す）。
+    const nodes = (): Promise<(string | null)[]> => page.locator(".fx-mini [data-guide-node]").evaluateAll((groups) => groups.map((group) => group.getAttribute("data-guide-node")));
+    await page.locator(".react-flow__pane").click({ position: { x: 20, y: 500 } });
+    expect(await nodes()).toEqual(["sparks"]);
+    await page.locator('[data-node="extra"]').click();
+    expect(await nodes()).toEqual(["extra"]);
+    expect(await page.locator(".fx-mini .fx-guide-note").count()).toBe(0);
+    await page.locator('[data-node="tint"]').click();
+    expect(await nodes()).toEqual(["sparks"]);
+
+    // ここまで、画面からは何も書いていない（ファイルは、外部で書いた中身のまま）。
+    expect(readFileSync(file, "utf8")).toBe(moved);
+    if (process.env.EDITOR_SCREENSHOT) await page.screenshot({ path: `${process.env.EDITOR_SCREENSHOT}-guides-moving.png` });
+  });
+
+  it("補助線を出せるノードがなければ、「補助線」を押せない", async () => {
+    await openEditor("shockwave.fx.json");
+    expect(await guideToggle(".fx-stage").isDisabled()).toBe(true);
+    await button("グラフ").click();
+    await page.locator('[data-node="out"] canvas').waitFor();
+    expect(await guideToggle(".fx-mini").isDisabled()).toBe(true);
+    expect(await page.locator(".fx-guides").count()).toBe(0);
   });
 
   it("複数のノードを、まとめて選ぶ、動かす、消す。消すのは 1 回の操作で、元に戻すのも 1 回", async () => {

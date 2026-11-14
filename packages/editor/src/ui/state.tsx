@@ -27,15 +27,26 @@ export interface UiState {
   playing: boolean;
   /** 「グラフ」画面で見ていた所。まだ開いていなければ null。 */
   graphView: { x: number; y: number; zoom: number } | null;
+  /** プレビューに、粒の補助線を重ねるか（SPEC 14.4）。ブラウザに覚えておく。ファイルには書かない。 */
+  guides: boolean;
 }
 
 const THEME_KEY = "fxgraph.editor.theme";
+const GUIDES_KEY = "fxgraph.editor.guides";
 
 function storedTheme(): Theme {
   try {
     return localStorage.getItem(THEME_KEY) === "light" ? "light" : "dark";
   } catch {
     return "dark";
+  }
+}
+
+function storedGuides(): boolean {
+  try {
+    return localStorage.getItem(GUIDES_KEY) === "on";
+  } catch {
+    return false;
   }
 }
 
@@ -50,6 +61,7 @@ export class UiStore {
     frame: 0,
     playing: false,
     graphView: null,
+    guides: storedGuides(),
   };
   private readonly listeners = new Set<() => void>();
   private timer: ReturnType<typeof setInterval> | undefined;
@@ -73,6 +85,13 @@ export class UiStore {
       document.documentElement.dataset.theme = patch.theme;
       try {
         localStorage.setItem(THEME_KEY, patch.theme);
+      } catch {
+        // 保存できない環境では、開いている間だけ切り替わる。
+      }
+    }
+    if (patch.guides !== undefined) {
+      try {
+        localStorage.setItem(GUIDES_KEY, patch.guides ? "on" : "off");
       } catch {
         // 保存できない環境では、開いている間だけ切り替わる。
       }

@@ -8,6 +8,7 @@ import type { ParamView } from "../model/graph";
 import { addParamOp, canvasOp, descriptionOp, editParamOp, paramValueOp, removeParamOp } from "../model/ops";
 import { cssColor, decimalsOf, formatNumber, parseNumber, round4, sliderStep } from "../model/values";
 import { CommitField, FieldHead, ImageCanvas, Layer, TransportButtons, frameCount, useFrameImage, useLayer } from "./common";
+import { GuideNotes, GuideOverlay, GuideToggle, useGuideView } from "./Guides";
 import { EMPTY_DRAFT, ParamForm, type ParamDraft } from "./ParamForm";
 import { useEditor, usePreviewVersion, useSession, useUi, type Background } from "./state";
 
@@ -51,6 +52,19 @@ function PreviewStage(): ReactNode {
   const view = useRef<HTMLDivElement>(null);
   const [viewSize, setViewSize] = useState<[number, number]>([0, 0]);
   const zoomMenu = useLayer();
+  // 粒の補助線（SPEC 14.4）。出力につながる、補助線を出せるノードの全部。
+  const guides = useGuideView(null);
+  // 補助線の読み方と知らせは、プレビューのすぐ下に出す。その分、絵を出す所が低くなるので、
+  // 画面に合わせる拡大率は、知らせの高さを足した高さで決める（知らせが出ても、絵の大きさは変えない）。
+  const [notes, setNotes] = useState<HTMLDivElement | null>(null);
+  const [notesHeight, setNotesHeight] = useState(0);
+  useLayoutEffect(() => {
+    if (!notes) return setNotesHeight(0);
+    const observer = new ResizeObserver(() => setNotesHeight(notes.offsetHeight));
+    observer.observe(notes);
+    setNotesHeight(notes.offsetHeight);
+    return () => observer.disconnect();
+  }, [notes]);
 
   useLayoutEffect(() => {
     const element = view.current;
@@ -63,7 +77,8 @@ function PreviewStage(): ReactNode {
   const width = info?.width ?? 1;
   const height = info?.height ?? 1;
   const frames = info?.frames ?? 1;
-  const scale = zoom ?? (viewSize[0] > 0 ? fitZoom(width, height, viewSize[0], viewSize[1]) : 1);
+  const scale = zoom ?? (viewSize[0] > 0 ? fitZoom(width, height, viewSize[0], viewSize[1] + notesHeight) : 1);
+  const showNotes = guides.on && guides.sets.length > 0;
   const stale = info !== null && model.compiled === null;
 
   return (
@@ -71,6 +86,7 @@ function PreviewStage(): ReactNode {
       <div className="fx-head">
         <h2>プレビュー</h2>
         <span className="fx-grow" />
+        <GuideToggle view={guides} />
         <div className="fx-segment" role="group" aria-label="背景">
           {BACKGROUNDS.map((item) => (
             <button key={item.value} type="button" aria-pressed={background === item.value} onClick={() => ui.set({ background: item.value })}>
@@ -119,14 +135,17 @@ function PreviewStage(): ReactNode {
       </div>
       <div ref={view} className="fx-view" data-background={background}>
         {info && (
-          <ImageCanvas
-            image={image}
-            className="fx-view__canvas"
-            style={{ width: width * scale, height: height * scale }}
-            label={`${model.description || "プレビュー"}の ${frame + 1} フレーム目`}
-          />
+          <div className="fx-view__frame" style={{ width: width * scale, height: height * scale }}>
+            <ImageCanvas image={image} className="fx-view__canvas" label={`${model.description || "プレビュー"}の ${frame + 1} フレーム目`} />
+            <GuideOverlay view={guides} width={width * scale} height={height * scale} />
+          </div>
         )}
       </div>
+      {showNotes && (
+        <div ref={setNotes} className="fx-guide-notes">
+          <GuideNotes view={guides} />
+        </div>
+      )}
       {stale && (
         <p className="fx-view__note">
           <Icon name="info" size={16} />

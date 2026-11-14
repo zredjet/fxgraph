@@ -353,9 +353,17 @@ button.fx-bar__status:hover {
     6px 6px;
 }
 
-.fx-view__canvas {
+/* 絵と、その上に重ねる補助線（SPEC 14.4）。大きさは、絵を出す大きさ。 */
+.fx-view__frame {
+  position: relative;
   flex: none;
   margin: auto;
+}
+
+.fx-view__canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
   image-rendering: pixelated;
 }
 
@@ -1334,20 +1342,26 @@ button.fx-bar__status:hover {
   background: #000000;
 }
 
+/* 絵と、その上に重ねる補助線。大きさは、縦横の比を保って 192px に収めた大きさ（画面の側で決める）。 */
+.fx-mini__frame {
+  position: relative;
+  flex: none;
+}
+
 .fx-mini__view canvas {
   display: block;
-  width: 192px;
-  height: 192px;
-  object-fit: contain;
+  width: 100%;
+  height: 100%;
   image-rendering: pixelated;
 }
 
+/* 左に、フレームを送るボタン。右端に、「補助線」（設計キャンバスの 5 段目）。 */
 .fx-mini__buttons {
   display: flex;
   align-items: center;
-  justify-content: center;
   gap: 4px;
   height: 40px;
+  padding: 0 8px;
 }
 
 .fx-mini__note {
@@ -1698,4 +1712,64 @@ button.fx-bar__status:hover {
   stroke: var(--border-strong);
   stroke-width: 1;
   pointer-events: none;
+}
+
+/* ---------- 粒の補助線（SPEC 14.4。設計キャンバスの 5 段目） ---------- */
+
+/* プレビューの絵の上に重ねる。絵と同じ大きさ。操作は、下の絵へ通す。 */
+.fx-guides {
+  position: absolute;
+  inset: 0;
+  display: block;
+  overflow: visible;
+  pointer-events: none;
+}
+
+/* 押した状態が分かるボタン（「補助線」）。 */
+.fx-toggle[aria-pressed="true"] {
+  background: var(--primary-soft);
+  border-color: var(--primary);
+  color: var(--primary-text);
+}
+
+/* 「調整」画面の、プレビューのすぐ下。補助線の読み方と、知らせ。 */
+.fx-guide-notes {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 16px;
+  border-top: 1px solid var(--border);
+}
+
+/* 「グラフ」画面の小さいプレビューの下。 */
+.fx-mini__guides {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 12px 12px;
+}
+
+.fx-guide-legend {
+  margin: 0;
+}
+
+.fx-guide-note {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  background: var(--bg-subtle);
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  line-height: 18px;
+  letter-spacing: 0.02em;
+}
+
+.fx-guide-note__title {
+  font-weight: 600;
+}
+
+.fx-guide-note__body {
+  color: var(--text-muted);
 }
