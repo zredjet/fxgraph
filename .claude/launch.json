@@ -6,6 +6,12 @@
       "runtimeExecutable": "pnpm",
       "runtimeArgs": ["fxgraph", "editor", "out/try/shockwave.fx.json", "--no-open", "--port", "5179"],
       "port": 5179
+    },
+    {
+      "name": "fxgraph-editor-sparks",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["fxgraph", "editor", "out/try/sparks.fx.json", "--no-open", "--port", "5180"],
+      "port": 5180
     }
   ]
 }
