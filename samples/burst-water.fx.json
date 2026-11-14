@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "description": "水しぶき。水のかたまりがはじけ、中から穴があいて輪になり、しずくが飛び散って落ちる。波紋が広がる。用途は、攻撃とヒット。サンプル集の「放射 × 水」",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 24, "loop": false },
+  "params": {
+    "size": { "type": "number", "value": 0.24, "min": 0.16, "max": 0.26, "label": "大きさ" },
+    "waterColor": { "type": "color", "value": "#2f9bff", "label": "水の色" },
+    "fall": { "type": "number", "value": 1.7, "min": 0, "max": 2, "label": "しずくの落ち方" },
+    "glow": { "type": "number", "value": 0.4, "min": 0, "max": 1.5, "label": "光の強さ" },
+    "seed": { "type": "int", "value": 3, "min": 0, "max": 99, "label": "模様" }
+  },
+  "nodes": {
+    "wobble": { "type": "noise.fbm", "scale": "1.0 / $size", "octaves": 2, "evolve": { "from": 0, "to": 0.7 }, "seed": "$seed", "comment": "水のかたまりと霧の輪郭を、丸くうねらせる。炎より重ねる回数を減らして、ぎざぎざにしない" },
+
+    "bodyShape": { "type": "shape.circle", "radius": { "keys": [[0, "$size * 0.3", "outExpo"], [0.22, "$size * 0.8"], [0.7, "$size * 1.2"]] }, "softness": "radius * 0.45" },
+    "bodyWarp": { "type": "distort.displace", "in": "bodyShape", "map": "wobble", "amount": "$size * 0.28" },
+    "bodyColor": { "type": "color.ramp", "in": "bodyWarp", "stops": [[0, "#00000000"], [0.14, "lighten(hue($waterColor, -14), 0.8)"], [0.34, "$waterColor"], [0.62, "alpha(darken(saturate(hue($waterColor, 14), 1.2), 0.3), 0.75)"], [1, "alpha($waterColor, 0.5)"]], "comment": "水の膜。縁が明るく、中は透ける。炎とは逆に、明るい色を縁に置く。色相は青を想定（明るい所を水色へ、影を藍へ）" },
+    "breakCenter": { "type": "gradient.radial", "radius": "$size * 1.35" },
+    "breakMap": { "type": "composite.blend", "a": "breakCenter", "b": "wobble", "opacity": 0.45, "comment": "消える順。中心が先で、外が後。ノイズを混ぜて、穴の縁をふぞろいにする" },
+    "body": { "type": "filter.dissolve", "in": "bodyColor", "map": "breakMap", "amount": { "from": 0, "to": 1, "start": 0.04, "end": 0.66 }, "softness": 0.04, "edgeWidth": 0.1, "edgeColor": "lighten(hue($waterColor, -14), 0.75)", "comment": "中から穴があいて、輪になり、ちぎれて消える" },
+
+    "rippleA": { "type": "shape.ring", "radius": { "from": "$size * 0.5", "to": "$size * 1.7", "ease": "outCubic", "end": 0.75 }, "width": { "from": "$size * 0.08", "to": "$size * 0.025", "end": 0.6 }, "softness": "width * 0.4" },
+    "rippleAFade": { "type": "color.opacity", "in": "rippleA", "opacity": { "keys": [[0, 0], [0.07, 0.6], [0.5, 0]] } },
+    "rippleB": { "type": "shape.ring", "radius": { "from": "$size * 0.3", "to": "$size * 1.25", "ease": "outCubic", "start": 0.2, "end": 0.95 }, "width": "$size * 0.04", "softness": 0.012 },
+    "rippleBFade": { "type": "color.opacity", "in": "rippleB", "opacity": { "keys": [[0.2, 0], [0.3, 0.7], [0.95, 0]] } },
+    "ripples": { "type": "composite.layers", "in1": "rippleAFade", "in2": "rippleBFade", "mode": "max" },
+    "rippleColor": { "type": "color.ramp", "in": "ripples", "stops": ["#00000000", "$waterColor", "lighten(hue($waterColor, -14), 0.8)"] },
+
+    "drop": { "type": "shape.circle", "radius": "$size * 0.15", "softness": "radius * 0.4", "comment": "しずく 1 つ。drops と spray で飛ばす" },
+    "drops": { "type": "particle.simulate", "in": "drop", "count": 22, "area": ["$size * 0.7", "$size * 0.5"], "direction": -90, "spread": 220, "speed": "$size * 5.3", "speedJitter": 0.55, "life": 0.82, "lifeJitter": 0.35, "stagger": 0.06, "gravity": [0, "$fall * $size * 3.4"], "drag": 3.2, "scaleEnd": 0.5, "scaleJitter": 0.5, "fadeOut": 0.25, "fadeIn": 0, "mode": "max", "seed": "$seed", "comment": "大きいしずく。上と横へ飛んで、重力で落ちる" },
+    "dropTails": { "type": "filter.trail", "in": "drops", "length": 0.15, "mode": "max", "comment": "短い尾を引かせて、しずくを進む向きに伸ばす" },
+    "spray": { "type": "particle.simulate", "in": "drop", "count": 26, "area": ["$size * 0.7", "$size * 0.5"], "direction": -90, "spread": 300, "speed": "$size * 8", "speedJitter": 0.7, "life": 0.45, "lifeJitter": 0.5, "stagger": 0.05, "gravity": [0, "$fall * $size * 3"], "drag": 5, "scaleStart": 0.45, "scaleEnd": 0.2, "scaleJitter": 0.4, "fadeIn": 0, "mode": "max", "seed": 11, "comment": "細かいしぶき。早く消える" },
+    "allDrops": { "type": "composite.layers", "in1": "dropTails", "in2": "spray", "mode": "max" },
+    "dropColor": { "type": "color.ramp", "in": "allDrops", "stops": [[0, "#00000000"], [0.2, "darken(saturate(hue($waterColor, 14), 1.2), 0.25)"], [0.45, "$waterColor"], [0.8, "lighten(hue($waterColor, -14), 0.9)"]] },
+
+    "mistShape": { "type": "shape.circle", "radius": { "from": "$size * 0.5", "to": "$size * 1.3", "ease": "outCubic", "start": 0.05, "end": 0.75 }, "softness": "radius * 0.9" },
+    "mistWarp": { "type": "distort.displace", "in": "mistShape", "map": "wobble", "amount": "$size * 0.3" },
+    "mistPatch": { "type": "composite.blend", "a": "mistWarp", "b": "wobble", "mode": "multiply", "comment": "ノイズを掛けて、霧をむらにする。平らな円盤に見せない" },
+    "mistColor": { "type": "color.ramp", "in": "mistPatch", "stops": [[0.18, "#00000000"], [0.7, "alpha(lighten(hue($waterColor, -14), 0.4), 0.45)"]] },
+    "mist": { "type": "color.opacity", "in": "mistColor", "opacity": { "keys": [[0.05, 0], [0.2, 0.8], [0.75, 0]] }, "comment": "霧。爆発の煙に当たる層。薄く広がって消える" },
+
+    "flash": { "type": "shape.circle", "radius": { "from": "$size * 0.4", "to": "$size * 0.9", "end": 0.18 }, "softness": "radius" },
+    "flashFade": { "type": "color.opacity", "in": "flash", "opacity": { "from": 1, "to": 0, "end": 0.2 } },
+
+    "water": { "type": "composite.layers", "in1": "mist", "in2": "body", "in3": "rippleColor", "in4": "dropColor", "in5": "flashFade", "mode": "normal", "comment": "水は自分では光らないので、加算ではなく、上書きで重ねる。明るい背景でも青が残る" },
+    "waterGlow": { "type": "filter.glow", "in": "water", "radiusPx": "$size * 16", "strength": "$glow", "color": "$waterColor", "mode": "behind" },
+    "out": { "type": "output.spritesheet", "in": "waterGlow" },
+    "preview": { "type": "output.gif", "in": "waterGlow", "scale": 3, "comment": "動きを見るための GIF。ゲームに組み込む素材は out のシート" }
+  }
+}

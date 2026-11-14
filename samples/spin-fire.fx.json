@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "description": "炎の輪。炎が、輪になって回り続ける。明るい炎の頭が輪の上を走り、後ろに火の粉を残す。ループ素材で、最後のフレームが最初につながる。用途は、結界、強化、足元や頭上に置く持続の効果。サンプル集の「回転 × 火」",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 16, "loop": true },
+  "params": {
+    "size": { "type": "number", "value": 0.27, "min": 0.18, "max": 0.29, "label": "輪の半径" },
+    "fireColor": { "type": "color", "value": "#ff7a1a", "label": "炎の色" },
+    "heads": { "type": "int", "value": 3, "min": 2, "max": 5, "label": "炎の頭の数" },
+    "glow": { "type": "number", "value": 0.8, "min": 0, "max": 2, "label": "光の強さ" },
+    "seed": { "type": "int", "value": 8, "min": 0, "max": 99, "label": "模様" }
+  },
+  "nodes": {
+    "flow": { "type": "noise.fbm", "scale": 7, "stretch": [1, 1.4], "octaves": 3, "tile": true, "offset": { "from": [0, 0], "to": [1, -1] }, "evolve": { "from": 0, "to": 2 }, "evolveLoop": 2, "seed": "$seed", "comment": "縦に少し長い模様を、横と上へ流す。巻くと、輪に沿って回りながら、外へ伸びる炎になる。tile と evolveLoop で、ループの継ぎ目がつながる" },
+    "flowWrap": { "type": "distort.polar", "in": "flow", "radius": "$size * 1.55", "innerRadius": "$size * 0.45", "comment": "中心のまわりに巻く。横の流れが、時計回りの回転になる（回転の型）" },
+    "tongues": { "type": "color.levels", "in": "flowWrap", "inMin": 0.32, "inMax": 0.72 },
+    "band": { "type": "shape.ring", "radius": "$size * 1.02", "width": "$size * 0.95", "softness": "$size * 0.45", "comment": "炎が出る範囲。輪の中心線ほど濃い" },
+    "fireMasked": { "type": "composite.mask", "in": "band", "mask": "tongues", "channel": "luminance", "comment": "模様の暗い所が欠けて、炎の舌になる" },
+    "fireRing": { "type": "color.levels", "in": "fireMasked", "inMin": 0.14, "inMax": 0.8, "channel": "alpha", "comment": "薄い所を切り捨てて、舌の縁をはっきりさせる" },
+
+    "head": { "type": "shape.ring", "radius": "$size", "width": "$size * 0.34", "arcStart": "360 * t", "arcLength": 64, "softness": "width * 0.45", "taper": 1, "comment": "炎の頭 1 つ。輪の上を、1 ループで 1 周する弧" },
+    "headsAll": { "type": "transform.radial", "in": "head", "count": "$heads", "mode": "max", "comment": "等間隔に並べる。頭の数だけ回転対称なので、1 周の何分の 1 かで、同じ絵に戻る" },
+    "headsDim": { "type": "color.opacity", "in": "headsAll", "opacity": 0.45 },
+    "fireShape": { "type": "composite.layers", "in1": "fireRing", "in2": "headsDim", "mode": "add" },
+    "fireColor": { "type": "color.ramp", "in": "fireShape", "stops": [[0, "#00000000"], [0.2, "darken(saturate(hue($fireColor, -16), 1.2), 0.52)"], [0.45, "$fireColor"], [0.75, "lighten(hue($fireColor, 21), 0.59)"], [1, "#ffffff"]] },
+
+    "ember": { "type": "shape.circle", "radius": "$size * 0.07", "softness": "radius * 0.4", "comment": "火の粉 1 つ" },
+    "embers": { "type": "particle.simulate", "in": "ember", "count": 12, "origin": ["0.5 + $size * cos(TAU * t + 1.4)", "0.5 + $size * sin(TAU * t + 1.4)"], "area": ["$size * 0.3", "$size * 0.3"], "spread": 360, "speed": "$size * 0.9", "speedJitter": 0.6, "life": 0.3, "lifeJitter": 0.4, "drag": 2, "turbulence": "$size * 0.5", "turbulenceScale": 5, "scaleEnd": 0.25, "scaleJitter": 0.5, "fadeIn": 0, "fadeOut": 0.4, "mode": "max", "seed": "$seed", "comment": "出る位置を、炎の頭に合わせて回す。火の粉は、出た所に残る（粒を回す力は、まだない。ROADMAP の候補 1）" },
+    "embersAll": { "type": "transform.radial", "in": "embers", "count": "$heads", "mode": "max", "comment": "頭の数だけ複製する" },
+    "emberColor": { "type": "color.ramp", "in": "embersAll", "stops": [[0, "#00000000"], [0.25, "saturate(hue($fireColor, -12), 1.2)"], [0.55, "lighten(hue($fireColor, 10), 0.2)"], [0.9, "lighten(hue($fireColor, 21), 0.8)"]] },
+
+    "warmth": { "type": "shape.circle", "radius": "$size * 0.9", "softness": "radius" },
+    "warmthColor": { "type": "color.ramp", "in": "warmth", "stops": ["#00000000", "alpha($fireColor, 0.2)"], "comment": "輪の中の、うすい照り返し" },
+
+    "light": { "type": "composite.layers", "in1": "warmthColor", "in2": "fireColor", "in3": "emberColor", "mode": "add", "comment": "炎は自分で光るので、加算でまとめる" },
+    "lightGlow": { "type": "filter.glow", "in": "light", "radiusPx": 5, "strength": "$glow", "color": "$fireColor", "mode": "behind" },
+    "out": { "type": "output.spritesheet", "in": "lightGlow" },
+    "preview": { "type": "output.gif", "in": "lightGlow", "scale": 3, "comment": "動きを見るための GIF。ゲームに組み込む素材は out のシート" }
+  }
+}

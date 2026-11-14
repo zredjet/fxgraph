@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "description": "火炎弾。火の玉が、左から右へ一直線に走る。後ろに炎の尾がたなびき、火の粉がこぼれて残る。走りきると、しぼんで消える。用途は、飛び道具の攻撃。サンプル集の「線 × 火」",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 24, "loop": false },
+  "params": {
+    "size": { "type": "number", "value": 0.24, "min": 0.16, "max": 0.28, "label": "火の玉の大きさ" },
+    "reach": { "type": "number", "value": 0.3, "min": 0.15, "max": 0.3, "label": "走る距離（中央から、左右へ）" },
+    "tail": { "type": "number", "value": 0.5, "min": 0.15, "max": 0.7, "label": "尾の長さ" },
+    "fireColor": { "type": "color", "value": "#ff7a1a", "label": "炎の色" },
+    "glow": { "type": "number", "value": 0.8, "min": 0, "max": 2, "label": "光の強さ" },
+    "seed": { "type": "int", "value": 4, "min": 0, "max": 99, "label": "模様" }
+  },
+  "nodes": {
+    "turbulence": { "type": "noise.fbm", "scale": "1.5 / $size", "offset": { "from": [0, 0], "to": [-1.2, 0] }, "evolve": { "from": 0, "to": 1.2 }, "seed": "$seed", "comment": "炎のゆらぎ。後ろへ流す" },
+
+    "ballShape": { "type": "shape.circle", "center": { "from": ["0.5 - $reach", 0.5], "to": ["0.5 + $reach", 0.5], "end": 0.8 }, "radius": { "keys": [[0, "$size * 0.15", "outExpo"], [0.1, "$size * 0.42", "linear"], [0.74, "$size * 0.4", "inQuad"], [0.92, 0]] }, "softness": "radius * 0.6", "comment": "火の玉。左から右へ、一定の速さで走る（線の型）" },
+    "tailTrail": { "type": "filter.trail", "in": "ballShape", "length": "$tail", "drift": [0, "-$size * 0.35"], "blurPx": "$size * 8", "mode": "max", "substeps": 8, "comment": "残像を尾にする。尾は、少し上へ流れて、ほどける" },
+    "tailWarp": { "type": "distort.displace", "in": "tailTrail", "map": "turbulence", "amount": "$size * 0.3", "comment": "尾をゆらがせて、炎にする" },
+    "fireShape": { "type": "composite.layers", "in1": "tailWarp", "in2": "ballShape", "mode": "max", "comment": "頭は、ゆらがせない。丸いまま走る" },
+    "fireFade": { "type": "color.opacity", "in": "fireShape", "opacity": { "keys": [[0.78, 1], [0.93, 0]] }, "comment": "走りきったら、尾ごと消す" },
+    "fireColor": { "type": "color.ramp", "in": "fireFade", "stops": [[0, "#00000000"], [0.1, "darken(saturate(hue($fireColor, -16), 1.2), 0.52)"], [0.45, "$fireColor"], [0.75, "lighten(hue($fireColor, 21), 0.59)"], [1, "#ffffff"]], "comment": "尾の先ほど薄いので、暗い赤になる。頭は白い" },
+
+    "coreShape": { "type": "shape.circle", "center": { "from": ["0.5 - $reach", 0.5], "to": ["0.5 + $reach", 0.5], "end": 0.8 }, "radius": { "keys": [[0, "$size * 0.1", "outExpo"], [0.1, "$size * 0.24", "linear"], [0.74, "$size * 0.22", "inQuad"], [0.9, 0]] }, "softness": "radius * 0.8", "comment": "頭の、白い芯" },
+
+    "ember": { "type": "shape.circle", "radius": "$size * 0.14", "softness": "radius * 0.4", "comment": "火の粉 1 つ" },
+    "embers": { "type": "particle.simulate", "in": "ember", "count": 22, "origin": { "from": ["0.5 - $reach", 0.5], "to": ["0.5 + $reach", 0.5], "end": 0.8 }, "area": ["$size * 0.3", "$size * 0.8"], "direction": 180, "spread": 160, "speed": "$size * 1.4", "speedJitter": 0.6, "start": 0.1, "life": 0.4, "lifeJitter": 0.4, "stagger": 1, "gravity": [0, "-$size * 1.5"], "drag": 2, "turbulence": "$size * 0.6", "turbulenceScale": 5, "scaleEnd": 0.3, "scaleJitter": 0.5, "fadeIn": 0, "fadeOut": 0.4, "mode": "max", "seed": "$seed", "comment": "火の玉からこぼれる火の粉。出た所に残って、ゆらぎながら昇る" },
+    "emberColor": { "type": "color.ramp", "in": "embers", "stops": [[0, "#00000000"], [0.25, "saturate(hue($fireColor, -12), 1.2)"], [0.55, "lighten(hue($fireColor, 10), 0.2)"], [0.9, "lighten(hue($fireColor, 21), 0.8)"]] },
+    "emberEnd": { "type": "color.opacity", "in": "emberColor", "opacity": { "keys": [[0.86, 1], [0.93, 0]] }, "comment": "最後のフレームを空にする" },
+
+    "muzzle": { "type": "shape.circle", "center": ["0.5 - $reach", 0.5], "radius": { "from": "$size * 0.3", "to": "$size * 0.55", "end": 0.16 }, "softness": "radius" },
+    "muzzleFade": { "type": "color.opacity", "in": "muzzle", "opacity": { "from": 0.9, "to": 0, "end": 0.18 }, "comment": "撃ち出す瞬間の閃光" },
+
+    "light": { "type": "composite.layers", "in1": "fireColor", "in2": "emberEnd", "in3": "coreShape", "in4": "muzzleFade", "mode": "add", "comment": "炎は自分で光るので、加算でまとめる" },
+    "lightGlow": { "type": "filter.glow", "in": "light", "radiusPx": "$size * 16", "strength": "$glow", "color": "$fireColor", "mode": "behind" },
+    "out": { "type": "output.spritesheet", "in": "lightGlow" },
+    "preview": { "type": "output.gif", "in": "lightGlow", "scale": 3, "comment": "動きを見るための GIF。ゲームに組み込む素材は out のシート" }
+  }
+}

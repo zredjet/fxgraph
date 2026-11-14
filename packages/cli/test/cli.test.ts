@@ -341,6 +341,18 @@ describe("Phase 1 の検証で作られたグラフ（examples/verification）",
   });
 });
 
+describe("サンプル集（samples）", () => {
+  // 型と属性は、ファイルの名前から読む（ROADMAP の「サンプル集」）。描画は比べない。基準画像を持たない。
+  const samples = readdirSync(join(root, "samples")).filter((name) => name.endsWith(".fx.json"));
+  const pattern = /^(burst|gather|line|rise|fall|spin|linger)-(fire|water|ice|thunder|wind|earth|poison|light|dark|plain)(-[a-z0-9]+)*\.fx\.json$/;
+
+  it.each(samples)("%s は、名前が「型-属性」で、エラーも警告もなく検証を通る", (name) => {
+    expect(name).toMatch(pattern);
+    const result = runCli("validate", `samples/${name}`);
+    expect(result.stdout).toBe(`ok samples/${name}（警告 0 件）\n`);
+  });
+});
+
 describe("fxgraph new", () => {
   it.each(["effect", "loop"])("ひな形 %s を作る。そのまま検証を通り、警告もない", (template) => {
     const file = join(temp, `new-${template}.fx.json`);
