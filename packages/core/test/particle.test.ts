@@ -65,8 +65,7 @@ describe("粒を動かす", () => {
     expect(state.time).toBeCloseTo(0.5, 12);
     expect(state.particles).toHaveLength(1);
     expect(state.particles[0]!.x).toBeCloseTo(0.5, 12);
-    expect(state.particles[0]!.y - 0.5).toBeGreaterThan(0.24);
-    expect(state.particles[0]!.y - 0.5).toBeLessThan(0.26);
+    expect(state.particles[0]!.y - 0.5).toBeCloseTo(0.25, 9);
   });
 
   it("抵抗: 速さが、指数的に落ちる", () => {
@@ -74,8 +73,7 @@ describe("粒を動かす", () => {
     const particle = state.particles[0]!;
     // t = 1/3 で、速さは e^-1 倍。進んだ距離は (1 − e^-1) ÷ 3。
     expect(particle.vx).toBeCloseTo(Math.exp(-1), 9);
-    expect(particle.x - 0.5).toBeGreaterThan(0.2);
-    expect(particle.x - 0.5).toBeLessThan(0.22);
+    expect(particle.x - 0.5).toBeCloseTo((1 - Math.exp(-1)) / 3, 9);
     expect(particle.heading).toBeCloseTo(0, 9);
   });
 

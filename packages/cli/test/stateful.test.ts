@@ -6,7 +6,7 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { JsonValue } from "@fxgraph/core";
+import { compileGraph, registry, traceGuides, type JsonValue } from "@fxgraph/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RenderSession } from "../src/browser";
 import { root, runCli } from "./helpers";
@@ -191,5 +191,88 @@ describe("particle.simulate", () => {
     // t = 0.65。y = 0.5 − 0.65 + 2 × 0.65² = 0.695。
     expect(alphaAt(frames[3]!, 100, 50, 69)).toBe(255);
     expect(alphaAt(frames[3]!, 100, 50, 50)).toBe(0);
+  });
+});
+
+describe("粒の位置を、絵を描かずに求める（SPEC 14.4）", () => {
+  /** 検証を通して、ノードの全フレームの粒の位置を求める。 */
+  const trace = (graph: JsonValue, node: string, target?: string) => {
+    const compiled = compileGraph(graph, registry, target !== undefined ? { target } : {}).graph;
+    expect(compiled).not.toBeNull();
+    return traceGuides(compiled!, registry, node)!;
+  };
+  /** 粒 1 つ（半径 4px の円）を、上へ出して、重力で落とす。残像が、1 フレームを 4 つに区切る。 */
+  const fall: JsonValue = {
+    version: 1,
+    canvas: { size: [100, 100], frames: 21 },
+    nodes: {
+      dot: { type: "shape.circle", radius: 0.04, softness: 0 },
+      fall: { type: "particle.simulate", in: "dot", count: 1, origin: [0.3, 0.5], direction: -60, spread: 0, speed: 1.2, life: 1, stagger: 0, gravity: [0, 4], drag: 0.5, fadeIn: 0, fadeOut: 0 },
+      tail: { type: "filter.trail", in: "fall", length: 0.2, substeps: 4 },
+      out: { type: "output.spritesheet", in: "tail" },
+    },
+  };
+  /** 不透明な画素（今の粒。残像は、薄れている）の重心。 */
+  const centroid = (pixels: Uint8Array): [number, number] => {
+    let sumX = 0;
+    let sumY = 0;
+    let count = 0;
+    for (let y = 0; y < 100; y++) {
+      for (let x = 0; x < 100; x++) {
+        if (alphaAt(pixels, 100, x, y) < 255) continue;
+        sumX += x + 0.5;
+        sumY += y + 0.5;
+        count++;
+      }
+    }
+    expect(count).toBeGreaterThan(20);
+    return [sumX / count, sumY / count];
+  };
+
+  it("求めた位置が、描いた絵の粒の位置と合う。後ろの残像がフレームを区切っても、合う", async () => {
+    const points = trace(fall, "fall");
+    const frames = [0, 3, 7, 11];
+    const final = await render(fall, frames);
+    frames.forEach((frame, i) => {
+      const [x, y] = centroid(final[i]!);
+      const point = points.frames[frame]![0]!;
+      expect(Math.abs(x - point.x * 100), `フレーム ${frame} の x`).toBeLessThan(0.75);
+      expect(Math.abs(y - point.y * 100), `フレーム ${frame} の y`).toBeLessThan(0.75);
+    });
+  });
+
+  it("途中のノードを描いても（--node）、粒は、最終の絵と同じ位置に出る", async () => {
+    const points = trace(fall, "fall", "fall");
+    expect(points).toEqual(trace(fall, "fall"));
+    const [part] = await render(fall, [7], "fall");
+    const [x, y] = centroid(part!);
+    expect(Math.abs(x - points.frames[7]![0]!.x * 100)).toBeLessThan(0.75);
+    expect(Math.abs(y - points.frames[7]![0]!.y * 100)).toBeLessThan(0.75);
+  });
+
+  it("見本（火花）: 粒の道筋を、フレームをまたいで結べる", () => {
+    const points = trace(example("sparks"), "sparks");
+    expect(points.frames).toHaveLength(20);
+    expect(Math.max(...points.frames.map((frame) => frame.length))).toBeGreaterThan(20);
+    for (const frame of points.frames) {
+      for (const point of frame) {
+        expect(Number.isFinite(point.x) && Number.isFinite(point.y) && Number.isFinite(point.heading)).toBe(true);
+        expect(point.opacity).toBeGreaterThan(0);
+        expect(point.opacity).toBeLessThanOrEqual(1);
+      }
+    }
+    // 隣り合うフレームに、同じ名前の粒がいる（線で結べる）。
+    const now = new Set(points.frames[6]!.map((point) => point.key));
+    expect(points.frames[7]!.filter((point) => now.has(point.key)).length).toBeGreaterThan(10);
+    // 何度求めても、同じ結果。
+    expect(trace(example("sparks"), "sparks")).toEqual(points);
+  });
+
+  it("見本（煙。ループ素材）: 先頭のフレームから粒が出ていて、継ぎ目をまたいで、同じ名前でつながる", () => {
+    const points = trace(example("smoke"), "smoke");
+    expect(points.frames).toHaveLength(24);
+    expect(points.frames[0]!.length).toBeGreaterThan(10);
+    const last = new Set(points.frames[23]!.map((point) => point.key));
+    expect(points.frames[0]!.filter((point) => last.has(point.key)).length).toBeGreaterThan(10);
   });
 });

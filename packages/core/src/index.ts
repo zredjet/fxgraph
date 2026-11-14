@@ -24,11 +24,14 @@ export {
 } from "./graph/expr";
 export { parseJson, type JsonParseResult } from "./graph/json";
 export { evalExpr, frameTime, gradientLut, resolveParams, timeAt } from "./graph/resolve";
+export { MAX_SLICES, PREROLL_LAPS, frameMoments, frameSlices, frameStep, type Moment } from "./graph/pace";
+export { traceGuides, type GuideTrace } from "./graph/trace";
 export { MAX_SHEET_SIZE, sheetCell, sheetLayout, sheetOptions, type SheetLayout, type SheetOptions } from "./graph/sheet";
 export { suggest } from "./graph/suggest";
 export { constParams, defineNode, isAnimatable, p } from "./nodes/define";
 export type {
   Filter,
+  GuidePoint,
   InputDef,
   InputSpec,
   NodeDef,
@@ -36,6 +39,7 @@ export type {
   ParamDef,
   PassInput,
   RenderContext,
+  StepContext,
   Tex,
   UniformValue,
   Wrap,

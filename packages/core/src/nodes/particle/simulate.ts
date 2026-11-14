@@ -1,5 +1,6 @@
 import { defineNode, p } from "../define";
-import { EMPTY_STATE, advance, sprites, type SimState } from "./physics";
+import type { Vec2 } from "../../graph/types";
+import { EMPTY_STATE, advance, sprites, type DrawSettings, type SimState } from "./physics";
 
 // 粒を出して、重力、抵抗、乱流で動かす（SPEC 8.5）。
 // 状態を持つ（SPEC 14.2）。粒の位置と速さを、フレームをまたいで持つ。フレーム 0 から順に計算する。
@@ -36,6 +37,27 @@ vec4 node(vec2 uv) {
   return result;
 }
 `;
+
+/** UV を、短辺を 1.0 とする座標にする（シェーダーの fx_unit と同じ）。 */
+function toUnit(uv: Vec2, size: Vec2): Vec2 {
+  const short = Math.min(size[0], size[1]);
+  return [(uv[0] * size[0]) / short, (uv[1] * size[1]) / short];
+}
+
+/** 粒の描き方に関わる値。 */
+function drawSettings(params: DrawSettings): DrawSettings {
+  return {
+    scaleStart: params.scaleStart,
+    scaleEnd: params.scaleEnd,
+    scaleJitter: params.scaleJitter,
+    fadeIn: params.fadeIn,
+    fadeOut: params.fadeOut,
+    align: params.align,
+    angleJitter: params.angleJitter,
+    spin: params.spin,
+    seed: params.seed,
+  };
+}
 
 export default defineNode({
   type: "particle.simulate",
@@ -102,17 +124,14 @@ export default defineNode({
   example: { count: 32, origin: [0.5, 0.7], spread: 50, speed: 1.4, speedJitter: 0.5, life: 0.6, stagger: 0.3, gravity: [0, 3], drag: 1, scaleEnd: 0.3, align: true, mode: "max", seed: 5 },
   stateful: true,
   state: (): SimState => EMPTY_STATE,
-  render(ctx) {
-    const params = ctx.params;
-    const [width, height] = ctx.size;
-    const short = Math.min(width, height);
-    // UV を、短辺を 1.0 とする座標にする（シェーダーの fx_unit と同じ）。
-    const origin = [(params.origin[0] * width) / short, (params.origin[1] * height) / short] as const;
-    const state = advance(
-      ctx.state,
+  // 状態（粒の位置と速さ）を進める。WebGL を使わないので、絵を描かずに、粒の位置だけを求めるとき（補助線。SPEC 14.4）にも使う。
+  advance(state, step) {
+    const params = step.params;
+    return advance(
+      state,
       {
         count: params.count,
-        origin,
+        origin: toUnit(params.origin, step.size),
         area: params.area,
         direction: params.direction,
         spread: params.spread,
@@ -127,29 +146,34 @@ export default defineNode({
         turbulence: params.turbulence,
         turbulenceScale: params.turbulenceScale,
         seed: params.seed,
-        loop: ctx.loop,
+        loop: step.loop,
       },
-      { t: ctx.t, dt: ctx.dt },
+      { t: step.t, dt: step.dt },
     );
-    ctx.setState(state);
-
-    const drawn = sprites(state, {
-      scaleStart: params.scaleStart,
-      scaleEnd: params.scaleEnd,
-      scaleJitter: params.scaleJitter,
-      fadeIn: params.fadeIn,
-      fadeOut: params.fadeOut,
-      align: params.align,
-      angleJitter: params.angleJitter,
-      spin: params.spin,
-      seed: params.seed,
-    });
+  },
+  guides(state, step) {
+    const [width, height] = step.size;
+    const short = Math.min(width, height);
+    return sprites(state, drawSettings(step.params)).map((sprite) => ({
+      // ループ素材では、粒は 1 周ごとに出直す。出た時刻の、周の中での位置で見分ける。
+      key: `${sprite.index}@${(step.loop ? sprite.born - Math.floor(sprite.born) : sprite.born).toFixed(6)}`,
+      x: (sprite.x * short) / width,
+      y: (sprite.y * short) / height,
+      heading: sprite.heading,
+      angle: sprite.angle,
+      size: sprite.size,
+      opacity: sprite.opacity,
+    }));
+  },
+  render(ctx) {
+    // ctx.state は、advance で進めた後の、このフレームの状態。
+    const drawn = sprites(ctx.state, drawSettings(ctx.params));
     const table = new Float32Array(MAX_PARTICLES * 2 * 4);
     drawn.forEach((sprite, i) => {
       const radians = (sprite.angle * Math.PI) / 180;
       table.set([sprite.x, sprite.y, sprite.size, sprite.opacity], i * 4);
       table.set([Math.cos(radians), Math.sin(radians), 0, 0], (MAX_PARTICLES + i) * 4);
     });
-    return ctx.pass(DRAW, { u_alive: drawn.length, u_mode: params.mode }, { u_src: ctx.inputs.in, u_particles: ctx.data(table, MAX_PARTICLES, 2) });
+    return ctx.pass(DRAW, { u_alive: drawn.length, u_mode: ctx.params.mode }, { u_src: ctx.inputs.in, u_particles: ctx.data(table, MAX_PARTICLES, 2) });
   },
 });

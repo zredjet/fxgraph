@@ -5,10 +5,10 @@
 // そのまま上端の行から並ぶ。
 
 import type { Registry } from "../graph/compile";
-import type { FrameTime } from "../graph/expr";
-import { frameTime, gradientLut, resolveParams, timeAt } from "../graph/resolve";
+import { PREROLL_LAPS, frameMoments, frameSlices, type Moment } from "../graph/pace";
+import { gradientLut, resolveParams } from "../graph/resolve";
 import type { CompiledGraph, FileRef, Gradient, ResolvedValue } from "../graph/types";
-import type { Filter, NodeDef, PassInput, RenderContext, Tex, UniformValue, Wrap } from "../nodes/define";
+import type { Filter, NodeDef, PassInput, RenderContext, StepContext, Tex, UniformValue, Wrap } from "../nodes/define";
 import { VERTEX_SHADER, fragmentSource, uniformDeclarations } from "../nodes/glsl";
 
 /** 描画時のエラー。CLI は終了コード 2 にする。 */
@@ -103,10 +103,6 @@ interface Plan extends Pass {
   inner: Pass;
 }
 
-/** ループ素材で、状態を持つノードを、先頭のフレームの前に空回しする周の数（SPEC 14.2）。 */
-const PREROLL_LAPS = 2;
-/** 1 フレームを区切る数の上限。 */
-const MAX_SLICES = 16;
 
 /** 状態を持つノードの、あるフレームでの結果。 */
 interface Snapshot {
@@ -380,49 +376,25 @@ export class Renderer {
    * 状態を持つノードとその上流を実行する。速く動く絵の残像が、点々にならずにつながる。
    */
   private step(frame: number, plan: Plan, onNode: ((id: string, output: Target) => void) | null, read: boolean): Uint8Array | null {
-    const slices = this.slices(frame, plan);
-    for (let j = 1; j < slices; j++) this.evaluate(plan.inner, frame, frame - 1 + j / slices, slices, j > 1, null, false);
-    return this.evaluate(plan, frame, frame, slices, slices > 1, onNode, read);
-  }
-
-  /** frame を、いくつに区切って計算するか。状態を持つノードが求める数の、いちばん大きいもの。 */
-  private slices(frame: number, plan: Plan): number {
-    const { canvas, nodes } = this.graph;
-    // ループでない素材の先頭のフレームには、前がない。
-    if (plan.stateful.length === 0 || (!canvas.loop && frame === 0)) return 1;
-    let slices = 1;
-    for (const id of plan.stateful) {
-      const node = nodes[id]!;
-      const impl = this.registry.get(node.type)?.impl;
-      if (impl?.kind !== "render" || !impl.substeps) continue;
-      const wanted = impl.substeps(resolveParams(node, timeAt(frame, canvas)));
-      if (Number.isFinite(wanted)) slices = Math.max(slices, Math.min(MAX_SLICES, Math.floor(wanted)));
+    // 区切る数と、区切りの時刻は、絵を描かずに粒の位置を求める計算（graph/trace.ts）と、同じ規則で決める（graph/pace.ts）。
+    // 状態を持つノードがなければ、区切らない（区切っても、絵は変わらない）。
+    const slices = plan.stateful.length === 0 ? 1 : frameSlices(this.graph, this.registry, frame);
+    let pixels: Uint8Array | null = null;
+    for (const moment of frameMoments(this.graph.canvas, frame, slices)) {
+      pixels = moment.last ? this.evaluate(plan, moment, onNode, read) : this.evaluate(plan.inner, moment, null, false);
     }
-    return slices;
+    return pixels;
   }
 
   /**
-   * pass の順に、ノードを 1 回ずつ実行する。
-   * moment は、フレーム番号で数えた時刻（frame − 1 より後、frame 以下。区切りの途中では小数）。
-   * continuing は、同じフレームの 2 つ目より後の区切りか。状態を持つノードは、直前の区切りの結果から続ける。
+   * pass の順に、ノードを 1 回ずつ実行する。moment は、その時刻（区切りの途中なら、フレームとフレームの間）。
+   * 同じフレームの 2 つ目より後の区切りでは、状態を持つノードは、直前の区切りの結果から続ける。
    */
-  private evaluate(
-    pass: Pass,
-    frame: number,
-    moment: number,
-    slices: number,
-    continuing: boolean,
-    onNode: ((id: string, output: Target) => void) | null,
-    read: boolean,
-  ): Uint8Array | null {
+  private evaluate(pass: Pass, moment: Moment, onNode: ((id: string, output: Target) => void) | null, read: boolean): Uint8Array | null {
     const gl = this.gl;
     const { canvas } = this.graph;
-    const { frames, loop } = canvas;
-    // ループ素材の先頭のフレームの手前は、最終フレームの後ろ。
-    const position = loop && frames > 0 ? ((moment % frames) + frames) % frames : moment;
-    const time: FrameTime = { t: frameTime(position, frames, loop), frame: position, frames };
+    const { frame, time, dt, continuing } = moment;
     const { t } = time;
-    const dt = (frames <= 1 ? 1 : loop ? 1 / frames : 1 / (frames - 1)) / slices;
     const builtins: Record<string, UniformValue> = {
       u_t: t,
       u_frame: frame,
@@ -538,6 +510,7 @@ export class Renderer {
       const tables: { texture: WebGLTexture }[] = [];
 
       // 状態を持つノードは、前のフレームの結果から、このフレームの結果を作る（SPEC 14.2）。
+      // 途中のノードを描くときに、出力につながらない、状態を持つノードは、実行されない（plan に入らない）。
       const memory = impl.stateful ? this.memories.get(id) : undefined;
       if (impl.stateful && !memory) throw new RenderError("E_RENDER", `${label}の、前のフレームの結果がありません。`);
       /** このノードが「前の結果」として受け取るもの。 */
@@ -559,6 +532,13 @@ export class Renderer {
         memory.frame = clock.frame;
       }
       let nextState = base.state;
+      const { frames, loop } = this.graph.canvas;
+      if (impl.advance) {
+        // 状態の進め方を、純粋な計算として書いたノード。絵を描く前に進めて、進めた後の状態を渡す。
+        // params の中身は定義どおりに作ってある。ノード側の細かい型へは、ここで変換する。
+        const step = { params, size: [this.width, this.height], t: clock.t, dt: clock.dt, frames, loop } as unknown as StepContext;
+        nextState = impl.advance(base.state, step);
+      }
 
       const pass = (fragment: string, uniforms: Record<string, UniformValue>, passInputs: Record<string, Tex | PassInput>): Tex => {
         const textures: Record<string, TextureBinding> = {};
@@ -597,7 +577,6 @@ export class Renderer {
         tables.push(table);
         return table as unknown as Tex;
       };
-      const { frames, loop } = this.graph.canvas;
       // params と inputs の中身は定義どおりに作ってある。ノード側の細かい型（タプルなど）へは、ここで変換する。
       const ctx = {
         params,
@@ -610,7 +589,7 @@ export class Renderer {
         loop,
         dt: clock.dt,
         previous: base.target,
-        state: base.state,
+        state: impl.advance ? nextState : base.state,
         setState: (next: unknown): void => {
           nextState = next;
         },

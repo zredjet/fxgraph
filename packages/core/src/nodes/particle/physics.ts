@@ -170,26 +170,49 @@ function flow(x: number, y: number, time: number, settings: SimSettings): Vec2 {
 
 // ---- 1 フレーム進める ----
 
-/** 粒を、時刻 from から to まで動かす。 */
+/**
+ * 粒を、時刻 from から to まで動かす。
+ * 重力と抵抗による動きは、式で正確に求める（重力と抵抗が一定なら、区切りの数に依らない。同じ道筋になる）。
+ * 乱流の流れは、区切りごとに、その始まりの位置での流れを足す。
+ */
 function move(particle: Particle, from: number, to: number, settings: SimSettings, dt: number): Particle {
   const span = to - from;
   if (span <= 0) return particle;
   const steps = Math.max(1, Math.ceil((span / dt) * SUBSTEPS - EPSILON));
   const d = span / steps;
-  const damp = Math.exp(-settings.drag * d);
+  const { drag } = settings;
+  const [gx, gy] = settings.gravity;
   let { x, y, vx, vy, heading } = particle;
   for (let k = 0; k < steps; k++) {
-    vx = (vx + settings.gravity[0] * d) * damp;
-    vy = (vy + settings.gravity[1] * d) * damp;
+    let dx: number;
+    let dy: number;
+    if (drag > 1e-9) {
+      // 抵抗があると、速さは、重力 ÷ 抵抗（落ち着く先の速さ）へ、指数的に近づく。
+      const decay = Math.exp(-drag * d);
+      const reach = (1 - decay) / drag;
+      const tx = gx / drag;
+      const ty = gy / drag;
+      dx = tx * d + (vx - tx) * reach;
+      dy = ty * d + (vy - ty) * reach;
+      vx = tx + (vx - tx) * decay;
+      vy = ty + (vy - ty) * decay;
+    } else {
+      dx = vx * d + (gx * d * d) / 2;
+      dy = vy * d + (gy * d * d) / 2;
+      vx += gx * d;
+      vy += gy * d;
+    }
     let ux = vx;
     let uy = vy;
     if (settings.turbulence > 0) {
       const [fx, fy] = flow(x, y, from + d * (k + 0.5), settings);
+      dx += fx * d;
+      dy += fy * d;
       ux += fx;
       uy += fy;
     }
-    x += ux * d;
-    y += uy * d;
+    x += dx;
+    y += dy;
     if (ux * ux + uy * uy > 1e-12) heading = (Math.atan2(uy, ux) * 180) / Math.PI;
   }
   return { ...particle, x, y, vx, vy, heading };
@@ -284,6 +307,11 @@ export interface DrawSettings {
 
 /** 描く粒 1 つ。位置は、短辺を 1.0 とする座標。 */
 export interface Sprite {
+  /** 粒の番号と、出た時刻。同じ粒を、フレームをまたいで見分けるのに使う。 */
+  index: number;
+  born: number;
+  /** 進んでいる向き（度。0 が右、時計回りが正）。 */
+  heading: number;
   x: number;
   y: number;
   /** 粒の絵に対する倍率。 */
@@ -309,7 +337,7 @@ export function sprites(state: SimState, draw: DrawSettings): Sprite[] {
     const size = mix(draw.scaleStart, draw.scaleEnd, age) * (1 - draw.scaleJitter * random(h, 1));
     if (opacity <= 0 || size <= 0) continue;
     const angle = (draw.align ? particle.heading : 0) + draw.angleJitter * (random(h, 7) - 0.5) + draw.spin * (2 * random(h, 8) - 1) * elapsed;
-    result.push({ x: particle.x, y: particle.y, size, opacity, angle });
+    result.push({ index: particle.index, born: particle.born, heading: particle.heading, x: particle.x, y: particle.y, size, opacity, angle });
   }
   return result;
 }

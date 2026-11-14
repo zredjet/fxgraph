@@ -260,6 +260,8 @@ class Compiler {
       }
       if (consistent && first) source = first.input;
     }
+    /** 出力ノードの in。途中のノードを描くとき（target）も、ここは変えない。 */
+    const outputSource = source;
     const { target } = this.options;
     if (target !== undefined) {
       const node = compiled[target];
@@ -273,8 +275,9 @@ class Compiler {
 
     const hasCycle = this.cycles(compiled);
 
-    const order: string[] = [];
-    if (source !== null && !hasCycle) {
+    /** start からたどれるノードの評価順。start 自身を最後に含む。 */
+    const orderFrom = (start: string): { order: string[]; visited: Set<string> } => {
+      const order: string[] = [];
       const visited = new Set<string>();
       const visit = (id: string): void => {
         const node = compiled[id];
@@ -283,7 +286,19 @@ class Compiler {
         for (const input of Object.values(node.inputs)) if (input) visit(input);
         order.push(id);
       };
-      visit(source);
+      visit(start);
+      return { order, visited };
+    };
+
+    let order: string[] = [];
+    let pacers: string[] = [];
+    if (source !== null && !hasCycle) {
+      const reached = orderFrom(source);
+      order = reached.order;
+      const { visited } = reached;
+      // 出力につながる、状態を持つノード。途中のノードを描くときも、出力からたどって決める。
+      const toOutput = outputSource === null ? [] : outputSource === source ? order : orderFrom(outputSource).order;
+      pacers = toOutput.filter((id) => this.registry.get(compiled[id]!.type)?.stateful === true);
       // エラーがあるときは調べない。接続先の打ち間違いなどで、つながるはずのノードまで警告になる。
       // 途中のノードを描くとき（target）も調べない。そのノードより後ろは、使われなくて当然なので。
       if (target === undefined && !this.hasErrors()) {
@@ -306,7 +321,7 @@ class Compiler {
     }
 
     if (!canvas || source === null || this.hasErrors()) return null;
-    return { canvas, nodes: compiled, order, outputs, source };
+    return { canvas, nodes: compiled, order, outputs, source, pacers };
   }
 
   /**

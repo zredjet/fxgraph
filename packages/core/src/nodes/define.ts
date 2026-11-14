@@ -165,7 +165,10 @@ export interface RenderContext<
    * 最初のフレームでは null。状態を持たないノードでは、いつも null。
    */
   readonly previous: Tex | null;
-  /** 状態を持つノードだけが使う。前のフレームの終わりに `setState` で渡した値。最初のフレームでは、定義の `state()` の値。 */
+  /**
+   * 状態を持つノードだけが使う。定義に `advance` があれば、このフレームの状態（`advance` の結果）。
+   * なければ、前のフレームの終わりに `setState` で渡した値（最初のフレームでは、定義の `state()` の値）。
+   */
   readonly state: S;
   /**
    * 状態を持つノードだけが使う。このフレームの終わりの状態を渡す。次のフレームの `state` になる。
@@ -187,6 +190,39 @@ export interface RenderContext<
   data(values: Float32Array, width: number, height: number): Tex;
 }
 
+/**
+ * 状態を進めるときに使える値（SPEC 14.2）。WebGL に依らない。
+ * 絵を描かずに、状態だけを進めるとき（粒の補助線。SPEC 14.4）にも、同じ値を渡す。
+ */
+export interface StepContext<P extends Record<string, ParamDef> = Record<string, ParamDef>> {
+  /** この時刻での具体的な値。enum は選択肢の番号、color はプリマルチプライド。 */
+  readonly params: { readonly [K in keyof P]: ResolvedOf<P[K]> };
+  /** キャンバスの大きさ（px）。 */
+  readonly size: Vec2;
+  readonly t: number;
+  /** 1 回で進む t の幅。フレームを区切って計算するときは、区切り 1 つぶん。 */
+  readonly dt: number;
+  readonly frames: number;
+  readonly loop: boolean;
+}
+
+/** 補助線に使う点 1 つ（SPEC 14.4）。粒 1 つの、今の位置と向き。 */
+export interface GuidePoint {
+  /** 同じ粒を、フレームをまたいで見分ける名前。道筋を結ぶのに使う。 */
+  key: string;
+  /** 位置（UV。左上が [0, 0]）。そのノードの出力での位置。 */
+  x: number;
+  y: number;
+  /** 進んでいる向き（度。0 が右、時計回りが正）。 */
+  heading: number;
+  /** 絵の向き（度。時計回りが正）。 */
+  angle: number;
+  /** 絵の倍率。 */
+  size: number;
+  /** 不透明度（0〜1）。 */
+  opacity: number;
+}
+
 export type NodeImpl =
   | { kind: "fragment"; fragment: string }
   | {
@@ -198,6 +234,10 @@ export type NodeImpl =
       state: (() => unknown) | null;
       /** 1 フレームを、いくつに区切って計算してほしいか。受け取るのは、そのフレームでの具体的な値。 */
       substeps: ((params: Record<string, ResolvedValue>) => number) | null;
+      /** 状態を 1 回ぶん進める、純粋な計算。あれば、レンダラは render の前に呼び、結果を ctx.state として渡す。 */
+      advance: ((state: unknown, step: StepContext) => unknown) | null;
+      /** 今の状態から、補助線に使う点を作る。 */
+      guides: ((state: unknown, step: StepContext) => GuidePoint[]) | null;
     }
   | { kind: "output" };
 
@@ -245,6 +285,14 @@ export type NodeSpec<I extends Record<string, InputSpec>, P extends Record<strin
          * 2 以上を返すと、レンダラは、前のフレームとの間の時刻でも、このノードとその上流を実行する。
          */
         substeps?: (params: RenderContext<I, P, S>["params"]) => number;
+        /**
+         * 状態を、1 回ぶん進める（SPEC 14.2）。WebGL を使わない、純粋な計算として書く。`stateful` のノードだけが書ける。
+         * 書いてあれば、レンダラは、`render` の前にこれを呼び、結果を `ctx.state` として渡す（`render` で `setState` を呼ばない）。
+         * 絵を描かずに、状態だけを進められるようになる（粒の補助線。SPEC 14.4）。
+         */
+        advance?: (state: S, step: StepContext<P>) => S;
+        /** 今の状態から、補助線に使う点（粒の位置と向き）を作る（SPEC 14.4）。`advance` と一緒に書く。 */
+        guides?: (state: S, step: StepContext<P>) => GuidePoint[];
       }
     | { /** 出力ノード。描画はしない。 */ output: true }
   );
@@ -258,6 +306,8 @@ export interface NodeDef {
   impl: NodeImpl;
   /** 前のフレームに依存するか（SPEC 14.2）。ノード一覧に出す。 */
   stateful: boolean;
+  /** 粒の位置を、絵を描かずに求められるか（SPEC 14.4）。エディタが、補助線を出せるノードを見分けるのに使う。 */
+  guides: boolean;
   example?: Record<string, JsonValue>;
   check?: (args: NodeCheckArgs) => NodeCheckIssue[];
 }
@@ -303,7 +353,10 @@ export function defineNode<const I extends Record<string, InputSpec>, const P ex
   } else if ("render" in spec) {
     // 個々のノードは自分の入力とパラメータの型で render を書く。レジストリでは型を消して持つ。
     // レンダラは定義どおりの値を渡すので、この変換は安全。
-    if ((spec.state || spec.substeps) && !spec.stateful) fail(type, "state と substeps は、stateful: true のノードだけが書ける。");
+    if ((spec.state || spec.substeps || spec.advance || spec.guides) && !spec.stateful) {
+      fail(type, "state、substeps、advance、guides は、stateful: true のノードだけが書ける。");
+    }
+    if (spec.guides && !spec.advance) fail(type, "guides は、advance と一緒に書く。");
     impl = {
       kind: "render",
       render: spec.render as unknown as (ctx: RenderContext) => Tex,
@@ -311,6 +364,8 @@ export function defineNode<const I extends Record<string, InputSpec>, const P ex
       state: spec.state ?? null,
       // レンダラは定義どおりの値を渡すので、render と同じく、この変換は安全。
       substeps: (spec.substeps as unknown as ((params: Record<string, ResolvedValue>) => number) | undefined) ?? null,
+      advance: (spec.advance as unknown as ((state: unknown, step: StepContext) => unknown) | undefined) ?? null,
+      guides: (spec.guides as unknown as ((state: unknown, step: StepContext) => GuidePoint[]) | undefined) ?? null,
     };
   } else {
     impl = { kind: "output" };
@@ -326,6 +381,7 @@ export function defineNode<const I extends Record<string, InputSpec>, const P ex
     params: spec.params,
     impl,
     stateful: impl.kind === "render" && impl.stateful,
+    guides: impl.kind === "render" && impl.guides !== null,
     ...(spec.example ? { example: spec.example } : {}),
     ...(spec.check ? { check: spec.check } : {}),
   };
