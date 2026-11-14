@@ -2014,12 +2014,13 @@ button.fx-bar__status:hover {
 
 /* ---------- 粒の補助線（SPEC 14.4。設計キャンバスの 5 段目） ---------- */
 
-/* プレビューの絵の上に重ねる。絵と同じ大きさ。操作は、下の絵へ通す。 */
+/* プレビューの絵の上に重ねる。絵と同じ大きさ。操作は、下の絵へ通す。
+   絵の枠で切る。粒がキャンバスの外へ出ても、見出しや、読み方の文には重ならない（SPEC 14.4）。 */
 .fx-guides {
   position: absolute;
   inset: 0;
   display: block;
-  overflow: visible;
+  overflow: hidden;
   pointer-events: none;
 }
 

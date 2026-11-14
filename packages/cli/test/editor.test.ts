@@ -1369,6 +1369,17 @@ describe("エディタの画面（ヘッドレス Chromium）", () => {
       expect(Math.abs(point[2] - wanted[index]![2])).toBeLessThan(0.001);
     });
 
+    // 補助線は、絵と同じ大きさで重ね、絵の枠で切る（粒がキャンバスの外へ出ても、見出しや、読み方の文に重ならない）。
+    const overlay = (scope: string): Promise<{ overflow: string; fits: boolean }> =>
+      page.evaluate(`(() => {
+        const svg = document.querySelector(${JSON.stringify(`${scope} .fx-guides`)});
+        const frame = svg.parentElement.getBoundingClientRect();
+        const box = svg.getBoundingClientRect();
+        const near = (a, b) => Math.abs(a - b) < 0.5;
+        return { overflow: getComputedStyle(svg).overflow, fits: near(box.left, frame.left) && near(box.top, frame.top) && near(box.width, frame.width) && near(box.height, frame.height) };
+      })()`);
+    expect(await overlay(".fx-stage")).toEqual({ overflow: "hidden", fits: true });
+
     // 絵には入らない（画面に重ねるだけ）。絵の大きさも、ファイルも変わらない。
     expect(await preview()).toBe(picture);
     expect(await page.getByLabel("拡大率").textContent()).toBe(zoom);
@@ -1395,6 +1406,7 @@ describe("エディタの画面（ヘッドレス Chromium）", () => {
       expect(Math.abs(point[2] - wanted[index]![2])).toBeLessThan(0.001);
     });
     expect(await page.locator(".fx-mini .fx-guide-legend").count()).toBe(1);
+    expect(await overlay(".fx-mini")).toEqual({ overflow: "hidden", fits: true });
 
     // 選んだ状態は、ブラウザに覚えておく。読み込み直しても、出たまま。
     await page.reload();
