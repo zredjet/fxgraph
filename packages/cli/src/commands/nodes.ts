@@ -55,8 +55,12 @@ const VALUE_NOTES = [
   'int、bool の場所には "$名前" だけを書ける。',
 ];
 
+/** 状態を持つノード（SPEC 14.2）に付ける注記。 */
+const STATEFUL_NOTE = "状態を持つ: 前のフレームの結果から、今のフレームを作る。フレーム 0 から順に計算するので、途中のフレームだけを描くときも、絵は変わらない。ループ素材では、先頭の前に 2 周ぶんを計算して、継ぎ目をつなぐ。";
+
 function describe(def: NodeDef, withNotes = true): string {
   const lines = [def.type, `  ${def.summary}`, ""];
+  if (def.stateful) lines.push(STATEFUL_NOTE, "");
 
   const inputs = Object.entries(def.inputs);
   if (inputs.length === 0) {
@@ -93,6 +97,7 @@ function toJson(def: NodeDef): object {
   return {
     type: def.type,
     summary: def.summary,
+    ...(def.stateful ? { stateful: true } : {}),
     inputs: Object.fromEntries(Object.entries(def.inputs).map(([name, input]) => [name, { required: !input.optional, doc: input.doc }])),
     params: Object.fromEntries(
       Object.entries(def.params).map(([name, param]) => {
@@ -153,6 +158,7 @@ function markdown(defs: readonly NodeDef[]): string {
       lines.push("", `## ${CATEGORY_TITLES[category] ?? category}`);
     }
     lines.push("", `### ${def.type}`, "", def.summary, "");
+    if (def.stateful) lines.push(STATEFUL_NOTE, "");
     const inputs = Object.entries(def.inputs);
     if (inputs.length > 0) {
       lines.push("入力:", "", ...markdownTable([["名前", "必須", "説明"], ...inputs.map(([name, input]) => [`\`${name}\``, input.optional ? "任意" : "必須", input.doc])]), "");

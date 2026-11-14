@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "description": "火花。はじけて噴き上がり、放物線を描いて落ちる。尾を引く。particle.simulate（重力、抵抗）と filter.trail の例",
+  "canvas": { "size": [128, 128], "frames": 20, "fps": 24, "loop": false },
+  "params": {
+    "color": { "type": "color", "value": "#ff8a1e", "label": "色" },
+    "count": { "type": "int", "value": 36, "min": 8, "max": 96, "label": "火花の数" },
+    "power": { "type": "number", "value": 2.1, "min": 1, "max": 2.4, "label": "勢い" },
+    "weight": { "type": "number", "value": 2.6, "min": 0, "max": 5, "label": "重さ" },
+    "tail": { "type": "number", "value": 0.22, "min": 0, "max": 0.4, "label": "尾の長さ" },
+    "seed": { "type": "int", "value": 5, "min": 0, "max": 99, "label": "散り方" }
+  },
+  "nodes": {
+    "streak": { "type": "shape.line", "start": [0.47, 0.5], "end": [0.53, 0.5], "width": 0.02, "taper": 0.6, "softness": 0.006, "comment": "火花 1 つ。右向きの短い線。1 フレームに進む距離と同じくらいの長さにすると、尾が途切れない" },
+    "sparks": {
+      "type": "particle.simulate",
+      "in": "streak",
+      "count": "$count",
+      "origin": [0.5, 0.6],
+      "direction": -90,
+      "spread": 60,
+      "speed": "$power",
+      "speedJitter": 0.5,
+      "life": 1,
+      "lifeJitter": 0.45,
+      "stagger": 0.15,
+      "gravity": [0, "$weight"],
+      "drag": 1.5,
+      "scaleEnd": 0.5,
+      "scaleJitter": 0.4,
+      "fadeIn": 0,
+      "fadeOut": 0.35,
+      "align": true,
+      "mode": "max",
+      "seed": "$seed",
+      "comment": "上へ噴き出して、重さで落ちる。抵抗で、出た直後がいちばん速い"
+    },
+    "tails": { "type": "filter.trail", "in": "sparks", "length": "$tail", "mode": "max", "comment": "粒の通った跡が、尾になる。尾の先ほど暗いので、色の階調が尾に沿って並ぶ" },
+    "flash": { "type": "shape.circle", "center": [0.5, 0.6], "radius": { "from": 0.03, "to": 0.13, "ease": "outExpo", "end": 0.25 }, "softness": "radius" },
+    "flashFade": { "type": "color.opacity", "in": "flash", "opacity": { "from": 1, "to": 0, "end": 0.25 } },
+    "all": { "type": "composite.layers", "in1": "tails", "in2": "flashFade", "mode": "max" },
+    "tint": { "type": "color.ramp", "in": "all", "stops": [[0, "#00000000"], [0.12, "darken($color, 0.55)"], [0.45, "$color"], [1, "lighten($color, 0.9)"]] },
+    "aura": { "type": "filter.glow", "in": "tint", "radiusPx": 3, "strength": 0.9, "color": "$color", "mode": "behind" },
+    "out": { "type": "output.spritesheet", "in": "aura" }
+  }
+}

@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "description": "軌跡。光の玉が渦を巻いて中心へ飛びこみ、後ろに尾を引いて、光の粒をこぼす。filter.trail と、origin を動かした particle.simulate の例",
+  "canvas": { "size": [128, 128], "frames": 32, "fps": 30, "loop": false },
+  "params": {
+    "color": { "type": "color", "value": "#4fb4ff", "label": "色" },
+    "tail": { "type": "number", "value": 0.22, "min": 0, "max": 0.22, "label": "尾の長さ" },
+    "dust": { "type": "int", "value": 44, "min": 1, "max": 120, "label": "こぼれる粒の数" },
+    "seed": { "type": "int", "value": 2, "min": 0, "max": 99, "label": "粒の散り方" }
+  },
+  "nodes": {
+    "orb": {
+      "type": "shape.circle",
+      "center": ["0.5 + 0.38 * (1 - 0.8 * min(t / 0.76, 1)) * cos(TAU * (0.55 + 1.1 * min(t / 0.76, 1)))", "0.5 + 0.38 * (1 - 0.8 * min(t / 0.76, 1)) * sin(TAU * (0.55 + 1.1 * min(t / 0.76, 1)))"],
+      "radius": 0.055,
+      "softness": 0.045,
+      "comment": "光の玉。渦を巻いて、t = 0.76 に中心の近くへ着く"
+    },
+    "orbFade": { "type": "color.opacity", "in": "orb", "opacity": { "keys": [[0, 1], [0.7, 1], [0.78, 0]] }, "comment": "着いたら消える。尾が消えるまでの時間を残す" },
+    "tail": { "type": "filter.trail", "in": "orbFade", "length": "$tail", "blurPx": 3, "mode": "max", "comment": "通った跡が、尾になる。少しぼかして、玉の跡のつなぎ目をならす" },
+    "mote": { "type": "shape.circle", "radius": 0.03, "softness": 0.02, "comment": "こぼれる粒 1 つ" },
+    "dust": {
+      "type": "particle.simulate",
+      "in": "mote",
+      "count": "$dust",
+      "origin": ["0.5 + 0.38 * (1 - 0.8 * min(t / 0.76, 1)) * cos(TAU * (0.55 + 1.1 * min(t / 0.76, 1)))", "0.5 + 0.38 * (1 - 0.8 * min(t / 0.76, 1)) * sin(TAU * (0.55 + 1.1 * min(t / 0.76, 1)))"],
+      "spread": 360,
+      "speed": 1.1,
+      "speedJitter": 0.6,
+      "start": 0.03,
+      "life": 0.3,
+      "lifeJitter": 0.4,
+      "stagger": 1,
+      "gravity": [0, 1.8],
+      "drag": 3,
+      "scaleEnd": 0.5,
+      "scaleJitter": 0.5,
+      "fadeIn": 0,
+      "fadeOut": 0.5,
+      "mode": "max",
+      "seed": "$seed",
+      "comment": "origin は、玉と同じ式。粒は、出た時に玉があった所から出て、そこに残る（玉と一緒には動かない）"
+    },
+    "all": { "type": "composite.layers", "in1": "tail", "in2": "dust", "mode": "max" },
+    "tint": { "type": "color.ramp", "in": "all", "stops": [[0, "#00000000"], [0.15, "darken($color, 0.5)"], [0.5, "$color"], [1, "lighten($color, 0.9)"]] },
+    "aura": { "type": "filter.glow", "in": "tint", "radiusPx": 4, "strength": 0.8, "color": "$color", "mode": "behind" },
+    "out": { "type": "output.spritesheet", "in": "aura" }
+  }
+}

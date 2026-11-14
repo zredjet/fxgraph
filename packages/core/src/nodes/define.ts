@@ -142,10 +142,11 @@ type ResolvedOf<D> = D extends NumberParam | IntParam | EnumParam
 
 type InputTex<I> = I extends { optional: true } ? Tex | null : Tex;
 
-/** 複数パスのノードが `render(ctx)` で受け取るもの。 */
+/** 複数パスのノードが `render(ctx)` で受け取るもの。S は、状態を持つノードの状態の型（SPEC 14.2）。 */
 export interface RenderContext<
   I extends Record<string, InputSpec> = Record<string, InputSpec>,
   P extends Record<string, ParamDef> = Record<string, ParamDef>,
+  S = undefined,
 > {
   /** このフレームでの具体的な値。enum は選択肢の番号、color はプリマルチプライド。 */
   readonly params: { readonly [K in keyof P]: ResolvedOf<P[K]> };
@@ -157,6 +158,20 @@ export interface RenderContext<
   readonly frames: number;
   /** ループ素材か（canvas.loop）。 */
   readonly loop: boolean;
+  /** 1 フレームで進む t の幅。ループなら 1 ÷ frames、ループでなければ 1 ÷ (frames − 1)。frames が 1 なら 1。 */
+  readonly dt: number;
+  /**
+   * 状態を持つノード（stateful）だけが使う。前のフレームでの、このノード自身の出力（SPEC 14.2）。
+   * 最初のフレームでは null。状態を持たないノードでは、いつも null。
+   */
+  readonly previous: Tex | null;
+  /** 状態を持つノードだけが使う。前のフレームの終わりに `setState` で渡した値。最初のフレームでは、定義の `state()` の値。 */
+  readonly state: S;
+  /**
+   * 状態を持つノードだけが使う。このフレームの終わりの状態を渡す。次のフレームの `state` になる。
+   * 渡す値は、新しく作る（`state` の中身を書き換えない。同じフレームを描き直すときに、前の状態からやり直すため）。
+   */
+  setState(next: S): void;
   /** file 型のパラメータが指す画像。名前はパラメータ名。 */
   readonly images: { readonly [K in keyof P as P[K] extends FileParam ? K : never]: Tex };
   /**
@@ -165,11 +180,25 @@ export interface RenderContext<
    * 組み込みの uniform と共通関数（SPEC 7 章）はそのまま使える。
    */
   pass(fragment: string, uniforms: Record<string, UniformValue>, inputs: Record<string, Tex | PassInput>): Tex;
+  /**
+   * 数値の表を、テクスチャにする（幅 × 高さ × 4 個の float。RGBA32F）。`pass` の入力に渡し、シェーダーでは `texelFetch` で読む。
+   * JavaScript で計算した値（粒の位置など）を、シェーダーへ渡すのに使う。補間はしない。このノードの実行が終わると消える。返り値にはできない。
+   */
+  data(values: Float32Array, width: number, height: number): Tex;
 }
 
 export type NodeImpl =
   | { kind: "fragment"; fragment: string }
-  | { kind: "render"; render: (ctx: RenderContext) => Tex }
+  | {
+      kind: "render";
+      render: (ctx: RenderContext) => Tex;
+      /** 前のフレームに依存するか（SPEC 14.2）。 */
+      stateful: boolean;
+      /** 状態の初期値を作る。状態の型はノードごとに違うので、ここでは unknown で持つ。 */
+      state: (() => unknown) | null;
+      /** 1 フレームを、いくつに区切って計算してほしいか。受け取るのは、そのフレームでの具体的な値。 */
+      substeps: ((params: Record<string, ResolvedValue>) => number) | null;
+    }
   | { kind: "output" };
 
 /** ノード固有の検証。定義だけでは表せない制約（シートの大きさなど）に使う。 */
@@ -201,10 +230,22 @@ interface NodeSpecBase<I, P> {
   check?: (args: NodeCheckArgs) => NodeCheckIssue[];
 }
 
-export type NodeSpec<I extends Record<string, InputSpec>, P extends Record<string, ParamDef>> = NodeSpecBase<I, P> &
+export type NodeSpec<I extends Record<string, InputSpec>, P extends Record<string, ParamDef>, S = undefined> = NodeSpecBase<I, P> &
   (
     | { /** 単一パス。`vec4 node(vec2 uv)` を書く。uniform は枠組みが宣言する。 */ fragment: string }
-    | { /** 複数パス。 */ render: (ctx: RenderContext<I, P>) => Tex }
+    | {
+        /** 複数パス。 */
+        render: (ctx: RenderContext<I, P, S>) => Tex;
+        /** 前のフレームに依存するノード（SPEC 14.2）。`ctx.previous`、`ctx.state`、`ctx.setState` を使える。 */
+        stateful?: true;
+        /** 状態の初期値を作る。`stateful` のノードだけが書ける。 */
+        state?: () => S;
+        /**
+         * 1 フレームを、いくつに区切って計算してほしいか（SPEC 14.2）。`stateful` のノードだけが書ける。
+         * 2 以上を返すと、レンダラは、前のフレームとの間の時刻でも、このノードとその上流を実行する。
+         */
+        substeps?: (params: RenderContext<I, P, S>["params"]) => number;
+      }
     | { /** 出力ノード。描画はしない。 */ output: true }
   );
 
@@ -215,6 +256,8 @@ export interface NodeDef {
   inputs: Record<string, InputDef>;
   params: Record<string, ParamDef>;
   impl: NodeImpl;
+  /** 前のフレームに依存するか（SPEC 14.2）。ノード一覧に出す。 */
+  stateful: boolean;
   example?: Record<string, JsonValue>;
   check?: (args: NodeCheckArgs) => NodeCheckIssue[];
 }
@@ -229,8 +272,8 @@ function fail(type: string, message: string): never {
 }
 
 /** ノードを定義する。定義そのものの誤りは、読み込んだ時点で例外にする。 */
-export function defineNode<const I extends Record<string, InputSpec>, const P extends Record<string, ParamDef>>(
-  spec: NodeSpec<I, P>,
+export function defineNode<const I extends Record<string, InputSpec>, const P extends Record<string, ParamDef>, S = undefined>(
+  spec: NodeSpec<I, P, S>,
 ): NodeDef {
   const { type } = spec;
   if (!TYPE.test(type)) fail(type, "type は「カテゴリ.名前」の形にする。");
@@ -260,7 +303,15 @@ export function defineNode<const I extends Record<string, InputSpec>, const P ex
   } else if ("render" in spec) {
     // 個々のノードは自分の入力とパラメータの型で render を書く。レジストリでは型を消して持つ。
     // レンダラは定義どおりの値を渡すので、この変換は安全。
-    impl = { kind: "render", render: spec.render as unknown as (ctx: RenderContext) => Tex };
+    if ((spec.state || spec.substeps) && !spec.stateful) fail(type, "state と substeps は、stateful: true のノードだけが書ける。");
+    impl = {
+      kind: "render",
+      render: spec.render as unknown as (ctx: RenderContext) => Tex,
+      stateful: spec.stateful === true,
+      state: spec.state ?? null,
+      // レンダラは定義どおりの値を渡すので、render と同じく、この変換は安全。
+      substeps: (spec.substeps as unknown as ((params: Record<string, ResolvedValue>) => number) | undefined) ?? null,
+    };
   } else {
     impl = { kind: "output" };
   }
@@ -274,6 +325,7 @@ export function defineNode<const I extends Record<string, InputSpec>, const P ex
     inputs,
     params: spec.params,
     impl,
+    stateful: impl.kind === "render" && impl.stateful,
     ...(spec.example ? { example: spec.example } : {}),
     ...(spec.check ? { check: spec.check } : {}),
   };

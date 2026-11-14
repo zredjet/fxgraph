@@ -5,7 +5,8 @@
 // そのまま上端の行から並ぶ。
 
 import type { Registry } from "../graph/compile";
-import { gradientLut, resolveParams, timeAt } from "../graph/resolve";
+import type { FrameTime } from "../graph/expr";
+import { frameTime, gradientLut, resolveParams, timeAt } from "../graph/resolve";
 import type { CompiledGraph, FileRef, Gradient, ResolvedValue } from "../graph/types";
 import type { Filter, NodeDef, PassInput, RenderContext, Tex, UniformValue, Wrap } from "../nodes/define";
 import { VERTEX_SHADER, fragmentSource, uniformDeclarations } from "../nodes/glsl";
@@ -89,10 +90,39 @@ vec4 node(vec2 uv) {
 `;
 
 /** 評価するノードの順と、各ノードの出力を使う箇所の数。 */
-interface Plan {
+interface Pass {
   order: string[];
   /** ノード ID → その出力を入力に使う箇所の数。0 になった時点でテクスチャを返す。 */
   consumers: Map<string, number>;
+}
+
+interface Plan extends Pass {
+  /** order のうち、状態を持つノード（SPEC 14.2）。 */
+  stateful: string[];
+  /** 状態を持つノードと、その上流のノードだけの評価順。フレームを区切って計算するときに、区切りごとに実行する。 */
+  inner: Pass;
+}
+
+/** ループ素材で、状態を持つノードを、先頭のフレームの前に空回しする周の数（SPEC 14.2）。 */
+const PREROLL_LAPS = 2;
+/** 1 フレームを区切る数の上限。 */
+const MAX_SLICES = 16;
+
+/** 状態を持つノードの、あるフレームでの結果。 */
+interface Snapshot {
+  /** そのフレームでの出力。先頭のフレームの手前では null。 */
+  target: Target | null;
+  /** そのフレームの終わりの状態。型はノードごとに違う。 */
+  state: unknown;
+}
+
+/** 状態を持つノードが、フレームをまたいで持つもの（SPEC 14.2）。 */
+interface Memory {
+  /** current が何フレーム目の結果か。-1 は、先頭のフレームの手前。 */
+  frame: number;
+  /** current の 1 つ前の結果。同じフレームを描き直すときは、ここからやり直す。 */
+  previous: Snapshot;
+  current: Snapshot;
 }
 
 /** `renderFrameWithThumbnails` の結果。どれも RGBA（8 ビット、ストレートアルファ）で、行 0 が上端。 */
@@ -123,6 +153,10 @@ export class Renderer {
   /** 空いているテクスチャ。大きさと形式はすべて同じなので、区別せずに使い回す。 */
   private readonly pool: Target[] = [];
   private readonly allTargets: Target[] = [];
+  /** 状態を持つノードの結果。キーはノード ID。 */
+  private readonly memories = new Map<string, Memory>();
+  /** memories が持っているテクスチャ。次のフレームで使うので、プールへ返さない。 */
+  private readonly held = new Set<Target>();
   private readonly readTarget: Target;
   private readonly emptyTexture: WebGLTexture;
   private graph: CompiledGraph;
@@ -188,6 +222,8 @@ export class Renderer {
       this.images.clear();
       for (const [path, image] of images) this.images.set(path, this.imageTexture(path, image));
     }
+    // 状態を持つノードの結果は、前のグラフのもの。捨てて、次に描くときに最初から計算し直す。
+    for (const id of [...this.memories.keys()]) this.forget(id);
     this.graph = graph;
     this.plan = this.makePlan(graph.order);
     this.fullPlan = null;
@@ -250,23 +286,143 @@ export class Renderer {
   }
 
   private makePlan(order: string[]): Plan {
-    const consumers = new Map<string, number>();
-    for (const id of order) {
-      for (const source of Object.values(this.graph.nodes[id]!.inputs)) {
-        if (source) consumers.set(source, (consumers.get(source) ?? 0) + 1);
+    const { nodes } = this.graph;
+    const count = (ids: readonly string[]): Map<string, number> => {
+      const consumers = new Map<string, number>();
+      for (const id of ids) {
+        for (const source of Object.values(nodes[id]!.inputs)) {
+          if (source) consumers.set(source, (consumers.get(source) ?? 0) + 1);
+        }
       }
-    }
+      return consumers;
+    };
+    const consumers = count(order);
     // 最終読み出しも、source の出力を使う 1 か所と数える。
     consumers.set(this.graph.source, (consumers.get(this.graph.source) ?? 0) + 1);
-    return { order, consumers };
+    const stateful = order.filter((id) => this.registry.get(nodes[id]!.type)?.stateful === true);
+    // 状態を持つノードと、その上流。order は評価順なので、後ろからたどれば、上流を 1 回で拾える。
+    const needed = new Set(stateful);
+    for (const id of [...order].reverse()) {
+      if (!needed.has(id)) continue;
+      for (const source of Object.values(nodes[id]!.inputs)) if (source) needed.add(source);
+    }
+    const innerOrder = order.filter((id) => needed.has(id));
+    return { order, consumers, stateful, inner: { order: innerOrder, consumers: count(innerOrder) } };
   }
 
   /** plan の順にノードを実行し、最終の絵を読み出す。onNode は、各ノードの出力ができるたびに呼ぶ。 */
   private run(frame: number, plan: Plan, onNode: ((id: string, output: Target) => void) | null): Uint8Array {
+    try {
+      this.catchUp(frame, plan);
+      const pixels = this.step(frame, plan, onNode, true);
+      if (!pixels) throw new RenderError("E_RENDER", "絵を読み出せませんでした。");
+      return pixels;
+    } catch (error) {
+      // 途中で止まると、状態を持つノードが、ばらばらのフレームで止まる。捨てて、次は最初から計算し直す。
+      for (const id of plan.stateful) this.forget(id);
+      throw error;
+    }
+  }
+
+  /**
+   * 状態を持つノードを、frame を描ける所まで進める（SPEC 14.2）。
+   * どのノードも、frame か、その 1 つ前まで進んでいれば、何もしない（続きから描ける）。
+   * そうでなければ、最初から計算し直す。ループ素材では、先頭のフレームの前に PREROLL_LAPS 周ぶんを空回しする。
+   */
+  private catchUp(frame: number, plan: Plan): void {
+    if (plan.stateful.length === 0) return;
+    const ready = plan.stateful.every((id) => {
+      const memory = this.memories.get(id);
+      return memory !== undefined && (memory.frame === frame || memory.frame === frame - 1);
+    });
+    if (ready) return;
+    for (const id of plan.stateful) {
+      this.forget(id);
+      const def = this.registry.get(this.graph.nodes[id]!.type);
+      const state: unknown = def?.impl.kind === "render" && def.impl.state ? def.impl.state() : undefined;
+      this.memories.set(id, { frame: -1, previous: { target: null, state }, current: { target: null, state } });
+    }
+    const { frames, loop } = this.graph.canvas;
+    if (loop) {
+      for (let lap = 0; lap < PREROLL_LAPS; lap++) {
+        for (let f = 0; f < frames; f++) this.step(f, plan, null, false);
+        // 最終フレームの次が、先頭のフレームになる。
+        for (const id of plan.stateful) this.memories.get(id)!.frame = -1;
+      }
+    }
+    for (let f = 0; f < frame; f++) this.step(f, plan, null, false);
+  }
+
+  /** 状態を持つノードの結果を捨てる。 */
+  private forget(id: string): void {
+    const memory = this.memories.get(id);
+    if (!memory) return;
+    this.unhold(memory.previous.target);
+    this.unhold(memory.current.target);
+    this.memories.delete(id);
+  }
+
+  /** 状態を持つノードが持っていたテクスチャを、プールへ返す。 */
+  private unhold(target: Target | null): void {
+    if (target && this.held.delete(target)) this.pool.push(target);
+  }
+
+  /** 使い終えたテクスチャをプールへ返す。状態を持つノードが次のフレームのために持っているものは、返さない。 */
+  private release(target: Target): void {
+    if (!this.held.has(target)) this.pool.push(target);
+  }
+
+  /**
+   * 1 フレームぶん、plan の順にノードを実行する。read が true なら、最終の絵を読み出して返す。
+   * false なら、状態を持つノードを進めるだけで、null を返す。
+   *
+   * 状態を持つノードが、フレームを区切って計算するよう求めていれば（SPEC 14.2）、前のフレームとの間の時刻でも、
+   * 状態を持つノードとその上流を実行する。速く動く絵の残像が、点々にならずにつながる。
+   */
+  private step(frame: number, plan: Plan, onNode: ((id: string, output: Target) => void) | null, read: boolean): Uint8Array | null {
+    const slices = this.slices(frame, plan);
+    for (let j = 1; j < slices; j++) this.evaluate(plan.inner, frame, frame - 1 + j / slices, slices, j > 1, null, false);
+    return this.evaluate(plan, frame, frame, slices, slices > 1, onNode, read);
+  }
+
+  /** frame を、いくつに区切って計算するか。状態を持つノードが求める数の、いちばん大きいもの。 */
+  private slices(frame: number, plan: Plan): number {
+    const { canvas, nodes } = this.graph;
+    // ループでない素材の先頭のフレームには、前がない。
+    if (plan.stateful.length === 0 || (!canvas.loop && frame === 0)) return 1;
+    let slices = 1;
+    for (const id of plan.stateful) {
+      const node = nodes[id]!;
+      const impl = this.registry.get(node.type)?.impl;
+      if (impl?.kind !== "render" || !impl.substeps) continue;
+      const wanted = impl.substeps(resolveParams(node, timeAt(frame, canvas)));
+      if (Number.isFinite(wanted)) slices = Math.max(slices, Math.min(MAX_SLICES, Math.floor(wanted)));
+    }
+    return slices;
+  }
+
+  /**
+   * pass の順に、ノードを 1 回ずつ実行する。
+   * moment は、フレーム番号で数えた時刻（frame − 1 より後、frame 以下。区切りの途中では小数）。
+   * continuing は、同じフレームの 2 つ目より後の区切りか。状態を持つノードは、直前の区切りの結果から続ける。
+   */
+  private evaluate(
+    pass: Pass,
+    frame: number,
+    moment: number,
+    slices: number,
+    continuing: boolean,
+    onNode: ((id: string, output: Target) => void) | null,
+    read: boolean,
+  ): Uint8Array | null {
     const gl = this.gl;
     const { canvas } = this.graph;
-    const time = timeAt(frame, canvas);
+    const { frames, loop } = canvas;
+    // ループ素材の先頭のフレームの手前は、最終フレームの後ろ。
+    const position = loop && frames > 0 ? ((moment % frames) + frames) % frames : moment;
+    const time: FrameTime = { t: frameTime(position, frames, loop), frame: position, frames };
     const { t } = time;
+    const dt = (frames <= 1 ? 1 : loop ? 1 / frames : 1 / (frames - 1)) / slices;
     const builtins: Record<string, UniformValue> = {
       u_t: t,
       u_frame: frame,
@@ -276,43 +432,46 @@ export class Renderer {
     };
 
     const outputs = new Map<string, Target>();
-    const remaining = new Map(plan.consumers);
+    const remaining = new Map(pass.consumers);
     const done = (source: string): void => {
       const left = (remaining.get(source) ?? 0) - 1;
       remaining.set(source, left);
       const target = outputs.get(source);
       if (left <= 0 && target) {
-        this.pool.push(target);
+        this.release(target);
         outputs.delete(source);
       }
     };
 
-    for (const id of plan.order) {
+    for (const id of pass.order) {
       const node = this.graph.nodes[id]!;
       const def = this.registry.get(node.type);
       if (!def) throw new RenderError("E_RENDER", `ノードの種類 "${node.type}" が登録されていません。`);
       const inputs: Record<string, Target | null> = {};
       for (const [name, source] of Object.entries(node.inputs)) inputs[name] = source ? (outputs.get(source) ?? null) : null;
-      const output = this.runNode(def, id, resolveParams(node, time), inputs, builtins, frame, t);
+      const output = this.runNode(def, id, resolveParams(node, time), inputs, builtins, { frame, t, dt, continuing });
       outputs.set(id, output);
       onNode?.(id, output);
       for (const source of Object.values(node.inputs)) if (source) done(source);
       // どこからも使われないノード（出力につながっていないノード）の出力は、ここで返す。
       if ((remaining.get(id) ?? 0) <= 0) {
-        this.pool.push(output);
+        this.release(output);
         outputs.delete(id);
       }
     }
 
-    const final = outputs.get(this.graph.source);
-    if (!final) throw new RenderError("E_RENDER", `読み出すノード "${this.graph.source}" の出力がありません。`);
-    this.draw(this.program(fragmentSource(READOUT), "読み出し"), this.readTarget, builtins, {
-      u_src: { texture: final.texture, wrap: "clamp", filter: "nearest" },
-    });
-    const pixels = new Uint8Array(this.width * this.height * 4);
-    gl.readPixels(0, 0, this.width, this.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    let pixels: Uint8Array | null = null;
+    if (read) {
+      const final = outputs.get(this.graph.source);
+      if (!final) throw new RenderError("E_RENDER", `読み出すノード "${this.graph.source}" の出力がありません。`);
+      this.draw(this.program(fragmentSource(READOUT), "読み出し"), this.readTarget, builtins, {
+        u_src: { texture: final.texture, wrap: "clamp", filter: "nearest" },
+      });
+      pixels = new Uint8Array(this.width * this.height * 4);
+      gl.readPixels(0, 0, this.width, this.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    }
 
-    for (const target of outputs.values()) this.pool.push(target);
+    for (const target of outputs.values()) this.release(target);
     return pixels;
   }
 
@@ -343,8 +502,7 @@ export class Renderer {
     params: Record<string, ResolvedValue>,
     inputs: Record<string, Target | null>,
     builtins: Record<string, UniformValue>,
-    frame: number,
-    t: number,
+    clock: { frame: number; t: number; dt: number; continuing: boolean },
   ): Target {
     const label = `ノード "${id}"（${def.type}）`;
     const impl = def.impl;
@@ -374,16 +532,46 @@ export class Renderer {
     }
 
     if (impl.kind === "render") {
+      const gl = this.gl;
       const created: Target[] = [];
+      /** ctx.data で作った数値の表。このノードの実行が終わったら消す。 */
+      const tables: { texture: WebGLTexture }[] = [];
+
+      // 状態を持つノードは、前のフレームの結果から、このフレームの結果を作る（SPEC 14.2）。
+      const memory = impl.stateful ? this.memories.get(id) : undefined;
+      if (impl.stateful && !memory) throw new RenderError("E_RENDER", `${label}の、前のフレームの結果がありません。`);
+      /** このノードが「前の結果」として受け取るもの。 */
+      let base: Snapshot = { target: null, state: undefined };
+      if (memory) {
+        if (clock.continuing) {
+          // 同じフレームの中の、次の区切り。直前の区切りの結果から続ける。
+          base = memory.current;
+        } else if (memory.frame === clock.frame) {
+          // 同じフレームの描き直し。さっきの結果を捨てて、1 つ前のフレームの結果からやり直す。
+          this.unhold(memory.current.target);
+          base = memory.previous;
+        } else {
+          // 次のフレームへ進む。2 つ前のフレームの結果は、もう使わない。
+          this.unhold(memory.previous.target);
+          memory.previous = memory.current;
+          base = memory.previous;
+        }
+        memory.frame = clock.frame;
+      }
+      let nextState = base.state;
+
       const pass = (fragment: string, uniforms: Record<string, UniformValue>, passInputs: Record<string, Tex | PassInput>): Tex => {
         const textures: Record<string, TextureBinding> = {};
         for (const [name, input] of Object.entries(passInputs)) {
           const withOptions = "tex" in input ? input : { tex: input };
+          // Tex の実体は、このレンダラが作った Target か、ctx.data で作った数値の表だけ。
+          const tex = withOptions.tex as unknown as { texture: WebGLTexture };
+          // 数値の表は float のテクスチャなので、補間せずに読む（補間には拡張が要る）。
+          const table = tables.includes(tex);
           textures[name] = {
-            // Tex の実体は、このレンダラが作った Target だけ。
-            texture: (withOptions.tex as unknown as Target).texture,
-            wrap: withOptions.wrap ?? "clamp",
-            filter: withOptions.filter ?? "linear",
+            texture: tex.texture,
+            wrap: table ? "clamp" : (withOptions.wrap ?? "clamp"),
+            filter: table ? "nearest" : (withOptions.filter ?? "linear"),
           };
         }
         const target = this.acquire();
@@ -395,17 +583,39 @@ export class Renderer {
       for (const [name, paramDef] of Object.entries(def.params)) {
         if (paramDef.kind === "file") images[name] = { texture: this.image(params[name] as FileRef, label) };
       }
+      const data = (values: Float32Array, width: number, height: number): Tex => {
+        if (values.length !== width * height * 4) {
+          throw new RenderError("E_RENDER", `${label}が作った数値の表は、${width}×${height} に対して、値が ${values.length} 個です。`);
+        }
+        const texture = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, texture);
+        // 描画先にはしないので、拡張がなくても RGBA32F で持てる。
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, width, height, 0, gl.RGBA, gl.FLOAT, values);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        const table = { texture };
+        tables.push(table);
+        return table as unknown as Tex;
+      };
+      const { frames, loop } = this.graph.canvas;
       // params と inputs の中身は定義どおりに作ってある。ノード側の細かい型（タプルなど）へは、ここで変換する。
       const ctx = {
         params,
         inputs,
         images,
         size: [this.width, this.height],
-        t,
-        frame,
-        frames: this.graph.canvas.frames,
-        loop: this.graph.canvas.loop,
+        t: clock.t,
+        frame: clock.frame,
+        frames,
+        loop,
+        dt: clock.dt,
+        previous: base.target,
+        state: base.state,
+        setState: (next: unknown): void => {
+          nextState = next;
+        },
         pass,
+        data,
       } as unknown as RenderContext;
       let result = impl.render(ctx) as unknown as Target;
       if (!created.includes(result)) {
@@ -417,6 +627,14 @@ export class Renderer {
         result = copy;
       }
       for (const target of created) if (target !== result) this.pool.push(target);
+      for (const table of tables) gl.deleteTexture(table.texture);
+      if (memory) {
+        // 区切りの途中の結果は、次の区切りの結果ができたら、もう使わない。
+        if (clock.continuing) this.unhold(base.target);
+        // 次のフレーム（または区切り）で、前の結果として渡す。それまで、プールへ返さない。
+        memory.current = { target: result, state: nextState };
+        this.held.add(result);
+      }
       return result;
     }
 

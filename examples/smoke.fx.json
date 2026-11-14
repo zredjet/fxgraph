@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "description": "立ちのぼる煙。下から湧き、ゆらぎながら昇り、広がって消える。ループ素材。particle.simulate（浮き上がる力、抵抗、乱流）の例",
+  "canvas": { "size": [128, 128], "frames": 24, "fps": 12, "loop": true },
+  "params": {
+    "color": { "type": "color", "value": "#c4bfce", "label": "煙の色" },
+    "shade": { "type": "number", "value": 0.5, "min": 0.2, "max": 0.8, "label": "影の濃さ" },
+    "rise": { "type": "number", "value": 0.85, "min": 0.4, "max": 1, "label": "昇る勢い" },
+    "sway": { "type": "number", "value": 0.18, "min": 0, "max": 0.4, "label": "ゆらぎ" },
+    "seed": { "type": "int", "value": 3, "min": 0, "max": 99, "label": "模様" }
+  },
+  "nodes": {
+    "disc": { "type": "shape.circle", "radius": 0.1, "softness": 0.03 },
+    "billow": { "type": "noise.fbm", "scale": 5, "seed": "$seed" },
+    "lump": { "type": "distort.displace", "in": "disc", "map": "billow", "amount": 0.035, "comment": "輪郭をでこぼこにする" },
+    "light": { "type": "gradient.radial", "center": [0.46, 0.43], "radius": 0.17, "comment": "左上から光が当たる。明るい所が 0、縁が 1" },
+    "shading": { "type": "color.ramp", "in": "light", "stops": [[0, "#ffffff"], [0.5, "#d0d0d0"], [1, "#707070"]] },
+    "puff": { "type": "composite.mask", "in": "shading", "mask": "lump", "comment": "煙のかたまり 1 つ。陰影を付けておくと、重なったときに、もくもくして見える" },
+    "smoke": {
+      "type": "particle.simulate",
+      "in": "puff",
+      "count": 26,
+      "origin": [0.5, 0.88],
+      "area": [0.08, 0.02],
+      "direction": -90,
+      "spread": 20,
+      "speed": "$rise",
+      "speedJitter": 0.25,
+      "life": 1,
+      "lifeJitter": 0.2,
+      "stagger": 1,
+      "gravity": [0, -0.15],
+      "drag": 0.7,
+      "turbulence": "$sway",
+      "turbulenceScale": 2.2,
+      "scaleStart": 0.35,
+      "scaleEnd": 1.5,
+      "scaleJitter": 0.3,
+      "fadeIn": 0.05,
+      "fadeOut": 0.45,
+      "angleJitter": 360,
+      "spin": 90,
+      "mode": "normal",
+      "seed": "$seed",
+      "comment": "勢いよく出て、抵抗で減速し、浮き上がる力でゆっくり昇り続ける。乱流でゆらぎ、広がりながら薄れる。かたまりの向きをばらばらにして、同じ絵に見えないようにする"
+    },
+    "tint": { "type": "color.ramp", "in": "smoke", "stops": [[0, "#00000000"], [0.3, "alpha(darken(saturate($color, 2), $shade), 0.8)"], [0.6, "darken($color, 0.2)"], [1, "$color"]], "comment": "明るさを、煙の色に置き換える。薄れたかたまりは、暗く、透けていく" },
+    "out": { "type": "output.spritesheet", "in": "tint" }
+  }
+}

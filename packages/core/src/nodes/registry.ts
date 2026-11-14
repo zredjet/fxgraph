@@ -18,6 +18,7 @@ import filterGlow from "./filter/glow";
 import filterOutline from "./filter/outline";
 import filterPixelate from "./filter/pixelate";
 import filterThreshold from "./filter/threshold";
+import filterTrail from "./filter/trail";
 import gradientAngular from "./gradient/angular";
 import gradientLinear from "./gradient/linear";
 import gradientRadial from "./gradient/radial";
@@ -28,6 +29,7 @@ import outputGif from "./output/gif";
 import outputSequence from "./output/sequence";
 import outputSpritesheet from "./output/spritesheet";
 import particleEmit from "./particle/emit";
+import particleSimulate from "./particle/simulate";
 import shapeCircle from "./shape/circle";
 import shapeLine from "./shape/line";
 import shapePolygon from "./shape/polygon";
@@ -56,12 +58,14 @@ const all: NodeDef[] = [
   distortDisplace,
   distortPolar,
   particleEmit,
+  particleSimulate,
   filterGlow,
   filterBlur,
   filterOutline,
   filterThreshold,
   filterDissolve,
   filterPixelate,
+  filterTrail,
   colorRamp,
   colorOpacity,
   colorFill,

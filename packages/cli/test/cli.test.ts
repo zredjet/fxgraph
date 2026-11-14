@@ -101,7 +101,7 @@ describe("fxgraph nodes", () => {
     expect(result.status).toBe(0);
     const types = result.stdout.split("\n").map((line) => line.split(/\s+/)[0]).filter((word) => word?.includes("."));
     expect(types).toEqual([...registry.keys()]);
-    expect(types).toHaveLength(35);
+    expect(types).toHaveLength(37);
   });
 
   it("type を指定すると、入力、パラメータ、使用例を出す", () => {
@@ -122,6 +122,17 @@ describe("fxgraph nodes", () => {
     for (const word of words) {
       expect(result.stdout).toContain(word);
     }
+  });
+
+  it("状態を持つノードには、その注記を出す（SPEC 14.2）", () => {
+    for (const type of ["filter.trail", "particle.simulate"]) {
+      const result = runCli("nodes", type);
+      expect(result.status).toBe(0);
+      expect(result.stdout, type).toContain("状態を持つ: 前のフレームの結果から、今のフレームを作る。");
+      expect((JSON.parse(runCli("nodes", type, "--json").stdout) as { stateful?: boolean }).stateful, type).toBe(true);
+    }
+    expect(runCli("nodes", "particle.emit").stdout).not.toContain("状態を持つ:");
+    expect((JSON.parse(runCli("nodes", "particle.emit", "--json").stdout) as { stateful?: boolean }).stateful).toBeUndefined();
   });
 
   it("type は、いくつでも並べて書ける。値の書き方の注記は、最後に 1 回だけ出す", () => {

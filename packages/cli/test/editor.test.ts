@@ -779,6 +779,54 @@ describe("エディタの画面（ヘッドレス Chromium）", () => {
     expect(await button("元に戻す").isDisabled()).toBe(true);
   });
 
+  it("状態を持つノードのあるグラフ（火花）も、プレビューとサムネイルを描く。フレームを行き来しても、値を変えて戻しても、同じ絵になる（SPEC 14.2）", async () => {
+    await openEditor("sparks.fx.json");
+    const original = readFileSync(file, "utf8");
+    expect(await page.locator('[data-testid="validation"]').textContent()).toBe("検証は問題なし");
+    expect(await page.locator(".fx-frame").count()).toBe(20);
+
+    // フレームを飛ばしても、戻っても、同じフレームは同じ絵になる。
+    await button("フレーム 8").click();
+    const eighth = await preview();
+    await button("フレーム 3").click();
+    const third = await preview();
+    expect(third).not.toBe(eighth);
+    await button("フレーム 8").click();
+    expect(await preview()).toBe(eighth);
+    await button("フレーム 1").click();
+    await button("フレーム 3").click();
+    expect(await preview()).toBe(third);
+
+    // 調整値を変えると、粒を最初から計算し直して、絵が変わる。元に戻すと、元の絵になる。
+    await button("フレーム 8").click();
+    await page.getByLabel("散り方", { exact: true }).focus();
+    await page.keyboard.press("ArrowRight");
+    expect(await saved()).toContain('"seed": { "type": "int", "value": 6,');
+    expect(await preview()).not.toBe(eighth);
+    await button("元に戻す").click();
+    expect(await saved()).toBe(original);
+    expect(await preview()).toBe(eighth);
+
+    // 「グラフ」画面。状態を持つノードにも、サムネイルが出る。インスペクタは、ノード定義から作る。
+    await button("グラフ").click();
+    await page.locator('[data-node="out"] canvas').waitFor();
+    expect(await page.locator(".fx-node").count()).toBe(9);
+    expect(await page.evaluate('[...document.querySelectorAll(".fx-node canvas")].every((canvas) => canvas.width > 1)')).toBe(true);
+    await page.locator('[data-node="tails"]').click();
+    expect(await page.locator(".fx-inspector__title").textContent()).toBe("tailsfilter.trail");
+    expect(await page.locator(".fx-inspector__body .fx-field__key").allTextContents()).toEqual(["in", "length", "drift", "scale", "center", "blurPx", "substeps", "comment"]);
+    await page.locator('[data-node="sparks"]').click();
+    expect(await page.locator(".fx-inspector__title").textContent()).toBe("sparksparticle.simulate");
+    expect(await page.locator(".fx-inspector__body .fx-field__key").allTextContents()).toContain("gravity");
+
+    // ノードの値を変えても、描き直す。
+    await page.getByLabel("抵抗の値").fill("3");
+    await page.keyboard.press("Enter");
+    expect(await saved()).toContain('"drag": 3,');
+    await page.locator('[data-node="out"] canvas').waitFor();
+    if (process.env.EDITOR_SCREENSHOT) await page.screenshot({ path: `${process.env.EDITOR_SCREENSHOT}-sparks.png` });
+  });
+
   it("爆発のレシピ（23 ノード）が、1440×900 の「グラフ」画面に収まる", async () => {
     await openEditor("recipe-explosion.fx.json");
     await button("グラフ").click();

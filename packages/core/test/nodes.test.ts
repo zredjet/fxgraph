@@ -3,7 +3,7 @@ import { compileGraph, createRegistry, defineNode, isAnimatable, p, registry, ty
 import { fragmentSource, uniformDeclarations } from "../src/nodes/glsl";
 
 describe("レジストリ", () => {
-  it("Phase 0 の 8 個、Phase 1 の 23 個、particle.emit、出力ノード 3 個が登録されている（SPEC 8 章）", () => {
+  it("Phase 0 の 8 個、Phase 1 の 23 個、particle.emit、Phase 3 の 2 個、出力ノード 3 個が登録されている（SPEC 8 章）", () => {
     expect([...registry.keys()]).toEqual([
       "shape.circle",
       "shape.ring",
@@ -22,12 +22,14 @@ describe("レジストリ", () => {
       "distort.displace",
       "distort.polar",
       "particle.emit",
+      "particle.simulate",
       "filter.glow",
       "filter.blur",
       "filter.outline",
       "filter.threshold",
       "filter.dissolve",
       "filter.pixelate",
+      "filter.trail",
       "color.ramp",
       "color.opacity",
       "color.fill",
@@ -83,6 +85,13 @@ describe("レジストリ", () => {
     }
   });
 
+  it("状態を持つノードは 2 種類（SPEC 14.2）", () => {
+    expect([...registry.values()].filter((def) => def.stateful).map((def) => def.type)).toEqual(["particle.simulate", "filter.trail"]);
+    // 出る時刻を決めるパラメータは、動かせない。動かすと、出る時刻そのものがフレームごとに変わる。
+    for (const name of ["start", "life", "lifeJitter", "stagger"]) expect(isAnimatable(registry.get("particle.simulate")!.params[name]!), name).toBe(false);
+    expect(isAnimatable(registry.get("particle.simulate")!.params.origin!)).toBe(true);
+  });
+
   it("distort.displace の map は折り返しで読む", () => {
     // 繰り返しで読むと、周期的でない map の端と端がつながらず、ずらした先がキャンバスの端をまたぐ位置
     // （x = 0.63、y = 0.39）にまっすぐな段差が出る。Phase 0 の検証で見つかった。
@@ -113,8 +122,37 @@ describe("defineNode", () => {
     ["既定値が厳密な範囲の外", () => defineNode({ type: "test.node", summary: "x", inputs: {}, params: { amount: p.number({ default: 2, hardMax: 1, doc: "x" }) }, fragment })],
     ["enum の既定値が選択肢にない", () => defineNode({ type: "test.node", summary: "x", inputs: {}, params: { mode: p.enum({ default: "c", options: ["a", "b"], doc: "x" }) }, fragment })],
     ["output. で始まるのに出力ノードでない", () => defineNode({ type: "output.thing", summary: "x", inputs: {}, params: {}, fragment })],
+    ["状態を持たないノードに state がある", () => defineNode({ type: "test.node", summary: "x", inputs: { in: { doc: "x" } }, params: {}, state: () => 0, render: (ctx) => ctx.inputs.in })],
   ])("定義の誤りは例外にする: %s", (_name, define) => {
     expect(define).toThrow("ノード定義");
+  });
+});
+
+describe("状態を持つノードの定義（SPEC 14.2）", () => {
+  it("stateful を付けると、状態を持つノードになる。state は、状態の初期値を作る", () => {
+    const def = defineNode({
+      type: "test.counter",
+      summary: "テスト",
+      inputs: { in: { doc: "入力" } },
+      params: { substeps: p.int({ default: 2, doc: "x" }) },
+      stateful: true,
+      state: () => ({ count: 0 }),
+      substeps: (params) => params.substeps,
+      render(ctx) {
+        ctx.setState({ count: ctx.state.count + 1 });
+        return ctx.previous ?? ctx.inputs.in;
+      },
+    });
+    expect(def.stateful).toBe(true);
+    expect(def.impl.kind === "render" && def.impl.state?.()).toEqual({ count: 0 });
+    expect(def.impl.kind === "render" && def.impl.substeps?.({ substeps: 3 })).toBe(3);
+  });
+
+  it("付けなければ、状態を持たない", () => {
+    const def = defineNode({ type: "test.plain", summary: "テスト", inputs: { in: { doc: "入力" } }, params: {}, render: (ctx) => ctx.inputs.in });
+    expect(def.stateful).toBe(false);
+    expect(registry.get("filter.glow")!.stateful).toBe(false);
+    expect(registry.get("shape.circle")!.stateful).toBe(false);
   });
 });
 
