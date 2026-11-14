@@ -1353,3 +1353,349 @@ button.fx-bar__status:hover {
 .fx-mini__note {
   padding: 0 12px 8px;
 }
+
+/* ---------- 曲線と色の帯を、つまんで直す（SPEC 14.3。設計キャンバスの 4 段目） ---------- */
+
+.fx-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.fx-row--tight {
+  gap: 4px;
+}
+
+/* 折りたたみの見出し。開いている間は、矢印を上向きにする。 */
+.fx-disclosure--open .az-icon {
+  transform: rotate(180deg);
+}
+
+/* 同じ場所に、2 つの中身を重ねる枠。出していない方も場所を取るので、切り替えても、下の欄が動かない。 */
+.fx-slot {
+  display: grid;
+  min-width: 0;
+}
+
+.fx-slot__item {
+  grid-area: 1 / 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* 曲線。幅は欄に合わせ、高さは 140px。点をつまんで動かす。 */
+.fx-plot {
+  display: block;
+  width: 100%;
+  height: 140px;
+  background: var(--bg-subtle);
+  border-radius: var(--radius-sm);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.fx-plot__grid {
+  fill: none;
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.fx-plot__ticks,
+.fx-plot__now {
+  fill: none;
+  stroke: var(--border-strong);
+  stroke-width: 1;
+}
+
+.fx-plot__text {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  fill: var(--text-muted);
+  pointer-events: none;
+}
+
+.fx-plot__curve {
+  fill: none;
+  stroke: var(--primary);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+/* つまんでいる間に残す、元の曲線。 */
+.fx-plot__ghost {
+  fill: none;
+  stroke: var(--border-strong);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 4;
+  pointer-events: none;
+}
+
+.fx-plot__guide {
+  fill: none;
+  stroke: var(--primary);
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+  pointer-events: none;
+}
+
+.fx-plot__halo {
+  fill: var(--primary-soft);
+  stroke: none;
+  pointer-events: none;
+}
+
+.fx-plot__dot {
+  fill: var(--primary);
+  stroke: none;
+  pointer-events: none;
+}
+
+.fx-plot__point {
+  cursor: grab;
+  outline: none;
+}
+
+.fx-plot__point:active {
+  cursor: grabbing;
+}
+
+/* 点の、つまめる範囲。フォーカスがあるときは、輪を出す。 */
+.fx-plot__hit {
+  fill: transparent;
+  stroke: transparent;
+  stroke-width: 2;
+}
+
+.fx-plot__point:focus-visible .fx-plot__hit {
+  stroke: var(--focus);
+}
+
+.fx-plot__mark {
+  fill: var(--surface);
+  stroke: var(--primary);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+
+.fx-plot__mark--on {
+  fill: var(--primary);
+  stroke: var(--surface);
+}
+
+.fx-plot__tip {
+  pointer-events: none;
+}
+
+.fx-plot__tip rect {
+  fill: var(--surface-raised);
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.fx-plot__tip text {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  fill: var(--text);
+}
+
+/* 動きを選ぶ欄。見た目は、Aizome の Select（小）に合わせる。 */
+.fx-ease {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+  height: var(--control-sm);
+  padding: 0 6px 0 8px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  font: inherit;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.fx-ease:hover:not(:disabled) {
+  border-color: var(--text-subtle);
+}
+
+.fx-ease:focus-visible {
+  border-color: var(--focus);
+  box-shadow: var(--focus-ring);
+  outline: 2px solid transparent;
+}
+
+.fx-ease:disabled {
+  background: var(--bg-subtle);
+  border-color: var(--border);
+  color: var(--text-disabled);
+  cursor: not-allowed;
+}
+
+.fx-ease__name {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fx-ease .az-icon {
+  flex: none;
+  color: var(--text-muted);
+}
+
+/* 動きのメニュー。10 種類の曲線の形と名前を、2 列に並べる。 */
+.fx-ease-menu {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px;
+  width: 272px;
+}
+
+.fx-ease-menu__item {
+  height: 36px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.fx-ease-menu__item svg {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* 色の帯と、つまみ。帯は、左右に 8px ずつ内側（つまみの幅の半分）。 */
+.fx-gradient {
+  position: relative;
+  height: 52px;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* つまみの下に、「式」「$」の印を出すとき。 */
+.fx-gradient--marks {
+  height: 68px;
+}
+
+.fx-gradient__band {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  top: 0;
+  height: 28px;
+  box-sizing: border-box;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  cursor: copy;
+}
+
+.fx-gradient__band[data-disabled] {
+  cursor: default;
+}
+
+.fx-gradient__band > span {
+  display: block;
+  height: 100%;
+}
+
+/* 帯の上で、色を足す位置を示す線。 */
+.fx-gradient__line {
+  position: absolute;
+  top: 0;
+  width: 1px;
+  height: 28px;
+  background: #ffffff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.6);
+  pointer-events: none;
+}
+
+.fx-gradient__handle {
+  position: absolute;
+  top: 30px;
+  width: 16px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: grab;
+  touch-action: none;
+}
+
+.fx-gradient__handle:active {
+  cursor: grabbing;
+}
+
+.fx-gradient__handle svg {
+  display: block;
+  overflow: visible;
+}
+
+.fx-gradient__handle:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+/* 帯から下へ引き離している（指を離すと、消える）。 */
+.fx-gradient__handle[data-removing] {
+  opacity: 0.35;
+}
+
+/* つまめないつまみ（足す位置の点線、動かす前の位置の点線）。 */
+.fx-gradient__handle--still {
+  pointer-events: none;
+}
+
+.fx-gradient__mark {
+  position: absolute;
+  top: 52px;
+  width: 24px;
+  margin-left: -4px;
+  text-align: center;
+  font-size: 10px;
+  line-height: 14px;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.fx-gradient__mark[data-chosen] {
+  color: var(--primary-text);
+}
+
+/* ---------- vec2 と色の動きを、つまんで直す（SPEC 14.3。設計キャンバスの 4 段目の 4 枚目） ---------- */
+
+.fx-row > .fx-w56 {
+  flex: none;
+  width: 56px;
+}
+
+/* vec2 のトゥイーンの曲線は、低い枠（高さ 110px）。 */
+.fx-plot--compact {
+  height: 110px;
+}
+
+/* vec2 の Y の曲線は、破線。 */
+.fx-plot__curve--dashed {
+  stroke-dasharray: 5 4;
+  stroke-linecap: butt;
+}
+
+/* vec2 のキーの、X の点と Y の点をつなぐ線。 */
+.fx-plot__link {
+  fill: none;
+  stroke: var(--border-strong);
+  stroke-width: 1;
+  pointer-events: none;
+}

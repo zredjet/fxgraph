@@ -185,3 +185,18 @@ export function FieldHead({ label, name, htmlFor, doc, children }: { label: stri
     </div>
   );
 }
+
+/** 折りたたんである中身。見出しのボタンを押すと、開く（キーの一覧、色の一覧）。 */
+export function Disclosure({ label, children }: { label: string; children: ReactNode }): ReactNode {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <div className="fx-row">
+        <Button variant="ghost" size="sm" iconEnd="chevron-down" className={open ? "fx-disclosure fx-disclosure--open" : "fx-disclosure"} aria-expanded={open} onClick={() => setOpen(!open)}>
+          {label}
+        </Button>
+      </div>
+      {open && children}
+    </>
+  );
+}

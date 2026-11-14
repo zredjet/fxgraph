@@ -1,22 +1,12 @@
 // インスペクタの、パラメータ 1 つぶんの編集欄（SPEC 14.1「値の種類の切り替え」。キャンバスの「インスペクタ：値の種類」
 // 「インスペクタ：色と vec2 の動き」）。どの欄を出すかは、ノード定義（ParamDef）と、ファイルに書かれた値から決める。
 
-import { createContext, useContext, useId, useState, type ReactNode } from "react";
-import {
-  EASE_NAMES,
-  parseColor,
-  type CompiledCanvas,
-  type CompiledNode,
-  type FrameTime,
-  type JsonObject,
-  type JsonValue,
-  type ParamDef,
-  type ResolvedValue,
-  type ValueExpr,
-} from "@fxgraph/core";
+import { useId, useState, type ReactNode } from "react";
+import { parseColor, type JsonObject, type JsonValue, type ParamDef, type ResolvedValue, type ValueExpr } from "@fxgraph/core";
 import { Button, Icon, RadioGroup, Select, Switch } from "../aizome/components";
-import { CURVE_BOX, curvePath, curveX, curveY, sampleCurve, timeOf, valueAt } from "../model/curve";
-import type { NodeView, ParamView } from "../model/graph";
+import { CURVE_BOX, KEYS_ORDER, curvePath, curveX, curveY, sampleCurve, timeOf, valueAt, withKey, withTweenKey } from "../model/curve";
+import { colorKind, moveStop, readGradient, removeStop, toPairs } from "../model/gradient";
+import type { ParamView } from "../model/graph";
 import { ordinal, shortLabel } from "../model/labels";
 import { addParamOp, nodeValueOp } from "../model/ops";
 import {
@@ -39,48 +29,27 @@ import {
   sliderStep,
   type ValueKind,
 } from "../model/values";
-import { CommitField, FieldHead, Layer, useLayer } from "./common";
+import { CommitField, Disclosure, FieldHead, Layer, useLayer } from "./common";
+import { ColorKeysBand, ColorTweenBand } from "./ColorTimeline";
+import { EaseField, KeysCurve, SnapHint, TweenCurve, rawKeys, scaleOf } from "./CurveEditor";
+import { atTime, number2, useField } from "./field-context";
+import { GradientBand } from "./GradientBand";
+import type { BandHover } from "./StopBand";
 import { EMPTY_DRAFT, ParamForm, freshName, type ParamDraft } from "./ParamForm";
 import { useEditor, useSession } from "./state";
 import { ColorSwatch, paramValueText } from "./TuneScreen";
 
-/** 選んでいるノードについて、欄が共通で使うもの。 */
-export interface FieldContextValue {
-  view: NodeView;
-  /** 検証を通っているときだけ。 */
-  compiled: CompiledNode | undefined;
-  canvas: CompiledCanvas | undefined;
-  /** 今のフレームでの、各パラメータの値。 */
-  resolved: Record<string, ResolvedValue> | null;
-  time: FrameTime;
-}
-
-export const FieldContext = createContext<FieldContextValue | null>(null);
-
-function useField(): FieldContextValue {
-  const value = useContext(FieldContext);
-  if (!value) throw new Error("FieldContext がありません。");
-  return value;
-}
+export { FieldContext, type FieldContextValue } from "./field-context";
 
 function isObject(value: JsonValue | undefined): value is JsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-/** 「t = 0.40 のとき」。 */
-function atTime(time: FrameTime): string {
-  return `t = ${time.t.toFixed(2)} のとき`;
-}
-
-function number2(value: unknown): string {
-  return typeof value === "number" ? value.toFixed(2) : "—";
 }
 
 // ---- 1 つのパラメータ ----
 
 export function ParamField({ name, def }: { name: string; def: ParamDef }): ReactNode {
   const { view, resolved } = useField();
-  const { editable, edit } = useSession();
+  const { editable, edit, preview } = useSession();
   const raw = view.raw[name];
   const label = shortLabel(def.doc);
   const kinds = kindsFor(def);
@@ -90,6 +59,9 @@ export function ParamField({ name, def }: { name: string; def: ParamDef }): Reac
   const kind = forced === "expr" && typeof raw === "string" ? "expr" : actual;
   const id = useId();
   const write = (value: JsonValue | undefined): void => void edit(nodeValueOp(view.id, name, label, value));
+  // 点をつまんで直す欄（SPEC 14.3）。つまんでいる間は、画面とプレビューだけを変える。指を離した時に、1 回で書く。
+  const commit = (value: JsonValue | undefined): void => void edit(nodeValueOp(view.id, name, label, value, false));
+  const draft = (value: JsonValue | null): void => preview(value === null ? null : nodeValueOp(view.id, name, label, value));
 
   // 選択肢は、ラジオボタンの見出しに名前を出す（キャンバスの「にじみの足し方（mode）」）。
   if (def.kind === "enum") {
@@ -128,7 +100,7 @@ export function ParamField({ name, def }: { name: string; def: ParamDef }): Reac
           />
         )}
       </FieldHead>
-      <ParamBody name={name} def={def} raw={raw} kind={kind} label={label} id={id} write={write} />
+      <ParamBody name={name} def={def} raw={raw} kind={kind} label={label} id={id} write={write} commit={commit} preview={draft} />
     </div>
   );
 }
@@ -141,6 +113,10 @@ interface BodyProps {
   label: string;
   id: string;
   write: (value: JsonValue | undefined) => void;
+  /** つまんで動かした結果を書く。元に戻す 1 回になる。 */
+  commit: (value: JsonValue | undefined) => void;
+  /** つまんでいる間。画面とプレビューだけを変える。null で、やめる。 */
+  preview: (value: JsonValue | null) => void;
 }
 
 function ParamBody(props: BodyProps): ReactNode {
@@ -480,29 +456,6 @@ function cssOf(color: readonly number[] | undefined): string | null {
   return color && color.length === 4 ? colorToHex(color) : null;
 }
 
-/** 色の動きを示す帯。左端が t = 0、右端が t = 1。 */
-function ColorBand({ name, label }: { name: string; label: string }): ReactNode {
-  const { compiled, canvas, time } = useField();
-  if (!compiled || !canvas) return <span className="fx-caption">検証を通ると、ここに動きを表示します。</span>;
-  const steps = 24;
-  const colors = Array.from({ length: steps + 1 }, (_, index) => cssOf(valueAt(compiled, name, timeOf(index / steps, canvas)) as number[] | undefined) ?? "transparent");
-  const now = cssOf(valueAt(compiled, name, time) as number[] | undefined);
-  return (
-    <>
-      <div className="fx-band fx-checker" role="img" aria-label={`${label}の変化。${colors[0]} から ${colors[steps]} へ`}>
-        <span style={{ background: `linear-gradient(to right, ${colors.join(", ")})` }} />
-        <span className="fx-band__mark" style={{ left: `${time.t * 100}%` }} />
-      </div>
-      <div className="fx-row">
-        <ColorSwatch color={now} small />
-        <span className="fx-caption">
-          {atTime(time)} {now ?? "—"}
-        </span>
-      </div>
-    </>
-  );
-}
-
 // ---- 式 ----
 
 function ExpressionEditor({ name, raw, label, id, write }: BodyProps): ReactNode {
@@ -566,26 +519,6 @@ function RemoveButton({ label, disabled, onClick }: { label: string; disabled: b
 
 // ---- トゥイーン ----
 
-/** tween と keys のキーの並び。足すキーは、この順になる所に入れる。 */
-const TWEEN_ORDER = ["from", "to", "start", "end", "ease"];
-const KEYS_ORDER = ["keys", "ease"];
-
-/** オブジェクトのキーを 1 つ書く。今ないキーは、order の順になる所に足す。 */
-function withKey(object: JsonObject, order: readonly string[], key: string, value: JsonValue): JsonObject {
-  if (Object.hasOwn(object, key)) return { ...object, [key]: value };
-  const result: JsonObject = {};
-  let placed = false;
-  for (const [existing, current] of Object.entries(object)) {
-    if (!placed && order.indexOf(existing) > order.indexOf(key)) {
-      result[key] = value;
-      placed = true;
-    }
-    result[existing] = current;
-  }
-  if (!placed) result[key] = value;
-  return result;
-}
-
 /** 開始と終了の値、キーの値。color なら色、vec2 なら [x, y]、number なら数値か式。 */
 function colorOf(expr: ValueExpr | undefined, pick: (expr: ValueExpr) => unknown): string | null {
   if (!expr) return null;
@@ -615,15 +548,57 @@ function ColorCell({ value, shown, label, disabled, onCommit }: { value: JsonVal
   );
 }
 
-function TweenEditor({ name, def, raw, label, write }: BodyProps & { raw: JsonObject }): ReactNode {
+/**
+ * 選んだ色の欄（色の帯の色、色のキー）。色の値なら、色を選ぶ窓を出す。
+ * 式と調整値で書いた色は、欄を書き換えて変える（色を選ぶ窓は出さない）。欄の名前は、式なら「色の式」。
+ */
+function ChosenColor({ value, shown, disabled, onChange }: { value: JsonValue | undefined; shown: string | null; disabled: boolean; onChange: (text: string) => void }): ReactNode {
+  const text = typeof value === "string" ? value : "";
+  const kind = colorKind(text);
+  return (
+    <>
+      {kind === "value" ? <ColorSwatch color={shown} label="色を選ぶ" disabled={disabled} onChange={onChange} /> : <ColorSwatch color={shown} />}
+      <CommitField
+        fieldClassName="fx-mono"
+        label={kind === "expr" ? "色の式" : "色"}
+        value={text}
+        disabled={disabled}
+        spellCheck={false}
+        onCommit={(next) => {
+          if (next.trim() === "") return false;
+          onChange(next.trim());
+          return true;
+        }}
+      />
+    </>
+  );
+}
+
+/** 帯の上にポインタを置いている間に出す、足す位置（時刻）と、その色。 */
+function HoverInfo({ hover, unit, note }: { hover: BandHover; unit: string; note: string }): ReactNode {
+  return (
+    <div className="fx-slot__item">
+      <div className="fx-row" style={{ minHeight: 28 }}>
+        <ColorSwatch color={hover.color} />
+        <span className="fx-value fx-mono">
+          {unit} {hover.pos}　{hover.color}
+        </span>
+      </div>
+      <span className="fx-caption">{note}</span>
+    </div>
+  );
+}
+
+function TweenEditor({ name, def, raw, label, write, commit, preview }: BodyProps & { raw: JsonObject }): ReactNode {
   const { editable } = useSession();
-  const { compiled } = useField();
+  const { compiled, resolved, time } = useField();
+  const [dragging, setDragging] = useState(false);
   const disabled = !editable;
   const expr = compiled?.params[name];
   const set = (key: string, value: JsonValue, fallback?: JsonValue): void => {
     // 書かれていないキーに、既定値と同じ値を選んだだけなら、何も書かない。
-    if (!Object.hasOwn(raw, key) && value === fallback) return;
-    write(withKey(raw, TWEEN_ORDER, key, value));
+    const next = withTweenKey(raw, key, value, fallback);
+    if (next !== raw) write(next);
   };
   const numeric = (key: string, fallback?: number) => (text: string) => {
     if (text.trim() === "") return false;
@@ -632,24 +607,20 @@ function TweenEditor({ name, def, raw, label, write }: BodyProps & { raw: JsonOb
   };
   const timing = (
     <div className="fx-row fx-row--top">
-      <Select
-        size="sm"
-        fieldClassName="fx-flex2"
-        label="イージング"
-        options={EASE_NAMES}
-        value={typeof raw.ease === "string" ? raw.ease : "linear"}
-        disabled={disabled}
-        onChange={(event) => set("ease", event.target.value, "linear")}
-      />
+      <EaseField fieldClassName="fx-flex2" label="動き" name="動き" value={typeof raw.ease === "string" ? raw.ease : "linear"} disabled={disabled} onChange={(ease) => set("ease", ease, "linear")} />
       <CommitField label="始まり" value={numericText(raw.start ?? 0)} disabled={disabled} onCommit={numeric("start", 0)} />
       <CommitField label="終わり" value={numericText(raw.end ?? 1)} disabled={disabled} onCommit={numeric("end", 1)} />
     </div>
   );
 
+  // 色。帯の下のつまみ（始まりと終わり）を、横に引いて、時刻を直せる（SPEC 14.3）。
   if (def.kind === "color") {
     return (
       <>
-        <ColorBand name={name} label={label} />
+        <ColorTweenBand name={name} label={label} raw={raw} disabled={disabled} write={write} commit={commit} preview={preview} />
+        <span className="fx-caption fx-tabular">
+          {atTime(time)} {cssOf(resolved?.[name] as number[] | undefined) ?? "—"}
+        </span>
         <div className="fx-columns">
           <span>開始の色</span>
           <span>終了の色</span>
@@ -659,10 +630,12 @@ function TweenEditor({ name, def, raw, label, write }: BodyProps & { raw: JsonOb
           <ColorCell value={raw.to} shown={colorOf(expr, (e) => (e.kind === "tween" ? e.to : null))} label="終了の色" disabled={disabled} onCommit={(text) => set("to", text)} />
         </div>
         {timing}
+        <p className="fx-caption">つまみは、始まりと終わりの 2 つ。横に引くと、時刻が変わります。足すことも、消すこともできません。</p>
       </>
     );
   }
 
+  // vec2。丸い点が、成分ごとに 2 つ（始まりと終わり）。つまんで直せる（SPEC 14.3）。
   if (def.kind === "vec2") {
     const from: JsonValue[] = Array.isArray(raw.from) ? raw.from : [0, 0];
     const to: JsonValue[] = Array.isArray(raw.to) ? raw.to : [0, 0];
@@ -676,7 +649,7 @@ function TweenEditor({ name, def, raw, label, write }: BodyProps & { raw: JsonOb
     };
     return (
       <>
-        <Curve name={name} label={label} />
+        <TweenCurve name={name} label={label} def={def} raw={raw} disabled={disabled} onDragging={setDragging} write={write} commit={commit} preview={preview} />
         <div className="fx-row fx-row--top">
           <CommitField label="開始 X" value={numericText(from[0])} disabled={disabled} onCommit={part("from", from, 0)} />
           <CommitField label="開始 Y" value={numericText(from[1])} disabled={disabled} onCommit={part("from", from, 1)} />
@@ -684,29 +657,47 @@ function TweenEditor({ name, def, raw, label, write }: BodyProps & { raw: JsonOb
           <CommitField label="終了 Y" value={numericText(to[1])} disabled={disabled} onCommit={part("to", to, 1)} />
         </div>
         {timing}
+        {dragging ? (
+          <SnapHint step={scaleOf(def).step} />
+        ) : (
+          <p className="fx-caption">丸い点を、縦に引くと、その成分の開始値か終了値が、横に引くと、始まりか終わりの時刻が変わります。</p>
+        )}
       </>
     );
   }
 
+  // 数値。丸い点（始まりと終わり）を、つまんで直せる（SPEC 14.3）。
   return (
     <>
-      <Curve name={name} label={label} />
+      {def.kind === "number" ? (
+        <TweenCurve name={name} label={label} def={def} raw={raw} disabled={disabled} onDragging={setDragging} write={write} commit={commit} preview={preview} />
+      ) : (
+        <Curve name={name} label={label} />
+      )}
       <div className="fx-row fx-row--top">
         <CommitField label="開始値" value={numericText(raw.from)} disabled={disabled} onCommit={numeric("from")} />
         <CommitField label="終了値" value={numericText(raw.to)} disabled={disabled} onCommit={numeric("to")} />
       </div>
       {timing}
+      {def.kind === "number" &&
+        (dragging ? <SnapHint step={scaleOf(def).step} /> : <p className="fx-caption">丸い点を、横に引くと時刻（始まり、終わり）が、縦に引くと値（開始値、終了値）が変わります。</p>)}
     </>
   );
 }
 
 // ---- キー ----
 
-function KeysEditor({ name, def, raw, label, write }: BodyProps & { raw: JsonObject }): ReactNode {
+function KeysEditor({ name, def, raw, label, write, commit, preview }: BodyProps & { raw: JsonObject }): ReactNode {
   const { editable } = useSession();
-  const { compiled, canvas } = useField();
+  const { compiled, canvas, resolved, time } = useField();
+  /** 選んでいるキー。画面の状態で、ファイルには書かない。ノードを選び直すと、最初のキーに戻る。 */
+  const [selected, setSelected] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  /** 色のキーの帯の上で、足そうとしている時刻と色。 */
+  const [hover, setHover] = useState<BandHover | null>(null);
+  const [removing, setRemoving] = useState(false);
   const disabled = !editable;
-  const keys: JsonValue[][] = Array.isArray(raw.keys) ? raw.keys.filter((key): key is JsonValue[] => Array.isArray(key)) : [];
+  const keys = rawKeys(raw);
   const expr = compiled?.params[name];
   const compiledKeys = expr?.kind === "keys" ? expr.keys : [];
   const baseEase = typeof raw.ease === "string" ? raw.ease : "linear";
@@ -738,149 +729,242 @@ function KeysEditor({ name, def, raw, label, write }: BodyProps & { raw: JsonObj
     return true;
   };
 
-  /** キーを足す。最後のキーが t = 1 より前なら、t = 1 に足す。そうでなければ、最後の 2 つの間に足す。動きは変えない。 */
+  /** キーを足す。最後のキーが t = 1 より前なら、t = 1 に足す。そうでなければ、最後の 2 つの間に足す。動きは変えない。足したキーを選ぶ。 */
   const addKey = (): void => {
     const times = compiledKeys.map((key) => key[0]);
     const last = keys[keys.length - 1];
     const lastTime = times[times.length - 1];
     if (!last || lastTime === undefined) return;
-    if (lastTime < 1) return setKeys([...keys, [1, last[1]!]]);
+    if (lastTime < 1) {
+      setKeys([...keys, [1, last[1]!]]);
+      return setSelected(keys.length);
+    }
     const previous = times[times.length - 2] ?? 0;
     const time = round4((previous + lastTime) / 2);
     const current = compiled && canvas ? valueAt(compiled, name, timeOf(time, canvas)) : undefined;
     const value = current === undefined ? last[1]! : constantOf(def, current);
     setKeys([...keys.slice(0, -1), [time, value], last]);
+    setSelected(keys.length - 1);
   };
 
   /** キーを消す。キーは 1 個以上要るので、最後の 1 個は消せない。 */
-  const remove = (index: number): ReactNode => (
-    <RemoveButton label={`${ordinal(index)}のキーを削除`} disabled={disabled || keys.length <= 1} onClick={() => setKeys(keys.filter((_, i) => i !== index))} />
-  );
+  const removeKey = (index: number): void => {
+    setKeys(keys.filter((_, i) => i !== index));
+    if (selected >= index && selected > 0) setSelected(selected - 1);
+  };
+  const remove = (index: number): ReactNode => <RemoveButton label={`${ordinal(index)}のキーを削除`} disabled={disabled || keys.length <= 1} onClick={() => removeKey(index)} />;
 
+  const easeOf = (index: number): string => (typeof keys[index]![2] === "string" ? (keys[index]![2] as string) : baseEase);
   const ease = (index: number, width?: string): ReactNode =>
     index < keys.length - 1 ? (
-      <Select
-        size="sm"
-        {...(width ? { fieldClassName: width } : {})}
-        aria-label={`${ordinal(index)}のキーから次のキーまでの動き`}
-        options={EASE_NAMES}
-        value={typeof keys[index]![2] === "string" ? (keys[index]![2] as string) : baseEase}
-        disabled={disabled}
-        onChange={(event) => setKey(index, 2, event.target.value)}
-      />
+      <EaseField {...(width ? { fieldClassName: width } : {})} name={`${ordinal(index)}のキーから次のキーまでの動き`} value={easeOf(index)} disabled={disabled} onChange={(next) => setKey(index, 2, next)} />
     ) : (
       <span className={width ?? "fx-grow"} style={width ? undefined : { flex: "1 1 0" }} />
     );
 
-  const add = (
-    <div className="fx-row">
+  const chosen = Math.max(0, Math.min(selected, keys.length - 1));
+  const key = keys[chosen];
+  /** 選んだキーの、次のキーまでの動き。最後のキーには、ない。 */
+  const chosenEase = (title?: string): ReactNode => (
+    <EaseField {...(title ? { label: title } : {})} name="次のキーまでの動き" value={chosen < keys.length - 1 ? easeOf(chosen) : null} disabled={disabled} onChange={(next) => setKey(chosen, 2, next)} />
+  );
+  const buttons = (
+    <div className="fx-row fx-row--tight">
       <Button variant="ghost" size="sm" iconStart="plus" disabled={disabled || compiledKeys.length === 0} onClick={addKey}>
         キーを追加
       </Button>
+      <Button variant="ghost" size="sm" disabled={disabled || keys.length <= 1} onClick={() => removeKey(chosen)}>
+        このキーを削除
+      </Button>
     </div>
   );
+  /** 1 キー 1 行の並び。折りたたんで残す。 */
+  const list = (rows: ReactNode): ReactNode => <Disclosure label={`キーの一覧（${keys.length} 個）`}>{rows}</Disclosure>;
 
+  // 色。色の帯と同じつまみ方（SPEC 14.3）。横が時間の帯の下に、キーごとのつまみ。
   if (def.kind === "color") {
+    const hex = colorOf(expr, (e) => (e.kind === "keys" ? e.keys[chosen]?.[1] : null)) ?? (key && typeof key[1] === "string" && parseColor(key[1]) ? key[1] : null);
     return (
       <>
-        <ColorBand name={name} label={label} />
-        <div className="fx-columns">
-          <span className="fx-w52">時刻</span>
-          <span>色</span>
-          <span className="fx-w84">次のキーまでの動き</span>
-          <span className="fx-w20" />
-        </div>
-        {keys.map((key, index) => (
-          <div className="fx-row" key={index}>
-            <CommitField fieldClassName="fx-w52" aria-label={`${ordinal(index)}のキーの時刻`} value={numericText(key[0])} disabled={disabled} onCommit={numeric(index, 0)} />
-            <ColorCell
-              value={key[1]}
-              shown={colorOf(expr, (e) => (e.kind === "keys" ? e.keys[index]?.[1] : null))}
-              label={`${ordinal(index)}のキーの色`}
-              disabled={disabled}
-              onCommit={(text) => setKey(index, 1, text)}
-            />
-            {ease(index, "fx-w84")}
-            {remove(index)}
-          </div>
-        ))}
-        {add}
-      </>
-    );
-  }
-
-  if (def.kind === "vec2") {
-    return (
-      <>
-        <Curve name={name} label={label} keyTimes={compiledKeys.map((key) => key[0])} />
-        <div className="fx-columns">
-          <span className="fx-w52">時刻</span>
-          <span className="fx-w52">X</span>
-          <span className="fx-w52">Y</span>
-          <span>次のキーまでの動き</span>
-          <span className="fx-w20" />
-        </div>
-        {keys.map((key, index) => {
-          const value: JsonValue[] = Array.isArray(key[1]) ? key[1] : [];
-          return (
-            <div className="fx-row" key={index}>
-              <CommitField fieldClassName="fx-w52" aria-label={`${ordinal(index)}のキーの時刻`} value={numericText(key[0])} disabled={disabled} onCommit={numeric(index, 0)} />
-              <CommitField fieldClassName="fx-w52" aria-label={`${ordinal(index)}のキーの X`} value={numericText(value[0])} disabled={disabled} onCommit={vecPart(index, 0)} />
-              <CommitField fieldClassName="fx-w52" aria-label={`${ordinal(index)}のキーの Y`} value={numericText(value[1])} disabled={disabled} onCommit={vecPart(index, 1)} />
-              {ease(index)}
-              {remove(index)}
+        <ColorKeysBand name={name} label={label} raw={raw} disabled={disabled} selected={chosen} onSelect={setSelected} onHover={setHover} onRemoving={setRemoving} write={write} commit={commit} preview={preview} />
+        <span className="fx-caption fx-tabular">
+          横が時間。{atTime(time)} {cssOf(resolved?.[name] as number[] | undefined) ?? "—"}
+        </span>
+        {key && (
+          <div className="fx-slot">
+            <div className="fx-slot__item" style={hover ? { visibility: "hidden" } : undefined}>
+              <span className="fx-caption">{removing ? "指を離すと、このキーを削除します。" : `選んでいるキー（${ordinal(chosen)}）`}</span>
+              <div className="fx-row fx-row--top">
+                <CommitField fieldClassName="fx-w56" label="時刻" value={numericText(key[0])} disabled={disabled} onCommit={numeric(chosen, 0)} />
+                <ChosenColor value={key[1]} shown={hex} disabled={disabled} onChange={(text) => setKey(chosen, 1, text)} />
+              </div>
+              {colorKind(key[1] ?? "") === "expr" && <span className="fx-caption fx-mono">= {hex ?? "—"}</span>}
             </div>
-          );
-        })}
-        {add}
+            {hover && <HoverInfo hover={hover} unit="時刻" note="クリックすると、この時刻に、この色でキーを足します。" />}
+          </div>
+        )}
+        {chosenEase("次のキーまでの動き")}
+        {buttons}
+        <p className="fx-caption">色の帯と同じつまみ方です。つまみを横に引くと、キーの時刻が変わります（フレームの刻みに吸いつきます）。帯の上をクリックすると、その時刻に、その時の色でキーを足します。</p>
+        {list(
+          <>
+            <div className="fx-columns">
+              <span className="fx-w52">時刻</span>
+              <span>色</span>
+              <span className="fx-w84">次のキーまでの動き</span>
+              <span className="fx-w20" />
+            </div>
+            {keys.map((item, index) => (
+              <div className="fx-row" key={index}>
+                <CommitField fieldClassName="fx-w52" aria-label={`${ordinal(index)}のキーの時刻`} value={numericText(item[0])} disabled={disabled} onCommit={numeric(index, 0)} />
+                <ColorCell
+                  value={item[1]}
+                  shown={colorOf(expr, (e) => (e.kind === "keys" ? e.keys[index]?.[1] : null))}
+                  label={`${ordinal(index)}のキーの色`}
+                  disabled={disabled}
+                  onCommit={(text) => setKey(index, 1, text)}
+                />
+                {ease(index, "fx-w84")}
+                {remove(index)}
+              </div>
+            ))}
+          </>,
+        )}
       </>
     );
   }
 
-  return (
+  // vec2。キーごとに、X の点と Y の点がある。つまんで直せる（SPEC 14.3）。
+  if (def.kind === "vec2") {
+    const value: JsonValue[] = key && Array.isArray(key[1]) ? key[1] : [];
+    return (
+      <>
+        <KeysCurve name={name} label={label} def={def} raw={raw} disabled={disabled} selected={chosen} onSelect={setSelected} onDragging={setDragging} write={write} commit={commit} preview={preview} />
+        {key && (
+          <>
+            <span className="fx-caption">選んでいるキー（{ordinal(chosen)}）</span>
+            <div className="fx-row fx-row--top">
+              <CommitField fieldClassName="fx-w56" label="時刻" value={numericText(key[0])} disabled={disabled} onCommit={numeric(chosen, 0)} />
+              <CommitField fieldClassName="fx-w56" label="X" value={numericText(value[0])} disabled={disabled} onCommit={vecPart(chosen, 0)} />
+              <CommitField fieldClassName="fx-w56" label="Y" value={numericText(value[1])} disabled={disabled} onCommit={vecPart(chosen, 1)} />
+              {chosenEase("動き")}
+            </div>
+          </>
+        )}
+        {dragging ? (
+          <SnapHint step={scaleOf(def).step} />
+        ) : (
+          <>
+            {buttons}
+            <p className="fx-caption">キーごとに、X の点と Y の点があります。点を縦に引くと、その成分の値が変わります。横に引くと、キーの時刻が変わります（X と Y は、一緒に動きます）。</p>
+            {list(
+              <>
+                <div className="fx-columns">
+                  <span className="fx-w52">時刻</span>
+                  <span className="fx-w52">X</span>
+                  <span className="fx-w52">Y</span>
+                  <span>次のキーまでの動き</span>
+                  <span className="fx-w20" />
+                </div>
+                {keys.map((item, index) => {
+                  const parts: JsonValue[] = Array.isArray(item[1]) ? item[1] : [];
+                  return (
+                    <div className="fx-row" key={index}>
+                      <CommitField fieldClassName="fx-w52" aria-label={`${ordinal(index)}のキーの時刻`} value={numericText(item[0])} disabled={disabled} onCommit={numeric(index, 0)} />
+                      <CommitField fieldClassName="fx-w52" aria-label={`${ordinal(index)}のキーの X`} value={numericText(parts[0])} disabled={disabled} onCommit={vecPart(index, 0)} />
+                      <CommitField fieldClassName="fx-w52" aria-label={`${ordinal(index)}のキーの Y`} value={numericText(parts[1])} disabled={disabled} onCommit={vecPart(index, 1)} />
+                      {ease(index)}
+                      {remove(index)}
+                    </div>
+                  );
+                })}
+              </>,
+            )}
+          </>
+        )}
+      </>
+    );
+  }
+
+  // 数値。ひし形の点を、つまんで直せる（SPEC 14.3）。1 キー 1 行の並びは、折りたたんで残す。
+  const rows = (
     <>
-      <Curve name={name} label={label} keyTimes={compiledKeys.map((key) => key[0])} />
       <div className="fx-columns">
         <span className="fx-w64">時刻</span>
         <span className="fx-w64">値</span>
         <span>次のキーまでの動き</span>
         <span className="fx-w20" />
       </div>
-      {keys.map((key, index) => (
+      {keys.map((item, index) => (
         <div className="fx-row" key={index}>
-          <CommitField fieldClassName="fx-w64" aria-label={`${ordinal(index)}のキーの時刻`} value={numericText(key[0])} disabled={disabled} onCommit={numeric(index, 0)} />
-          <CommitField fieldClassName="fx-w64" aria-label={`${ordinal(index)}のキーの値`} value={numericText(key[1])} disabled={disabled} onCommit={numeric(index, 1)} />
+          <CommitField fieldClassName="fx-w64" aria-label={`${ordinal(index)}のキーの時刻`} value={numericText(item[0])} disabled={disabled} onCommit={numeric(index, 0)} />
+          <CommitField fieldClassName="fx-w64" aria-label={`${ordinal(index)}のキーの値`} value={numericText(item[1])} disabled={disabled} onCommit={numeric(index, 1)} />
           {ease(index)}
           {remove(index)}
         </div>
       ))}
-      {add}
+    </>
+  );
+  if (def.kind !== "number") {
+    return (
+      <>
+        <Curve name={name} label={label} keyTimes={compiledKeys.map((item) => item[0])} />
+        {rows}
+        {buttons}
+      </>
+    );
+  }
+  return (
+    <>
+      <KeysCurve name={name} label={label} def={def} raw={raw} disabled={disabled} selected={chosen} onSelect={setSelected} onDragging={setDragging} write={write} commit={commit} preview={preview} />
+      {key && (
+        <>
+          <span className="fx-caption">選んでいるキー（{ordinal(chosen)}）</span>
+          <div className="fx-row fx-row--top">
+            <CommitField fieldClassName="fx-w64" label="時刻" value={numericText(key[0])} disabled={disabled} onCommit={numeric(chosen, 0)} />
+            <CommitField fieldClassName="fx-w64" label="値" value={numericText(key[1])} disabled={disabled} onCommit={numeric(chosen, 1)} />
+            {chosenEase("次のキーまでの動き")}
+          </div>
+        </>
+      )}
+      {dragging ? (
+        <SnapHint step={scaleOf(def).step} />
+      ) : (
+        <>
+          {buttons}
+          <p className="fx-caption">曲線の上をダブルクリックしても、キーを足せます。</p>
+          {list(rows)}
+        </>
+      )}
     </>
   );
 }
 
 // ---- グラデーション ----
 
-function GradientEditor({ name, def, raw, write }: BodyProps): ReactNode {
+function GradientEditor({ name, def, raw, write, commit, preview }: BodyProps): ReactNode {
   const { editable } = useSession();
   const { compiled } = useField();
+  /** 選んでいる色。画面の状態で、ファイルには書かない。ノードを選び直すと、最初の色に戻る。 */
+  const [selected, setSelected] = useState(0);
+  const [hover, setHover] = useState<BandHover | null>(null);
+  const [removing, setRemoving] = useState(false);
   const disabled = !editable;
   const source: JsonValue[] = Array.isArray(raw) ? raw : Array.isArray(def.default) ? def.default : [];
   // 色だけを並べた書き方（等間隔）か、[位置, 色] の書き方か。
-  const paired = source.length > 0 && source.every((stop) => Array.isArray(stop));
-  const stops: { pos: JsonValue; color: JsonValue }[] = source.map((stop, index) =>
-    Array.isArray(stop) ? { pos: stop[0] ?? 0, color: stop[1] ?? "" } : { pos: source.length > 1 ? round4(index / (source.length - 1)) : 0, color: stop },
-  );
+  const view = readGradient(source);
+  const { paired, stops } = view;
   const expr = compiled?.params[name];
   const shown = expr?.kind === "gradient" ? expr.gradient.stops : [];
+  const positions = shown.map((stop) => stop.pos);
 
-  const pairs = (): JsonValue[][] => stops.map((stop) => [stop.pos, stop.color]);
+  const pairs = (): JsonValue[][] => toPairs(stops);
   const setColor = (index: number, color: string): void => {
     write(paired ? pairs().map((pair, i) => (i === index ? [pair[0]!, color] : pair)) : stops.map((stop, i) => (i === index ? color : stop.color)));
   };
   const setPosition = (index: number, pos: JsonValue): void => write(pairs().map((pair, i) => (i === index ? [pos, pair[1]!] : pair)));
 
-  /** 色を足す。最後の 2 色の間に、その中間の色を入れる。グラデーションの見た目は変わらない。 */
+  /** 色を足す。最後の 2 色の間に、その中間の色を入れる。グラデーションの見た目は変わらない。足した色を選ぶ。 */
   const addStop = (): void => {
     const before = shown[shown.length - 2];
     const last = shown[shown.length - 1];
@@ -888,51 +972,82 @@ function GradientEditor({ name, def, raw, write }: BodyProps): ReactNode {
     if (!before || !last || !lastPair) return;
     const middle = last.color.map((value, channel) => (value + before.color[channel]!) / 2);
     write([...pairs().slice(0, -1), [round4((before.pos + last.pos) / 2), colorToHex(middle)], lastPair]);
+    setSelected(stops.length - 1);
   };
 
-  /**
-   * 色を消す。残りの色の位置は変えない。色だけを並べた書き方（等間隔）は、消した後も等間隔になるときだけ、そのまま。
-   * そうでなければ、[位置, 色] の書き方に直す。色は 2 個以上要るので、最後の 2 個は消せない。
-   */
-  const removeStop = (index: number): void => {
-    const rest = stops.filter((_, i) => i !== index);
-    const even = !paired && rest.every((stop, i) => typeof stop.pos === "number" && Math.abs(stop.pos - (rest.length > 1 ? i / (rest.length - 1) : 0)) < 1e-6);
-    write(even ? rest.map((stop) => stop.color) : rest.map((stop) => [stop.pos, stop.color]));
+  /** 色を消す（規則は model/gradient の removeStop）。色は 2 個以上要るので、最後の 2 個は消せない。 */
+  const remove = (index: number): void => {
+    write(removeStop(view, index));
+    if (selected >= index && selected > 0) setSelected(selected - 1);
   };
 
-  const css = shown.map((stop) => `${colorToHex(stop.color)} ${round4(stop.pos * 100)}%`).join(", ");
+  const chosen = Math.max(0, Math.min(selected, stops.length - 1));
+  const stop = stops[chosen];
+  const text = stop && typeof stop.color === "string" ? stop.color : "";
+  const hex = shown[chosen] ? colorToHex(shown[chosen].color) : parseColor(text) ? text : null;
+
   return (
     <>
-      <div className="fx-band fx-checker" role="img" aria-label="グラデーション">
-        {shown.length > 0 && <span style={{ background: `linear-gradient(to right, ${css})` }} />}
-      </div>
-      <div className="fx-columns">
-        <span className="fx-w64">位置</span>
-        <span>色</span>
-        <span className="fx-w20" />
-      </div>
-      {stops.map((stop, index) => (
-        <div className="fx-row" key={index}>
-          <CommitField
-            fieldClassName="fx-w64"
-            aria-label={`${ordinal(index)}の位置`}
-            value={numericText(stop.pos)}
-            disabled={disabled}
-            onCommit={(text) => {
-              if (text.trim() === "") return false;
-              setPosition(index, numericValue(text));
-              return true;
-            }}
-          />
-          <ColorCell value={stop.color} shown={shown[index] ? colorToHex(shown[index].color) : null} label={`${ordinal(index)}の色`} disabled={disabled} onCommit={(text) => setColor(index, text)} />
-          <RemoveButton label={`${ordinal(index)}の色を削除`} disabled={disabled || stops.length <= 2} onClick={() => removeStop(index)} />
+      <GradientBand view={view} shown={shown} disabled={disabled} selected={chosen} onSelect={setSelected} onHover={setHover} onRemoving={setRemoving} write={write} commit={commit} preview={preview} />
+      {stop && (
+        <div className="fx-slot">
+          <div className="fx-slot__item" style={hover ? { visibility: "hidden" } : undefined}>
+            <span className="fx-caption">{removing ? "指を離すと、この色を削除します。" : `選んでいる色（${ordinal(chosen)}）`}</span>
+            <div className="fx-row fx-row--top">
+              <CommitField
+                fieldClassName="fx-w64"
+                label="位置"
+                value={numericText(stop.pos)}
+                disabled={disabled}
+                onCommit={(next) => {
+                  const pos = parseNumber(next);
+                  if (pos === null) return false;
+                  // 隣の色は、追い越せない。0〜1 の中。計算した位置が分からない間（検証を通っていない）は、書いたとおりに書く。
+                  if (positions.length === stops.length) write(moveStop(stops, positions, chosen, Math.min(1, Math.max(0, pos))));
+                  else setPosition(chosen, pos);
+                  return true;
+                }}
+              />
+              <ChosenColor value={stop.color} shown={hex} disabled={disabled} onChange={(color) => setColor(chosen, color)} />
+            </div>
+            {colorKind(stop.color) === "expr" && <span className="fx-caption fx-mono">= {hex ?? "—"}</span>}
+          </div>
+          {hover && <HoverInfo hover={hover} unit="位置" note="クリックすると、この位置に、この色を足します（絵は変わりません）。" />}
         </div>
-      ))}
-      <div className="fx-row">
+      )}
+      <div className="fx-row fx-row--tight">
         <Button variant="ghost" size="sm" iconStart="plus" disabled={disabled || shown.length < 2} onClick={addStop}>
           色を追加
         </Button>
+        <Button variant="ghost" size="sm" disabled={disabled || stops.length <= 2} onClick={() => remove(chosen)}>
+          この色を削除
+        </Button>
       </div>
+      <p className="fx-caption">つまみを横に引くと、位置が変わります。隣のつまみは、追い越せません。つまみを帯から下へ引き離すと、その色を削除します。</p>
+      <Disclosure label={`色の一覧（${stops.length} 個）`}>
+        <div className="fx-columns">
+          <span className="fx-w64">位置</span>
+          <span>色</span>
+          <span className="fx-w20" />
+        </div>
+        {stops.map((item, index) => (
+          <div className="fx-row" key={index}>
+            <CommitField
+              fieldClassName="fx-w64"
+              aria-label={`${ordinal(index)}の位置`}
+              value={numericText(item.pos)}
+              disabled={disabled}
+              onCommit={(next) => {
+                if (next.trim() === "") return false;
+                setPosition(index, numericValue(next));
+                return true;
+              }}
+            />
+            <ColorCell value={item.color} shown={shown[index] ? colorToHex(shown[index].color) : null} label={`${ordinal(index)}の色`} disabled={disabled} onCommit={(next) => setColor(index, next)} />
+            <RemoveButton label={`${ordinal(index)}の色を削除`} disabled={disabled || stops.length <= 2} onClick={() => remove(index)} />
+          </div>
+        ))}
+      </Disclosure>
     </>
   );
 }

@@ -1,10 +1,43 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { isAnimatable, registry, timeAt, validateText, type JsonValue, type ParamDef } from "@fxgraph/core";
+import { EASE_NAMES, gradientLut, isAnimatable, registry, timeAt, validateText, type JsonValue, type ParamDef } from "@fxgraph/core";
 import { setNodeValue } from "@fxgraph/core/edit";
 import { tokensToCss } from "../../../scripts/aizome-tokens.mjs";
-import { curvePath, curveX, curveY, sampleCurve, timeOf, valueAt } from "../src/model/curve";
+import {
+  EASE_MENU,
+  KEYS_ORDER,
+  colorHexAt,
+  colorSamples,
+  curvePath,
+  curvePoints,
+  curveSeries,
+  curveX,
+  curveY,
+  easeIconPath,
+  frameAt,
+  frameSpan,
+  insertKey,
+  isEaseName,
+  moveKey,
+  plotBox,
+  plotPath,
+  plotRange,
+  plotTime,
+  plotValue,
+  plotX,
+  plotY,
+  sampleCurve,
+  seriesPoints,
+  snapTime,
+  snapValue,
+  timeOf,
+  valueAt,
+  vec2Range,
+  withKey,
+  withTweenKey,
+} from "../src/model/curve";
+import { colorKind, gradientAt, gradientHexAt, insertStop, moveStop, readGradient, removeStop, toPairs } from "../src/model/gradient";
 import { buildModel, issueNode } from "../src/model/graph";
 import { categoryLabel, sentences, shortLabel, shortSummary } from "../src/model/labels";
 import {
@@ -303,5 +336,249 @@ describe("Aizome のトークン", () => {
     const rules = (file: string): string => readFileSync(`${root}packages/editor/src/${file}`, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
     expect(rules("aizome/components.css")).not.toMatch(/@import|url\(|https?:/);
     expect(rules("styles.css")).not.toMatch(/@import|url\(|https?:/);
+  });
+});
+
+describe("曲線の点を、つまんで直す（SPEC 14.3）", () => {
+  const canvas = { frames: 16, loop: false };
+  const loop = { frames: 16, loop: true };
+
+  it("横は、フレームの時刻に吸いつく。小数 4 桁に丸める。Shift（free）は、吸いつけずに 3 桁", () => {
+    // 16 フレームの 6 フレーム目（0 始まりで 5）は、5 / 15。
+    expect(snapTime(0.34, canvas)).toBe(0.3333);
+    expect(snapTime(0.2, canvas)).toBe(0.2);
+    expect(snapTime(0.99, canvas)).toBe(1);
+    expect(snapTime(-0.2, canvas)).toBe(0);
+    expect(snapTime(1.5, canvas)).toBe(1);
+    // ループは、t が 1 になる手前までがフレーム（1 / 16 刻み）。
+    expect(snapTime(0.34, loop)).toBe(0.3125);
+    expect(snapTime(0.34321, canvas, true)).toBe(0.343);
+    expect(frameSpan(canvas)).toBe(15);
+    expect(frameSpan(loop)).toBe(16);
+    expect(frameSpan({ frames: 1, loop: false })).toBe(1);
+  });
+
+  it("吸いついた時刻から、フレームの番号が分かる", () => {
+    expect(frameAt(0.3333, canvas)).toBe(5);
+    expect(frameAt(0, canvas)).toBe(0);
+    expect(frameAt(1, canvas)).toBe(15);
+    expect(frameAt(0.343, canvas)).toBeNull();
+    expect(frameAt(1, loop)).toBe(16);
+  });
+
+  it("縦は、刻みに吸いつく。厳密な範囲の外へは出ない", () => {
+    expect(snapValue(0.8034, 0.01, false)).toBe(0.8);
+    expect(snapValue(20.3, 1, false)).toBe(20);
+    expect(snapValue(0.12345678, 0.01, true)).toBe(0.1235);
+    expect(snapValue(1.2, 0.01, false, { hardMin: 0, hardMax: 1 })).toBe(1);
+    expect(snapValue(-3, 1, false, { hardMin: 0 })).toBe(0);
+    // 刻みの小数の桁で丸める（0.1 + 0.2 のような誤差を、ファイルに書かない）。
+    expect(snapValue(0.1 + 0.2, 0.1, false)).toBe(0.3);
+    expect(snapValue(0.30000000000000004, 0.001, false)).toBe(0.3);
+  });
+
+  it("縦の範囲は、スライダーの範囲を、曲線が通る値まで広げたもの", () => {
+    expect(plotRange([0, 1], [0.2, 0.9])).toEqual({ min: 0, max: 1 });
+    expect(plotRange([0, 1], [-0.5, 2])).toEqual({ min: -0.5, max: 2 });
+    expect(plotRange([3, 3], [3])).toEqual({ min: 2.5, max: 3.5 });
+    const box = plotBox(288);
+    expect(box).toEqual({ width: 288, height: 140, left: 8, right: 280, top: 16, bottom: 120 });
+    expect(plotX(0.5, box)).toBe(144);
+    expect(plotY(1, { min: 0, max: 1 }, box)).toBe(16);
+    expect(plotY(0, { min: 0, max: 1 }, box)).toBe(120);
+    expect(plotTime(144, box)).toBe(0.5);
+    expect(plotTime(-20, box)).toBe(0);
+    expect(plotValue(68, { min: 0, max: 64 }, box)).toBe(32);
+    expect(plotValue(500, { min: 0, max: 64 }, box)).toBe(0);
+  });
+
+  it("キーは、隣のキーを追い越せない。隣と同じ時刻までは寄せられる", () => {
+    const keys = [[0, 0], [0.2, 1, "outQuad"], [1, 0]];
+    const times = [0, 0.2, 1];
+    expect(moveKey(keys, times, 1, 0.3333, 0.8)).toEqual([[0, 0], [0.3333, 0.8, "outQuad"], [1, 0]]);
+    expect(moveKey(keys, times, 1, 1.4, null)).toEqual([[0, 0], [1, 1, "outQuad"], [1, 0]]);
+    expect(moveKey(keys, times, 2, 0.1, null)).toEqual([[0, 0], [0.2, 1, "outQuad"], [0.2, 0]]);
+    expect(moveKey(keys, times, 0, -1, null)[0]).toEqual([0, 0]);
+    // 値だけ、時刻だけを変えられる（式で書いた側は、変えない）。
+    expect(moveKey([[0, "$power"], [1, 0]], [0, 1], 0, 0.4, null)).toEqual([[0.4, "$power"], [1, 0]]);
+    expect(moveKey([["$speed", 1], [1, 0]], [0.5, 1], 0, null, 0.3)).toEqual([["$speed", 0.3], [1, 0]]);
+    // 元の並びは、書き換えない。
+    expect(keys[1]).toEqual([0.2, 1, "outQuad"]);
+  });
+
+  it("キーを足す。時刻の順に入れ、その区間の動きを引き継ぐ。同じ時刻のキーがあれば、足さない", () => {
+    const keys = [[0, 0, "outExpo"], [0.5, 1], [1, 0]];
+    const times = [0, 0.5, 1];
+    expect(insertKey(keys, times, 0.2, 0.7)).toEqual({ keys: [[0, 0, "outExpo"], [0.2, 0.7, "outExpo"], [0.5, 1], [1, 0]], index: 1, added: true });
+    // 手前のキーに動きを書いていなければ（全体の ease を使う）、足すキーにも書かない。
+    expect(insertKey(keys, times, 0.8, 0.4).keys).toEqual([[0, 0, "outExpo"], [0.5, 1], [0.8, 0.4], [1, 0]]);
+    expect(insertKey(keys, times, 0.5, 9)).toEqual({ keys, index: 1, added: false });
+    // 最初のキーより前、最後のキーより後にも足せる。
+    expect(insertKey([[0.3, 1], [0.6, 0]], [0.3, 0.6], 0.1, 1)).toMatchObject({ keys: [[0.1, 1], [0.3, 1], [0.6, 0]], index: 0 });
+    expect(insertKey([[0.3, 1, "step"], [0.6, 0]], [0.3, 0.6], 0.9, 0)).toMatchObject({ keys: [[0.3, 1, "step"], [0.6, 0], [0.9, 0]], index: 2 });
+  });
+
+  it("曲線の点の並びに、角になる時刻を入れる。値が跳ぶ所は、縦の線になる", () => {
+    const fade = validateText(setNodeValue(shockwave, registry, "fade", "opacity", { keys: [[0, 0], [0.5, 1], [0.5, 0.2], [1, 0]] }), registry).graph!.nodes.fade!;
+    const points = curvePoints(fade, "opacity", canvas, [0, 0.5, 0.5, 1])!;
+    expect(points[0]).toEqual([0, 0]);
+    expect(points.at(-1)).toEqual([1, 0]);
+    const at = (t: number): number => points.find((point) => point[0] === t)![1];
+    // 同じ時刻のキーでは、後のキーの値になる。その直前は、前のキーの値。
+    expect(at(0.5)).toBe(0.2);
+    expect(points.find((point) => point[0] < 0.5 && point[0] > 0.4999)![1]).toBeCloseTo(1, 4);
+    const range = plotRange([0, 1], points.map((point) => point[1]));
+    expect(plotPath(points, range, plotBox(288)).startsWith("M 8 120 L ")).toBe(true);
+    // 数値でないパラメータには、曲線を出さない。
+    expect(curvePoints(validateText(shockwave, registry).graph!.nodes.tint!, "stops", canvas)).toBeNull();
+  });
+
+  it("動きのメニューは、10 種類を、入りと出が横に並ぶ順に出す。形は、core の ease から描く", () => {
+    expect([...EASE_MENU].sort()).toEqual([...EASE_NAMES].sort());
+    expect(EASE_MENU.slice(0, 4)).toEqual(["linear", "step", "inQuad", "outQuad"]);
+    expect(easeIconPath("linear")).toBe("M 3 21 L 37 3");
+    expect(easeIconPath("step")).toBe("M 3 21 L 37 21 L 37 3");
+    for (const name of EASE_MENU) {
+      const path = easeIconPath(name);
+      expect(path.startsWith("M 3 21 "), name).toBe(true);
+      expect(path.endsWith(" 37 3"), name).toBe(true);
+    }
+    expect(isEaseName("outExpo")).toBe(true);
+    expect(isEaseName("bounce")).toBe(false);
+  });
+
+  it("tween のキーは、決まった順に足す。既定値と同じ値は、書かない", () => {
+    const tween = { from: 1, to: 0 };
+    expect(withTweenKey(tween, "start", 0, 0)).toBe(tween);
+    expect(Object.keys(withTweenKey(tween, "start", 0.2, 0))).toEqual(["from", "to", "start"]);
+    expect(Object.keys(withTweenKey({ from: 1, to: 0, ease: "outQuad" }, "end", 0.8, 1))).toEqual(["from", "to", "end", "ease"]);
+    expect(withTweenKey({ from: 1, to: 0, start: 0.5 }, "start", 0, 0)).toEqual({ from: 1, to: 0, start: 0 });
+    expect(Object.keys(withKey({ ease: "linear" }, KEYS_ORDER, "keys", []))).toEqual(["keys", "ease"]);
+  });
+});
+
+describe("色の帯を、つまみで直す（SPEC 14.3）", () => {
+  const stopsOf = (text: string) => {
+    const expr = validateText(text, registry).graph!.nodes.tint!.params.stops!;
+    if (expr.kind !== "gradient") throw new Error("gradient ではありません");
+    return expr.gradient.stops;
+  };
+
+  it("色だけを並べた書き方と、[位置, 色] の書き方を読む。色の種類を見分ける", () => {
+    expect(readGradient(["#00000000", "$color", "#ffffff"])).toEqual({
+      paired: false,
+      stops: [
+        { pos: 0, color: "#00000000" },
+        { pos: 0.5, color: "$color" },
+        { pos: 1, color: "#ffffff" },
+      ],
+    });
+    const paired = readGradient([[0, "#000"], [0.3, "darken($color, 0.4)"]]);
+    expect(paired.paired).toBe(true);
+    expect(toPairs(paired.stops)).toEqual([[0, "#000"], [0.3, "darken($color, 0.4)"]]);
+    expect(colorKind("#ff5500")).toBe("value");
+    expect(colorKind("$color")).toBe("param");
+    expect(colorKind("darken($color, 0.4)")).toBe("expr");
+    expect(colorKind("alpha($color, 0.5)")).toBe("expr");
+  });
+
+  it("ある位置の色は、プリマルチプライドで補間した色（core の表と同じ）", () => {
+    const stops = stopsOf(shockwave);
+    // 透明（位置 0）と #ffb347（位置 0.5）の間。色はそのままで、アルファだけが半分になる。
+    expect(gradientHexAt(stops, 0.25)).toBe("#ffb34780");
+    expect(gradientHexAt(stops, 0)).toBe("#00000000");
+    expect(gradientHexAt(stops, 0.5)).toBe("#ffb347");
+    expect(gradientHexAt(stops, 2)).toBe("#ffffff");
+    const lut = gradientLut({ stops }, 256);
+    for (const index of [0, 37, 128, 200, 255]) {
+      const color = gradientAt(stops, index / 255);
+      for (let channel = 0; channel < 4; channel++) expect(color[channel]).toBeCloseTo(lut[index * 4 + channel]!, 5);
+    }
+  });
+
+  it("色を動かすと、[位置, 色] の書き方になる。隣の色は、追い越せない", () => {
+    const { stops } = readGradient(["#00000000", "$color", "#ffffff"]);
+    const positions = [0, 0.5, 1];
+    expect(moveStop(stops, positions, 1, 0.62)).toEqual([[0, "#00000000"], [0.62, "$color"], [1, "#ffffff"]]);
+    expect(moveStop(stops, positions, 1, 1.4)).toEqual([[0, "#00000000"], [1, "$color"], [1, "#ffffff"]]);
+    expect(moveStop(stops, positions, 2, 0.1)).toEqual([[0, "#00000000"], [0.5, "$color"], [0.5, "#ffffff"]]);
+    expect(moveStop(stops, positions, 0, -0.3)).toEqual([[0, "#00000000"], [0.5, "$color"], [1, "#ffffff"]]);
+  });
+
+  it("色を足す。位置の順に入れる。足しても、絵は変わらない", () => {
+    const view = readGradient(["#00000000", "$color", "#ffffff"]);
+    const before = stopsOf(shockwave);
+    const result = insertStop(view.stops, [0, 0.5, 1], 0.75, gradientHexAt(before, 0.75));
+    expect(result).toEqual({ stops: [[0, "#00000000"], [0.5, "$color"], [0.75, "#ffd9a3"], [1, "#ffffff"]], index: 2 });
+    const after = stopsOf(setNodeValue(shockwave, registry, "tint", "stops", result.stops));
+    const a = gradientLut({ stops: before }, 64);
+    const b = gradientLut({ stops: after }, 64);
+    // 足した色は 8 ビットに丸めるので、その分（1 階調の半分）だけの差は出る。
+    for (let i = 0; i < a.length; i++) expect(Math.abs(a[i]! - b[i]!)).toBeLessThan(1 / 255);
+    // 同じ位置に足すと、その色の後ろに入る。
+    expect(insertStop(view.stops, [0, 0.5, 1], 0.5, "#123456").index).toBe(2);
+  });
+
+  it("色を消す。残りの色の位置は変えない", () => {
+    expect(removeStop(readGradient([[0, "#000"], [0.25, "#111"], [0.5, "#222"], [1, "#fff"]]), 1)).toEqual([[0, "#000"], [0.5, "#222"], [1, "#fff"]]);
+    // 色だけを並べた書き方は、消した後も等間隔になるときだけ、そのまま。
+    expect(removeStop(readGradient(["#000", "#888", "#fff"]), 1)).toEqual(["#000", "#fff"]);
+    expect(removeStop(readGradient(["#000", "#888", "#fff"]), 0)).toEqual([[0.5, "#888"], [1, "#fff"]]);
+  });
+});
+
+describe("vec2 と色の動きを、つまんで直す（SPEC 14.3）", () => {
+  const canvas = { frames: 16, loop: false };
+  const withCenter = (value: JsonValue) => validateText(setNodeValue(shockwave, registry, "ring", "center", value), registry).graph!.nodes.ring!;
+  const withColor = (value: JsonValue) => validateText(setNodeValue(shockwave, registry, "glow", "color", value), registry).graph!.nodes.glow!;
+
+  it("vec2 の縦の範囲は、既定値から決める（スライダーの範囲がないときと同じ決め方）", () => {
+    expect(vec2Range([0.5, 0.5])).toEqual([0, 1]);
+    expect(vec2Range([0, 0])).toEqual([0, 1]);
+    expect(vec2Range([1, 1])).toEqual([0, 2]);
+    expect(vec2Range([0.5, 3])).toEqual([0, 6]);
+    expect(vec2Range([-1, 0.2])).toEqual([-2, 1]);
+  });
+
+  it("vec2 のトゥイーンは、低い枠に描く", () => {
+    expect(plotBox(288, true)).toEqual({ width: 288, height: 110, left: 8, right: 280, top: 14, bottom: 94 });
+    expect(plotY(0.5, { min: 0, max: 1 }, plotBox(288, true))).toBe(54);
+  });
+
+  it("vec2 の曲線は、X と Y の 2 本。数値の曲線は 1 本", () => {
+    const ring = withCenter({ keys: [[0, [0.5, 0.6]], [0.5, [0.5, 0.3]], [1, [0.5, 0.6]]] });
+    const data = curveSeries(ring, "center", canvas, [0, 0.5, 1])!;
+    expect(data.series).toHaveLength(2);
+    expect(data.series[0]!.every((x) => x === 0.5)).toBe(true);
+    const y = seriesPoints(data, 1);
+    expect(y[0]).toEqual([0, 0.6]);
+    expect(y.find((point) => point[0] === 0.5)).toEqual([0.5, 0.3]);
+    expect(y.at(-1)).toEqual([1, 0.6]);
+    // 数値だけの形は、vec2 を受け付けない。
+    expect(curvePoints(ring, "center", canvas)).toBeNull();
+    expect(curveSeries(validateText(shockwave, registry).graph!.nodes.fade!, "opacity", canvas)!.series).toHaveLength(1);
+    expect(curveSeries(validateText(shockwave, registry).graph!.nodes.tint!, "stops", canvas)).toBeNull();
+  });
+
+  it("vec2 のキーは、成分ごとに値を変える。時刻は、X と Y で 1 つ", () => {
+    const keys = [[0, [0.5, 0.6]], [0.5, [0.5, 0.3], "outQuad"], [1, [0.5, 0.6]]];
+    expect(moveKey(keys, [0, 0.5, 1], 1, 0.6, [0.5, 0.15])).toEqual([[0, [0.5, 0.6]], [0.6, [0.5, 0.15], "outQuad"], [1, [0.5, 0.6]]]);
+    expect(insertKey(keys, [0, 0.5, 1], 0.8, [0.5, 0.48])).toMatchObject({ keys: [[0, [0.5, 0.6]], [0.5, [0.5, 0.3], "outQuad"], [0.8, [0.5, 0.48], "outQuad"], [1, [0.5, 0.6]]], index: 2 });
+  });
+
+  it("色の動きは、時刻と色の並びにして、横が時間の帯に描く。ある時刻の色は、その時の色", () => {
+    const glow = withColor({ keys: [[0, "#ffffff"], [0.3, "$color"], [1, "#ffb34700"]] });
+    const samples = colorSamples(glow, "color", canvas, [0, 0.3, 1])!;
+    expect(samples[0]).toEqual([0, "#ffffff"]);
+    expect(samples.find((sample) => sample[0] === 0.3)).toEqual([0.3, "#ffb347"]);
+    expect(samples.at(-1)).toEqual([1, "#00000000"]);
+    // 時刻の順に並ぶ。
+    expect(samples.every((sample, index) => index === 0 || sample[0] > samples[index - 1]![0])).toBe(true);
+    // 設計キャンバスの絵と同じ値（t = 0.4 で、#ffb347 が少し透ける）。
+    expect(colorHexAt(glow, "color", 0.4, canvas)).toBe("#ffb347db");
+    expect(colorHexAt(withColor({ from: "#ffffff", to: "$color" }), "color", 0.4, canvas)).toBe("#ffe1b5");
+    // 色でないパラメータには、帯を出さない。
+    expect(colorSamples(glow, "radiusPx", canvas)).toBeNull();
+    expect(colorHexAt(glow, "radiusPx", 0, canvas)).toBeNull();
   });
 });

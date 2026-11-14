@@ -581,7 +581,9 @@ describe("エディタの画面（ヘッドレス Chromium）", () => {
     await page.keyboard.press("Enter");
     text = await saved();
     expect(text).toContain('"radiusPx": { "from": 9, "to": 2 }');
-    expect(await page.locator('[data-field="radiusPx"] .fx-curve').count()).toBe(1);
+    // 数値のトゥイーンには、点をつまんで直せる曲線が出る（SPEC 14.3）。
+    expect(await page.locator('[data-field="radiusPx"] .fx-plot').count()).toBe(1);
+    expect(await page.locator('[data-field="radiusPx"] [data-point]').count()).toBe(2);
 
     // 配線を変える。noise の出力から、tint の in へ線を引く。
     const from = (await page.locator('[data-node="noise"] .react-flow__handle.source').boundingBox())!;
@@ -682,6 +684,9 @@ describe("エディタの画面（ヘッドレス Chromium）", () => {
     await button("色を追加").click();
     text = await saved();
     expect(text).toContain('"stops": [[0, "#00000000"], [0.5, "$color"], [0.75, "#ffd9a3"], [1, "#ffffff"]]');
+    // 1 色 1 行の並びは、折りたたんである（SPEC 14.3）。開いて、行のボタンで消す。
+    expect(await page.locator(".fx-remove").count()).toBe(0);
+    await button("色の一覧（4 個）").click();
     expect(await page.locator(".fx-remove").count()).toBe(4);
     await button("3 つ目の色を削除").click();
     text = await saved();
@@ -711,12 +716,602 @@ describe("エディタの画面（ヘッドレス Chromium）", () => {
     await button("キーを追加").click();
     text = await saved();
     expect(text).toContain('"radiusPx": { "keys": [[0, 6], [0.5, 6], [1, 6]] }');
+    await button("キーの一覧（3 個）").click();
     await button("2 つ目のキーを削除").click();
     await button("2 つ目のキーを削除").click();
     text = await saved();
     expect(text).toContain('"radiusPx": { "keys": [[0, 6]] }');
     expect(await button("1 つ目のキーを削除").isDisabled()).toBe(true);
     expect(runCli("validate", file).stdout).toContain("ok ");
+  });
+
+  // ---- 曲線と色の帯を、つまんで直す（SPEC 14.3） ----
+
+  interface Point {
+    x: number;
+    y: number;
+  }
+  const centerOf = async (locator: ReturnType<Page["locator"]>): Promise<Point> => {
+    const box = (await locator.boundingBox())!;
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  };
+  /** 曲線の枠の中の位置。t は時刻、value は値。min と max は、縦の範囲。compact は、低い枠（vec2 のトゥイーン）。 */
+  const plotAt = async (field: string, t: number, value: number, min: number, max: number, compact = false): Promise<Point> => {
+    const box = (await page.locator(`[data-field="${field}"] .fx-plot`).boundingBox())!;
+    const [bottom, height] = compact ? [94, 80] : [120, 104];
+    return { x: box.x + 8 + (box.width - 16) * t, y: box.y + bottom - height * ((value - min) / (max - min)) };
+  };
+  /** つまんで動かす。hold は、指を離す前に確かめること。 */
+  const dragTo = async (from: Point, to: Point, hold?: () => Promise<void>, modifier?: "Shift"): Promise<void> => {
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    if (modifier) await page.keyboard.down(modifier);
+    await page.mouse.move((from.x + to.x) / 2, (from.y + to.y) / 2, { steps: 3 });
+    await page.mouse.move(to.x, to.y, { steps: 3 });
+    if (hold) await hold();
+    await page.mouse.up();
+    if (modifier) await page.keyboard.up(modifier);
+  };
+  const lineOf = (text: string, id: string): string => text.split("\n").find((line) => line.includes(`"${id}":`))!.trim();
+
+  it("トゥイーンの点をつまんで直す。つまんでいる間はファイルに書かず、指を離すと 1 回で書く。元に戻すのも 1 回（SPEC 14.3）", async () => {
+    await openEditor("shockwave.fx.json");
+    await button("グラフ").click();
+    await page.locator('[data-node="out"] canvas').waitFor();
+    await page.locator('[data-node="fade"]').click();
+    const field = page.locator('[data-field="opacity"]');
+    const start = field.getByRole("button", { name: /^始まりの点/ });
+    const end = field.getByRole("button", { name: /^終わりの点/ });
+    expect(await start.getAttribute("aria-label")).toBe("始まりの点。時刻 0.5、値 1");
+    const mini = (): Promise<string> => page.evaluate('document.querySelector(".fx-mini__view canvas").toDataURL()');
+    const before = await mini();
+
+    // 始まりの点を、時刻 0.2（16 フレームの 4 フレーム目）、値 0.8 へ。横はフレームに、縦は 0.01 刻みに吸いつく。
+    await dragTo(await centerOf(start), await plotAt("opacity", 0.21, 0.803, 0, 1), async () => {
+      // つまんでいる間は、画面とプレビューだけが変わる。ファイルは変わらない。
+      expect(readFileSync(file, "utf8")).toBe(shockwave);
+      expect(await field.locator(".fx-plot__tip").textContent()).toBe("時刻 0.20　値 0.80");
+      expect(await field.locator(".fx-plot__ghost").count()).toBe(1);
+      expect(await field.getByText("フレーム 4（t = 0.20）に吸いついています").count()).toBe(1);
+      expect(await page.getByLabel("始まり", { exact: true }).inputValue()).toBe("0.2");
+      expect(await page.getByLabel("開始値").inputValue()).toBe("0.8");
+      expect(await mini()).not.toBe(before);
+    });
+    let text = await saved();
+    // 書いていなかった値は書かず、変えていない値（end の 1.0）は、書き方も変えない。
+    expect(changedLines(shockwave, text)).toEqual(['    "fade":  { "type": "color.opacity", "in": "glow", "opacity": { "from": 0.8, "to": 0, "start": 0.2, "end": 1.0 } },']);
+    expect(await field.locator(".fx-plot__tip").count()).toBe(0);
+
+    // 元に戻すのは 1 回。やり直すのも 1 回。
+    await button("元に戻す").click();
+    expect(await saved()).toBe(shockwave);
+    expect(await mini()).toBe(before);
+    await button("やり直す").click();
+    text = await saved();
+    expect(lineOf(text, "fade")).toContain('"from": 0.8, "to": 0, "start": 0.2, "end": 1.0');
+
+    // 終わりの点は、始まりより手前へは行かない。1 フレームより近くへも、寄せられない（0.2 + 1/15）。
+    await dragTo(await centerOf(end), await plotAt("opacity", 0, 0, 0, 1));
+    text = await saved();
+    expect(lineOf(text, "fade")).toContain('"from": 0.8, "to": 0, "start": 0.2, "end": 0.2667');
+    await button("元に戻す").click();
+    await saved();
+
+    // 押しただけ（動かしていない）では、何も書かない。
+    const once = await centerOf(start);
+    await page.mouse.click(once.x, once.y);
+    expect(await start.getAttribute("aria-pressed")).toBe("true");
+    expect(lineOf(await saved(), "fade")).toContain('"from": 0.8, "to": 0, "start": 0.2, "end": 1.0');
+
+    // キーボード。左右の矢印で 1 フレーム、上下の矢印で 1 刻み。
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowDown");
+    text = await saved();
+    expect(lineOf(text, "fade")).toContain('"from": 0.79, "to": 0, "start": 0.2667, "end": 1.0');
+
+    // つまんでいる途中で Esc を押すと、やめる（何も書かない）。
+    await dragTo(await centerOf(start), await plotAt("opacity", 0.6, 0.3, 0, 1), async () => {
+      await page.keyboard.press("Escape");
+      expect(await field.locator(".fx-plot__tip").count()).toBe(0);
+    });
+    expect(await saved()).toBe(text);
+
+    // 動きは、曲線の形を見て選ぶ。10 種類を、2 列に並べる。
+    await field.getByRole("button", { name: /^動き/ }).click();
+    expect(await page.locator(".fx-ease-menu [role=menuitemradio]").allTextContents()).toEqual(["linear", "step", "inQuad", "outQuad", "inCubic", "outCubic", "inExpo", "outExpo", "inOutQuad", "inOutCubic"]);
+    expect(await page.locator(".fx-ease-menu svg path").count()).toBe(10);
+    await page.getByRole("menuitemradio", { name: "outCubic", exact: true }).click();
+    text = await saved();
+    // キーが増えるので、その値（opacity）の全体を書き直す。変わるのは、同じ 1 行。
+    expect(lineOf(text, "fade")).toContain('"opacity": { "from": 0.79, "to": 0, "start": 0.2667, "end": 1, "ease": "outCubic" }');
+    expect(changedLines(shockwave, text)).toHaveLength(1);
+    expect(runCli("validate", file).stdout).toContain("ok ");
+    if (process.env.EDITOR_SCREENSHOT) await page.screenshot({ path: `${process.env.EDITOR_SCREENSHOT}-tween.png` });
+  });
+
+  it("キーの点をつまんで直す。足す、消す、隣のキーは追い越せない。Shift で吸いつきを外す（SPEC 14.3）", async () => {
+    await openEditor("shockwave.fx.json");
+    await button("グラフ").click();
+    await page.locator('[data-node="out"] canvas').waitFor();
+    await page.locator('[data-node="glow"]').click();
+    const field = page.locator('[data-field="radiusPx"]');
+    await field.getByLabel("値の種類").click();
+    await page.getByRole("menuitemradio", { name: /キー/ }).click();
+    let text = await saved();
+    expect(lineOf(text, "glow")).toContain('"radiusPx": { "keys": [[0, 6], [1, 6]] }');
+    const key = (index: number) => field.locator(`[data-point="key"][data-index="${index}"]`);
+    expect(await field.locator('[data-point="key"]').count()).toBe(2);
+    // 縦の範囲は、スライダーの範囲（0〜64 px）。
+    expect(await field.locator(".fx-plot__text").allTextContents()).toEqual(["64", "0", "0", "0.5", "1"]);
+
+    // 曲線の上をダブルクリックすると、その時刻（フレームに吸いつく）に、今の曲線の値で、キーを足す。足したキーを選ぶ。
+    const empty = await plotAt("radiusPx", 0.41, 30, 0, 64);
+    await page.mouse.dblclick(empty.x, empty.y);
+    text = await saved();
+    expect(lineOf(text, "glow")).toContain('"radiusPx": { "keys": [[0, 6], [0.4, 6], [1, 6]] }');
+    expect(await field.getByText("選んでいるキー（2 つ目）").count()).toBe(1);
+    expect(await key(1).getAttribute("aria-pressed")).toBe("true");
+    const added = text;
+
+    // 2 つ目のキーを、時刻 0.6、値 20 へ。縦は、スライダーの刻み（1 px）に吸いつく。
+    await dragTo(await centerOf(key(1)), await plotAt("radiusPx", 0.61, 20.3, 0, 64), async () => {
+      expect(readFileSync(file, "utf8")).toBe(added);
+      expect(await field.locator(".fx-plot__tip").textContent()).toBe("時刻 0.60　値 20.00");
+      expect(await field.getByText("フレーム 10（t = 0.60）に吸いついています").count()).toBe(1);
+      // つまんでいる間は、ボタンと一覧の代わりに、吸いつきの説明を出す。
+      expect(await field.getByText(/Shift を押している間は、吸いつきません/).count()).toBe(1);
+      expect(await button("キーを追加").count()).toBe(0);
+    });
+    text = await saved();
+    expect(lineOf(text, "glow")).toContain('"radiusPx": { "keys": [[0, 6], [0.6, 20], [1, 6]] }');
+    expect(await page.getByLabel("時刻", { exact: true }).inputValue()).toBe("0.6");
+    expect(await page.getByLabel("値", { exact: true }).inputValue()).toBe("20");
+    await button("元に戻す").click();
+    expect(await saved()).toBe(added);
+    await button("やり直す").click();
+    const moved = await saved();
+
+    // 隣のキーは、追い越せない。同じ時刻までは寄せられる。厳密な範囲（0〜64）の外へも、引けない。
+    await dragTo(await centerOf(key(2)), await plotAt("radiusPx", 0.2, 90, 0, 64));
+    text = await saved();
+    expect(lineOf(text, "glow")).toContain('"radiusPx": { "keys": [[0, 6], [0.6, 20], [0.6, 64]] }');
+    await button("元に戻す").click();
+    expect(await saved()).toBe(moved);
+
+    // Shift を押している間は、吸いつかない。時刻は小数 3 桁。
+    await dragTo(await centerOf(key(1)), await plotAt("radiusPx", 0.44, 20.4, 0, 64), undefined, "Shift");
+    text = await saved();
+    const free = /"keys": \[\[0, 6\], \[([0-9.]+), ([0-9.]+)\], \[1, 6\]\]/.exec(lineOf(text, "glow"))!;
+    expect(Math.abs(Number(free[1]) - 0.44)).toBeLessThan(0.005);
+    expect(free[1]!.length).toBeLessThanOrEqual(5);
+    expect(Number(free[1])).not.toBe(0.4667);
+    expect(Math.abs(Number(free[2]) - 20.4)).toBeLessThan(0.4);
+    expect(Number.isInteger(Number(free[2]))).toBe(false);
+    await button("元に戻す").click();
+    expect(await saved()).toBe(moved);
+
+    // キーボード。左右の矢印で 1 フレーム、上下の矢印で 1 刻み。
+    await key(1).focus();
+    await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("ArrowUp");
+    text = await saved();
+    expect(lineOf(text, "glow")).toContain('"radiusPx": { "keys": [[0, 6], [0.5333, 21], [1, 6]] }');
+
+    // 選んだキーの「次のキーまでの動き」。最後のキーには、動きがない。
+    await field.getByRole("button", { name: /^次のキーまでの動き/ }).click();
+    await page.getByRole("menuitemradio", { name: "outExpo", exact: true }).click();
+    text = await saved();
+    expect(lineOf(text, "glow")).toContain('"radiusPx": { "keys": [[0, 6], [0.5333, 21, "outExpo"], [1, 6]] }');
+    const last = await centerOf(key(2));
+    await page.mouse.click(last.x, last.y);
+    expect(await field.getByText("選んでいるキー（3 つ目）").count()).toBe(1);
+    expect(await field.getByRole("button", { name: /^次のキーまでの動き/ }).isDisabled()).toBe(true);
+
+    // 足したキーは、手前のキーの動きを引き継ぐ。
+    const between = await plotAt("radiusPx", 0.8, 30, 0, 64);
+    await page.mouse.dblclick(between.x, between.y);
+    text = await saved();
+    expect(lineOf(text, "glow")).toMatch(/\[0\.5333, 21, "outExpo"\], \[0\.8, [0-9.]+, "outExpo"\], \[1, 6\]\]/);
+
+    // 選んだキーを消す。1 キー 1 行の並びは、折りたたんで残してある。
+    await button("このキーを削除").click();
+    text = await saved();
+    expect(lineOf(text, "glow")).toContain('"radiusPx": { "keys": [[0, 6], [0.5333, 21, "outExpo"], [1, 6]] }');
+    expect(await page.locator(".fx-remove").count()).toBe(0);
+    await button("キーの一覧（3 個）").click();
+    expect(await page.locator(".fx-remove").count()).toBe(3);
+    await page.getByLabel("2 つ目のキーの値").fill("12");
+    await page.keyboard.press("Enter");
+    text = await saved();
+    expect(lineOf(text, "glow")).toContain('[0.5333, 12, "outExpo"]');
+
+    // 変わったのは、glow の 1 行だけ。書き戻したファイルは、検証を通る。
+    expect(changedLines(shockwave, text)).toHaveLength(1);
+    expect(text.split("\n")).toHaveLength(shockwave.split("\n").length);
+    expect(runCli("validate", file).stdout).toContain("ok ");
+    if (process.env.EDITOR_SCREENSHOT) await page.screenshot({ path: `${process.env.EDITOR_SCREENSHOT}-keys.png` });
+  });
+
+  it("色の帯のつまみで、位置を変える、色を足す、消す。色だけを並べた書き方は、動かした時に [位置, 色] に直す（SPEC 14.3）", async () => {
+    await openEditor("shockwave.fx.json");
+    await button("グラフ").click();
+    await page.locator('[data-node="out"] canvas').waitFor();
+    await page.locator('[data-node="tint"]').click();
+    const field = page.locator('[data-field="stops"]');
+    const handle = (index: number) => field.locator(`.fx-gradient__handle[data-index="${index}"]`);
+    const band = field.locator(".fx-gradient__band");
+    /** 帯の中の位置。 */
+    const bandAt = async (pos: number, dy = 14): Promise<Point> => {
+      const box = (await band.boundingBox())!;
+      return { x: box.x + box.width * pos, y: box.y + dy };
+    };
+    expect(await field.locator("button.fx-gradient__handle").count()).toBe(3);
+    expect(await handle(1).getAttribute("aria-label")).toBe("2 つ目の色。位置 0.5。調整値 $color");
+    // 調整値の色のつまみの下に、「$」の印を出す。
+    expect(await field.locator(".fx-gradient__mark").allTextContents()).toEqual(["$"]);
+
+    // 2 つ目のつまみを、0.62 へ。つまんでいる間は、ファイルに書かない。動かす前の位置に、点線のつまみを残す。
+    const grab = await centerOf(handle(1));
+    await dragTo(grab, { x: (await bandAt(0.62)).x, y: grab.y }, async () => {
+      expect(readFileSync(file, "utf8")).toBe(shockwave);
+      expect(await handle(1).getAttribute("aria-label")).toBe("2 つ目の色。位置 0.62。調整値 $color");
+      expect(await field.locator(".fx-gradient__handle--still").count()).toBe(1);
+      expect(await page.getByLabel("位置", { exact: true }).inputValue()).toBe("0.62");
+    });
+    let text = await saved();
+    // 色だけを並べた書き方（等間隔）は、[位置, 色] の書き方に直す。変わるのは、そのグラデーションの 1 か所だけ。
+    expect(changedLines(shockwave, text)).toEqual(['    "tint":  { "type": "color.ramp", "in": "warp", "stops": [[0, "#00000000"], [0.62, "$color"], [1, "#ffffff"]] },']);
+    await button("元に戻す").click();
+    expect(await saved()).toBe(shockwave);
+
+    // 押しただけ（動かしていない）では、書き方を変えない。
+    await page.mouse.click(grab.x, grab.y);
+    expect(await handle(1).getAttribute("aria-pressed")).toBe("true");
+    expect(await field.getByText("選んでいる色（2 つ目）").count()).toBe(1);
+    expect(await saved()).toBe(shockwave);
+
+    // 帯の上にポインタを置くと、足す位置と、その位置の今の色を出す。クリックすると、そこに足す（絵は変わらない）。
+    const over = await bandAt(0.25);
+    await page.mouse.move(over.x, over.y);
+    expect(await field.getByText("位置 0.25　#ffb34780").count()).toBe(1);
+    expect(await field.locator(".fx-gradient__line").count()).toBe(1);
+    await page.mouse.click(over.x, over.y);
+    text = await saved();
+    expect(lineOf(text, "tint")).toContain('"stops": [[0, "#00000000"], [0.25, "#ffb34780"], [0.5, "$color"], [1, "#ffffff"]]');
+    expect(await field.locator("button.fx-gradient__handle").count()).toBe(4);
+    await page.mouse.move(over.x, over.y + 200);
+    expect(await field.getByText("選んでいる色（2 つ目）").count()).toBe(1);
+    expect(await page.getByLabel("色", { exact: true }).inputValue()).toBe("#ffb34780");
+
+    // 隣のつまみは、追い越せない。同じ位置までは寄せられる。
+    const second = await centerOf(handle(1));
+    await dragTo(second, { x: (await bandAt(0.8)).x, y: second.y });
+    text = await saved();
+    expect(lineOf(text, "tint")).toContain('"stops": [[0, "#00000000"], [0.5, "#ffb34780"], [0.5, "$color"], [1, "#ffffff"]]');
+    await button("元に戻す").click();
+    const four = await saved();
+
+    // キーボード。左右の矢印で 0.01。
+    await handle(1).focus();
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowRight");
+    text = await saved();
+    expect(lineOf(text, "tint")).toContain('[0.27, "#ffb34780"]');
+    await button("元に戻す").click();
+    expect(await saved()).toBe(four);
+
+    // つまみを、帯から下へ引き離すと、その色を消す。元に戻すのは 1 回。
+    const away = await centerOf(handle(1));
+    await dragTo(away, { x: away.x + 6, y: away.y + 70 }, async () => {
+      expect(readFileSync(file, "utf8")).toBe(four);
+      expect(await field.getByText("指を離すと、この色を削除します。").count()).toBe(1);
+      expect(await handle(1).getAttribute("data-removing")).toBe("true");
+    });
+    text = await saved();
+    expect(lineOf(text, "tint")).toContain('"stops": [[0, "#00000000"], [0.5, "$color"], [1, "#ffffff"]]');
+    expect(await field.locator("button.fx-gradient__handle").count()).toBe(3);
+    await button("元に戻す").click();
+    expect(await saved()).toBe(four);
+    await button("やり直す").click();
+    await saved();
+
+    // 選んだ色の「位置」と「色」。「この色を削除」。色は 2 個より少なくできない（引き離しても、消えない）。
+    await page.getByLabel("位置", { exact: true }).fill("0.4");
+    await page.keyboard.press("Enter");
+    text = await saved();
+    expect(lineOf(text, "tint")).toContain('"stops": [[0, "#00000000"], [0.4, "$color"], [1, "#ffffff"]]');
+    await button("この色を削除").click();
+    text = await saved();
+    expect(lineOf(text, "tint")).toContain('"stops": [[0, "#00000000"], [1, "#ffffff"]]');
+    expect(await button("この色を削除").isDisabled()).toBe(true);
+    const lastTwo = await centerOf(handle(1));
+    await dragTo(lastTwo, { x: lastTwo.x - 40, y: lastTwo.y + 70 });
+    text = await saved();
+    // 消えずに、位置だけが変わる（40px 左へ。帯の幅は 272px なので、0.85 前後）。
+    expect(lineOf(text, "tint")).toMatch(/"stops": \[\[0, "#00000000"\], \[0\.8[0-9], "#ffffff"\]\]/);
+
+    // 変わったのは、tint の 1 行だけ。書き戻したファイルは、検証を通る。
+    expect(changedLines(shockwave, text)).toHaveLength(1);
+    expect(runCli("validate", file).stdout).toContain("ok ");
+    if (process.env.EDITOR_SCREENSHOT) await page.screenshot({ path: `${process.env.EDITOR_SCREENSHOT}-gradient.png` });
+  });
+
+  it("vec2 のトゥイーンとキーの点をつまんで直す。成分ごとに点があり、横に引くと、X と Y が一緒に動く（SPEC 14.3）", async () => {
+    await openEditor("shockwave.fx.json");
+    await button("グラフ").click();
+    await page.locator('[data-node="out"] canvas').waitFor();
+
+    // ---- トゥイーン（ring の中心） ----
+    await page.locator('[data-node="ring"]').click();
+    const center = page.locator('[data-field="center"]');
+    await center.getByLabel("値の種類").click();
+    await page.getByRole("menuitemradio", { name: /トゥイーン/ }).click();
+    let text = await saved();
+    expect(lineOf(text, "ring")).toContain('"center": { "from": [0.5, 0.5], "to": [0.5, 0.5] }');
+    const converted = text;
+    const end = (which: "start" | "end", axis: "x" | "y") => center.locator(`[data-point="${which}"][data-axis="${axis}"]`);
+    // 丸い点が、成分ごとに 2 つ。低い枠で、目盛りの数字と、フレームの刻みは出さない。
+    expect(await center.locator("[data-point]").count()).toBe(4);
+    expect(await center.locator(".fx-plot--compact").count()).toBe(1);
+    expect(await center.locator(".fx-plot__ticks").count()).toBe(0);
+    expect(await end("end", "x").getAttribute("aria-label")).toBe("終わりの X の点。時刻 1、値 0.5");
+    // X と Y が同じ値で重なるときは、横へずらして描く（どちらもつまめる）。
+    const overlapX = await centerOf(end("start", "x"));
+    const overlapY = await centerOf(end("start", "y"));
+    expect(Math.abs(overlapX.y - overlapY.y)).toBeLessThan(1);
+    expect(overlapY.x - overlapX.x).toBeGreaterThan(8);
+
+    // 終わりの X の点を、時刻 0.8、値 0.85 へ。縦は、その成分の終了値。横は、終わりの時刻。
+    // 重なっていて、横へずらして描いてある点は、ずらした分だけ、ポインタと時刻がずれる。動かす量で指定する（時刻 1 から 0.8 へ）。
+    const grab = await centerOf(end("end", "x"));
+    const plot = (await center.locator(".fx-plot").boundingBox())!;
+    await dragTo(grab, { x: grab.x + (0.81 - 1) * (plot.width - 16), y: (await plotAt("center", 0.81, 0.853, 0, 1, true)).y }, async () => {
+      expect(readFileSync(file, "utf8")).toBe(converted);
+      expect(await center.locator(".fx-plot__tip").textContent()).toBe("時刻 0.80　X 0.85");
+      // ring には、ほかにもトゥイーン（半径、太さ）があるので、中心の欄の中で探す。
+      expect(await center.getByLabel("終了 X").inputValue()).toBe("0.85");
+      expect(await center.getByLabel("終了 Y").inputValue()).toBe("0.5");
+      expect(await center.getByLabel("終わり", { exact: true }).inputValue()).toBe("0.8");
+    });
+    text = await saved();
+    expect(lineOf(text, "ring")).toContain('"center": { "from": [0.5, 0.5], "to": [0.85, 0.5], "end": 0.8 }');
+    // 最後に触った点に、成分と値を出す。
+    expect(await center.locator(".fx-plot__text").allTextContents()).toEqual(["終了 X 0.85"]);
+    await button("元に戻す").click();
+    expect(await saved()).toBe(converted);
+    await button("やり直す").click();
+    await saved();
+
+    // 始まりの Y の点を、下へ。X は変わらない。時刻は、0 より前へは行かない。
+    await dragTo(await centerOf(end("start", "y")), await plotAt("center", -0.2, 0.2, 0, 1, true));
+    text = await saved();
+    expect(lineOf(text, "ring")).toContain('"center": { "from": [0.5, 0.2], "to": [0.85, 0.5], "end": 0.8 }');
+
+    // キーボード。上下の矢印で、その成分を 1 刻み。左右の矢印で 1 フレーム。
+    await end("end", "y").focus();
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("ArrowLeft");
+    text = await saved();
+    expect(lineOf(text, "ring")).toContain('"center": { "from": [0.5, 0.2], "to": [0.85, 0.51], "end": 0.7333 }');
+
+    // ---- キー（noise の位置） ----
+    await page.locator('[data-node="noise"]').click();
+    const offset = page.locator('[data-field="offset"]');
+    await offset.getByLabel("値の種類").click();
+    await page.getByRole("menuitemradio", { name: /キー/ }).click();
+    text = await saved();
+    expect(lineOf(text, "noise")).toContain('"offset": { "keys": [[0, [0, 0]], [1, [0, 0]]] }');
+    const point = (index: number, axis: "x" | "y") => offset.locator(`[data-point="key"][data-index="${index}"][data-axis="${axis}"]`);
+    // キーごとに、X の点と Y の点。縦の範囲は、既定値から決める（0〜1）。曲線に、X、Y の名前を出す。
+    expect(await offset.locator('[data-point="key"]').count()).toBe(4);
+    expect(await offset.locator(".fx-plot__text").allTextContents()).toEqual(["1", "0", "0", "0.5", "1", "X", "Y"]);
+    expect(await offset.locator(".fx-plot__curve--dashed").count()).toBe(1);
+
+    // ダブルクリックで、その時刻に、今の X と Y で、キーを足す。
+    const empty = await plotAt("offset", 0.41, 0.6, 0, 1);
+    await page.mouse.dblclick(empty.x, empty.y);
+    text = await saved();
+    expect(lineOf(text, "noise")).toContain('"offset": { "keys": [[0, [0, 0]], [0.4, [0, 0]], [1, [0, 0]]] }');
+    expect(await offset.getByText("選んでいるキー（2 つ目）").count()).toBe(1);
+    const added = text;
+
+    // 2 つ目のキーの Y の点を、時刻 0.6、値 0.5 へ。X の点も、同じ時刻へ動く。X の値は変わらない。
+    await dragTo(await centerOf(point(1, "y")), await plotAt("offset", 0.6, 0.5, 0, 1), async () => {
+      expect(readFileSync(file, "utf8")).toBe(added);
+      expect(await offset.locator(".fx-plot__tip").textContent()).toBe("時刻 0.60　Y 0.50");
+      expect(await offset.getByText("フレーム 10（t = 0.60）に吸いついています").count()).toBe(1);
+    });
+    text = await saved();
+    expect(lineOf(text, "noise")).toContain('"offset": { "keys": [[0, [0, 0]], [0.6, [0, 0.5]], [1, [0, 0]]] }');
+    expect(await point(1, "y").getAttribute("aria-pressed")).toBe("true");
+    expect(await point(1, "x").getAttribute("aria-pressed")).toBe("false");
+    const xAfter = await centerOf(point(1, "x"));
+    const yAfter = await centerOf(point(1, "y"));
+    expect(Math.abs(xAfter.x - yAfter.x)).toBeLessThan(1);
+    await button("元に戻す").click();
+    expect(await saved()).toBe(added);
+    await button("やり直す").click();
+    await saved();
+
+    // X の点を、縦に。Y は変わらない。選んだキーの欄は、時刻、X、Y、動き。
+    await dragTo(await centerOf(point(1, "x")), await plotAt("offset", 0.6, 0.25, 0, 1));
+    text = await saved();
+    expect(lineOf(text, "noise")).toContain('"offset": { "keys": [[0, [0, 0]], [0.6, [0.25, 0.5]], [1, [0, 0]]] }');
+    expect(await offset.getByLabel("時刻", { exact: true }).inputValue()).toBe("0.6");
+    expect(await offset.getByLabel("X", { exact: true }).inputValue()).toBe("0.25");
+    expect(await offset.getByLabel("Y", { exact: true }).inputValue()).toBe("0.5");
+    expect(await offset.getByText("実線が X、破線が Y。t = 0.00 のとき X 0.00、Y 0.00").count()).toBe(1);
+
+    // 隣のキーは、追い越せない。3 つ目のキーを、2 つ目より手前へ引くと、同じ時刻で止まる。
+    await dragTo(await centerOf(point(2, "y")), await plotAt("offset", 0.2, 0.9, 0, 1));
+    text = await saved();
+    expect(lineOf(text, "noise")).toContain('"offset": { "keys": [[0, [0, 0]], [0.6, [0.25, 0.5]], [0.6, [0, 0.9]]] }');
+    await button("元に戻す").click();
+    await saved();
+
+    // キーボードと、動きのメニュー。
+    await point(1, "y").focus();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowRight");
+    await offset.getByRole("button", { name: /^次のキーまでの動き/ }).click();
+    await page.getByRole("menuitemradio", { name: "outQuad", exact: true }).click();
+    text = await saved();
+    expect(lineOf(text, "noise")).toContain('"offset": { "keys": [[0, [0, 0]], [0.6667, [0.25, 0.49], "outQuad"], [1, [0, 0]]] }');
+
+    // 選んだキーを消す。1 キー 1 行の並びは、折りたたんで残してある。
+    await button("このキーを削除").click();
+    text = await saved();
+    expect(lineOf(text, "noise")).toContain('"offset": { "keys": [[0, [0, 0]], [1, [0, 0]]] }');
+    await button("キーの一覧（2 個）").click();
+    await page.getByRole("textbox", { name: "2 つ目のキーの X" }).fill("0.5");
+    await page.keyboard.press("Enter");
+    text = await saved();
+    expect(lineOf(text, "noise")).toContain('"offset": { "keys": [[0, [0, 0]], [1, [0.5, 0]]] }');
+
+    // 変わったのは、ring と noise の 2 行だけ。書き戻したファイルは、検証を通る。
+    expect(changedLines(shockwave, text)).toHaveLength(2);
+    expect(text.split("\n")).toHaveLength(shockwave.split("\n").length);
+    expect(runCli("validate", file).stdout).toContain("ok ");
+    if (process.env.EDITOR_SCREENSHOT) await page.screenshot({ path: `${process.env.EDITOR_SCREENSHOT}-vec2.png` });
+  });
+
+  it("色のトゥイーンとキーのつまみで、時刻を変える。色のキーは、帯の上で足し、引き離して消す（SPEC 14.3）", async () => {
+    await openEditor("shockwave.fx.json");
+    await button("グラフ").click();
+    await page.locator('[data-node="out"] canvas').waitFor();
+    await page.locator('[data-node="glow"]').click();
+    const field = page.locator('[data-field="color"]');
+    const handle = (index: number) => field.locator(`.fx-gradient__handle[data-index="${index}"]`);
+    const band = field.locator(".fx-gradient__band");
+    const bandAt = async (pos: number, dy = 14): Promise<Point> => {
+      const box = (await band.boundingBox())!;
+      return { x: box.x + box.width * pos, y: box.y + dy };
+    };
+
+    // ---- トゥイーン ----
+    await field.getByLabel("値の種類").click();
+    await page.getByRole("menuitemradio", { name: /トゥイーン/ }).click();
+    let text = await saved();
+    expect(lineOf(text, "glow")).toContain('"color": { "from": "#ffffff", "to": "#ffffff" }');
+    const tween = text;
+    // つまみは、始まりと終わりの 2 つ。足すことも、消すこともできない。
+    expect(await field.locator("button.fx-gradient__handle").count()).toBe(2);
+    expect(await handle(0).getAttribute("aria-label")).toBe("始まり。時刻 0");
+    expect(await handle(1).getAttribute("aria-label")).toBe("終わり。時刻 1");
+    const over = await bandAt(0.5);
+    await page.mouse.move(over.x, over.y);
+    expect(await field.locator(".fx-gradient__handle--still").count()).toBe(0);
+    await page.mouse.click(over.x, over.y);
+    expect(await saved()).toBe(tween);
+
+    // 始まりのつまみを、時刻 0.4 へ。フレームの時刻に吸いつく。つまんでいる間は、ファイルに書かない。
+    const first = await centerOf(handle(0));
+    await dragTo(first, { x: (await bandAt(0.41)).x, y: first.y }, async () => {
+      expect(readFileSync(file, "utf8")).toBe(tween);
+      expect(await handle(0).getAttribute("aria-label")).toBe("始まり。時刻 0.4");
+      expect(await page.getByLabel("始まり", { exact: true }).inputValue()).toBe("0.4");
+    });
+    text = await saved();
+    expect(lineOf(text, "glow")).toContain('"color": { "from": "#ffffff", "to": "#ffffff", "start": 0.4 }');
+    await button("元に戻す").click();
+    expect(await saved()).toBe(tween);
+    await button("やり直す").click();
+    await saved();
+
+    // 終わりは、始まりより手前へは行かない。1 フレームより近くへも、寄せられない。下へ引き離しても、消えない。
+    const last = await centerOf(handle(1));
+    await dragTo(last, { x: (await bandAt(0)).x, y: last.y + 70 });
+    text = await saved();
+    expect(lineOf(text, "glow")).toContain('"color": { "from": "#ffffff", "to": "#ffffff", "start": 0.4, "end": 0.4667 }');
+    expect(await field.locator("button.fx-gradient__handle").count()).toBe(2);
+
+    // キーボード。左右の矢印で 1 フレーム。
+    await handle(0).focus();
+    await page.keyboard.press("ArrowLeft");
+    text = await saved();
+    expect(lineOf(text, "glow")).toContain('"start": 0.3333, "end": 0.4667 }');
+
+    // ---- キー ----
+    await field.getByLabel("値の種類").click();
+    await page.getByRole("menuitemradio", { name: /キー/ }).click();
+    text = await saved();
+    expect(lineOf(text, "glow")).toContain('"color": { "keys": [[0, "#ffffff"], [1, "#ffffff"]] }');
+    expect(await field.locator("button.fx-gradient__handle").count()).toBe(2);
+    expect(await field.getByText("選んでいるキー（1 つ目）").count()).toBe(1);
+
+    // 帯の上にポインタを置くと、足す時刻（フレームに吸いつく）と、その時の色を出す。クリックで、キーを足す。
+    const at = await bandAt(0.61);
+    await page.mouse.move(at.x, at.y);
+    expect(await field.getByText("時刻 0.6　#ffffff").count()).toBe(1);
+    await page.mouse.click(at.x, at.y);
+    text = await saved();
+    expect(lineOf(text, "glow")).toContain('"color": { "keys": [[0, "#ffffff"], [0.6, "#ffffff"], [1, "#ffffff"]] }');
+    await page.mouse.move(at.x, at.y + 300);
+    expect(await field.getByText("選んでいるキー（2 つ目）").count()).toBe(1);
+
+    // 選んだキーの色を、調整値にする。つまみの下に「$」の印が出る。
+    await page.getByLabel("色", { exact: true }).fill("$color");
+    await page.keyboard.press("Enter");
+    text = await saved();
+    expect(lineOf(text, "glow")).toContain('"color": { "keys": [[0, "#ffffff"], [0.6, "$color"], [1, "#ffffff"]] }');
+    expect(await field.locator(".fx-gradient__mark").allTextContents()).toEqual(["$"]);
+    expect(await handle(1).getAttribute("aria-label")).toBe("2 つ目のキー。時刻 0.6。調整値 $color");
+    const three = text;
+
+    // つまみを、時刻 0.2 へ。隣のキーは、追い越せない。
+    const second = await centerOf(handle(1));
+    await dragTo(second, { x: (await bandAt(0.2)).x, y: second.y }, async () => {
+      expect(readFileSync(file, "utf8")).toBe(three);
+      expect(await handle(1).getAttribute("aria-label")).toBe("2 つ目のキー。時刻 0.2。調整値 $color");
+      expect(await page.getByLabel("時刻", { exact: true }).inputValue()).toBe("0.2");
+    });
+    text = await saved();
+    expect(lineOf(text, "glow")).toContain('"color": { "keys": [[0, "#ffffff"], [0.2, "$color"], [1, "#ffffff"]] }');
+    const third = await centerOf(handle(2));
+    await dragTo(third, { x: (await bandAt(0)).x, y: third.y });
+    text = await saved();
+    expect(lineOf(text, "glow")).toContain('"color": { "keys": [[0, "#ffffff"], [0.2, "$color"], [0.2, "#ffffff"]] }');
+    await button("元に戻す").click();
+    await saved();
+
+    // 選んだキーの「次のキーまでの動き」。キーボードの矢印で 1 フレーム。
+    await handle(1).focus();
+    await page.keyboard.press("ArrowRight");
+    await field.getByRole("button", { name: /^次のキーまでの動き/ }).click();
+    await page.getByRole("menuitemradio", { name: "outQuad", exact: true }).click();
+    text = await saved();
+    expect(lineOf(text, "glow")).toContain('"color": { "keys": [[0, "#ffffff"], [0.2667, "$color", "outQuad"], [1, "#ffffff"]] }');
+    const eased = text;
+
+    // つまみを、帯から下へ引き離すと、そのキーを消す。元に戻すのは 1 回。
+    const away = await centerOf(handle(1));
+    await dragTo(away, { x: away.x + 4, y: away.y + 70 }, async () => {
+      expect(readFileSync(file, "utf8")).toBe(eased);
+      expect(await field.getByText("指を離すと、このキーを削除します。").count()).toBe(1);
+    });
+    text = await saved();
+    expect(lineOf(text, "glow")).toContain('"color": { "keys": [[0, "#ffffff"], [1, "#ffffff"]] }');
+    await button("元に戻す").click();
+    expect(await saved()).toBe(eased);
+
+    // 「このキーを削除」。キーは 1 個より少なくできない（引き離しても、消えない）。
+    await button("このキーを削除").click();
+    await button("このキーを削除").click();
+    text = await saved();
+    expect(lineOf(text, "glow")).toMatch(/"color": \{ "keys": \[\[[0-9.]+, "[^"]+"(, "outQuad")?\]\] \}/);
+    expect(await button("このキーを削除").isDisabled()).toBe(true);
+    expect(await field.locator("button.fx-gradient__handle").count()).toBe(1);
+    const only = await centerOf(handle(0));
+    await dragTo(only, { x: only.x, y: only.y + 70 });
+    expect(await field.locator("button.fx-gradient__handle").count()).toBe(1);
+    text = await saved();
+
+    // 1 キー 1 行の並びは、折りたたんで残してある。変わったのは、glow の 1 行だけ。検証を通る。
+    await button("キーの一覧（1 個）").click();
+    expect(await page.locator(".fx-remove").count()).toBe(1);
+    expect(changedLines(shockwave, text)).toHaveLength(1);
+    expect(runCli("validate", file).stdout).toContain("ok ");
+    if (process.env.EDITOR_SCREENSHOT) await page.screenshot({ path: `${process.env.EDITOR_SCREENSHOT}-color-keys.png` });
   });
 
   it("複数のノードを、まとめて選ぶ、動かす、消す。消すのは 1 回の操作で、元に戻すのも 1 回", async () => {

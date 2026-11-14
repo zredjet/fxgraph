@@ -24,12 +24,15 @@ import {
 } from "@fxgraph/core/edit";
 import type { EditOp } from "../sync/document";
 
-/** ノードの入力以外の値（パラメータ）を書く。value が undefined なら、既定値に戻す。 */
-export function nodeValueOp(node: string, key: string, label: string, value: JsonValue | undefined): EditOp {
+/**
+ * ノードの入力以外の値（パラメータ）を書く。value が undefined なら、既定値に戻す。
+ * merge が false なら、前後の編集とまとめない（点をつまんで動かした 1 回が、元に戻す 1 回になる。SPEC 14.3）。
+ */
+export function nodeValueOp(node: string, key: string, label: string, value: JsonValue | undefined, merge = true): EditOp {
   return {
     label: `${label}の変更`,
     node,
-    mergeKey: `node:${node}:${key}`,
+    ...(merge ? { mergeKey: `node:${node}:${key}` } : {}),
     apply: (text) => setNodeValue(text, registry, node, key, value),
   };
 }

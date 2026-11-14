@@ -53,7 +53,17 @@ function useImages(transport: Transport, entries: Record<string, ImageEntry>): R
 
 export function App({ editor, transport }: { editor: Editor; transport: Transport }): ReactNode {
   const doc = useSyncExternalStore(editor.doc.subscribe, editor.doc.getState);
-  const model = useMemo(() => (doc.text === "" ? null : buildModel(doc.text, doc.images)), [doc.text, doc.images]);
+  // 点をつまんで動かしている間の、試しの編集。ファイルには書かず、画面とプレビューだけを変える（SPEC 14.3）。
+  const [draft, setDraft] = useState<EditOp | null>(null);
+  const text = useMemo(() => {
+    if (!draft || !doc.editable) return doc.text;
+    try {
+      return draft.apply(doc.text);
+    } catch {
+      return doc.text;
+    }
+  }, [draft, doc.text, doc.editable]);
+  const model = useMemo(() => (text === "" ? null : buildModel(text, doc.images)), [text, doc.images]);
   const images = useImages(transport, doc.images);
 
   // 検証を通ったグラフだけを、プレビューへ渡す。通らない間は、直前に描けた絵のまま。
@@ -65,6 +75,7 @@ export function App({ editor, transport }: { editor: Editor; transport: Transpor
 
   const edit = useCallback(
     (op: EditOp): string | null => {
+      setDraft(null);
       try {
         editor.doc.edit(op);
         return null;
@@ -74,7 +85,7 @@ export function App({ editor, transport }: { editor: Editor; transport: Transpor
     },
     [editor],
   );
-  const session = useMemo<Session | null>(() => (model ? { model, images, editable: doc.editable, edit } : null), [model, images, doc.editable, edit]);
+  const session = useMemo<Session | null>(() => (model ? { model, images, editable: doc.editable, edit, preview: setDraft } : null), [model, images, doc.editable, edit]);
 
   return (
     <EditorContext.Provider value={editor}>

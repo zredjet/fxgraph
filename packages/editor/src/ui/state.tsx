@@ -150,8 +150,13 @@ export interface Session {
   images: ReadonlyMap<string, SourceImage> | null;
   /** 編集できるか。 */
   editable: boolean;
-  /** 編集する。できなければ、理由を返す。できたら null。 */
+  /** 編集する。できなければ、理由を返す。できたら null。試しの編集（preview）は、やめる。 */
   edit(op: EditOp): string | null;
+  /**
+   * 試しに編集する。画面とプレビューだけを変えて、ファイルには書かない（点をつまんで動かしている間。SPEC 14.3）。
+   * null を渡すと、やめる。
+   */
+  preview(op: EditOp | null): void;
 }
 
 export const SessionContext = createContext<Session | null>(null);
