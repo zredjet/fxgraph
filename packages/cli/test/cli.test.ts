@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -265,6 +266,20 @@ describe("スキル（skills/fxgraph）", () => {
     for (const name of sources) {
       expect(readFileSync(join(skill, "recipes", name.replace(/^recipe-/, "")), "utf8"), name).toBe(readFileSync(join(root, "examples", name), "utf8"));
     }
+  });
+
+  it("プリセットは、samples/ の写し。一覧（presets.md）は、グラフの中身から作ったもの（作り直すには pnpm skill:sync）", () => {
+    // 写しと一覧が、原本と合っているかは、写しを作るスクリプトに調べさせる。
+    const result = spawnSync(process.execPath, [join(root, "scripts/sync-skill.mjs"), "--check"], { encoding: "utf8" });
+    expect(result.status, result.stdout).toBe(0);
+    const samples = readdirSync(join(root, "samples"))
+      .filter((name) => name.endsWith(".fx.json"))
+      .sort();
+    expect(readdirSync(join(skill, "presets")).sort()).toEqual(samples);
+    const index = readFileSync(join(skill, "presets.md"), "utf8");
+    for (const name of samples) expect(index, name).toContain(`| \`${name}\` |`);
+    // 一覧には、型と属性を、日本語で出す。
+    expect(index).toContain("| `burst-fire.fx.json` | 放射 × 火 | 炎の爆発 |");
   });
 
   it("説明の中の、グラフ全体の例は検証を通る", () => {

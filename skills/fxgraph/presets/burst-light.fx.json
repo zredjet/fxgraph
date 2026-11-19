@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "description": "光の炸裂。白い閃光から、金色の光条が四方へ伸び、ゆっくり回りながら細くなって消える。光の輪が広がり、きらめきが昇りながらまたたく。用途は、攻撃（聖なる光）、回復、強化。サンプル集の「放射 × 光」",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 24, "loop": false },
+  "params": {
+    "size": { "type": "number", "value": 0.25, "min": 0.16, "max": 0.27, "label": "大きさ" },
+    "lightColor": { "type": "color", "value": "#ffd76a", "label": "光の色" },
+    "rays": { "type": "int", "value": 8, "min": 5, "max": 12, "label": "光条の数" },
+    "sparkles": { "type": "int", "value": 14, "min": 4, "max": 28, "label": "きらめきの数" },
+    "glow": { "type": "number", "value": 1, "min": 0, "max": 2, "label": "光の強さ" },
+    "seed": { "type": "int", "value": 2, "min": 0, "max": 99, "label": "模様" }
+  },
+  "nodes": {
+    "spikes": { "type": "shape.polygon", "sides": "$rays", "star": 0.93, "radius": { "keys": [[0, "$size * 0.3", "outExpo"], [0.12, "$size * 1.65", "inOutQuad"], [0.6, "$size * 1.1", "inQuad"], [0.92, 0]] }, "rotate": { "from": 0, "to": 24 }, "softness": 0.012, "comment": "光条。細い針の放射。一気に伸びて、ゆっくり回りながら縮む" },
+    "cross": { "type": "shape.polygon", "sides": 4, "star": 0.9, "radius": { "keys": [[0, "$size * 0.4", "outExpo"], [0.1, "$size * 1.8", "inOutQuad"], [0.5, "$size * 1.2", "inQuad"], [0.8, 0]] }, "softness": 0.012, "comment": "縦と横に長い、十字の光" },
+
+    "rayNoise": { "type": "noise.fbm", "scale": 18, "stretch": [1, 14], "octaves": 2, "seed": "$seed", "tile": true, "comment": "縦に長い筋。巻くと、放射状の細い光の筋になる" },
+    "rayWrap": { "type": "distort.polar", "in": "rayNoise", "radius": "$size * 1.8", "rotate": { "from": 0, "to": -18 } },
+    "rayLines": { "type": "color.levels", "in": "rayWrap", "inMin": 0.45, "inMax": 0.8, "comment": "明るい筋だけを残す" },
+    "rayReach": { "type": "shape.circle", "radius": { "keys": [[0, "$size * 0.4", "outExpo"], [0.15, "$size * 1.7", "inOutQuad"], [0.7, "$size * 1.2"], [1, "$size * 0.5"]] }, "softness": "radius" },
+    "rayBeams": { "type": "composite.blend", "a": "rayReach", "b": "rayLines", "mode": "multiply", "comment": "中心が明るく、外へ薄れる光の筋" },
+    "rayFade": { "type": "color.opacity", "in": "rayBeams", "opacity": { "keys": [[0, 0.9], [0.5, 0.6], [0.92, 0]] } },
+
+    "halo": { "type": "shape.ring", "radius": { "from": "$size * 0.4", "to": "$size * 1.55", "ease": "outCubic", "end": 0.55 }, "width": { "from": "$size * 0.14", "to": "$size * 0.025", "end": 0.55 }, "softness": "width * 0.45" },
+    "haloFade": { "type": "color.opacity", "in": "halo", "opacity": { "keys": [[0, 0], [0.05, 0.8], [0.55, 0]] } },
+
+    "core": { "type": "shape.circle", "radius": { "keys": [[0, "$size * 0.5", "outExpo"], [0.12, "$size * 0.85", "inOutQuad"], [0.7, "$size * 0.4"], [0.95, "$size * 0.1"]] }, "softness": "radius" },
+    "coreFade": { "type": "color.opacity", "in": "core", "opacity": { "keys": [[0, 1], [0.6, 0.8], [0.92, 0]] } },
+
+    "sparkle": { "type": "shape.polygon", "sides": 4, "star": 0.68, "radius": "$size * 0.36", "softness": 0.004, "comment": "きらめき 1 つ。十字の星" },
+    "sparklesUp": { "type": "particle.emit", "in": "sparkle", "count": "$sparkles", "origin": [0.5, "0.5 + $size * 0.25"], "area": ["$size * 2.7", "$size * 2.1"], "direction": -90, "spread": 20, "distance": "$size * 0.7", "distanceJitter": 0.5, "start": 0.1, "life": 0.34, "stagger": 1, "scaleStart": 1.1, "scaleEnd": 0.35, "scaleJitter": 0.4, "fadeIn": 0.2, "fadeOut": 0.2, "mode": "max", "seed": "$seed", "comment": "時間をずらして、またたきながら昇るきらめき（光の癖。上昇）" },
+    "sparkleEnd": { "type": "color.opacity", "in": "sparklesUp", "opacity": { "keys": [[0.86, 1], [0.95, 0]] }, "comment": "最後のフレームを空にする" },
+
+    "shapes": { "type": "composite.layers", "in1": "rayFade", "in2": "haloFade", "in3": "spikes", "in4": "cross", "in5": "sparkleEnd", "in6": "coreFade", "mode": "add", "comment": "光は自分で光るので、加算でまとめる。重なった中心は白く飛ぶ" },
+    "tint": { "type": "color.ramp", "in": "shapes", "stops": [[0, "#00000000"], [0.12, "darken(saturate(hue($lightColor, -16), 1.3), 0.25)"], [0.3, "$lightColor"], [0.55, "lighten(hue($lightColor, 8), 0.6)"], [0.8, "#ffffff"]], "comment": "白い芯、光の色、濃い縁（橙へ寄せる）" },
+    "aura": { "type": "filter.glow", "in": "tint", "radiusPx": "$size * 18", "strength": "$glow", "color": "$lightColor", "mode": "behind" },
+    "out": { "type": "output.spritesheet", "in": "aura" },
+    "preview": { "type": "output.gif", "in": "aura", "scale": 3, "comment": "動きを見るための GIF。ゲームに組み込む素材は out のシート" }
+  }
+}

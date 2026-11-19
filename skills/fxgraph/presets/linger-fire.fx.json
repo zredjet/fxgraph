@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "description": "燃え続ける炎。その場で、炎がゆらぎながら燃え続ける。炎の舌が上へ流れ、火の粉がときどき昇る。足元に照り返し。ループ素材で、最後のフレームが最初につながる。地面は y = 0.86。用途は、環境（たき火、たいまつ、燃える床）と、やけどの状態。サンプル集の「滞留 × 火」",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 16, "loop": true },
+  "params": {
+    "size": { "type": "number", "value": 0.2, "min": 0.13, "max": 0.24, "label": "炎の幅（半分）" },
+    "tall": { "type": "number", "value": 1.9, "min": 1.2, "max": 2.2, "label": "炎の高さ（幅に対する倍率）" },
+    "heat": { "type": "number", "value": 0.44, "min": 0.3, "max": 0.56, "label": "炎の小ささ（小さいほど、大きく燃える）" },
+    "fireColor": { "type": "color", "value": "#ff7a1a", "label": "炎の色" },
+    "embers": { "type": "int", "value": 7, "min": 1, "max": 20, "label": "火の粉の数" },
+    "glow": { "type": "number", "value": 0.8, "min": 0, "max": 2, "label": "光の強さ" },
+    "seed": { "type": "int", "value": 21, "min": 0, "max": 99, "label": "模様" }
+  },
+  "nodes": {
+    "flow": { "type": "noise.fbm", "scale": 3, "stretch": [1, 1.5], "octaves": 3, "tile": true, "offset": { "from": [0, 0], "to": [0, -1] }, "evolve": { "from": 0, "to": 2 }, "evolveLoop": 2, "seed": "$seed", "comment": "上へ流れる模様。tile と evolveLoop で、ループの継ぎ目がつながる" },
+
+    "base": { "type": "shape.circle", "center": [0.5, "0.86 - $size * 0.75"], "radius": "$size", "softness": "radius", "comment": "炎の根元。中心ほど濃い" },
+    "tallShape": { "type": "transform.affine", "in": "base", "stretch": [1, "$tall"], "pivot": [0.5, 0.86], "comment": "足元を軸に、縦に伸ばして、炎の形にする" },
+    "sway": { "type": "distort.displace", "in": "tallShape", "map": "flow", "amount": "$size * 0.3", "comment": "全体を、流れる模様でゆらがせる" },
+    "rise": { "type": "gradient.linear", "start": [0.5, "0.86 - $size * $tall * 1.75"], "end": [0.5, "0.86 - $size * 0.1"], "comment": "上ほど暗い。上へ行くほど、模様で欠けやすくなる" },
+    "heatShape": { "type": "composite.mask", "in": "sway", "mask": "rise", "channel": "luminance" },
+    "licks": { "type": "composite.blend", "a": "heatShape", "b": "flow", "mode": "multiply", "opacity": 0.9, "comment": "形に模様を掛ける。模様の暗い所が欠けて、炎の舌になる" },
+    "flame": { "type": "color.levels", "in": "licks", "inMin": "$heat * 0.3", "inMax": "$heat", "channel": "alpha", "comment": "薄い所を切り捨て、濃い所を引き伸ばす" },
+    "flameCore": { "type": "transform.affine", "in": "flame", "scale": 0.6, "pivot": [0.5, 0.86], "comment": "同じ形を、足元を軸に縮めて、明るい芯にする" },
+    "flameSum": { "type": "composite.layers", "in1": "flame", "in2": "flameCore", "mode": "add", "comment": "重なった所が明るくなって、芯が白に近づく" },
+    "flameColor": { "type": "color.ramp", "in": "flameSum", "stops": [[0, "#00000000"], [0.15, "darken(saturate(hue($fireColor, -16), 1.2), 0.52)"], [0.4, "$fireColor"], [0.7, "lighten(hue($fireColor, 21), 0.59)"], [0.95, "#fff6d8"]], "comment": "炎は、芯が明るく、縁が暗い" },
+
+    "ember": { "type": "shape.circle", "radius": "$size * 0.13", "softness": "radius * 0.4", "comment": "火の粉 1 つ" },
+    "embersUp": { "type": "particle.simulate", "in": "ember", "count": "$embers", "origin": [0.5, "0.86 - $size * $tall * 0.7"], "area": ["$size * 1.2", "$size * $tall * 0.6"], "direction": -90, "spread": 40, "speed": "$size * 1.6", "speedJitter": 0.5, "life": 0.45, "lifeJitter": 0.3, "gravity": [0, "-$size * 1.2"], "turbulence": "$size * 0.7", "turbulenceScale": 5, "scaleEnd": 0.2, "scaleJitter": 0.5, "fadeIn": 0.1, "fadeOut": 0.4, "mode": "max", "seed": "$seed", "comment": "ときどき昇る火の粉。ループの 1 周で、この数だけ出る" },
+    "emberColor": { "type": "color.ramp", "in": "embersUp", "stops": [[0, "#00000000"], [0.25, "saturate(hue($fireColor, -12), 1.2)"], [0.55, "lighten(hue($fireColor, 10), 0.2)"], [0.9, "lighten(hue($fireColor, 21), 0.8)"]] },
+
+    "groundGlow": { "type": "shape.circle", "radius": "$size * 1.5", "softness": "radius" },
+    "groundFlat": { "type": "transform.affine", "in": "groundGlow", "stretch": [1, 0.22], "translate": [0, 0.36], "comment": "中央に描いた光を、縦につぶして、足元（y = 0.86）へ下ろす" },
+    "groundPulse": { "type": "color.opacity", "in": "groundFlat", "opacity": "0.6 + 0.12 * sin(t * TAU * 2)", "comment": "照り返しを、ゆらす。1 ループで 2 回" },
+    "groundColor": { "type": "color.ramp", "in": "groundPulse", "stops": ["#00000000", "alpha($fireColor, 0.8)", "lighten(hue($fireColor, 21), 0.5)"] },
+
+    "light": { "type": "composite.layers", "in1": "groundColor", "in2": "flameColor", "in3": "emberColor", "mode": "add", "comment": "炎は自分で光るので、加算でまとめる" },
+    "lightGlow": { "type": "filter.glow", "in": "light", "radiusPx": 5, "strength": "$glow", "color": "$fireColor", "mode": "behind" },
+    "out": { "type": "output.spritesheet", "in": "lightGlow" },
+    "preview": { "type": "output.gif", "in": "lightGlow", "scale": 3, "comment": "動きを見るための GIF。ゲームに組み込む素材は out のシート" }
+  }
+}

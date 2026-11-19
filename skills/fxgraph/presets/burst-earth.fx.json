@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "description": "地面の炸裂。地面が割れて、岩の塊が上と横へ飛び散り、重く落ちる。砂煙がもくもくと広がって残る。用途は、攻撃とヒット。サンプル集の「放射 × 土」",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 24, "loop": false },
+  "params": {
+    "size": { "type": "number", "value": 0.24, "min": 0.16, "max": 0.26, "label": "大きさ" },
+    "rockColor": { "type": "color", "value": "#967d5f", "label": "岩の色" },
+    "chunk": { "type": "number", "value": 1, "min": 0.6, "max": 1.3, "label": "塊の大きさ" },
+    "fall": { "type": "number", "value": 1, "min": 0.6, "max": 1.3, "label": "落ち方の重さ" },
+    "dust": { "type": "number", "value": 0.8, "min": 0, "max": 1, "label": "砂煙の濃さ" },
+    "seed": { "type": "int", "value": 3, "min": 0, "max": 99, "label": "散り方" }
+  },
+  "nodes": {
+    "chipShape": { "type": "shape.polygon", "sides": 5, "radius": "$size * $chunk * 0.26", "rotate": 20, "softness": 0.004, "comment": "岩の塊 1 つ。五角形を少し回して、左右非対称にする" },
+    "chipBody": { "type": "transform.affine", "in": "chipShape", "stretch": [1.2, 0.85], "comment": "少しつぶして、ふぞろいな塊にする" },
+    "chipLight": { "type": "gradient.linear", "start": ["0.5 + $size * 0.05", "0.5 + $size * 0.06"], "end": ["0.5 - $size * 0.05", "0.5 - $size * 0.06"] },
+    "chipTone": { "type": "color.levels", "in": "chipLight", "outMin": 0.4, "outMax": 0.9 },
+    "chip": { "type": "composite.blend", "a": "chipBody", "b": "chipTone", "mode": "multiply", "comment": "明るい面と影の面に塗り分ける" },
+    "chunksBig": { "type": "particle.simulate", "in": "chip", "count": 6, "origin": [0.5, "0.5 + $size * 0.2"], "area": ["$size * 0.6", "$size * 0.2"], "direction": -90, "spread": 64, "speed": "$size * 6.2", "speedJitter": 0.35, "life": 0.92, "lifeJitter": 0.12, "stagger": 0.04, "gravity": [0, "$fall * $size * 8"], "drag": 2.2, "scaleEnd": 0.85, "scaleJitter": 0.4, "angleJitter": 360, "spin": 260, "fadeIn": 0, "fadeOut": 0.12, "mode": "normal", "seed": "$seed", "comment": "大きい塊。上へ飛んで、重く落ちる（土の癖。重く落ちる）" },
+    "chipSmall": { "type": "transform.affine", "in": "chip", "scale": 0.5 },
+    "chunksSmall": { "type": "particle.simulate", "in": "chipSmall", "count": 14, "origin": [0.5, "0.5 + $size * 0.2"], "area": ["$size * 0.6", "$size * 0.2"], "direction": -90, "spread": 120, "speed": "$size * 5.4", "speedJitter": 0.5, "life": 0.8, "lifeJitter": 0.3, "stagger": 0.06, "gravity": [0, "$fall * $size * 9"], "drag": 2.4, "scaleEnd": 0.7, "scaleJitter": 0.5, "angleJitter": 360, "spin": 500, "fadeIn": 0, "fadeOut": 0.15, "mode": "normal", "seed": 21, "comment": "小石" },
+    "solid": { "type": "composite.layers", "in1": "chunksSmall", "in2": "chunksBig", "mode": "normal" },
+    "tint": { "type": "color.ramp", "in": "solid", "stops": [[0, "#00000000"], [0.25, "darken(saturate(hue($rockColor, -14), 1.25), 0.5)"], [0.62, "$rockColor"], [1, "lighten(hue($rockColor, 8), 0.42)"]], "comment": "影と明るい面の色は、岩の色から作る" },
+    "edged": { "type": "filter.outline", "in": "tint", "widthPx": 1, "color": "darken(saturate(hue($rockColor, -14), 1.25), 0.7)", "comment": "濃い縁。硬い物に見せる" },
+
+    "dustNoise": { "type": "noise.fbm", "scale": "2 / $size", "evolve": { "from": 0, "to": 0.6 }, "seed": "$seed" },
+    "puff": { "type": "shape.circle", "radius": "$size * 0.5", "softness": "radius * 0.95", "comment": "砂煙のかたまり 1 つ" },
+    "dustPuffs": { "type": "particle.simulate", "in": "puff", "count": 22, "origin": [0.5, "0.5 + $size * 0.25"], "area": ["$size * 0.9", "$size * 0.2"], "direction": -90, "spread": 250, "speed": "$size * 3.3", "speedJitter": 0.6, "life": 0.9, "lifeJitter": 0.25, "stagger": 0.25, "gravity": [0, "-$size * 0.6"], "drag": 4, "scaleStart": 0.5, "scaleEnd": 1.35, "scaleJitter": 0.4, "fadeIn": 0.05, "fadeOut": 0.6, "mode": "max", "seed": 9, "comment": "砂煙。横と上へ吹き出して、すぐに止まり、ふくらみながら薄れる" },
+    "dustWarp": { "type": "distort.displace", "in": "dustPuffs", "map": "dustNoise", "amount": "$size * 0.18", "comment": "円の輪郭を、もくもくさせる" },
+    "dustTint": { "type": "color.ramp", "in": "dustWarp", "stops": [[0, "#00000000"], [0.3, "alpha(darken(saturate($rockColor, 1.2), 0.35), 0.7)"], [0.6, "alpha($rockColor, 0.9)"], [0.9, "lighten(saturate($rockColor, 0.8), 0.35)"]], "comment": "砂煙の色も、岩の色から作る（淡く、彩度を落とす）" },
+    "dustLevel": { "type": "color.opacity", "in": "dustTint", "opacity": "$dust" },
+
+    "ring": { "type": "shape.ring", "radius": { "from": "$size * 0.4", "to": "$size * 1.7", "ease": "outCubic", "end": 0.5 }, "width": { "from": "$size * 0.3", "to": "$size * 0.1", "end": 0.5 }, "softness": "width * 0.45" },
+    "ringFlat": { "type": "transform.affine", "in": "ring", "stretch": [1, 0.4], "translate": [0, "$size * 0.3"], "comment": "つぶして、地面を走る砂の輪にする" },
+    "ringTint": { "type": "color.ramp", "in": "ringFlat", "stops": ["#00000000", "alpha(lighten(saturate($rockColor, 0.7), 0.35), 0.8)"] },
+    "ringFade": { "type": "color.opacity", "in": "ringTint", "opacity": { "keys": [[0, 0], [0.06, "$dust"], [0.5, 0]] } },
+
+    "fissureShape": { "type": "shape.polygon", "sides": 6, "radius": "$size * 1.1", "rotate": 30, "softness": 0.01, "comment": "左右がとがった六角形" },
+    "fissure": { "type": "transform.affine", "in": "fissureShape", "stretch": { "keys": [[0, [0.3, 0.1], "outExpo"], [0.15, [1, 0.12]]] }, "translate": [0, "$size * 0.3"], "comment": "薄くつぶして、地面の割れ目にする。一気に左右へ走る" },
+    "fissureTint": { "type": "color.ramp", "in": "fissure", "stops": ["#00000000", "darken(saturate(hue($rockColor, -14), 1.25), 0.75)"] },
+    "fissureFade": { "type": "color.opacity", "in": "fissureTint", "opacity": { "keys": [[0.6, 0.9], [0.9, 0]] } },
+
+    "flash": { "type": "shape.circle", "center": [0.5, "0.5 + $size * 0.2"], "radius": { "from": "$size * 0.4", "to": "$size * 1.0", "end": 0.16 }, "softness": "radius" },
+    "flashTint": { "type": "color.ramp", "in": "flash", "stops": ["#00000000", "lighten(hue($rockColor, 8), 0.75)"] },
+    "flashFade": { "type": "color.opacity", "in": "flashTint", "opacity": { "from": 0.9, "to": 0, "end": 0.18 } },
+
+    "all": { "type": "composite.layers", "in1": "fissureFade", "in2": "ringFade", "in3": "dustLevel", "in4": "edged", "in5": "flashFade", "mode": "normal", "comment": "下から、地割れ、砂の輪、砂煙、岩。土は光らないので、上書きで重ねる。にじみも付けない" },
+    "out": { "type": "output.spritesheet", "in": "all" },
+    "preview": { "type": "output.gif", "in": "all", "scale": 3, "comment": "動きを見るための GIF。ゲームに組み込む素材は out のシート" }
+  }
+}

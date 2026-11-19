@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "description": "突風。風の刃が、回りながら中心から外へ広がる。細い筋が渦を巻き、木の葉と塵が渦に乗って飛ばされる。用途は、攻撃と、吹き飛ばし。サンプル集の「放射 × 風」",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 24, "loop": false },
+  "params": {
+    "size": { "type": "number", "value": 0.25, "min": 0.16, "max": 0.26, "label": "大きさ" },
+    "windColor": { "type": "color", "value": "#86e3b0", "label": "風の色" },
+    "leafColor": { "type": "color", "value": "#9ad63c", "label": "木の葉の色" },
+    "blades": { "type": "int", "value": 4, "min": 2, "max": 5, "label": "風の刃の数" },
+    "spin": { "type": "number", "value": 1, "min": 0.3, "max": 1.6, "label": "回り方" },
+    "glow": { "type": "number", "value": 0.6, "min": 0, "max": 2, "label": "にじみの強さ" },
+    "seed": { "type": "int", "value": 5, "min": 0, "max": 99, "label": "散り方" }
+  },
+  "nodes": {
+    "blade": { "type": "shape.ring", "center": ["0.5 + radius", 0.5], "radius": { "from": "$size * 0.3", "to": "$size * 0.78", "ease": "outCubic", "end": 0.9 }, "arcStart": { "from": 185, "to": 250, "ease": "outQuad", "end": 0.9 }, "arcLength": { "keys": [[0, 40, "outCubic"], [0.25, 130], [0.92, 70]] }, "width": { "keys": [[0, "$size * 0.3"], [0.5, "$size * 0.22"], [0.92, 0]] }, "softness": "width * 0.35", "taper": 1, "comment": "風の刃 1 枚。中心を通る円の弧なので、中心から外へ曲がりながら伸びる。円を大きくし、弧を先へ送って、外へ広げる" },
+    "bladesAll": { "type": "transform.radial", "in": "blade", "count": "$blades", "rotate": { "from": 0, "to": "$spin * 150", "ease": "outCubic", "end": 0.9 }, "angleJitter": 0.15, "scaleJitter": 0.25, "mode": "max", "seed": "$seed", "comment": "中心のまわりに並べて、風車の形にし、全体を回す（風の癖。回る）" },
+    "bladeCores": { "type": "color.ramp", "in": "bladesAll", "stops": [[0.5, "#00000000"], [1, "#ffffffb0"]], "comment": "刃の芯だけを残して、細い筋にする" },
+    "bladeSides": { "type": "transform.affine", "in": "bladeCores", "scale": 0.72, "rotate": "-34 * $spin", "comment": "細い筋を、少し内側へ、遅らせて置く。1 枚の刃ではなく、筋の束に見せる" },
+
+    "streakNoise": { "type": "noise.fbm", "scale": 10, "stretch": [4, 1], "octaves": 2, "seed": "$seed", "tile": true, "comment": "横に長い筋。巻くと、弧に沿った流線になる" },
+    "streakWrap": { "type": "distort.polar", "in": "streakNoise", "radius": "$size * 1.7", "rotate": { "from": 0, "to": "$spin * 220", "ease": "outCubic" } },
+    "streakBand": { "type": "shape.ring", "radius": { "from": "$size * 0.3", "to": "$size * 1.05", "ease": "outCubic", "end": 0.9 }, "width": "$size * 1.0", "softness": "$size * 0.5" },
+    "streakIn": { "type": "composite.blend", "a": "streakWrap", "b": "streakBand", "mode": "multiply", "comment": "流線を、広がる帯の中だけに出す" },
+    "streakLines": { "type": "color.ramp", "in": "streakIn", "stops": [[0.52, "#00000000"], [0.7, "#ffffff80"]], "comment": "ノイズの明るい所だけを残して、まばらな細い筋にする" },
+    "streakCut": { "type": "composite.mask", "in": "streakLines", "mask": "streakBand" },
+    "streakFade": { "type": "color.opacity", "in": "streakCut", "opacity": { "keys": [[0, 0], [0.12, 1], [0.6, 0.8], [0.95, 0]] } },
+
+    "dustDash": { "type": "shape.line", "start": ["0.5 - $size * 0.13", 0.5], "end": ["0.5 + $size * 0.13", 0.5], "width": "max($size * 0.06, 0.016)", "softness": "width * 0.4", "taper": 1, "comment": "塵 1 つ。流れて見えるように、短い線にする" },
+    "dust": { "type": "particle.simulate", "in": "dustDash", "count": 16, "area": ["$size * 0.5", "$size * 0.5"], "spread": 360, "speed": "$size * 4", "speedJitter": 0.5, "life": 0.75, "lifeJitter": 0.3, "stagger": 0.3, "drag": 2.5, "turbulence": "$size * 0.6", "scaleEnd": 0.5, "scaleJitter": 0.4, "fadeIn": 0.1, "fadeOut": 0.4, "align": true, "mode": "max", "seed": 11 },
+    "dustSwirl": { "type": "transform.affine", "in": "dust", "rotate": { "from": 0, "to": "$spin * 120", "ease": "outCubic" }, "comment": "粒の層ごと回して、渦に乗せる（粒を回す力は、まだない）" },
+
+    "windShape": { "type": "composite.layers", "in1": "streakFade", "in2": "bladeSides", "in3": "bladesAll", "in4": "dustSwirl", "mode": "max" },
+    "windTint": { "type": "color.ramp", "in": "windShape", "stops": [[0, "#00000000"], [0.2, "alpha(darken(saturate(hue($windColor, 18), 1.3), 0.45), 0.75)"], [0.45, "$windColor"], [0.75, "lighten($windColor, 0.5)"], [1, "lighten($windColor, 0.9)"]], "comment": "縁は、風の色から作った濃い色（色相を青へ少し回す）。明るい背景でも筋が読める" },
+    "windGlow": { "type": "filter.glow", "in": "windTint", "radiusPx": "$size * 12", "strength": "$glow", "color": "$windColor", "mode": "behind" },
+
+    "leaf": { "type": "shape.line", "start": ["0.5 - $size * 0.24", 0.5], "end": ["0.5 + $size * 0.24", 0.5], "width": "$size * 0.2", "softness": "width * 0.5", "taper": 1, "comment": "木の葉 1 枚。両端のとがった形" },
+    "leaves": { "type": "particle.simulate", "in": "leaf", "count": 6, "area": ["$size * 0.6", "$size * 0.6"], "spread": 360, "speed": "$size * 3.3", "speedJitter": 0.4, "start": 0.04, "life": 0.92, "lifeJitter": 0.15, "stagger": 0.1, "drag": 2, "turbulence": "$size * 0.5", "scaleEnd": 0.7, "scaleJitter": 0.3, "angleJitter": 360, "spin": 500, "fadeIn": 0.05, "fadeOut": 0.25, "mode": "max", "seed": "$seed" },
+    "leavesSwirl": { "type": "transform.affine", "in": "leaves", "rotate": { "from": 0, "to": "$spin * 140", "ease": "outCubic" } },
+    "leafTint": { "type": "color.ramp", "in": "leavesSwirl", "stops": [[0, "#00000000"], [0.3, "darken(saturate(hue($leafColor, 20), 1.2), 0.55)"], [0.6, "$leafColor"], [1, "lighten(hue($leafColor, -12), 0.4)"]], "comment": "葉の縁は濃い緑、中央の筋は明るい黄緑" },
+
+    "puff": { "type": "shape.circle", "radius": { "from": "$size * 0.3", "to": "$size * 0.9", "ease": "outCubic", "end": 0.3 }, "softness": "radius" },
+    "puffTint": { "type": "color.ramp", "in": "puff", "stops": ["#00000000", "lighten($windColor, 0.85)"] },
+    "puffFade": { "type": "color.opacity", "in": "puffTint", "opacity": { "keys": [[0, 0.9], [0.3, 0]] }, "comment": "はじける瞬間の、空気のかたまり" },
+
+    "all": { "type": "composite.layers", "in1": "windGlow", "in2": "leafTint", "in3": "puffFade", "mode": "normal", "comment": "風は自分では光らないので、上書きで重ねる" },
+    "out": { "type": "output.spritesheet", "in": "all" },
+    "preview": { "type": "output.gif", "in": "all", "scale": 3, "comment": "動きを見るための GIF。ゲームに組み込む素材は out のシート" }
+  }
+}

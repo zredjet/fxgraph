@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "description": "炎のチャージ。まわりの火の粉が、尾を引いて中心へ吸い込まれ、輪が縮み、火の玉がゆらぎながら育つ。ためきった瞬間に光って、消える。用途は、攻撃の予備動作と、強化。サンプル集の「収束 × 火」",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 24, "loop": false },
+  "params": {
+    "size": { "type": "number", "value": 0.25, "min": 0.16, "max": 0.27, "label": "大きさ" },
+    "fireColor": { "type": "color", "value": "#ff7a1a", "label": "炎の色" },
+    "embers": { "type": "int", "value": 6, "min": 3, "max": 12, "label": "火の粉の数（1 組あたり。3 組が、時間をずらして集まる）" },
+    "glow": { "type": "number", "value": 0.8, "min": 0, "max": 2, "label": "光の強さ" },
+    "seed": { "type": "int", "value": 4, "min": 0, "max": 99, "label": "模様" }
+  },
+  "nodes": {
+    "turbulence": { "type": "noise.fbm", "scale": "1.6 / $size", "evolve": { "from": 0, "to": 1.6 }, "seed": "$seed", "comment": "火の玉の輪郭を乱す" },
+
+    "moteA": { "type": "shape.line", "start": { "from": ["0.5 + $size * 1.6", 0.5], "to": ["0.5 + $size * 0.15", 0.5], "ease": "inCubic", "start": 0.0, "end": 0.36 }, "end": { "from": ["0.5 + $size * 1.72", 0.5], "to": ["0.5 + $size * 0.8", 0.5], "ease": "inCubic", "start": 0.0, "end": 0.36 }, "width": "$size * 0.13 * step(0.01, t) * (1 - step(0.36, t))", "softness": "width * 0.3", "taper": 1, "comment": "中心へ引かれる火の粉 1 つ。右から中心へ走る線。速くなるほど、尾が伸びる。width を 0 にして、出ている時間を決める。粒を 1 点へ引く力は、まだない（ROADMAP の候補 1）ので、線を放射状に並べて、端を内へ動かす" },
+    "moteASet": { "type": "transform.radial", "in": "moteA", "count": "$embers", "rotate": 0, "angleJitter": 0.9, "scaleJitter": 0.35, "mode": "max", "seed": "$seed" },
+    "moteB": { "type": "shape.line", "start": { "from": ["0.5 + $size * 1.6", 0.5], "to": ["0.5 + $size * 0.15", 0.5], "ease": "inCubic", "start": 0.18, "end": 0.54 }, "end": { "from": ["0.5 + $size * 1.72", 0.5], "to": ["0.5 + $size * 0.8", 0.5], "ease": "inCubic", "start": 0.18, "end": 0.54 }, "width": "$size * 0.13 * step(0.19, t) * (1 - step(0.54, t))", "softness": "width * 0.3", "taper": 1 },
+    "moteBSet": { "type": "transform.radial", "in": "moteB", "count": "$embers", "rotate": 23, "angleJitter": 0.9, "scaleJitter": 0.35, "mode": "max", "seed": 12 },
+    "moteC": { "type": "shape.line", "start": { "from": ["0.5 + $size * 1.6", 0.5], "to": ["0.5 + $size * 0.15", 0.5], "ease": "inCubic", "start": 0.36, "end": 0.72 }, "end": { "from": ["0.5 + $size * 1.72", 0.5], "to": ["0.5 + $size * 0.8", 0.5], "ease": "inCubic", "start": 0.36, "end": 0.72 }, "width": "$size * 0.13 * step(0.37, t) * (1 - step(0.72, t))", "softness": "width * 0.3", "taper": 1 },
+    "moteCSet": { "type": "transform.radial", "in": "moteC", "count": "$embers", "rotate": 47, "angleJitter": 0.9, "scaleJitter": 0.35, "mode": "max", "seed": 31 },
+    "emberPull": { "type": "composite.layers", "in1": "moteASet", "in2": "moteBSet", "in3": "moteCSet", "mode": "max", "comment": "3 組を、時間をずらして集める。ばらばらに吸い込まれて見える" },
+    "emberColor": { "type": "color.ramp", "in": "emberPull", "stops": [[0, "#00000000"], [0.2, "saturate(hue($fireColor, -12), 1.2)"], [0.5, "lighten(hue($fireColor, 10), 0.2)"], [0.9, "lighten(hue($fireColor, 21), 0.8)"]] },
+
+    "ringA": { "type": "shape.ring", "radius": { "from": "$size * 1.6", "to": "$size * 0.3", "ease": "inQuad", "start": 0.02, "end": 0.42 }, "width": { "from": "$size * 0.02", "to": "$size * 0.12", "start": 0.02, "end": 0.42 }, "softness": "width * 0.4" },
+    "ringAFade": { "type": "color.opacity", "in": "ringA", "opacity": { "keys": [[0.02, 0], [0.12, 0.5], [0.38, 0.8], [0.43, 0]] } },
+    "ringB": { "type": "shape.ring", "radius": { "from": "$size * 1.6", "to": "$size * 0.3", "ease": "inQuad", "start": 0.34, "end": 0.74 }, "width": { "from": "$size * 0.02", "to": "$size * 0.12", "start": 0.34, "end": 0.74 }, "softness": "width * 0.4" },
+    "ringBFade": { "type": "color.opacity", "in": "ringB", "opacity": { "keys": [[0.34, 0], [0.44, 0.5], [0.7, 0.8], [0.75, 0]] } },
+    "rings": { "type": "composite.layers", "in1": "ringAFade", "in2": "ringBFade", "mode": "max", "comment": "外から中心へ縮む輪。2 本を、時間をずらして出す" },
+    "ringColor": { "type": "color.ramp", "in": "rings", "stops": ["#00000000", "$fireColor", "lighten(hue($fireColor, 21), 0.6)"] },
+
+    "orbShape": { "type": "shape.circle", "radius": { "keys": [[0, "$size * 0.1", "outQuad"], [0.74, "$size * 0.62", "outExpo"], [0.8, "$size * 0.95", "inQuad"], [0.93, 0]] }, "softness": "radius * 0.7", "comment": "火の玉。集まるほど育ち、ためきった瞬間にふくらんで、消える" },
+    "orbWarp": { "type": "distort.displace", "in": "orbShape", "map": "turbulence", "amount": { "from": "$size * 0.05", "to": "$size * 0.28", "end": 0.74 } },
+    "orbFlicker": { "type": "color.opacity", "in": "orbWarp", "opacity": "0.88 + 0.12 * sin(t * 50)", "comment": "明るさをゆらす" },
+    "orbColor": { "type": "color.ramp", "in": "orbFlicker", "stops": [[0, "#00000000"], [0.25, "darken(saturate(hue($fireColor, -16), 1.2), 0.52)"], [0.5, "$fireColor"], [0.8, "lighten(hue($fireColor, 21), 0.59)"], [1, "#ffffff"]] },
+
+    "peak": { "type": "shape.polygon", "sides": 4, "star": 0.86, "radius": { "keys": [[0.72, 0, "outExpo"], [0.8, "$size * 1.7", "inQuad"], [0.93, 0]] }, "softness": 0.01, "comment": "ためきった瞬間の、十字の光" },
+    "peakRing": { "type": "shape.ring", "radius": { "from": "$size * 0.5", "to": "$size * 1.5", "ease": "outCubic", "start": 0.76, "end": 0.93 }, "width": { "from": "$size * 0.12", "to": "$size * 0.02", "start": 0.76, "end": 0.93 }, "softness": 0.012 },
+    "peakRingFade": { "type": "color.opacity", "in": "peakRing", "opacity": { "keys": [[0.75, 0], [0.77, 0.8], [0.93, 0]] } },
+    "peakLight": { "type": "composite.layers", "in1": "peak", "in2": "peakRingFade", "mode": "max" },
+    "peakColor": { "type": "color.ramp", "in": "peakLight", "stops": ["#00000000", "lighten(hue($fireColor, 10), 0.3)", "lighten(hue($fireColor, 21), 0.85)"] },
+
+    "light": { "type": "composite.layers", "in1": "ringColor", "in2": "emberColor", "in3": "orbColor", "in4": "peakColor", "mode": "add", "comment": "炎は自分で光るので、加算でまとめる" },
+    "lightGlow": { "type": "filter.glow", "in": "light", "radiusPx": "$size * 18", "strength": "$glow", "color": "$fireColor", "mode": "behind" },
+    "out": { "type": "output.spritesheet", "in": "lightGlow" },
+    "preview": { "type": "output.gif", "in": "lightGlow", "scale": 3, "comment": "動きを見るための GIF。ゲームに組み込む素材は out のシート" }
+  }
+}

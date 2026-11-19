@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "description": "毒の破裂。黄緑の毒のかたまりがはじけて、しぶきが散り、紫のもやがゆっくり広がって残る。もやの中で、泡が湧いては消える。用途は、攻撃と、弱体（毒の付与）。サンプル集の「放射 × 毒」",
+  "canvas": { "size": [128, 128], "frames": 20, "fps": 20, "loop": false },
+  "params": {
+    "size": { "type": "number", "value": 0.24, "min": 0.16, "max": 0.26, "label": "大きさ" },
+    "poisonColor": { "type": "color", "value": "#9b4dff", "label": "もやの色" },
+    "acidColor": { "type": "color", "value": "#b8f03a", "label": "毒液と泡の色" },
+    "bubbles": { "type": "int", "value": 14, "min": 4, "max": 24, "label": "泡の数" },
+    "glow": { "type": "number", "value": 0.5, "min": 0, "max": 1.5, "label": "にじみの強さ" },
+    "seed": { "type": "int", "value": 6, "min": 0, "max": 99, "label": "模様" }
+  },
+  "nodes": {
+    "turbulence": { "type": "noise.fbm", "scale": "1.6 / $size", "evolve": { "from": 0, "to": 0.9 }, "seed": "$seed", "comment": "もやと毒液の輪郭を乱す" },
+
+    "cloudShape": { "type": "shape.circle", "radius": { "keys": [[0, "$size * 0.4", "outCubic"], [0.5, "$size * 1.35", "linear"], [1, "$size * 1.55"]] }, "softness": "radius * 0.7", "comment": "もや。爆発より遅く広がる（毒の癖。ゆっくり湧く）" },
+    "cloudWarp": { "type": "distort.displace", "in": "cloudShape", "map": "turbulence", "amount": "$size * 0.4" },
+    "cloudDensity": { "type": "color.levels", "in": "turbulence", "outMin": 0.6, "outMax": 1 },
+    "cloudMottle": { "type": "composite.blend", "a": "cloudWarp", "b": "cloudDensity", "mode": "multiply", "comment": "ノイズを掛けて、濃い所と薄い所を作る" },
+    "cloudColor": { "type": "color.ramp", "in": "cloudMottle", "stops": [[0, "#00000000"], [0.25, "alpha(darken(saturate(hue($poisonColor, -10), 1.2), 0.55), 0.7)"], [0.55, "alpha($poisonColor, 0.9)"], [0.9, "lighten(hue($poisonColor, 24), 0.3)"]], "comment": "薄い所は暗い紫、濃い所は赤みのある明るい紫" },
+    "cloudIn": { "type": "color.opacity", "in": "cloudColor", "opacity": { "keys": [[0, 0], [0.12, 0.95]] } },
+    "cloud": { "type": "filter.dissolve", "in": "cloudIn", "amount": { "from": 0, "to": 1, "start": 0.55, "end": 1 }, "softness": 0.3, "scale": "1.2 / $size", "seed": 9 },
+
+    "acidShape": { "type": "shape.circle", "radius": { "keys": [[0, "$size * 0.25", "outExpo"], [0.2, "$size * 0.75"], [0.5, "$size * 0.95"]] }, "softness": "radius * 0.5" },
+    "acidWarp": { "type": "distort.displace", "in": "acidShape", "map": "turbulence", "amount": "$size * 0.3" },
+    "acidColor": { "type": "color.ramp", "in": "acidWarp", "stops": [[0, "#00000000"], [0.2, "darken(saturate(hue($acidColor, 30), 1.2), 0.45)"], [0.5, "$acidColor"], [0.9, "lighten(hue($acidColor, -14), 0.6)"]], "comment": "毒液。影は緑へ、明るい所は黄へ寄せる" },
+    "acidCenter": { "type": "gradient.radial", "radius": "$size * 1.1" },
+    "acidBreak": { "type": "composite.blend", "a": "acidCenter", "b": "turbulence", "opacity": 0.5, "comment": "消える順。中心が先で、外が後" },
+    "acid": { "type": "filter.dissolve", "in": "acidColor", "map": "acidBreak", "amount": { "from": 0, "to": 1, "start": 0.05, "end": 0.5 }, "softness": 0.05, "edgeWidth": 0.08, "edgeColor": "lighten(hue($acidColor, -14), 0.6)", "comment": "毒液のかたまりが、中から穴があいて、ちぎれて消える" },
+
+    "ring": { "type": "shape.ring", "radius": { "from": "$size * 0.4", "to": "$size * 1.55", "ease": "outCubic", "end": 0.7 }, "width": { "from": "$size * 0.1", "to": "$size * 0.03", "end": 0.7 }, "softness": "width * 0.4" },
+    "ringWarp": { "type": "distort.displace", "in": "ring", "map": "turbulence", "amount": "$size * 0.12", "comment": "輪をゆがめて、どろりとさせる" },
+    "ringColor": { "type": "color.ramp", "in": "ringWarp", "stops": ["#00000000", "$acidColor", "lighten(hue($acidColor, -14), 0.6)"] },
+    "ringFade": { "type": "color.opacity", "in": "ringColor", "opacity": { "keys": [[0, 0], [0.06, 0.8], [0.7, 0]] } },
+
+    "drop": { "type": "shape.circle", "radius": "$size * 0.12", "softness": "radius * 0.4" },
+    "drops": { "type": "particle.simulate", "in": "drop", "count": 16, "area": ["$size * 0.6", "$size * 0.5"], "direction": -90, "spread": 300, "speed": "$size * 5", "speedJitter": 0.6, "life": 0.6, "lifeJitter": 0.4, "stagger": 0.06, "gravity": [0, "$size * 4"], "drag": 3.5, "scaleEnd": 0.4, "scaleJitter": 0.5, "fadeIn": 0, "fadeOut": 0.3, "mode": "max", "seed": "$seed", "comment": "毒液のしぶき。飛び散って、垂れる" },
+    "dropTails": { "type": "filter.trail", "in": "drops", "length": 0.14, "mode": "max" },
+    "dropColor": { "type": "color.ramp", "in": "dropTails", "stops": [[0, "#00000000"], [0.25, "darken(saturate(hue($acidColor, 30), 1.2), 0.4)"], [0.5, "$acidColor"], [0.85, "lighten(hue($acidColor, -14), 0.6)"]] },
+
+    "bubble": { "type": "shape.ring", "radius": "$size * 0.17", "width": "$size * 0.06", "softness": "width * 0.4", "comment": "泡 1 つ。中の抜けた輪" },
+    "bubblesUp": { "type": "particle.emit", "in": "bubble", "count": "$bubbles", "origin": [0.5, "0.5 + $size * 0.2"], "area": ["$size * 1.9", "$size * 1.3"], "direction": -90, "spread": 30, "distance": "$size * 0.6", "distanceJitter": 0.5, "start": 0.12, "life": 0.35, "stagger": 1, "ease": "outQuad", "scaleStart": 0.4, "scaleEnd": 1.15, "scaleJitter": 0.5, "fadeIn": 0.15, "fadeOut": 0.12, "mode": "max", "seed": 13, "comment": "もやの中で、時間をずらして湧く泡。ふくらみながら昇って、いきなり消える（はじける）" },
+    "bubbleColor": { "type": "color.ramp", "in": "bubblesUp", "stops": [[0, "#00000000"], [0.4, "$acidColor"], [0.9, "lighten(hue($acidColor, -14), 0.7)"]] },
+    "bubbleEnd": { "type": "color.opacity", "in": "bubbleColor", "opacity": { "keys": [[0.86, 1], [0.95, 0]] }, "comment": "最後のフレームを空にする" },
+
+    "flash": { "type": "shape.circle", "radius": { "from": "$size * 0.4", "to": "$size * 0.9", "end": 0.14 }, "softness": "radius" },
+    "flashColor": { "type": "color.ramp", "in": "flash", "stops": ["#00000000", "lighten(hue($acidColor, -14), 0.8)"] },
+    "flashFade": { "type": "color.opacity", "in": "flashColor", "opacity": { "from": 0.9, "to": 0, "end": 0.16 } },
+
+    "liquid": { "type": "composite.layers", "in1": "ringFade", "in2": "acid", "in3": "dropColor", "in4": "bubbleEnd", "in5": "flashFade", "mode": "normal" },
+    "liquidGlow": { "type": "filter.glow", "in": "liquid", "radiusPx": "$size * 14", "strength": "$glow", "color": "$acidColor", "mode": "behind", "comment": "毒液と泡だけを、にじませる" },
+    "all": { "type": "composite.blend", "a": "cloud", "b": "liquidGlow", "mode": "normal", "comment": "もやを下に敷く。毒は自分では光らないので、上書きで重ねる" },
+    "out": { "type": "output.spritesheet", "in": "all" },
+    "preview": { "type": "output.gif", "in": "all", "scale": 3, "comment": "動きを見るための GIF。ゲームに組み込む素材は out のシート" }
+  }
+}

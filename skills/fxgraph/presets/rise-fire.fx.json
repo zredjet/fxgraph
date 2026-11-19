@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "description": "火柱。足元から炎の柱が一気に噴き上がり、燃え続けて、根元から細くちぎれて、上へ抜けて消える。足元に輪が広がり、火の粉が舞い上がる。地面は y = 0.88。用途は、攻撃（足元からの噴出）。サンプル集の「上昇 × 火」",
+  "canvas": { "size": [128, 128], "frames": 20, "fps": 24, "loop": false },
+  "params": {
+    "width": { "type": "number", "value": 0.34, "min": 0.22, "max": 0.44, "label": "柱の幅" },
+    "height": { "type": "number", "value": 0.72, "min": 0.4, "max": 0.76, "label": "柱の高さ" },
+    "fireColor": { "type": "color", "value": "#ff7a1a", "label": "炎の色" },
+    "glow": { "type": "number", "value": 0.8, "min": 0, "max": 2, "label": "光の強さ" },
+    "seed": { "type": "int", "value": 8, "min": 0, "max": 99, "label": "模様" }
+  },
+  "nodes": {
+    "flow": { "type": "noise.fbm", "scale": 6, "stretch": [1, 2.6], "offset": { "from": [0, 0], "to": [0, -3.2] }, "evolve": { "from": 0, "to": 1.6 }, "seed": "$seed", "comment": "縦に長い模様を、上へ速く流す（上昇の型）" },
+    "tongues": { "type": "color.levels", "in": "flow", "inMin": 0.22, "inMax": 0.66 },
+
+    "column": { "type": "shape.rect", "center": [0.5, "0.88 - $height / 2"], "width": "$width", "height": "$height", "cornerRadius": "$width / 2", "softness": "$width * 0.42", "comment": "柱の形。上の丸い、縦に長い形。中心ほど濃い" },
+    "columnGrow": { "type": "transform.affine", "in": "column", "stretch": { "keys": [[0, [0.7, 0.04], "outExpo"], [0.16, [1, 1.05], "inOutQuad"], [0.26, [1, 1], "linear"], [0.6, [0.95, 1], "inQuad"], [0.95, [0.25, 1.04]]] }, "pivot": [0.5, 0.88], "comment": "足元を軸に、一気に伸びる。終わりは、細くなる" },
+    "upward": { "type": "gradient.linear", "start": [0.5, "0.88 - $height * 1.05"], "end": [0.5, "0.88 - $height * 0.3"], "comment": "上へ行くほど薄くして、先を炎の舌にする" },
+    "columnTop": { "type": "composite.mask", "in": "columnGrow", "mask": "upward", "channel": "luminance" },
+    "flames": { "type": "composite.mask", "in": "columnTop", "mask": "tongues", "channel": "luminance", "comment": "模様の暗い所が欠けて、炎の舌になる" },
+    "core": { "type": "shape.rect", "center": [0.5, "0.88 - $height * 0.3"], "width": "$width * 0.4", "height": "$height * 0.6", "cornerRadius": "$width * 0.2", "softness": "$width * 0.2", "comment": "根元の、欠けない芯" },
+    "coreGrow": { "type": "transform.affine", "in": "core", "stretch": { "keys": [[0, [0.7, 0.04], "outExpo"], [0.16, [1, 1.05], "inOutQuad"], [0.26, [1, 1], "linear"], [0.55, [0.9, 1], "inQuad"], [0.85, [0.1, 0.9]]] }, "pivot": [0.5, 0.88] },
+    "coreWarp": { "type": "distort.displace", "in": "coreGrow", "map": "flow", "amount": "$width * 0.16", "comment": "芯も、流れる模様でゆらがせる" },
+    "pillar": { "type": "composite.layers", "in1": "flames", "in2": "coreWarp", "mode": "add" },
+    "cutBottom": { "type": "gradient.linear", "start": [0.5, 0.9], "end": [0.5, "0.88 - $height * 1.1"] },
+    "cutMap": { "type": "composite.blend", "a": "cutBottom", "b": "flow", "opacity": 0.35, "comment": "消える順。根元が先で、先が後" },
+    "pillarEnd": { "type": "filter.dissolve", "in": "pillar", "map": "cutMap", "amount": { "from": 0, "to": 1, "start": 0.58, "end": 0.97, "ease": "inQuad" }, "softness": 0.12, "comment": "根元からちぎれて、上へ抜ける" },
+    "pillarColor": { "type": "color.ramp", "in": "pillarEnd", "stops": [[0, "#00000000"], [0.18, "darken(saturate(hue($fireColor, -16), 1.2), 0.52)"], [0.45, "$fireColor"], [0.75, "lighten(hue($fireColor, 21), 0.59)"], [1, "#ffffff"]] },
+
+    "groundRing": { "type": "shape.ring", "radius": { "from": "$width * 0.4", "to": "min($width * 1.05, 0.36)", "ease": "outCubic", "end": 0.45 }, "width": { "from": "$width * 0.2", "to": "$width * 0.06", "end": 0.45 }, "softness": "width * 0.4" },
+    "groundRingFade": { "type": "color.opacity", "in": "groundRing", "opacity": { "keys": [[0, 0.9], [0.45, 0]] } },
+    "groundGlow": { "type": "shape.circle", "radius": "$width * 0.75", "softness": "radius", "comment": "足元の照り返し" },
+    "groundGlowFade": { "type": "color.opacity", "in": "groundGlow", "opacity": { "keys": [[0, 0], [0.08, 0.8], [0.55, 0.7], [0.85, 0]] } },
+    "ground": { "type": "composite.layers", "in1": "groundGlowFade", "in2": "groundRingFade", "mode": "max" },
+    "groundFlat": { "type": "transform.affine", "in": "ground", "stretch": [1, 0.26], "translate": [0, 0.38], "comment": "中央に描いた輪と光を、縦につぶして、足元（y = 0.88）へ下ろす" },
+    "groundColor": { "type": "color.ramp", "in": "groundFlat", "stops": ["#00000000", "$fireColor", "lighten(hue($fireColor, 21), 0.6)"] },
+
+    "ember": { "type": "shape.circle", "radius": "$width * 0.07", "softness": "radius * 0.4", "comment": "火の粉 1 つ" },
+    "embers": { "type": "particle.simulate", "in": "ember", "count": 22, "origin": [0.5, "0.88 - $height * 0.25"], "area": ["$width * 0.9", "$height * 0.4"], "direction": -90, "spread": 50, "speed": "$height * 0.9", "speedJitter": 0.6, "start": 0.06, "life": 0.5, "lifeJitter": 0.4, "stagger": 0.8, "gravity": [0, "-$height * 0.5"], "drag": 1.5, "turbulence": 0.12, "turbulenceScale": 5, "scaleEnd": 0.3, "scaleJitter": 0.5, "fadeIn": 0.05, "fadeOut": 0.4, "mode": "max", "seed": "$seed", "comment": "柱から舞い上がる火の粉" },
+    "emberColor": { "type": "color.ramp", "in": "embers", "stops": [[0, "#00000000"], [0.25, "saturate(hue($fireColor, -12), 1.2)"], [0.55, "lighten(hue($fireColor, 10), 0.2)"], [0.9, "lighten(hue($fireColor, 21), 0.8)"]] },
+    "emberEnd": { "type": "color.opacity", "in": "emberColor", "opacity": { "keys": [[0.88, 1], [0.95, 0]] }, "comment": "最後のフレームを空にする" },
+
+    "light": { "type": "composite.layers", "in1": "groundColor", "in2": "pillarColor", "in3": "emberEnd", "mode": "add", "comment": "炎は自分で光るので、加算でまとめる" },
+    "lightGlow": { "type": "filter.glow", "in": "light", "radiusPx": 5, "strength": "$glow", "color": "$fireColor", "mode": "behind" },
+    "out": { "type": "output.spritesheet", "in": "lightGlow" },
+    "preview": { "type": "output.gif", "in": "lightGlow", "scale": 3, "comment": "動きを見るための GIF。ゲームに組み込む素材は out のシート" }
+  }
+}

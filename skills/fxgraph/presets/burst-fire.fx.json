@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "description": "炎の爆発。閃光、火球、衝撃波、火花の順に出て、火球は虫食い状に消えながら昇る。火の粉が舞い上がり、煙が残る。用途は、攻撃とヒット。サンプル集の「放射 × 火」",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 24, "loop": false },
+  "params": {
+    "size": { "type": "number", "value": 0.25, "min": 0.16, "max": 0.26, "label": "大きさ" },
+    "fireColor": { "type": "color", "value": "#ff7a1a", "label": "炎の色" },
+    "smokeColor": { "type": "color", "value": "#6e6874", "label": "煙の色" },
+    "rise": { "type": "number", "value": 1, "min": 0, "max": 1.6, "label": "火の粉の昇り方" },
+    "glow": { "type": "number", "value": 0.7, "min": 0, "max": 2, "label": "光の強さ" },
+    "seed": { "type": "int", "value": 4, "min": 0, "max": 99, "label": "模様" }
+  },
+  "nodes": {
+    "turbulence": { "type": "noise.fbm", "scale": "1.3 / $size", "evolve": { "from": 0, "to": 1.4 }, "seed": "$seed", "comment": "火球と煙の輪郭を乱す。模様の細かさを size に反比例させる" },
+
+    "fireShape": { "type": "shape.circle", "center": { "from": [0.5, 0.5], "to": [0.5, "0.5 - $size * 0.55"], "start": 0.25 }, "radius": { "keys": [[0, "$size * 0.3", "outExpo"], [0.35, "$size"], [0.9, "$size * 1.15"]] }, "softness": "radius * 0.7", "comment": "火球。広がった後、上へ昇る（炎の癖）" },
+    "fireWarp": { "type": "distort.displace", "in": "fireShape", "map": "turbulence", "amount": "$size * 0.35" },
+    "fireColor": { "type": "color.ramp", "in": "fireWarp", "stops": [[0, "#00000000"], [0.25, "darken(saturate(hue($fireColor, -16), 1.2), 0.52)"], [0.5, "$fireColor"], [0.8, "lighten(hue($fireColor, 21), 0.59)"], [1, "#ffffff"]], "comment": "炎は、芯が明るく、縁が暗い。暗い縁は色相を戻して（橙なら赤へ）、明るい芯は進める（橙なら黄へ）" },
+    "burnBottom": { "type": "gradient.linear", "start": [0.5, "0.5 + $size * 1.3"], "end": [0.5, "0.5 - $size * 1.5"] },
+    "burnMap": { "type": "composite.blend", "a": "burnBottom", "b": "turbulence", "opacity": 0.6, "comment": "消える順。下が先で、上が後。炎が下から切れて、上へ抜ける" },
+    "fire": { "type": "filter.dissolve", "in": "fireColor", "map": "burnMap", "amount": { "from": 0, "to": 1, "start": 0.3, "end": 0.9, "ease": "inQuad" }, "softness": 0.1, "edgeWidth": 0.12, "edgeColor": "saturate(hue($fireColor, -12), 1.2)" },
+
+    "smokeShape": { "type": "shape.circle", "center": { "from": [0.5, 0.5], "to": [0.5, "0.5 - $size * 0.55"], "start": 0.3 }, "radius": { "from": "$size * 0.6", "to": "$size * 1.05", "ease": "outCubic", "start": 0.15 }, "softness": "radius * 0.8" },
+    "smokeWarp": { "type": "distort.displace", "in": "smokeShape", "map": "turbulence", "amount": "$size * 0.38" },
+    "smokeColor": { "type": "color.ramp", "in": "smokeWarp", "stops": [[0, "#00000000"], [0.35, "alpha(darken(saturate($smokeColor, 1.6), 0.59), 0.75)"], [1, "$smokeColor"]] },
+    "smokeIn": { "type": "color.opacity", "in": "smokeColor", "opacity": { "keys": [[0.15, 0], [0.45, 0.95]] } },
+    "smoke": { "type": "filter.dissolve", "in": "smokeIn", "map": "burnMap", "amount": { "from": 0, "to": 1, "start": 0.55, "end": 1 }, "softness": 0.3, "comment": "煙も、下から消えて、上に残る" },
+
+    "shock": { "type": "shape.ring", "radius": { "from": "$size * 0.5", "to": "$size * 1.7", "ease": "outCubic", "end": 0.6 }, "width": { "from": "$size * 0.16", "to": "$size * 0.02", "end": 0.6 }, "softness": 0.02 },
+    "shockColor": { "type": "color.ramp", "in": "shock", "stops": ["#00000000", "lighten(hue($fireColor, 11), 0.59)"] },
+    "shockFade": { "type": "color.opacity", "in": "shockColor", "opacity": { "keys": [[0, 0], [0.07, 0.75], [0.5, 0]] } },
+
+    "spark": { "type": "shape.line", "start": { "from": ["0.5 + $size * 0.3", 0.5], "to": ["0.5 + $size * 1.4", 0.5], "ease": "outCubic", "end": 0.6 }, "end": { "from": ["0.5 + $size * 0.8", 0.5], "to": ["0.5 + $size * 1.65", 0.5], "ease": "outCubic", "end": 0.6 }, "width": "$size * 0.07", "taper": 1, "comment": "右向きの火花 1 本。sparks で放射状に複製する" },
+    "sparks": { "type": "transform.radial", "in": "spark", "count": 9, "rotate": 17, "angleJitter": 0.8, "scaleJitter": 0.5, "mode": "max", "seed": "$seed" },
+    "sparkColor": { "type": "color.ramp", "in": "sparks", "stops": ["#00000000", "lighten(hue($fireColor, 10), 0.2)", "lighten(hue($fireColor, 21), 0.8)"] },
+    "sparkFade": { "type": "color.opacity", "in": "sparkColor", "opacity": { "keys": [[0.05, 0], [0.12, 1], [0.35, 1], [0.6, 0]] } },
+
+    "ember": { "type": "shape.circle", "radius": "$size * 0.11", "softness": "radius * 0.4", "comment": "火の粉 1 つ" },
+    "embers": { "type": "particle.simulate", "in": "ember", "count": 24, "area": ["$size * 1.0", "$size * 0.8"], "direction": 90, "spread": 270, "speed": "$size * 4", "speedJitter": 0.5, "start": 0.08, "life": 0.88, "lifeJitter": 0.3, "stagger": 0.3, "gravity": [0, "-$rise * $size * 2.6"], "drag": 4, "turbulence": "$size * 0.8", "turbulenceScale": 5, "scaleEnd": 0.55, "scaleJitter": 0.4, "fadeIn": 0, "fadeOut": 0.3, "mode": "max", "seed": "$seed", "comment": "火の粉。横と下へ飛び散ってすぐに止まり、ゆらぎながら昇る。真上へは出さない（昇る分だけ、上端で切れる）" },
+    "emberTails": { "type": "filter.trail", "in": "embers", "length": 0.12, "mode": "max" },
+    "emberColor": { "type": "color.ramp", "in": "emberTails", "stops": [[0, "#00000000"], [0.25, "saturate(hue($fireColor, -12), 1.2)"], [0.55, "lighten(hue($fireColor, 10), 0.2)"], [0.9, "lighten(hue($fireColor, 21), 0.8)"]] },
+
+    "flash": { "type": "shape.circle", "radius": { "from": "$size * 0.5", "to": "$size * 1.2", "end": 0.2 }, "softness": "radius" },
+    "flashFade": { "type": "color.opacity", "in": "flash", "opacity": { "from": 1, "to": 0, "end": 0.22 } },
+
+    "light": { "type": "composite.layers", "in1": "fire", "in2": "shockFade", "in3": "sparkFade", "in4": "emberColor", "in5": "flashFade", "mode": "add", "comment": "炎は自分で光るので、加算でまとめる" },
+    "lightGlow": { "type": "filter.glow", "in": "light", "radiusPx": "$size * 19", "strength": "$glow", "color": "$fireColor", "mode": "behind" },
+    "all": { "type": "composite.blend", "a": "smoke", "b": "lightGlow", "mode": "normal", "comment": "煙は光らないので、下に敷く" },
+    "out": { "type": "output.spritesheet", "in": "all" },
+    "preview": { "type": "output.gif", "in": "all", "scale": 3, "comment": "動きを見るための GIF。ゲームに組み込む素材は out のシート" }
+  }
+}

@@ -17,7 +17,8 @@ Phase 4（ゲーム連携）。2026-11-14 に、人間の指示で着手した�
 取り込み形式を作るエンジンは、人間が 2026-11-14 に決めた（Godot 4 と、Web の Phaser、PixiJS）。完了条件は、確認用の小さいゲームを、このリポジトリの隣のフォルダに作って確かめる（人間が、同じ日に決めた）。場所は `../fxgraph-demo-game`（SPEC 14.6「確認用のゲーム」）。
 成果物を、ゲームの素材のフォルダへ、取り込み形式で書き出す（`render --export`、`--format`）のは、同じ日に作った。Phaser、PixiJS、Godot の 3 つとも、確認用のゲームで再生を確かめた（Godot は、Homebrew で入れた 4.7.2）。ファイルを見張って、書き出し直す（`render --watch`）のも、同じ日に作った。エディタの画面で直すと、3 つのエンジンに反映されることを、確認用のゲームで確かめた（画面を操作したのは、スクリプト。人間は、まだ確かめていない）。
 完了条件の 1 つ目（頼んでから、ゲームの中で再生されるまで）は、確認用のゲームで、別の Claude に 1 題頼んで確かめた（同じ日。人間は、まだ、絵と動きを見ていない）。複数画像への一括適用（`render --image`）も、同じ日に作った。
-残りは、プリセット集（中身を、人間が決める）と、MCP の要否（SPEC 14.6「進め方」の 6、7）。
+プリセット集は、サンプル集を、スキルと一緒に持ち出せるようにしたもの（人間が、同じ日に決めた。`skills/fxgraph/presets/`。SPEC 14.6「プリセット集」）。同じ日に作った。
+残りは、MCP の要否（SPEC 14.6「進め方」の 7。Claude の見立ては「要らない」。人間は、まだ決めていない）と、人間の確認（完了条件の 2 つ、サンプル集の絵）。
 MCP サーバーは、CLI とスキルで足りていれば作らない。要るかどうかは、確認用のゲームで一続きに動かしてから決める。
 Phase 3（表現力）は終えた。状態を持つノード（`particle.simulate`、`filter.trail`。規則は SPEC 14.2、ノードごとの式は SPEC 8.5）、曲線と色の帯のつまみ（SPEC 14.3）、粒の補助線（SPEC 14.4）、サブグラフ（部品。形式は SPEC 2.6、画面は SPEC 14.5）を、2026-11-14 に作った。完了条件と、人間が確かめた内容は、ROADMAP の Phase 3。
 サンプル集（属性と、動きの型を軸にした、見本の集まり）は、エディタの作業と並行して進める。軸は、人間が 2026-11-14 に決めた（動きの型 7 つと、属性 10 個。最初は、十字に 16 個。ROADMAP の「サンプル集」）。見本は、`samples/` に置く（人間が、同じ日に決めた）。作った見本と、人間が絵を見たかは、ROADMAP の「サンプル集」の「作る順」。
@@ -48,8 +49,8 @@ Phase 0 と Phase 1 の結果は `docs/PHASE0_REPORT.md` と `docs/PHASE1_REPORT
 | `packages/cli/src/editor` | `fxgraph editor` のサーバーと、画面を読み込むページ | 127.0.0.1 でだけ待ち受ける。状態はファイルにしか持たない |
 | `packages/editor` | GUI エディタの画面（React、React Flow） | ブラウザ専用。状態はファイルにしか持たない。編集は `core/src/edit` の操作を通す。外部から何も読み込まない。色や余白は Aizome のトークンを使う。書体（`src/aizome/fonts/`）は、中身も名前も変えない（SPEC 14.1） |
 | `examples/` | サンプルのグラフと基準画像 | ノードごとに最低 1 つ。`recipe-*.fx.json` はスキルのレシピの原本 |
-| `samples/` | サンプル集の見本（ROADMAP の「サンプル集」） | 名前は `<型>-<属性>.fx.json`。基準画像を持たない。テストは、名前と検証だけを確かめる |
-| `skills/fxgraph/` | スキル（手順、形式の説明、レシピ） | このフォルダだけで閉じる。ゲーム側のリポジトリの `.claude/skills/` へ、フォルダごと持ち出す |
+| `samples/` | サンプル集の見本（ROADMAP の「サンプル集」） | 名前は `<型>-<属性>.fx.json`。基準画像を持たない。テストは、名前と検証だけを確かめる。スキルのプリセットの原本（`pnpm skill:sync` で、スキルへ写す） |
+| `skills/fxgraph/` | スキル（手順、形式の説明、レシピ、プリセット） | このフォルダだけで閉じる。ゲーム側のリポジトリの `.claude/skills/` へ、フォルダごと持ち出す |
 
 言語は TypeScript（strict）、パッケージ管理は pnpm workspaces、テストは Vitest。
 
@@ -65,7 +66,7 @@ pnpm typecheck                                     # 型検査だけ
 pnpm test                                          # バンドル、型検査、全テスト。描画のテストはヘッドレス Chromium を使う
 UPDATE_EXPECTED=1 pnpm test                        # 基準画像（examples/expected/）を作り直す
 pnpm docs:nodes                                    # docs/NODES.md を作り直す
-pnpm skill:sync                                    # スキルのレシピを examples/recipe-*.fx.json から写す
+pnpm skill:sync                                    # スキルのレシピを examples/recipe-*.fx.json から、プリセットと一覧を samples/ から写す
 pnpm fxgraph new out/try/spark.fx.json             # ひな形を作る（--template loop、--image <png>）
 pnpm fxgraph validate examples/shockwave.fx.json
 pnpm fxgraph render examples/shockwave.fx.json    # out/shockwave/ に出力
@@ -91,7 +92,7 @@ FXGRAPH_EDITOR_DEV=1 pnpm build                    # エディタの画面を、
 - エディタの画面を変えたら、ヘッドレス Chromium で画面を開いてスクリーンショットを撮り、Read で開いて、設計キャンバスの絵と見比べる。
   `EDITOR_SCREENSHOT=out/editor pnpm exec vitest run packages/cli/test/editor.test.ts` で、`out/editor-tune.png` などが出る。
 - ノードを追加・変更するときは、定義ファイル、`examples/` のグラフ、テストをまとめて更新する。`docs/NODES.md` は生成物なので手で編集しない（`pnpm docs:nodes`）。
-- 形式、ノード、CLI を変えたら、スキル（`skills/fxgraph/`）の説明も同じ変更の中で直す。レシピを変えたら `pnpm skill:sync`。
+- 形式、ノード、CLI を変えたら、スキル（`skills/fxgraph/`）の説明も同じ変更の中で直す。レシピ（`examples/recipe-*.fx.json`）か、サンプル集（`samples/`）を変えたら `pnpm skill:sync`。
 - 仕様と実装が食い違ったら、どちらを正とするか決め、同じ変更の中で `docs/SPEC.md` を直す。理由を SPEC 末尾の「決定の記録」に 1 行足す。
 - SPEC に書かれていない細部は自分で決めてよい。決めた内容は SPEC に書き足す。
 - 依存パッケージを入れるときは、最新の安定版と現行のドキュメントを確認する。記憶に頼らない。

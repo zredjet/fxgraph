@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "description": "放電。中心から稲妻が四方へ走り、形を変えながら 3 回光って消える。火花が飛び、まわりで小さな放電がぱちぱちと残る。用途は、攻撃とヒット。サンプル集の「放射 × 雷」",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 24, "loop": false },
+  "params": {
+    "size": { "type": "number", "value": 0.25, "min": 0.16, "max": 0.27, "label": "大きさ" },
+    "boltColor": { "type": "color", "value": "#ffd23f", "label": "雷の色" },
+    "bolts": { "type": "int", "value": 5, "min": 3, "max": 8, "label": "稲妻の数" },
+    "jag": { "type": "number", "value": 1, "min": 0.3, "max": 1.8, "label": "折れ曲がりの強さ" },
+    "glow": { "type": "number", "value": 0.9, "min": 0, "max": 2, "label": "光の強さ" },
+    "seed": { "type": "int", "value": 3, "min": 0, "max": 99, "label": "火花の散り方" }
+  },
+  "nodes": {
+    "stem": { "type": "shape.line", "start": [0.5, 2.1], "end": { "keys": [[0, [0.5, 0.7], "outExpo"], [0.08, [0.5, 0.04]]] }, "width": "0.036 * $bolts", "softness": "width * 0.12", "taper": 1, "comment": "巻く前の稲妻 1 本。縦の線で描く。下端が中心、上端が外周になる（distort.polar）。下をキャンバスの外まで伸ばして、根元を太く、先を細くする" },
+    "stems": { "type": "transform.tile", "in": "stem", "columns": "$bolts", "rows": 1, "comment": "横に並べる。横の位置が、巻いた後の向きになる" },
+    "stemShort": { "type": "shape.line", "start": [0.5, 1.5], "end": { "keys": [[0, [0.5, 0.8], "outExpo"], [0.08, [0.5, 0.5]]] }, "width": "0.024 * $bolts", "softness": "width * 0.12", "taper": 1 },
+    "stemsShort": { "type": "transform.tile", "in": "stemShort", "columns": "$bolts", "rows": 1, "offset": [0.5, 0], "comment": "短い稲妻を、長い稲妻の間に置く" },
+    "stemsAll": { "type": "composite.layers", "in1": "stems", "in2": "stemsShort", "mode": "max" },
+
+    "zigA": { "type": "gradient.linear", "start": ["0.3 + 0.11 * step(0.25, t)", "0.2 + 0.07 * step(0.47, t)"], "end": ["0.34 + 0.11 * step(0.25, t)", "0.34 + 0.07 * step(0.47, t)"], "wrap": "mirror", "comment": "折れ線の元になる三角波。少し斜めにして、稲妻ごとに折れ方を変える。t = 0.25 と 0.47 で位置を跳ばして、光り直すたびに形を変える" },
+    "zigB": { "type": "gradient.linear", "start": ["0.62 - 0.09 * step(0.25, t)", "0.5 + 0.05 * step(0.47, t)"], "end": ["0.57 - 0.09 * step(0.25, t)", "0.59 + 0.05 * step(0.47, t)"], "wrap": "mirror", "comment": "周期と傾きの違う三角波。zigA と平均すると、区間の長さがふぞろいになる" },
+    "zigMap": { "type": "composite.blend", "a": "zigA", "b": "zigB", "mode": "normal", "opacity": 0.5 },
+    "stemsBent": { "type": "distort.displace", "in": "stemsAll", "map": "zigMap", "amount": "$jag * 0.045", "comment": "線を左右にずらして、角のある折れ線にする" },
+    "boltsWrapped": { "type": "distort.polar", "in": "stemsBent", "radius": "$size * 1.75", "rotate": -70, "comment": "中心のまわりに巻いて、放射状の稲妻にする" },
+    "boltFlicker": { "type": "color.opacity", "in": "boltsWrapped", "opacity": { "keys": [[0, 1], [0.1, 1], [0.2, 0.45], [0.25, 0.45], [0.25, 1], [0.38, 0.45], [0.47, 0.45], [0.47, 0.9], [0.6, 0.4], [0.64, 0]] }, "comment": "3 回光る（雷の癖。明滅する）。tint の前で暗くするので、白から色へ落ちて細くなる" },
+
+    "core": { "type": "shape.circle", "radius": { "keys": [[0, "$size * 0.25", "outExpo"], [0.1, "$size * 0.6"], [0.2, "$size * 0.3"], [0.25, "$size * 0.3"], [0.25, "$size * 0.5"], [0.38, "$size * 0.24"], [0.47, "$size * 0.24"], [0.47, "$size * 0.4"], [0.64, "$size * 0.12"]] }, "softness": "radius", "comment": "中心の閃光。稲妻が光り直すたびに、広がって縮む" },
+    "coreFade": { "type": "color.opacity", "in": "core", "opacity": { "keys": [[0, 1], [0.2, 0.6], [0.25, 0.6], [0.25, 1], [0.47, 0.5], [0.47, 0.8], [0.62, 0.4], [0.66, 0]] } },
+
+    "ring": { "type": "shape.ring", "radius": { "from": "$size * 0.3", "to": "$size * 1.6", "ease": "outCubic", "end": 0.45 }, "width": { "from": "$size * 0.1", "to": "$size * 0.025", "end": 0.45 }, "softness": "$size * 0.02" },
+    "ringFade": { "type": "color.opacity", "in": "ring", "opacity": { "keys": [[0, 0], [0.05, 0.6], [0.45, 0]] } },
+
+    "spark": { "type": "shape.line", "start": ["0.5 - $size * 0.13", 0.5], "end": ["0.5 + $size * 0.13", 0.5], "width": "max($size * 0.04, 0.02)", "softness": "width * 0.4", "taper": 1, "comment": "右向きの火花 1 本" },
+    "sparks": { "type": "particle.emit", "in": "spark", "count": 14, "spread": 360, "distance": "$size * 1.5", "distanceJitter": 0.5, "life": 0.5, "stagger": 0.25, "ease": "outCubic", "scaleStart": 1.2, "scaleEnd": 0.45, "scaleJitter": 0.4, "fadeIn": 0, "fadeOut": 0.4, "align": true, "mode": "max", "seed": "$seed", "comment": "中心から飛び散る火花" },
+
+    "zapA": { "type": "shape.line", "start": ["0.5 - $size * 0.15", "0.5 - $size * 0.04"], "end": ["0.5 - $size * 0.02", "0.5 + $size * 0.04"], "width": "max($size * 0.045, 0.016)", "softness": "width * 0.25" },
+    "zapB": { "type": "shape.line", "start": ["0.5 - $size * 0.02", "0.5 + $size * 0.04"], "end": ["0.5 + $size * 0.015", "0.5 - $size * 0.05"], "width": "max($size * 0.045, 0.016)", "softness": "width * 0.25" },
+    "zapC": { "type": "shape.line", "start": ["0.5 + $size * 0.015", "0.5 - $size * 0.05"], "end": ["0.5 + $size * 0.15", "0.5 + $size * 0.03"], "width": "max($size * 0.045, 0.016)", "softness": "width * 0.25" },
+    "zap": { "type": "composite.layers", "in1": "zapA", "in2": "zapB", "in3": "zapC", "mode": "max", "comment": "小さな稲妻の形（長い、短く戻る、長い、の線 3 本）。crackle の粒の絵" },
+    "crackle": { "type": "particle.emit", "in": "zap", "count": 16, "area": ["$size * 2.6", "$size * 2.6"], "spread": 360, "distance": "$size * 0.05", "start": 0.12, "life": 0.2, "stagger": 1, "ease": "outQuad", "scaleStart": 1, "scaleEnd": 0.6, "scaleJitter": 0.35, "fadeIn": 0, "fadeOut": 0.3, "align": true, "mode": "max", "seed": 11, "comment": "まわりで、時間をずらして、ぱちぱちと出る小さな放電。稲妻が消えた後も残る（余韻）" },
+    "crackleEnd": { "type": "color.opacity", "in": "crackle", "opacity": { "keys": [[0.84, 1], [0.94, 0]] }, "comment": "最後のフレームを空にする" },
+
+    "shapes": { "type": "composite.layers", "in1": "ringFade", "in2": "sparks", "in3": "crackleEnd", "in4": "boltFlicker", "in5": "coreFade", "mode": "add", "comment": "雷は自分で光るので、加算でまとめる" },
+    "tint": { "type": "color.ramp", "in": "shapes", "stops": [[0, "#00000000"], [0.14, "darken(saturate(hue($boltColor, -12), 1.3), 0.18)"], [0.3, "$boltColor"], [0.5, "lighten(hue($boltColor, 6), 0.7)"], [0.7, "#ffffff"]], "comment": "白い芯、雷の色、濃い縁。縁の色は雷の色から作る" },
+    "aura": { "type": "filter.glow", "in": "tint", "radiusPx": "$size * 12", "strength": "$glow", "color": "$boltColor", "mode": "behind" },
+    "out": { "type": "output.spritesheet", "in": "aura" },
+    "preview": { "type": "output.gif", "in": "aura", "scale": 3, "comment": "動きを見るための GIF。ゲームに組み込む素材は out のシート" }
+  }
+}

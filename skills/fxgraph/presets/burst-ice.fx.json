@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "description": "氷の炸裂。結晶のとげが中心から四方へ一気に突き出し、止まって凍りつき、ひびが入って砕け散る。用途は、攻撃とヒット。サンプル集の「放射 × 氷」",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 24, "loop": false },
+  "params": {
+    "size": { "type": "number", "value": 0.24, "min": 0.16, "max": 0.25, "label": "大きさ" },
+    "iceColor": { "type": "color", "value": "#4fc3f7", "label": "氷の色" },
+    "spikes": { "type": "int", "value": 7, "min": 5, "max": 10, "label": "とげの数" },
+    "glow": { "type": "number", "value": 0.8, "min": 0, "max": 2, "label": "にじみの強さ" },
+    "seed": { "type": "int", "value": 3, "min": 0, "max": 99, "label": "並びと割れ方" }
+  },
+  "nodes": {
+    "diamond": { "type": "shape.polygon", "sides": 4, "radius": "$size * 0.2", "softness": 0.004, "comment": "ひし形。引き伸ばして、結晶のとげにする" },
+    "spike": { "type": "transform.affine", "in": "diamond", "stretch": [4, 1.05], "translate": ["$size * 0.72", 0], "comment": "右向きのとげ 1 本。根元が中心、先が $size の約 1.5 倍" },
+    "facetCut": { "type": "shape.rect", "center": ["0.5 + $size", "0.5 - $size * 0.5"], "width": "$size * 4", "height": "$size", "softness": 0, "comment": "とげの軸より上側だけを覆う板。明るい面を切り出す" },
+    "spikeLit": { "type": "composite.mask", "in": "spike", "mask": "facetCut" },
+    "spikeDim": { "type": "color.fill", "in": "spike", "color": "#8c8c8c", "comment": "暗い面。不透明なグレーにして、重なったとげが下のとげを隠すようにする" },
+    "spikeTone": { "type": "composite.blend", "a": "spikeDim", "b": "spikeLit", "mode": "normal", "comment": "片側が明るく、片側が暗い 2 面のとげ" },
+    "spikesLong": { "type": "transform.radial", "in": "spikeTone", "count": "$spikes", "rotate": -90, "angleJitter": 0.5, "scaleJitter": 0.45, "mode": "normal", "seed": "$seed" },
+    "spikeShort": { "type": "transform.affine", "in": "spikeTone", "scale": 0.55 },
+    "spikesShort": { "type": "transform.radial", "in": "spikeShort", "count": "$spikes", "rotate": "-90 + 180 / $spikes", "angleJitter": 0.6, "scaleJitter": 0.3, "mode": "normal", "seed": 8, "comment": "長いとげの間に、短いとげを置く" },
+    "core": { "type": "shape.polygon", "sides": 6, "radius": "$size * 0.34", "rotate": 12, "softness": 0.004 },
+    "coreTone": { "type": "color.fill", "in": "core", "color": "#c8c8c8" },
+    "cluster": { "type": "composite.layers", "in1": "spikesShort", "in2": "spikesLong", "in3": "coreTone", "mode": "normal" },
+    "clusterGrow": { "type": "transform.affine", "in": "cluster", "scale": { "keys": [[0, 0.15, "outExpo"], [0.18, 1.08, "linear"], [0.27, 1]] }, "comment": "一気に突き出して、少し行きすぎてから止まる（氷の癖。止まる）" },
+
+    "cells": { "type": "noise.voronoi", "scale": "2.4 / $size", "mode": "cell", "seed": "$seed", "comment": "割れる破片の区画。ずらす量と、消える順番の両方に使う" },
+    "clusterShifted": { "type": "distort.displace", "in": "clusterGrow", "map": "cells", "amount": { "keys": [[0.45, 0, "linear"], [0.52, "$size * 0.04", "outCubic"], [1, "$size * 0.15"]] }, "comment": "区画ごとに別の向きへずらして、破片に割る" },
+    "crackEdges": { "type": "noise.voronoi", "scale": "2.4 / $size", "mode": "edge", "seed": "$seed", "comment": "cells と同じ scale と seed にして、ひびを区画の境界に合わせる" },
+    "crackLines": { "type": "filter.threshold", "in": "crackEdges", "level": { "keys": [[0.3, 0], [0.45, 0.05], [0.9, 0.14]] }, "invert": true, "comment": "区画の境界の細い線。凍りついた後に現れて、太っていく" },
+    "clusterCracked": { "type": "composite.mask", "in": "clusterShifted", "mask": "crackLines", "invert": true },
+    "clusterBroken": { "type": "filter.dissolve", "in": "clusterCracked", "map": "cells", "amount": { "from": 0, "to": 1, "start": 0.5, "end": 0.9 }, "softness": 0, "edgeWidth": 0.06, "edgeColor": "#ffffff", "comment": "破片が区画ごとに、白く光ってから消える（氷の癖。砕ける）" },
+    "clusterBurst": { "type": "transform.affine", "in": "clusterBroken", "scale": { "from": 1, "to": 1.08, "start": 0.5, "end": 1, "ease": "outCubic" } },
+
+    "shard": { "type": "shape.polygon", "sides": 3, "radius": "$size * 0.26", "softness": 0.004, "comment": "三角の破片 1 つ" },
+    "shards": { "type": "particle.simulate", "in": "shard", "count": 16, "area": ["$size * 0.8", "$size * 0.8"], "spread": 360, "speed": "$size * 3.5", "speedJitter": 0.5, "start": 0.5, "life": 0.48, "lifeJitter": 0.25, "stagger": 0, "gravity": [0, "$size * 2.4"], "drag": 3, "scaleEnd": 0.45, "scaleJitter": 0.5, "angleJitter": 360, "spin": 500, "fadeIn": 0, "fadeOut": 0.15, "mode": "normal", "seed": "$seed", "comment": "砕けた破片。回りながら飛んで、落ちる" },
+
+    "frostRing": { "type": "shape.ring", "radius": { "from": "$size * 0.4", "to": "$size * 1.55", "ease": "outCubic", "end": 0.3 }, "width": { "from": "$size * 0.14", "to": "$size * 0.05", "end": 0.3 }, "softness": 0.004 },
+    "frostRingFade": { "type": "color.opacity", "in": "frostRing", "opacity": { "keys": [[0, 0.9], [0.28, 0.5], [0.32, 0]] }, "comment": "凍る瞬間に走る冷気の輪。細い破線になる前に消す" },
+
+    "glintFreeze": { "type": "shape.polygon", "sides": 4, "star": 0.78, "center": ["0.5 + $size * 0.5", "0.5 - $size * 0.6"], "radius": { "keys": [[0.2, 0], [0.31, "$size * 0.5"], [0.46, 0]] }, "softness": 0.004, "comment": "凍りついた瞬間のきらめき" },
+    "glintBreak": { "type": "shape.polygon", "sides": 4, "star": 0.78, "center": ["0.5 - $size * 0.7", "0.5 + $size * 0.3"], "radius": { "keys": [[0.62, 0], [0.76, "$size * 0.42"], [0.93, 0]] }, "softness": 0.004, "comment": "砕けた後のきらめき" },
+
+    "iceGray": { "type": "composite.layers", "in1": "frostRingFade", "in2": "clusterBurst", "in3": "shards", "in4": "glintFreeze", "in5": "glintBreak", "mode": "normal", "comment": "白とグレーの段階で全部を重ねる。色と縁はこの後でまとめて付ける" },
+    "tint": { "type": "color.ramp", "in": "iceGray", "stops": [[0, "#00000000"], [0.18, "darken(saturate(hue($iceColor, 22), 1.2), 0.45)"], [0.5, "$iceColor"], [0.68, "$iceColor"], [1, "lighten(hue($iceColor, -8), 0.88)"]], "comment": "暗い面は氷の色、明るい面は白に近い水色。影は藍へ寄せる" },
+    "edged": { "type": "filter.outline", "in": "tint", "widthPx": 1, "color": "darken(saturate(hue($iceColor, 22), 1.2), 0.45)", "comment": "硬い縁。明るい背景でも形が読める" },
+    "aura": { "type": "filter.glow", "in": "edged", "radiusPx": "$size * 14", "strength": "$glow", "color": "$iceColor", "mode": "behind", "comment": "氷の色の冷たいにじみを、像の後ろに置く" },
+
+    "flash": { "type": "shape.circle", "radius": { "from": "$size * 0.5", "to": "$size * 1.3", "end": 0.16 }, "softness": "radius" },
+    "flashFade": { "type": "color.opacity", "in": "flash", "opacity": { "from": 0.9, "to": 0, "end": 0.18 } },
+    "all": { "type": "composite.blend", "a": "aura", "b": "flashFade", "mode": "normal", "comment": "氷は自分では光らないので、上書きで重ねる" },
+    "out": { "type": "output.spritesheet", "in": "all" },
+    "preview": { "type": "output.gif", "in": "all", "scale": 3, "comment": "動きを見るための GIF。ゲームに組み込む素材は out のシート" }
+  }
+}

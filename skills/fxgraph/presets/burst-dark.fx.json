@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "description": "闇の炸裂。黒い玉が、紫の縁を光らせて一気にふくらみ、まわりの光の筋と粒を吸い込みながら、中心へしぼんで消える。用途は、攻撃と、弱体。サンプル集の「放射 × 闇」",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 24, "loop": false },
+  "params": {
+    "size": { "type": "number", "value": 0.25, "min": 0.16, "max": 0.27, "label": "大きさ" },
+    "darkColor": { "type": "color", "value": "#8a3dff", "label": "闇の縁の色" },
+    "voidColor": { "type": "color", "value": "#12061f", "label": "闇の芯の色" },
+    "glow": { "type": "number", "value": 0.8, "min": 0, "max": 2, "label": "にじみの強さ" },
+    "seed": { "type": "int", "value": 4, "min": 0, "max": 99, "label": "模様" }
+  },
+  "nodes": {
+    "turbulence": { "type": "noise.fbm", "scale": "1.5 / $size", "evolve": { "from": 0, "to": 1.2 }, "seed": "$seed", "comment": "闇の玉の輪郭を乱す" },
+
+    "orbShape": { "type": "shape.circle", "radius": { "keys": [[0, "$size * 0.2", "outExpo"], [0.25, "$size * 1.0", "inOutQuad"], [0.45, "$size * 1.05", "inQuad"], [0.92, "$size * 0.05"]] }, "softness": "radius * 0.55", "comment": "闇の玉。一気にふくらんで、止まり、中心へしぼむ（闇の癖。収束）" },
+    "orbWarp": { "type": "distort.displace", "in": "orbShape", "map": "turbulence", "amount": { "keys": [[0, "$size * 0.3"], [0.5, "$size * 0.35"], [0.92, "$size * 0.04"]] } },
+    "orbColor": { "type": "color.ramp", "in": "orbWarp", "stops": [[0, "#00000000"], [0.12, "alpha(lighten(hue($darkColor, -10), 0.5), 0.9)"], [0.3, "$darkColor"], [0.6, "mix($darkColor, $voidColor, 0.75)"], [0.85, "$voidColor"]], "comment": "炎とは逆に、芯が暗く、縁が明るい" },
+    "orb": { "type": "color.opacity", "in": "orbColor", "opacity": { "keys": [[0.86, 1], [0.93, 0]] } },
+
+    "rayNoise": { "type": "noise.fbm", "scale": 14, "stretch": [1, 10], "octaves": 2, "offset": { "keys": [[0, [0, 0]], [0.45, [0, -0.25]], [0.95, [0, 0.7]]] }, "seed": "$seed", "tile": true, "comment": "縦に長い筋。巻くと、放射状の筋になる。縦に流すと、筋が外へ、次に中心へ流れる" },
+    "rayWrap": { "type": "distort.polar", "in": "rayNoise", "radius": "$size * 1.75" },
+    "rayLines": { "type": "color.levels", "in": "rayWrap", "inMin": 0.5, "inMax": 0.8 },
+    "rayReach": { "type": "shape.circle", "radius": { "keys": [[0, "$size * 0.3", "outExpo"], [0.25, "$size * 1.65", "inOutQuad"], [0.5, "$size * 1.65", "inCubic"], [0.92, "$size * 0.1"]] }, "softness": "radius * 0.9" },
+    "rayBeams": { "type": "composite.blend", "a": "rayReach", "b": "rayLines", "mode": "multiply" },
+    "rayFade": { "type": "color.opacity", "in": "rayBeams", "opacity": { "keys": [[0, 0.8], [0.5, 0.7], [0.92, 0]] } },
+
+    "ringOut": { "type": "shape.ring", "radius": { "from": "$size * 0.4", "to": "$size * 1.6", "ease": "outCubic", "end": 0.4 }, "width": { "from": "$size * 0.14", "to": "$size * 0.025", "end": 0.4 }, "softness": "width * 0.4" },
+    "ringOutFade": { "type": "color.opacity", "in": "ringOut", "opacity": { "keys": [[0, 0], [0.05, 0.8], [0.4, 0]] } },
+    "ringIn": { "type": "shape.ring", "radius": { "from": "$size * 1.65", "to": "$size * 0.2", "ease": "inCubic", "start": 0.48, "end": 0.9 }, "width": { "from": "$size * 0.03", "to": "$size * 0.13", "start": 0.48, "end": 0.9 }, "softness": "width * 0.4", "comment": "外から中心へ縮む輪。吸い込まれる" },
+    "ringInFade": { "type": "color.opacity", "in": "ringIn", "opacity": { "keys": [[0.48, 0], [0.58, 0.6], [0.88, 0.9], [0.93, 0]] } },
+
+    "moteOut": { "type": "shape.line", "start": { "from": ["0.5 + $size * 0.3", 0.5], "to": ["0.5 + $size * 1.45", 0.5], "ease": "outCubic", "end": 0.42 }, "end": { "from": ["0.5 + $size * 0.75", 0.5], "to": ["0.5 + $size * 1.6", 0.5], "ease": "outCubic", "end": 0.42 }, "width": "$size * 0.12", "softness": "width * 0.3", "taper": 1 },
+    "motesOut": { "type": "transform.radial", "in": "moteOut", "count": 9, "rotate": 11, "angleJitter": 0.8, "scaleJitter": 0.45, "mode": "max", "seed": "$seed" },
+    "motesOutFade": { "type": "color.opacity", "in": "motesOut", "opacity": { "keys": [[0.03, 0], [0.1, 1], [0.3, 1], [0.45, 0]] } },
+    "moteIn": { "type": "shape.line", "start": { "from": ["0.5 + $size * 1.6", 0.5], "to": ["0.5 + $size * 0.1", 0.5], "ease": "inCubic", "start": 0.38, "end": 0.84 }, "end": { "from": ["0.5 + $size * 1.75", 0.5], "to": ["0.5 + $size * 0.85", 0.5], "ease": "inCubic", "start": 0.38, "end": 0.84 }, "width": "$size * 0.13", "softness": "width * 0.3", "taper": 1, "comment": "中心へ引かれる粒 1 つ。右から中心へ走る線。速くなるほど、尾が伸びる。粒を 1 点へ引く力は、まだない（ROADMAP の候補 1）ので、線を放射状に並べて、端を内へ動かす" },
+    "motesIn": { "type": "transform.radial", "in": "moteIn", "count": 10, "rotate": 40, "angleJitter": 0.8, "scaleJitter": 0.4, "mode": "max", "seed": 17 },
+    "motesInFade": { "type": "color.opacity", "in": "motesIn", "opacity": { "keys": [[0.38, 0], [0.46, 1], [0.8, 1], [0.86, 0]] } },
+
+    "energy": { "type": "composite.layers", "in1": "rayFade", "in2": "ringOutFade", "in3": "ringInFade", "in4": "motesOutFade", "in5": "motesInFade", "mode": "max" },
+    "energyTint": { "type": "color.ramp", "in": "energy", "stops": [[0, "#00000000"], [0.25, "alpha(darken(saturate(hue($darkColor, -14), 1.2), 0.4), 0.8)"], [0.5, "$darkColor"], [0.9, "lighten(hue($darkColor, 12), 0.65)"]], "comment": "筋、輪、粒は、闇の縁の色。暗い紫から、明るい赤紫へ" },
+
+    "pop": { "type": "shape.polygon", "sides": 4, "star": 0.8, "radius": { "keys": [[0.8, 0], [0.875, "$size * 0.6"], [0.93, 0]] }, "softness": 0.006, "comment": "しぼみきった瞬間の、小さなきらめき" },
+    "popTint": { "type": "color.ramp", "in": "pop", "stops": ["#00000000", "lighten(hue($darkColor, 12), 0.8)"] },
+
+    "dark": { "type": "composite.layers", "in1": "energyTint", "in2": "orb", "in3": "popTint", "mode": "normal", "comment": "闇は光を吸うので、加算ではなく、上書きで重ねる。黒い玉が、筋と粒を隠す" },
+    "aura": { "type": "filter.glow", "in": "dark", "radiusPx": "$size * 16", "strength": "$glow", "color": "$darkColor", "mode": "behind" },
+    "out": { "type": "output.spritesheet", "in": "aura" },
+    "preview": { "type": "output.gif", "in": "aura", "scale": 3, "comment": "動きを見るための GIF。ゲームに組み込む素材は out のシート" }
+  }
+}
