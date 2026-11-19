@@ -10,9 +10,15 @@ const USAGE = `使い方:
   fxgraph new <file> [--template effect|loop|sprite] [--size <幅>x<高さ>] [--frames <n>] [--image <png>] [--force]
                                           ひな形からグラフファイルを作る
   fxgraph validate <file> [--json]        検証する
-  fxgraph render <file> [--out <dir>] [--scale <n>] [--bg <color>] [--node <id>]... [--set <名前>=<値>]...
-                                          検証して描画する。--node は、途中のノードの出力を描く。
-                                          --set は、params を一時的に変えて描く（ファイルは変えない）
+  fxgraph render <file または フォルダ>... [--out <dir>] [--scale <n>] [--bg <color>] [--node <id>]... [--set <名前>=<値>]...
+                        [--export <dir> [--format sheet|texturepacker|godot]] [--watch]
+                        [--image <PNG または フォルダ>]... [--image-node <id>]
+                                          検証して描画する。フォルダを指定すると、直下の *.fx.json を全部描く。
+                                          --node は、途中のノードの出力を描く。
+                                          --set は、params を一時的に変えて描く（ファイルは変えない）。
+                                          --export は、成果物を、ゲームの素材のフォルダへ、取り込み形式で書き出す。
+                                          --watch は、グラフと、読み込む画像を見張って、変わったら描き直す（Ctrl+C で終わる）。
+                                          --image は、1 つのグラフを、画像ごとに描く（image.load が読む画像を差し替える）
   fxgraph nodes [<type>] [--json] [--all] ノードの一覧、または 1 ノードの詳細。--all は全ノードの詳細
   fxgraph editor <file> [--port <n>] [--no-open]
                                           エディタのサーバーを起動する。ファイルの変更を見張り、ブラウザへ反映する

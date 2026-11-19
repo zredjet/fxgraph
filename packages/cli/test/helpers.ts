@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 /** リポジトリのルート。 */
@@ -16,6 +16,46 @@ export interface CliResult {
 export function runCli(...args: string[]): CliResult {
   const result = spawnSync(process.execPath, [cli, ...args], { cwd: root, encoding: "utf8" });
   return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+}
+
+/** CLI を、別の作業ディレクトリで実行する。出力先の既定（out/<名前>/）が、そのフォルダの下になる。 */
+export function runCliIn(cwd: string, ...args: string[]): CliResult {
+  const result = spawnSync(process.execPath, [cli, ...args], { cwd, encoding: "utf8" });
+  return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+}
+
+export interface RunningCli {
+  child: ChildProcess;
+  /** ここまでの標準出力と標準エラー。 */
+  output(): string;
+  /** 出力が条件を満たすまで待つ。満たさなければ、出力を付けて失敗する。 */
+  waitFor(done: (output: string) => boolean, timeoutMs?: number): Promise<void>;
+  /** 合図を送って、終わるのを待つ。終了コードを返す（合図で止められたら null）。 */
+  stop(signal?: NodeJS.Signals): Promise<number | null>;
+}
+
+/** CLI を、終わるのを待たずに実行する（render --watch のように、動き続けるコマンド用）。 */
+export function startCliIn(cwd: string, ...args: string[]): RunningCli {
+  const child = spawn(process.execPath, [cli, ...args], { cwd });
+  let text = "";
+  child.stdout.on("data", (chunk: Buffer) => (text += chunk.toString("utf8")));
+  child.stderr.on("data", (chunk: Buffer) => (text += chunk.toString("utf8")));
+  const exited = new Promise<number | null>((resolve) => child.once("exit", (code) => resolve(code)));
+  return {
+    child,
+    output: () => text,
+    async waitFor(done, timeoutMs = 20_000) {
+      const started = Date.now();
+      while (!done(text)) {
+        if (Date.now() - started > timeoutMs) throw new Error(`待っている出力が、出ませんでした。ここまでの出力:\n${text}`);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+    },
+    stop(signal = "SIGINT") {
+      child.kill(signal);
+      return exited;
+    },
+  };
 }
 
 export interface ImageDiff {

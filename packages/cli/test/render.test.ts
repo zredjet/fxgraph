@@ -2,12 +2,12 @@
 //
 // 基準画像を作り直すには: UPDATE_EXPECTED=1 pnpm test
 
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { decodePng } from "../src/png";
-import { diffImages, root, runCli } from "./helpers";
+import { diffImages, root, runCli, runCliIn, startCliIn, type RunningCli } from "./helpers";
 
 const examples = readdirSync(join(root, "examples"))
   .filter((file) => file.endsWith(".fx.json"))
@@ -35,6 +35,7 @@ interface SheetMeta {
   margin: number;
   scale: number;
   premultiplied: boolean;
+  fps: number;
   rects: [number, number, number, number][];
 }
 
@@ -461,5 +462,338 @@ describe("出力ノード（SPEC 8.3、11 章）", () => {
     expect(gif.toString("latin1", 0, 6)).toBe("GIF89a");
     expect([gif.readUInt16LE(6), gif.readUInt16LE(8)]).toEqual([48 * 4, 64 * 4]);
     expect(stdout).toContain("pixel-fire.gif");
+  });
+});
+
+describe("ゲームへの書き出し（--export。SPEC 14.6）", () => {
+  const out = join(temp, "export-out");
+  const game = join(temp, "game");
+  const assets = join(game, "assets", "fx");
+  const sheetPng = (): Buffer => readFileSync(join(out, "pixel-fire.sheet.png"));
+  const meta = (): SheetMeta => JSON.parse(readFileSync(join(out, "pixel-fire.sheet.json"), "utf8")) as SheetMeta;
+  const render = (...args: string[]): ReturnType<typeof runCli> => runCli("render", "examples/pixel-fire.fx.json", "--out", out, ...args);
+
+  beforeAll(() => {
+    mkdirSync(game, { recursive: true });
+    writeFileSync(join(game, "project.godot"), "");
+  });
+
+  it("texturepacker: 絵と JSON の 2 つだけを置く。絵は、出力ノードのシートと同じ。位置は、sheet.json と同じ", () => {
+    const dir = join(temp, "export-web");
+    const result = render("--export", dir, "--format", "texturepacker");
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    // 確認用の画像、統計、GIF、連番は置かない。
+    expect(listFiles(dir)).toEqual(["pixel-fire.json", "pixel-fire.png"]);
+    expect(readFileSync(join(dir, "pixel-fire.png")).equals(sheetPng())).toBe(true);
+    const atlas = JSON.parse(readFileSync(join(dir, "pixel-fire.json"), "utf8")) as {
+      frames: Record<string, { frame: { x: number; y: number; w: number; h: number } }>;
+      animations: Record<string, string[]>;
+      meta: { image: string; size: { w: number; h: number }; fps: number; loop: boolean };
+    };
+    const { rects, size } = meta();
+    expect(Object.values(atlas.frames).map(({ frame }) => [frame.x, frame.y, frame.w, frame.h])).toEqual(rects);
+    expect(atlas.animations["pixel-fire"]).toEqual(Object.keys(atlas.frames));
+    expect(atlas.meta).toMatchObject({ image: "pixel-fire.png", size: { w: size[0], h: size[1] }, fps: 10, loop: true });
+    expect(result.stdout).toContain("ゲーム用（texturepacker）");
+    // --out の出力は、今までどおり全部出る。
+    expect(existsSync(join(out, "pixel-fire.contact.png"))).toBe(true);
+  });
+
+  it("godot: 絵と SpriteFrames を置く。絵は、プロジェクトのフォルダからの res:// のパスで参照する", () => {
+    const result = render("--export", assets, "--format", "godot");
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    expect(listFiles(assets)).toEqual(["pixel-fire.png", "pixel-fire.tres"]);
+    expect(readFileSync(join(assets, "pixel-fire.png")).equals(sheetPng())).toBe(true);
+    const text = readFileSync(join(assets, "pixel-fire.tres"), "utf8");
+    expect(text).toContain('path="res://assets/fx/pixel-fire.png"');
+    const regions = [...text.matchAll(/region = Rect2\((\d+), (\d+), (\d+), (\d+)\)/g)].map((match) => match.slice(1).map(Number));
+    expect(regions).toEqual(meta().rects);
+    expect(text).toContain('"loop": 1,');
+    expect(text).toContain('"speed": 10.0');
+  });
+
+  it("--format を省くと sheet。出力ノードの成果物と同じ 2 つを置く", () => {
+    const dir = join(temp, "export-sheet");
+    expect(render("--export", dir).status).toBe(0);
+    expect(listFiles(dir)).toEqual(["pixel-fire.sheet.json", "pixel-fire.sheet.png"]);
+    for (const file of listFiles(dir)) expect(readFileSync(join(dir, file)).equals(readFileSync(join(out, file))), file).toBe(true);
+  });
+
+  it("2 回書き出して、バイト単位で一致する", () => {
+    const before = listFiles(assets).map((file) => readFileSync(join(assets, file)));
+    expect(render("--export", assets, "--format", "godot").status).toBe(0);
+    listFiles(assets).forEach((file, index) => expect(readFileSync(join(assets, file)).equals(before[index]!), file).toBe(true));
+  });
+
+  it("引数の誤りは終了コード 1。描画しない", () => {
+    const alone = render("--format", "godot");
+    expect(alone.status).toBe(1);
+    expect(alone.stderr).toContain("E_ARGS --format");
+    const unknown = render("--export", join(temp, "export-none"), "--format", "gogot");
+    expect(unknown.status).toBe(1);
+    expect(unknown.stderr).toContain("sheet、texturepacker、godot");
+    expect(unknown.stderr).toContain("--format godot と書く。");
+    const confirming = render("--export", join(temp, "export-none"), "--node", "tint");
+    expect(confirming.status).toBe(1);
+    expect(confirming.stderr).toContain("E_ARGS --export");
+    expect(existsSync(join(temp, "export-none"))).toBe(false);
+  });
+
+  it("godot: 書き出し先が Godot のプロジェクトの中になければ E_EXPORT", () => {
+    const dir = join(temp, "export-outside");
+    const result = render("--export", dir, "--format", "godot");
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("E_EXPORT --export");
+    expect(result.stderr).toContain("project.godot");
+    expect(existsSync(dir)).toBe(false);
+  });
+
+  it("output.spritesheet のないグラフは E_EXPORT。検証エラーのあるグラフは、何も書き出さない", () => {
+    const graph = JSON.parse(readFileSync(join(root, "examples/pixel-fire.fx.json"), "utf8")) as { nodes: Record<string, { type: string; in?: string }> };
+    delete graph.nodes.sheet;
+    const noSheet = join(temp, "no-sheet.fx.json");
+    writeFileSync(noSheet, JSON.stringify(graph));
+    const dir = join(temp, "export-no-sheet");
+    const missing = runCli("render", noSheet, "--out", join(temp, "no-sheet-out"), "--export", dir);
+    expect(missing.status).toBe(1);
+    // 場所は、グラフファイル。複数のグラフを描くときに、どのグラフかが分かる。
+    expect(missing.stderr).toContain(`E_EXPORT ${noSheet}`);
+
+    graph.nodes.frames!.in = "nowhere";
+    const broken = join(temp, "broken.fx.json");
+    writeFileSync(broken, JSON.stringify(graph));
+    expect(runCli("render", broken, "--out", join(temp, "broken-out"), "--export", dir).status).toBe(1);
+    expect(existsSync(dir)).toBe(false);
+  });
+});
+
+describe("複数のグラフ、フォルダ（SPEC 10.2）", () => {
+  const work = join(temp, "multi");
+  const example = (name: string): string => join(root, "examples", `${name}.fx.json`);
+
+  beforeAll(() => {
+    mkdirSync(join(work, "fx"), { recursive: true });
+    copyFileSync(example("shockwave"), join(work, "fx", "shockwave.fx.json"));
+    copyFileSync(example("pixel-fire"), join(work, "fx", "pixel-fire.fx.json"));
+  });
+
+  it("フォルダを指定すると、直下のグラフを全部描く。出力先は out/<名前>/。絵は、1 つずつ描いたときと同じ", () => {
+    const result = runCliIn(work, "render", "fx", "--export", "assets", "--format", "texturepacker");
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    expect(result.stdout).toContain("2 個のグラフのうち、2 個を描きました。");
+    // ブラウザは、1 回だけ起動する。
+    expect(result.stdout.match(/ブラウザの起動/g)).toHaveLength(1);
+    expect(result.stdout).toContain("ブラウザは起動済み");
+    expect(listFiles(join(work, "assets"))).toEqual(["pixel-fire.json", "pixel-fire.png", "shockwave.json", "shockwave.png"]);
+    const single = join(temp, "multi-single");
+    for (const name of ["shockwave", "pixel-fire"]) {
+      expect(runCli("render", example(name), "--out", join(single, name)).status).toBe(0);
+      for (const file of [`${name}.sheet.png`, `${name}.sheet.json`, `${name}.contact.png`, `${name}.stats.json`]) {
+        expect(readFileSync(join(work, "out", name, file)).equals(readFileSync(join(single, name, file))), file).toBe(true);
+      }
+    }
+  });
+
+  it("ファイルを並べても描ける。1 つが失敗しても、残りを描く。終了コードは 1", () => {
+    writeFileSync(join(work, "broken.fx.json"), "{ broken");
+    rmSync(join(work, "out"), { recursive: true, force: true });
+    const result = runCliIn(work, "render", "broken.fx.json", "fx/shockwave.fx.json", "nowhere.fx.json");
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain("ng broken.fx.json");
+    expect(result.stderr).toContain("E_FILE nowhere.fx.json");
+    expect(result.stdout).toContain("3 個のグラフのうち、1 個を描きました（2 個は、エラー）。");
+    expect(existsSync(join(work, "out", "shockwave", "shockwave.sheet.png"))).toBe(true);
+  });
+
+  it("--out、--node、--set は、グラフが 1 つのときだけ。同じ名前のグラフ、グラフのないフォルダは、エラー", () => {
+    const out = runCliIn(work, "render", "fx", "--out", "elsewhere");
+    expect(out.status).toBe(1);
+    expect(out.stderr).toContain("E_ARGS --out");
+    const node = runCliIn(work, "render", "fx/shockwave.fx.json", "fx/pixel-fire.fx.json", "--node", "ring");
+    expect(node.status).toBe(1);
+    expect(node.stderr).toContain("E_ARGS --node");
+    mkdirSync(join(work, "other"), { recursive: true });
+    copyFileSync(example("shockwave"), join(work, "other", "shockwave.fx.json"));
+    const same = runCliIn(work, "render", "fx", "other");
+    expect(same.status).toBe(1);
+    expect(same.stderr).toContain("出力するファイルの名前（shockwave）が同じになるものが、2 つあります");
+    mkdirSync(join(work, "empty"), { recursive: true });
+    const empty = runCliIn(work, "render", "empty");
+    expect(empty.status).toBe(1);
+    expect(empty.stderr).toContain("グラフファイル（*.fx.json）がありません");
+    expect(existsSync(join(work, "elsewhere"))).toBe(false);
+  });
+});
+
+describe("見張って、描き直す（--watch。SPEC 14.6）", () => {
+  const work = join(temp, "watch");
+  const graph = join(work, "fx", "shockwave.fx.json");
+  const sprite = join(work, "fx", "sprite-recolor.fx.json");
+  const atlas = (): { meta: { fps: number } } => JSON.parse(readFileSync(join(work, "assets", "shockwave.json"), "utf8")) as { meta: { fps: number } };
+  const count = (output: string, pattern: RegExp): number => output.match(pattern)?.length ?? 0;
+  let running: RunningCli | null = null;
+
+  beforeAll(() => {
+    mkdirSync(join(work, "fx", "assets"), { recursive: true });
+    copyFileSync(join(root, "examples", "shockwave.fx.json"), graph);
+    copyFileSync(join(root, "examples", "sprite-recolor.fx.json"), sprite);
+    copyFileSync(join(root, "examples", "assets", "slime.png"), join(work, "fx", "assets", "slime.png"));
+  });
+  afterAll(async () => {
+    await running?.stop("SIGKILL");
+  });
+
+  it("最初に全部を描く。グラフ、読み込む画像が変わると、そのグラフだけを描き直す。壊れたグラフでは、前の書き出しを残す。Ctrl+C で、終了コード 0", async () => {
+    running = startCliIn(work, "render", "fx", "--watch", "--export", "assets", "--format", "texturepacker");
+    const cli = running;
+    await cli.waitFor((output) => count(output, / rendered /g) === 2);
+    expect(cli.output()).toContain("見張っています: fx。");
+    expect(atlas().meta.fps).toBe(24);
+    expect(listFiles(join(work, "assets"))).toEqual(["shockwave.json", "shockwave.png", "sprite-recolor.json", "sprite-recolor.png"]);
+
+    // グラフを書き換える（エディタが書き戻したときと同じ）。そのグラフだけを描き直す。
+    const text = readFileSync(graph, "utf8");
+    expect(text).toContain('"fps": 24');
+    writeFileSync(graph, text.replace('"fps": 24', '"fps": 12'));
+    await cli.waitFor((output) => count(output, / rendered fx\/shockwave\.fx\.json /g) === 2);
+    expect(atlas().meta.fps).toBe(12);
+    expect(count(cli.output(), / rendered fx\/sprite-recolor\.fx\.json /g)).toBe(1);
+
+    // 読み込む画像を書き換える。その画像を読むグラフを描き直す。
+    const before = readFileSync(join(work, "assets", "sprite-recolor.png"));
+    copyFileSync(join(root, "examples", "assets", "slime-bounce.png"), join(work, "fx", "assets", "slime.png"));
+    await cli.waitFor((output) => count(output, / (rendered|ng) fx\/sprite-recolor\.fx\.json/g) === 2);
+    expect(count(cli.output(), / rendered fx\/shockwave\.fx\.json /g)).toBe(2);
+    copyFileSync(join(root, "examples", "assets", "slime.png"), join(work, "fx", "assets", "slime.png"));
+    await cli.waitFor((output) => count(output, / (rendered|ng) fx\/sprite-recolor\.fx\.json/g) === 3);
+    expect(readFileSync(join(work, "assets", "sprite-recolor.png")).equals(before)).toBe(true);
+
+    // 壊れたグラフ。エラーを出して、前に書き出したファイルを残す。見張りは続く。
+    writeFileSync(graph, "{ broken");
+    await cli.waitFor((output) => output.includes("ng fx/shockwave.fx.json"));
+    expect(cli.output()).toContain("前に書き出したファイルは、そのままです。");
+    expect(atlas().meta.fps).toBe(12);
+    writeFileSync(graph, text);
+    await cli.waitFor((output) => count(output, / rendered fx\/shockwave\.fx\.json /g) === 3);
+    expect(atlas().meta.fps).toBe(24);
+
+    // 足したグラフも描く。消したグラフは、書き出したファイルを残す。
+    copyFileSync(join(root, "examples", "pixel-fire.fx.json"), join(work, "fx", "pixel-fire.fx.json"));
+    await cli.waitFor((output) => output.includes(" rendered fx/pixel-fire.fx.json "));
+    rmSync(join(work, "fx", "pixel-fire.fx.json"));
+    await cli.waitFor((output) => output.includes("fx/pixel-fire.fx.json がなくなりました。"));
+    expect(existsSync(join(work, "assets", "pixel-fire.png"))).toBe(true);
+
+    expect(await cli.stop("SIGINT")).toBe(0);
+    running = null;
+    expect(cli.output()).toContain("見張りを終わります。");
+  });
+
+  it("--node、--set とは、一緒に使えない", () => {
+    const result = runCliIn(work, "render", "fx/shockwave.fx.json", "--watch", "--set", "power=2");
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("E_ARGS --set");
+  });
+});
+
+describe("画像ごとに描く（--image。SPEC 14.6「一括適用」）", () => {
+  const work = join(temp, "batch");
+  const graph = join(work, "fx", "sprite-recolor.fx.json");
+  const meta = (name: string): SheetMeta => JSON.parse(readFileSync(join(work, "out", name, `${name}.sheet.json`), "utf8")) as SheetMeta;
+  let running: RunningCli | null = null;
+
+  beforeAll(() => {
+    mkdirSync(join(work, "fx", "assets"), { recursive: true });
+    mkdirSync(join(work, "sprites"), { recursive: true });
+    copyFileSync(join(root, "examples", "sprite-recolor.fx.json"), graph);
+    copyFileSync(join(root, "examples", "shockwave.fx.json"), join(work, "fx", "shockwave.fx.json"));
+    copyFileSync(join(root, "examples", "assets", "slime.png"), join(work, "fx", "assets", "slime.png"));
+    // 16×16（グラフに書いてある画像と同じ絵）と、64×16。
+    copyFileSync(join(root, "examples", "assets", "slime.png"), join(work, "sprites", "slime.png"));
+    copyFileSync(join(root, "examples", "assets", "slime-bounce.png"), join(work, "sprites", "wide.png"));
+  });
+  afterAll(async () => {
+    await running?.stop("SIGKILL");
+  });
+
+  it("フォルダの PNG ごとに、1 つのグラフを描く。名前は <画像>-<グラフ>。キャンバスは、画像の大きさの差だけ変わる。グラフファイルは変えない", () => {
+    const before = readFileSync(graph);
+    const result = runCliIn(work, "render", "fx/sprite-recolor.fx.json", "--image", "sprites", "--export", "assets", "--format", "texturepacker");
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    expect(result.stdout).toContain("2 枚の画像のうち、2 枚を描きました。");
+    expect(result.stdout).toContain("rendered fx/sprite-recolor.fx.json（画像 sprites/wide.png）");
+    expect(listFiles(join(work, "assets"))).toEqual(["slime-sprite-recolor.json", "slime-sprite-recolor.png", "wide-sprite-recolor.json", "wide-sprite-recolor.png"]);
+    // グラフのキャンバスは 18×18 で、画像は 16×16（上下左右に 1px の余白）。出力は 4 倍。
+    expect(meta("slime-sprite-recolor")).toMatchObject({ frameSize: [72, 72], frames: 4, source: "sprite-recolor.fx.json" });
+    // 64×16 の画像では、キャンバスが 66×18 になる。余白は 1px のまま。
+    expect(meta("wide-sprite-recolor")).toMatchObject({ frameSize: [264, 72], frames: 4 });
+    expect(readFileSync(graph).equals(before)).toBe(true);
+
+    // 同じ絵の画像なら、グラフをそのまま描いたときと、同じ絵になる。
+    expect(runCliIn(work, "render", "fx/sprite-recolor.fx.json").status).toBe(0);
+    const plain = readFileSync(join(work, "out", "sprite-recolor", "sprite-recolor.sheet.png"));
+    expect(readFileSync(join(work, "out", "slime-sprite-recolor", "slime-sprite-recolor.sheet.png")).equals(plain)).toBe(true);
+    // 余白は透明、絵は余白の内側。
+    const wide = decodePng(readFileSync(join(work, "out", "wide-sprite-recolor", "wide-sprite-recolor.sheet.png")));
+    expect([wide.width, wide.height]).toEqual([264 * 4, 72]);
+    expect([...wide.data.subarray(0, 4)]).toEqual([0, 0, 0, 0]);
+  });
+
+  it("PNG を 1 つずつ並べても描ける。読めない画像は、その 1 枚だけが失敗する", () => {
+    writeFileSync(join(work, "sprites", "broken.png"), "not a png");
+    const result = runCliIn(work, "render", "fx/sprite-recolor.fx.json", "--image", "sprites/broken.png", "--image", "sprites/wide.png");
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain("E_IMAGE");
+    expect(result.stdout).toContain("2 枚の画像のうち、1 枚を描きました（1 枚は、エラー）。");
+    rmSync(join(work, "sprites", "broken.png"));
+  });
+
+  it("引数の誤りは終了コード 1", () => {
+    const twoGraphs = runCliIn(work, "render", "fx", "--image", "sprites");
+    expect(twoGraphs.status).toBe(1);
+    expect(twoGraphs.stderr).toContain("E_ARGS --image");
+    const noLoader = runCliIn(work, "render", "fx/shockwave.fx.json", "--image", "sprites");
+    expect(noLoader.status).toBe(1);
+    expect(noLoader.stderr).toContain("image.load のノードがありません");
+    const noNode = runCliIn(work, "render", "fx/sprite-recolor.fx.json", "--image", "sprites", "--image-node", "sprit");
+    expect(noNode.status).toBe(1);
+    expect(noNode.stderr).toContain("E_ARGS --image-node");
+    expect(noNode.stderr).toContain("--image-node sprite と書く。");
+    const alone = runCliIn(work, "render", "fx/sprite-recolor.fx.json", "--image-node", "sprite");
+    expect(alone.status).toBe(1);
+    expect(alone.stderr).toContain("--image-node は、--image と一緒に使います。");
+    const withSet = runCliIn(work, "render", "fx/sprite-recolor.fx.json", "--image", "sprites", "--set", "step=45");
+    expect(withSet.status).toBe(1);
+    expect(withSet.stderr).toContain("E_ARGS --set");
+    mkdirSync(join(work, "none"), { recursive: true });
+    const empty = runCliIn(work, "render", "fx/sprite-recolor.fx.json", "--image", "none");
+    expect(empty.status).toBe(1);
+    expect(empty.stderr).toContain("PNG がありません");
+  });
+
+  it("--image-node で、差し替えるノードを選べる", () => {
+    const result = runCliIn(work, "render", "fx/sprite-recolor.fx.json", "--image", "sprites/wide.png", "--image-node", "sprite");
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    expect(meta("wide-sprite-recolor").frameSize).toEqual([264, 72]);
+  });
+
+  it("--watch と一緒に使える。足した画像を描き、グラフが変わると、全部の画像を描き直す", async () => {
+    running = startCliIn(work, "render", "fx/sprite-recolor.fx.json", "--image", "sprites", "--watch");
+    const cli = running;
+    const count = (pattern: RegExp): number => cli.output().match(pattern)?.length ?? 0;
+    await cli.waitFor(() => count(/ rendered /g) === 2);
+    copyFileSync(join(root, "examples", "assets", "slime.png"), join(work, "sprites", "extra.png"));
+    await cli.waitFor((output) => output.includes("（画像 sprites/extra.png）"));
+    expect(count(/ rendered /g)).toBe(3);
+    const text = readFileSync(graph, "utf8");
+    writeFileSync(graph, text.replace('"fps": 4', '"fps": 8'));
+    await cli.waitFor(() => count(/ rendered /g) === 6);
+    expect(meta("extra-sprite-recolor").fps).toBe(8);
+    writeFileSync(graph, text);
+    await cli.waitFor(() => count(/ rendered /g) === 9);
+    rmSync(join(work, "sprites", "extra.png"));
+    await cli.waitFor((output) => output.includes("（画像 sprites/extra.png） がなくなりました。"));
+    expect(await cli.stop("SIGINT")).toBe(0);
+    running = null;
   });
 });

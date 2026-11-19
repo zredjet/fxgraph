@@ -1,5 +1,5 @@
-import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import {
   compileGraph,
@@ -22,10 +22,11 @@ import {
 import { RenderSession } from "../browser";
 import { composeContactSheet, composeSheet, premultiplyFrame, scaleFrame } from "../contact";
 import { CliError } from "../errors";
+import { EXPORT_FORMATS, exportFiles, findGodotProject, sheetJson, type ExportFormat, type ExportSheet } from "../export";
 import { countIssues, formatIssue, formatTable, readGraphFile } from "../format";
 import { encodeGif } from "../gif";
 import { ImageStore } from "../images";
-import { encodePng } from "../png";
+import { encodePng, pngSize } from "../png";
 import { formatStatsJson, frameStats, loopSeam, renderWarnings, type LoopSeam, type RenderWarning } from "../stats";
 
 function parseScale(text: string | undefined): number | undefined {
@@ -97,14 +98,95 @@ function applyOverrides(json: JsonValue, overrides: readonly Override[]): JsonVa
   return { ...json, params };
 }
 
-/** 検証する。--set があれば、params を置き換えてから検証する。 */
-function validate(file: string, images: ImageStore, overrides: readonly Override[]): ValidateResult {
+type JsonObject = { [key: string]: JsonValue };
+
+function isObject(value: JsonValue | undefined): value is JsonObject {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** PNG の大きさ。読めなければ null。 */
+function imageSize(path: string): { width: number; height: number } | null {
+  try {
+    return pngSize(readFileSync(path));
+  } catch {
+    return null;
+  }
+}
+
+/** 差し替える画像の指定（--image、--image-node）。 */
+interface Replace {
+  /** 差し替える画像のパス。 */
+  image: string;
+  /** 差し替える image.load のノード ID。なければ、グラフに 1 つだけある image.load。 */
+  node: string | undefined;
+}
+
+/**
+ * グラフの image.load が読む画像を、別の画像に差し替えたものを返す（SPEC 14.6「一括適用」）。元の JSON は変えない。グラフファイルは書き換えない。
+ * 等倍で置く（fit が none）なら、キャンバスの大きさを、画像の大きさの差だけ変える。縁取りやにじみのための余白を、そのまま保つ。
+ */
+function applyImage(json: JsonValue, file: string, replace: Replace): JsonValue {
+  // 形が違うときは、ふつうの検証に任せて、誤りを出す。
+  if (!isObject(json) || !isObject(json.nodes)) return json;
+  const nodes = json.nodes;
+  const loaders = Object.keys(nodes).filter((id) => {
+    const node = nodes[id];
+    return isObject(node) && node.type === "image.load";
+  });
+  const list = loaders.length > 0 ? `あるのは ${loaders.join("、")} です。` : "このグラフに image.load はありません。";
+  let id = replace.node;
+  if (id !== undefined) {
+    if (!loaders.includes(id)) {
+      const near = suggest(id, loaders);
+      throw new CliError("E_ARGS", "--image-node", `${file} に、"${id}" という image.load のノードはありません。${list}`, near ? `--image-node ${near} と書く。` : undefined);
+    }
+  } else if (loaders.length === 1) {
+    id = loaders[0]!;
+  } else if (loaders.length === 0) {
+    throw new CliError("E_ARGS", "--image", `${file} に、image.load のノードがありません。--image は、image.load が読む画像を差し替えます。`);
+  } else {
+    throw new CliError("E_ARGS", "--image", `${file} に、image.load のノードが ${loaders.length} 個あります（${loaders.join("、")}）。どれを差し替えるかが、決まりません。`, "--image-node <ノード ID> で、差し替えるノードを選ぶ。");
+  }
+  const node = nodes[id] as JsonObject;
+  const baseDir = dirname(resolve(file));
+  // グラフに書けるのは、グラフファイルのあるフォルダからの相対パス（SPEC 3.5）。
+  const path = relative(baseDir, resolve(replace.image)).split(sep).join("/");
+
+  let canvas = json.canvas;
+  const size = isObject(canvas) ? canvas.size : undefined;
+  if ((node.fit === undefined || node.fit === "none") && typeof node.path === "string" && isObject(canvas) && Array.isArray(size) && typeof size[0] === "number" && typeof size[1] === "number") {
+    const before = imageSize(resolve(baseDir, node.path));
+    const after = imageSize(resolve(replace.image));
+    if (!before) {
+      throw new CliError(
+        "E_IMAGE",
+        `nodes.${id}.path`,
+        `グラフに書いてある画像 "${node.path}" を読めないので、キャンバスの余白が分かりません（差し替えた画像に合わせて、キャンバスの大きさを変えるのに使います）。`,
+        "グラフに書いてある画像を、その場所に置く。",
+      );
+    }
+    // 差し替える画像が読めないときは、検証が E_IMAGE を出す。
+    if (after) {
+      const columns = typeof node.columns === "number" && node.columns >= 1 ? node.columns : 1;
+      const rows = typeof node.rows === "number" && node.rows >= 1 ? node.rows : 1;
+      const cell = (image: { width: number; height: number }): [number, number] => [Math.round(image.width / columns), Math.round(image.height / rows)];
+      const [oldWidth, oldHeight] = cell(before);
+      const [newWidth, newHeight] = cell(after);
+      canvas = { ...canvas, size: [size[0] + newWidth - oldWidth, size[1] + newHeight - oldHeight] };
+    }
+  }
+  return { ...json, ...(canvas !== undefined ? { canvas } : {}), nodes: { ...nodes, [id]: { ...node, path } } };
+}
+
+/** 検証する。--set があれば、params を置き換えてから、--image があれば、画像を差し替えてから検証する。 */
+function validate(file: string, images: ImageStore, overrides: readonly Override[], replace: Replace | null): ValidateResult {
   const text = readGraphFile(file);
   const options = { image: images.info };
-  const parsed = overrides.length > 0 ? parseJson(text) : null;
+  const parsed = overrides.length > 0 || replace ? parseJson(text) : null;
   // JSON として読めないときは、ふつうの検証に任せて、構文エラーを出す。
   if (!parsed || parsed.value === undefined) return validateText(text, registry, options);
-  const json = applyOverrides(parsed.value, overrides);
+  const withParams = overrides.length > 0 ? applyOverrides(parsed.value, overrides) : parsed.value;
+  const json = replace ? applyImage(withParams, file, replace) : withParams;
   const compiled = compileGraph(json, registry, options);
   const issues = [...parsed.issues, ...compiled.issues];
   const ok = !issues.some((issue) => issue.severity === "error");
@@ -132,6 +214,8 @@ interface OutputContext {
   name: string;
   /** グラフファイルの名前。メタデータに書く。 */
   source: string;
+  /** output.spritesheet のシート。出力ノードの書き出しと、--export が、同じものを使う。そのノードがなければ null。 */
+  sheet: ExportSheet | null;
 }
 
 function int(params: Record<string, ResolvedValue>, name: string, fallback: number): number {
@@ -139,36 +223,33 @@ function int(params: Record<string, ResolvedValue>, name: string, fallback: numb
   return typeof value === "number" ? value : fallback;
 }
 
-/** output.spritesheet。シートの PNG と、各フレームの位置を書いた JSON（SPEC 11 章）。 */
-function writeSpritesheet({ node, params, frames, canvas, outDir, name, source }: OutputContext): Written[] {
+/** スプライトシートの PNG と、その並べ方。出力ノードの書き出しと、ゲームへの書き出し（--export）が、同じものを使う。 */
+function buildSheet({ params, frames, canvas, name }: Pick<OutputContext, "params" | "frames" | "canvas" | "name">): ExportSheet {
   const premultiplied = params.premultiplied === true;
   const layout = sheetLayout(canvas.frames, canvas.width, canvas.height, sheetOptions(params));
   const sheet = composeSheet(frames, canvas.width, canvas.height, layout, premultiplied);
+  return {
+    name,
+    png: encodePng(sheet.width, sheet.height, sheet.data),
+    width: sheet.width,
+    height: sheet.height,
+    rects: frames.map((_, index): [number, number, number, number] => [...sheetCell(layout, index), layout.cellWidth, layout.cellHeight]),
+    layout,
+    premultiplied,
+    fps: canvas.fps,
+    loop: canvas.loop,
+  };
+}
+
+/** output.spritesheet。シートの PNG と、各フレームの位置を書いた JSON（SPEC 11 章）。 */
+function writeSpritesheet(context: OutputContext): Written[] {
+  const { node, outDir, name, source } = context;
+  const sheet = context.sheet ?? buildSheet(context);
+  const { layout, premultiplied } = sheet;
   const pngPath = join(outDir, `${name}.sheet.png`);
   const jsonPath = join(outDir, `${name}.sheet.json`);
-  writeFileSync(pngPath, encodePng(sheet.width, sheet.height, sheet.data));
-
-  const rects = frames.map((_, index) => {
-    const [x, y] = sheetCell(layout, index);
-    return `    [${x}, ${y}, ${layout.cellWidth}, ${layout.cellHeight}]`;
-  });
-  const fields = [
-    `"image": ${JSON.stringify(basename(pngPath))}`,
-    `"source": ${JSON.stringify(source)}`,
-    `"size": [${sheet.width}, ${sheet.height}]`,
-    `"frameSize": [${layout.cellWidth}, ${layout.cellHeight}]`,
-    `"frames": ${canvas.frames}`,
-    `"columns": ${layout.columns}`,
-    `"rows": ${layout.rows}`,
-    `"padding": ${layout.padding}`,
-    `"margin": ${layout.margin}`,
-    `"scale": ${layout.scale}`,
-    `"premultiplied": ${premultiplied}`,
-    `"fps": ${canvas.fps}`,
-    `"loop": ${canvas.loop}`,
-    `"rects": [\n${rects.join(",\n")}\n  ]`,
-  ];
-  writeFileSync(jsonPath, `{\n${fields.map((field) => `  ${field}`).join(",\n")}\n}\n`);
+  writeFileSync(pngPath, sheet.png);
+  writeFileSync(jsonPath, sheetJson(sheet, basename(pngPath), source));
 
   const options = [layout.scale > 1 ? `${layout.scale} 倍` : "", premultiplied ? "プリマルチプライド" : ""].filter(Boolean).join("、");
   return [
@@ -286,70 +367,163 @@ function printStats(stats: readonly ReturnType<typeof frameStats>[]): void {
   );
 }
 
-/** `fxgraph render <file> [--out <dir>] [--scale <n>] [--bg <color>] [--node <id>]... [--set <名前>=<値>]...`（SPEC 10.2、11 章）。 */
-export async function runRender(args: string[]): Promise<number> {
-  const started = performance.now();
-  const { values, positionals } = parseArgs({
-    args,
-    options: {
-      out: { type: "string" },
-      scale: { type: "string" },
-      bg: { type: "string" },
-      node: { type: "string", multiple: true },
-      set: { type: "string", multiple: true },
-    },
-    allowPositionals: true,
-  });
-  const file = positionals[0];
-  if (!file || positionals.length > 1) {
-    throw new CliError("E_ARGS", "render", "グラフファイルを 1 つ指定します。", "`fxgraph render <file> [--out <dir>] [--scale <n>] [--bg <color>] [--node <id>] [--set <名前>=<値>]` の形で実行する。");
+/** `--format` を読む。書けるのは、sheet、texturepacker、godot（SPEC 14.6）。 */
+function parseFormat(text: string | undefined): ExportFormat {
+  if (text === undefined) return "sheet";
+  const format = EXPORT_FORMATS.find((candidate) => candidate === text);
+  if (format) return format;
+  const near = suggest(text, EXPORT_FORMATS);
+  throw new CliError("E_ARGS", "--format", `--format に "${text}" という形式はありません。あるのは ${EXPORT_FORMATS.join("、")} です。`, near ? `--format ${near} と書く。` : undefined);
+}
+
+/** ゲームへの書き出し（--export）の指定。 */
+interface ExportTarget {
+  dir: string;
+  format: ExportFormat;
+  /** Godot の形式で、書き出し先を指す `res://` のパス。ほかの形式では null。 */
+  resDir: string | null;
+}
+
+/**
+ * `--export` と `--format` を確かめる（SPEC 14.6）。描画の前に呼ぶ。描いた後で、書き出せないと分かるのを避ける。
+ * `--export` がなければ null。グラフごとの確認（output.spritesheet があるか）は、`checkExportGraph`。
+ */
+function parseExport(dir: string | undefined, formatText: string | undefined, confirming: boolean): ExportTarget | null {
+  if (dir === undefined) {
+    if (formatText !== undefined) throw new CliError("E_ARGS", "--format", "--format は、--export と一緒に使います。", "`--export <ゲームの素材のフォルダ> --format godot` のように書く。");
+    return null;
   }
-  const scale = parseScale(values.scale);
-  const background = parseBackground(values.bg);
-  const targets = values.node ?? [];
-  const overrides = parseOverrides(values.set ?? []);
+  const format = parseFormat(formatText);
+  if (confirming) {
+    throw new CliError("E_ARGS", "--export", "--export は、--node や --set と一緒には使えません。", "--node と --set は確認用で、成果物を書き出さない。外してから --export を付ける。");
+  }
+  if (format !== "godot") return { dir, format, resDir: null };
+  const project = findGodotProject(dir);
+  if (!project) {
+    throw new CliError(
+      "E_EXPORT",
+      "--export",
+      `${resolve(dir)} は、Godot のプロジェクトの中にありません（上のフォルダに project.godot がない）。Godot の形式は、絵の場所を res:// からのパスで書くので、プロジェクトの場所が要ります。`,
+      "--export を、project.godot のあるフォルダか、その下のフォルダにする。",
+    );
+  }
+  return { dir, format, resDir: project.resDir };
+}
+
+/** ゲームへ書き出せるグラフかを確かめる。書き出すのは、output.spritesheet のシート。 */
+function checkExportGraph(graph: CompiledGraph, file: string): void {
+  if (graph.outputs.some((output) => output.type === "output.spritesheet")) return;
+  throw new CliError("E_EXPORT", file, "このグラフには output.spritesheet がありません。ゲームへ書き出すのは、スプライトシートです。", '"out": { "type": "output.spritesheet", "in": "<最後のノードの ID>" } を足す。');
+}
+
+/** ブラウザを、要るときに 1 回だけ起動して、使い回す。複数のグラフを描くとき、見張るときに、起動を繰り返さない。 */
+class Sessions {
+  private session: RenderSession | null = null;
+
+  /** ownSignals は、Ctrl+C を、自分で受けるか（見張っているとき。描きかけを終えてから、終了コード 0 で終わる）。 */
+  constructor(private readonly ownSignals: boolean) {}
+
+  /** launched は、この呼び出しで起動したか。 */
+  async get(): Promise<{ session: RenderSession; launched: boolean }> {
+    if (this.session) return { session: this.session, launched: false };
+    this.session = await RenderSession.launch({ ownSignals: this.ownSignals });
+    return { session: this.session, launched: true };
+  }
+
+  async close(): Promise<void> {
+    const session = this.session;
+    this.session = null;
+    await session?.close();
+  }
+}
+
+/** 描き方の指定。どのグラフにも、同じものを使う。 */
+interface RenderOptions {
+  scale: number | undefined;
+  background: [number, number, number] | undefined;
+  targets: readonly string[];
+  overrides: readonly Override[];
+  /** --out。グラフが 1 つのときだけ。なければ、out/<名前>/。 */
+  out: string | undefined;
+  exportTo: ExportTarget | null;
+  /** --image-node。画像を差し替える image.load のノード ID。 */
+  imageNode: string | undefined;
+  /** 見張っているとき。標準出力を、1 回の描き直しにつき数行に縮める。 */
+  compact: boolean;
+}
+
+/** 描くもの 1 つ。グラフと、差し替える画像（一括適用のとき。SPEC 14.6）。 */
+interface Job {
+  file: string;
+  /** 出力するファイルの名前の元。グラフの名前。画像を差し替えるときは、「<画像の名前>-<グラフの名前>」。 */
+  name: string;
+  /** 差し替える画像（--image）。なければ null。 */
+  image: string | null;
+}
+
+/** 標準出力に出す、描くものの呼び方。 */
+function jobLabel(job: Job): string {
+  return job.image === null ? job.file : `${job.file}（画像 ${job.image}）`;
+}
+
+/** 出力ファイルの名前の元。グラフファイルの名前から、拡張子を除いたもの。 */
+function graphName(file: string): string {
+  return basename(file).replace(/\.fx\.json$|\.json$/, "");
+}
+
+/** 時刻（HH:MM:SS）。見張っているときの、標準出力にだけ出す。 */
+function clock(): string {
+  return new Date().toTimeString().slice(0, 8);
+}
+
+/**
+ * グラフを 1 つ、検証して、描いて、書き出す。終了コード（0 成功、1 検証エラー）と、読み込んだ画像のパスを返す。
+ * 引数の誤り、描画時の失敗は、CliError を投げる。
+ */
+async function renderGraph(job: Job, options: RenderOptions, sessions: Sessions): Promise<{ code: number; images: string[] }> {
+  const { file, name } = job;
+  const label = jobLabel(job);
+  const started = performance.now();
+  const { scale, background, targets, overrides, exportTo, compact } = options;
   const overrideText = overrides.map(({ name, text }) => `${name}=${text}`).join("、");
 
   // 1. 検証。エラーがあれば描画しない。画像（image.load）もここで読む。
   const images = new ImageStore(file);
-  const result = validate(file, images, overrides);
+  const result = validate(file, images, overrides, job.image === null ? null : { image: job.image, node: options.imageNode });
   for (const issue of result.issues) console.log(formatIssue(issue));
   if (!result.ok || !result.graph || result.json === undefined) {
     const { errors, warnings } = countIssues(result.issues);
-    console.log(`ng ${file}（エラー ${errors} 件、警告 ${warnings} 件）。描画していません。`);
-    return 1;
+    const kept = compact && exportTo ? "前に書き出したファイルは、そのままです。" : "";
+    console.log(`${compact ? `${clock()} ` : ""}ng ${label}（エラー ${errors} 件、警告 ${warnings} 件）。描画していません。${kept}`);
+    return { code: 1, images: images.files() };
   }
   const graph = result.graph;
   checkTargets(graph, targets);
+  if (exportTo) checkExportGraph(graph, file);
   const { canvas } = graph;
   const { width, height, frames: frameCount, loop } = canvas;
 
   // 2. 描画。全フレームを RGBA のバイト列で受け取る。--node があれば、そのノードの出力を描く。
   const launchStarted = performance.now();
-  const session = await RenderSession.launch();
+  const { session, launched } = await sessions.get();
   const passes: { node: string | null; frames: Uint8Array[] }[] = [];
   let rendererName = "";
   let floatTargets = true;
   let drawStarted = launchStarted;
-  try {
-    const encoded = images.encoded();
-    for (const node of targets.length > 0 ? targets : [null]) {
-      const opened = await session.open(result.json, { images: encoded, ...(node !== null ? { node } : {}) });
-      rendererName = opened.renderer;
-      floatTargets = opened.floatTargets;
-      if (passes.length === 0) drawStarted = performance.now();
-      const frames: Uint8Array[] = [];
-      for (let i = 0; i < frameCount; i++) frames.push(await session.renderFrame(i));
-      passes.push({ node, frames });
-    }
-  } finally {
-    await session.close();
+  const encoded = images.encoded();
+  for (const node of targets.length > 0 ? targets : [null]) {
+    const opened = await session.open(result.json, { images: encoded, ...(node !== null ? { node } : {}) });
+    rendererName = opened.renderer;
+    floatTargets = opened.floatTargets;
+    if (passes.length === 0) drawStarted = performance.now();
+    const frames: Uint8Array[] = [];
+    for (let i = 0; i < frameCount; i++) frames.push(await session.renderFrame(i));
+    passes.push({ node, frames });
   }
   const drawEnded = performance.now();
 
   // 3. 書き出し。
-  const name = basename(file).replace(/\.fx\.json$|\.json$/, "");
-  const outDir = values.out ?? join("out", name);
+  const outDir = options.out ?? join("out", name);
   const contactOptions = { ...(scale ? { scale } : {}) };
   const sections: { title: string; written: Written[]; stats: ReturnType<typeof frameStats>[]; warnings: RenderWarning[]; seam: LoopSeam | null }[] = [];
   try {
@@ -383,19 +557,36 @@ export async function runRender(args: string[]): Promise<number> {
       ];
 
       if (node === null && overrides.length === 0) {
+        const source = basename(file);
+        const sheetNode = graph.outputs.find((output) => output.type === "output.spritesheet");
+        const sheet = sheetNode ? buildSheet({ params: constParams(sheetNode.params), frames, canvas, name }) : null;
         for (const output of graph.outputs) {
           const writer = WRITERS[output.type];
           if (!writer) throw new CliError("E_RENDER", `nodes.${output.id}`, `出力ノード ${output.type} の書き出しが実装されていません。`, undefined, 2);
-          written.push(...writer({ node: output, params: constParams(output.params), frames, canvas, outDir, name, source: basename(file) }));
+          written.push(...writer({ node: output, params: constParams(output.params), frames, canvas, outDir, name, source, sheet }));
         }
         const statsPath = join(outDir, `${name}.stats.json`);
         writeFileSync(statsPath, formatStatsJson(stats, warnings, seam));
         written.push({ path: statsPath, size: "", note: "フレームごとの統計と警告" });
+
+        // ゲームへの書き出し（SPEC 14.6）。成果物だけを、取り込み形式で、ゲームの素材のフォルダへ置く。確認用の画像は置かない。
+        if (exportTo && sheet) {
+          try {
+            mkdirSync(exportTo.dir, { recursive: true });
+            for (const item of exportFiles(exportTo.format, sheet, { source, resDir: exportTo.resDir })) {
+              const path = join(exportTo.dir, item.name);
+              writeFileSync(path, item.data);
+              written.push({ path, size: item.name.endsWith(".png") ? `${sheet.width}×${sheet.height}` : "", note: item.note });
+            }
+          } catch (error) {
+            throw new CliError("E_WRITE", exportTo.dir, `ゲームへの書き出しを、書き込めませんでした（${error instanceof Error ? error.message : String(error)}）。`, undefined, 2);
+          }
+        }
       }
       // 部品を使っているノードは、部品の出力を描いている（SPEC 2.6）。種類は「part.<部品の名前>」と出す。
       const instance = node === null ? undefined : graph.instances[node];
       const type = node === null ? "" : instance ? `part.${instance.part}` : graph.nodes[node]!.type;
-      const what = node === null ? `rendered ${file}` : `rendered ${file} のノード "${node}"（${type}）の出力`;
+      const what = node === null ? `rendered ${label}` : `rendered ${file} のノード "${node}"（${type}）の出力`;
       const withSet = overrides.length > 0 ? `、--set ${overrideText}` : "";
       sections.push({ title: `${what}（${width}×${height}、${frameCount} フレーム、loop ${loop}${withSet}）`, written, stats, warnings, seam });
     }
@@ -404,6 +595,15 @@ export async function runRender(args: string[]): Promise<number> {
     throw new CliError("E_WRITE", outDir, `出力を書き込めませんでした（${error instanceof Error ? error.message : String(error)}）。`, undefined, 2);
   }
   const ended = performance.now();
+
+  // 見張っているときは、1 行にまとめる。警告は、そのまま出す。
+  if (compact) {
+    const section = sections[0]!;
+    const exported = section.written.filter((item) => item.note.startsWith("ゲーム用")).map((item) => item.path);
+    console.log(`${clock()} rendered ${label} → ${exported.length > 0 ? exported.join("、") : `${outDir}/`}（${seconds(ended - started)}）`);
+    for (const warning of section.warnings) console.log(formatIssue({ severity: "warning", path: "", ...warning }));
+    return { code: 0, images: images.files() };
+  }
 
   // 4. 要約。Claude はこの出力とコンタクトシートだけで次の修正を決める。
   // 所要時間は標準出力にだけ出す。ファイルに書くと、出力がバイト単位で一致しなくなる。
@@ -428,8 +628,237 @@ export async function runRender(args: string[]): Promise<number> {
     console.log(`${flags} を付けたので、成果物（スプライトシートなど）は書き出していません。外すと書き出します。${overrides.length > 0 ? "グラフファイルは変えていません。" : ""}`);
     console.log("");
   }
-  console.log(
-    `所要時間: ${seconds(ended - started)}（ブラウザの起動 ${seconds(drawStarted - launchStarted)}、描画 ${seconds(drawEnded - drawStarted)}、書き出し ${seconds(ended - drawEnded)}）。描画: ${rendererName}`,
+  const launch = launched ? `ブラウザの起動 ${seconds(drawStarted - launchStarted)}` : "ブラウザは起動済み";
+  console.log(`所要時間: ${seconds(ended - started)}（${launch}、描画 ${seconds(drawEnded - drawStarted)}、書き出し ${seconds(ended - drawEnded)}）。描画: ${rendererName}`);
+  return { code: 0, images: images.files() };
+}
+
+/** 見張るときの、変更を見に行く間隔（ミリ秒）。 */
+const POLL_MS = 250;
+/** 変更を見つけてから、描き始めるまでに待つ時間（ミリ秒）。書いている途中のファイルを、読まないため。 */
+const SETTLE_MS = 60;
+
+const USAGE =
+  "`fxgraph render <file または フォルダ>... [--out <dir>] [--scale <n>] [--bg <color>] [--node <id>] [--set <名前>=<値>] [--export <dir> [--format <形式>]] [--image <PNG または フォルダ>] [--watch]` の形で実行する。";
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolvePromise) => setTimeout(resolvePromise, ms));
+}
+
+function isDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/** フォルダなら、直下の、名前が ending で終わるファイルを、名前の順に並べる。ファイルなら、そのまま。同じファイルは、1 つにまとめる。 */
+function expandPaths(inputs: readonly string[], ending: RegExp): string[] {
+  const files = inputs.flatMap((input) =>
+    isDirectory(input)
+      ? readdirSync(input)
+          .filter((entry) => ending.test(entry))
+          .sort()
+          .map((entry) => join(input, entry))
+      : [input],
   );
+  return [...new Set(files.map((file) => resolve(file)))].map((absolute) => files.find((file) => resolve(file) === absolute)!);
+}
+
+/**
+ * 引数を、描くものの一覧にする。
+ * グラフ（inputs）は、グラフファイルか、フォルダ。フォルダは、直下の `*.fx.json` を、名前の順に並べる。
+ * 画像（imageInputs。--image）があれば、1 つのグラフを、画像ごとに描く。画像も、PNG か、フォルダ（直下の `*.png`）。
+ * 出力するファイルの名前が同じになるものが 2 つあれば、エラー。
+ */
+function expandJobs(inputs: readonly string[], imageInputs: readonly string[]): Job[] {
+  const graphs = expandPaths(inputs, /\.fx\.json$/);
+  let jobs: Job[];
+  if (imageInputs.length === 0) {
+    jobs = graphs.map((file) => ({ file, name: graphName(file), image: null }));
+  } else {
+    const file = graphs[0];
+    if (file === undefined || graphs.length > 1) {
+      throw new CliError("E_ARGS", "--image", "--image は、グラフを 1 つだけ指定して使います。1 つのグラフを、画像ごとに描きます。", "グラフファイルを 1 つだけ指定する。");
+    }
+    jobs = expandPaths(imageInputs, /\.png$/i).map((image) => ({ file, name: `${basename(image).replace(/\.png$/i, "")}-${graphName(file)}`, image }));
+  }
+  const byName = new Map<string, Job>();
+  for (const job of jobs) {
+    const other = byName.get(job.name);
+    if (other) {
+      throw new CliError("E_ARGS", "render", `出力するファイルの名前（${job.name}）が同じになるものが、2 つあります（${jobLabel(other)}、${jobLabel(job)}）。`, "どちらかのファイルの名前を変える。");
+    }
+    byName.set(job.name, job);
+  }
+  return jobs;
+}
+
+/** ファイルの今の状態を表す文字列。更新時刻と大きさ。なければ "missing"。 */
+function stamp(file: string): string {
+  try {
+    const stat = statSync(file);
+    return `${stat.mtimeMs}:${stat.size}`;
+  } catch {
+    return "missing";
+  }
+}
+
+function printError(error: CliError): void {
+  console.error(formatIssue({ severity: "error", code: error.code, path: error.path, message: error.message, ...(error.hint ? { hint: error.hint } : {}) }));
+}
+
+/**
+ * グラフと、グラフが読み込む画像を見張って、変わったグラフを描き直す（SPEC 14.6「見張って、書き出し直す」）。
+ * 最初に、全部を 1 回描く。Ctrl+C で終わる。終了コードは 0。
+ */
+async function watchGraphs(inputs: readonly string[], imageInputs: readonly string[], options: RenderOptions, sessions: Sessions): Promise<number> {
+  let stopping = false;
+  const stop = (): void => {
+    stopping = true;
+  };
+  process.once("SIGINT", stop);
+  process.once("SIGTERM", stop);
+
+  /** 描くもの（名前）ごとの、前に描いたときの状態。グラフファイルと、読み込む画像。 */
+  const drawn = new Map<string, { label: string; graph: string; images: readonly string[]; imageStamps: string }>();
+  const imageStamps = (images: readonly string[]): string => images.map(stamp).join("|");
+  const destination = options.exportTo ? `${options.exportTo.dir}（${options.exportTo.format}）へ書き出します。` : "";
+  const watched = [...inputs, ...imageInputs].join("、");
+  console.log(`見張っています: ${watched}。グラフか、読み込む画像が変わると、描き直します。${destination}Ctrl+C で終わります。`);
+
+  let listError = "";
+  while (!stopping) {
+    let jobs: Job[] = [];
+    try {
+      jobs = expandJobs(inputs, imageInputs);
+      listError = "";
+    } catch (error) {
+      if (!(error instanceof CliError)) throw error;
+      // 同じエラーを、見に行くたびに出さない。
+      if (listError !== error.message) printError(error);
+      listError = error.message;
+    }
+    for (const job of jobs) {
+      if (stopping) break;
+      const { file } = job;
+      const label = jobLabel(job);
+      const before = drawn.get(job.name);
+      const graphStamp = stamp(file);
+      if (before && before.graph === graphStamp && before.imageStamps === imageStamps(before.images)) continue;
+      // 書いている途中を読まないように、少し待つ。まだ変わるなら、次の回に回す。
+      await sleep(SETTLE_MS);
+      if (stamp(file) !== graphStamp) continue;
+      if (graphStamp === "missing") {
+        drawn.set(job.name, { label, graph: graphStamp, images: [], imageStamps: "" });
+        console.log(`${clock()} ${file} がありません。`);
+        continue;
+      }
+      let images: readonly string[] = before?.images ?? [];
+      try {
+        images = (await renderGraph(job, options, sessions)).images;
+      } catch (error) {
+        if (!(error instanceof CliError)) throw error;
+        printError(error);
+      }
+      // 差し替える画像は、読む前に失敗したときも、見張る（直したら、描き直す）。
+      if (job.image !== null && !images.includes(resolve(job.image))) images = [...images, resolve(job.image)];
+      // グラフの状態は、描く前のもの。描いている間に書き換えられたら、次の回に、もう一度描く。
+      drawn.set(job.name, { label, graph: graphStamp, images, imageStamps: imageStamps(images) });
+    }
+    for (const [name, state] of [...drawn]) {
+      if (listError || jobs.some((job) => job.name === name)) continue;
+      drawn.delete(name);
+      console.log(`${clock()} ${state.label} がなくなりました。書き出したファイルは、そのまま残します。`);
+    }
+    if (!stopping) await sleep(POLL_MS);
+  }
+  console.log("見張りを終わります。");
   return 0;
+}
+
+/**
+ * `fxgraph render <file または フォルダ>... [--out <dir>] [--scale <n>] [--bg <color>] [--node <id>]... [--set <名前>=<値>]...
+ * [--export <dir> [--format <形式>]] [--watch]`（SPEC 10.2、11 章、14.6）。
+ */
+export async function runRender(args: string[]): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args,
+    options: {
+      out: { type: "string" },
+      scale: { type: "string" },
+      bg: { type: "string" },
+      node: { type: "string", multiple: true },
+      set: { type: "string", multiple: true },
+      export: { type: "string" },
+      format: { type: "string" },
+      watch: { type: "boolean" },
+      image: { type: "string", multiple: true },
+      "image-node": { type: "string" },
+    },
+    allowPositionals: true,
+  });
+  if (positionals.length === 0) throw new CliError("E_ARGS", "render", "グラフファイルか、グラフファイルのあるフォルダを指定します。", USAGE);
+  const watch = values.watch === true;
+  const targets = values.node ?? [];
+  const overrides = parseOverrides(values.set ?? []);
+  const confirming = targets.length > 0 || overrides.length > 0;
+  const options: RenderOptions = {
+    scale: parseScale(values.scale),
+    background: parseBackground(values.bg),
+    targets,
+    overrides,
+    out: values.out,
+    exportTo: parseExport(values.export, values.format, confirming),
+    imageNode: values["image-node"],
+    compact: watch,
+  };
+  const imageInputs = values.image ?? [];
+  if (options.imageNode !== undefined && imageInputs.length === 0) {
+    throw new CliError("E_ARGS", "--image-node", "--image-node は、--image と一緒に使います。", "`--image <PNG か、フォルダ> --image-node <ノード ID>` のように書く。");
+  }
+
+  // グラフが 1 つで、画像を差し替えず、見張らないときだけ、--out、--node、--set を使える。
+  const jobs = expandJobs(positionals, imageInputs);
+  const single = jobs.length === 1 && imageInputs.length === 0 && !positionals.some(isDirectory);
+  if (!single && values.out !== undefined) {
+    throw new CliError("E_ARGS", "--out", "--out は、グラフを 1 つだけ描くときに使います。複数のグラフ、フォルダ、--image で描くときの出力先は、out/<名前>/ です。", "--out を外す。");
+  }
+  if (confirming && (!single || watch)) {
+    throw new CliError("E_ARGS", targets.length > 0 ? "--node" : "--set", "--node と --set は、グラフを 1 つだけ描くときに使います。--image、--watch とも、一緒には使えません。", "グラフファイルを 1 つだけ指定して、--image と --watch を外す。");
+  }
+  if (jobs.length === 0 && !watch) {
+    if (imageInputs.length > 0) throw new CliError("E_ARGS", "--image", `${imageInputs.join("、")} に、PNG がありません。`, "PNG のファイルか、PNG のあるフォルダを指定する。");
+    throw new CliError("E_ARGS", "render", `${positionals.join("、")} に、グラフファイル（*.fx.json）がありません。`, USAGE);
+  }
+
+  const sessions = new Sessions(watch);
+  try {
+    if (watch) return await watchGraphs(positionals, imageInputs, options, sessions);
+    if (single) return (await renderGraph(jobs[0]!, options, sessions)).code;
+
+    // 複数のグラフ。1 つが失敗しても、残りを描く。終了コードは、いちばん重いもの。
+    let code = 0;
+    let failed = 0;
+    for (const [index, job] of jobs.entries()) {
+      if (index > 0) console.log("");
+      let result = 0;
+      try {
+        result = (await renderGraph(job, options, sessions)).code;
+      } catch (error) {
+        if (!(error instanceof CliError)) throw error;
+        printError(error);
+        result = error.exitCode;
+      }
+      if (result !== 0) failed++;
+      code = Math.max(code, result);
+    }
+    console.log("");
+    const unit = imageInputs.length > 0 ? "枚の画像" : "個のグラフ";
+    console.log(`${jobs.length} ${unit}のうち、${jobs.length - failed} ${imageInputs.length > 0 ? "枚" : "個"}を描きました${failed > 0 ? `（${failed} ${imageInputs.length > 0 ? "枚" : "個"}は、エラー）` : ""}。`);
+    return code;
+  } finally {
+    await sessions.close();
+  }
 }

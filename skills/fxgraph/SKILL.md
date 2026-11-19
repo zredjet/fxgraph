@@ -21,6 +21,7 @@ fxgraph は、ノードグラフを書いた JSON（`*.fx.json`）から、ス�
 ## コマンド
 
 `fxgraph` リポジトリの中では `pnpm fxgraph <コマンド>`、ほかの場所では `node <fxgraph リポジトリ>/packages/cli/dist/fxgraph.js <コマンド>`（先にそのリポジトリで `pnpm install` と `pnpm build`）。以下では `fxgraph` と書く。
+ゲームのリポジトリで作るときは、そのリポジトリの CLAUDE.md に、呼び方と、グラフを置く場所が書いてある。先に読む。
 
 | コマンド | すること |
 |---|---|
@@ -32,6 +33,10 @@ fxgraph は、ノードグラフを書いた JSON（`*.fx.json`）から、ス�
 | `fxgraph render <file>` | 検証して描画する。`out/<名前>/` に出力する。`--out <dir>` で出力先を変える |
 | `fxgraph render <file> --node <id>` | 途中のノードの出力だけを描く。何度でも付けられる |
 | `fxgraph render <file> --set <名前>=<値>` | params を一時的に変えて描く。ファイルは変えない。何度でも付けられる（`--set size=0.2 --set 'color=#ff4040'`） |
+| `fxgraph render <file> --export <dir> --format <形式>` | 描画して、成果物を、ゲームの素材のフォルダへ、取り込み形式で書き出す。形式は `godot`、`texturepacker`、`sheet`（下の「ゲームに入れる」） |
+| `fxgraph render <フォルダ>` | フォルダの直下の `*.fx.json` を、全部描く。ファイルを並べてもよい。出力先は `out/<名前>/`（`--out`、`--node`、`--set` は、グラフが 1 つのときだけ） |
+| `fxgraph render <フォルダ> --watch --export <dir> --format <形式>` | 見張って、変わったグラフを書き出し直す。動き続けるので、人間が動かす（下の「ゲームに入れる」） |
+| `fxgraph render <file> --image <PNG か、フォルダ>` | 1 つのグラフを、画像ごとに描く。`image.load` が読む画像を、差し替える（下の「スプライトの加工」） |
 
 `render` が出すもの:
 
@@ -56,6 +61,7 @@ fxgraph は、ノードグラフを書いた JSON（`*.fx.json`）から、ス�
 7. **見る**。`<名前>.contact.png` を Read で開く。統計と警告も読む。
 8. **直す**。画像から読み取ったことを 1〜2 行で言葉にしてから、直す所を 1〜3 個に絞って変える。6 に戻る。
 9. **仕上げを確かめる**。下の「納品の前に」を 1 つずつ確かめる。
+10. **ゲームに入れる**（ゲームのリポジトリで作っているとき）。下の「ゲームに入れる」のとおりに書き出して、ゲームの側で再生されることを確かめる。絵が仕上がる前に、書き出さない。
 
 描画は 1 回 1 秒ほど。迷ったら、考え込むより描いて見る。
 ただし、直したのに良くならないことが 2 回続いたら、同じ所をいじり続けない。
@@ -270,6 +276,7 @@ fxgraph は、ノードグラフを書いた JSON（`*.fx.json`）から、ス�
   - 影、縁、明るい面の色。主役の色の、色の式で書く（`"darken($color, 0.6)"`）。固定の色で書くと、色を変えたときに、そこだけ元の色のまま残る。影の濃さを人間に調整させたいなら、量を params に出す（`"darken($color, $shade)"`）。
 - `min` と `max` は、その範囲で絵が破綻しない値にする。端にするとエラーになる場合は、`validate` が `W_PARAM_RANGE` で教える。
 - **端の絵は、`--set` で描いて確かめる**。`fxgraph render <file> --set size=<min の値>` と、`--set size=<max の値>`。グラフファイルを書き換えなくてよい。小さくして形がつぶれないか、大きくして端で切れないか（`W_CLIPPED`）を見る。色の params も、別の色で 1 回描く（`--set 'color=#ff5a7a'`）。影、縁、明るい面が、新しい色に追従しているかを見る。
+  `--set` の画像は、名前が決まっている（`<名前>.set.contact.png`）。続けて描くと、上書きされる。見比べるなら、`--out` で出力先を分ける（`--out out/<名前>/size-min`）。
 
 ## ループ素材
 
@@ -346,6 +353,20 @@ tween の `from` と `to` が違う値のままだと、継ぎ目で絵が跳ぶ
 - 色替え: `color.hsv` の `hue`。決まった色に塗り替えるなら、`color.ramp` の `keepAlpha` を `true` にする。
 - 色違いを 1 枚のシートに並べるには、式の `frame`（フレーム番号）を使う（`"hue": "frame * 90"`）。
 
+同じ加工を、何枚ものスプライトに掛けるときは、グラフを 1 つ作って、`--image` で画像ごとに描く。グラフを、画像の数だけ写さない。
+
+```sh
+fxgraph render fx/outline.fx.json --image sprites              # sprites/ の PNG の全部に掛ける
+fxgraph render fx/outline.fx.json --image sprites/slime.png    # 1 枚だけ
+```
+
+- グラフは、どれか 1 枚の画像で作って、仕上げる（`image.load` の `path` に、その画像を書く）。`--image` は、その画像を差し替えて描く。グラフファイルは変わらない。
+- 出力の名前は `<画像の名前>-<グラフの名前>`（`slime-outline`）。出力先は `out/<名前>/`。`--export` と一緒に使える。
+- キャンバスは、画像の大きさに合わせて変わる（等倍で置いているとき）。グラフで取った余白は、そのまま残る。大きさを、px ではなく、キャンバスに対する割合で書いたノードは、画像の大きさで見た目が変わるので、縁取りやにじみは px で書く（`widthPx`、`radiusPx`）。
+- スプライトシートの画像（`columns`、`rows`）は、どの画像も、同じコマの数として読む。
+- `image.load` が 2 つ以上あるグラフは、`--image-node <ノード ID>` で、差し替えるノードを選ぶ。
+- 大きさや絵柄の違う画像に掛けたら、コンタクトシートを、何枚か開いて確かめる（いちばん小さい画像、いちばん大きい画像）。
+
 ## 書き出しの形式
 
 出力ノードは、種類ごとに 1 つずつ置ける。どれも同じノードを `in` にする。
@@ -358,6 +379,86 @@ tween の `from` と `to` が違う値のままだと、継ぎ目で絵が跳ぶ
 
 取り込み先に合わせて、`output.spritesheet` のパラメータで並べ方を変える。`columns`（フレーム数以上にすると横 1 列）、`paddingPx`（フレームの間）、`marginPx`（外周）、`scale`（整数倍に拡大）、`premultiplied`、`powerOfTwo`。
 `<名前>.sheet.json` の `rects` に、各フレームの `[x, y, 幅, 高さ]` が入る。取り込む側は、これを読めば切り出せる。
+
+## ゲームに入れる
+
+`render` に `--export <dir>` を付けると、成果物を、ゲームの素材のフォルダへ、取り込み形式で書き出す。
+置くのは、絵（PNG）と、取り込み用のファイルの 2 つだけ。コンタクトシートや統計は、`--out`（既定は `out/<名前>/`）にだけ出るので、素材のフォルダには混ざらない。
+
+```sh
+fxgraph render fx/hit.fx.json --out out/hit --export assets/fx --format texturepacker
+```
+
+| `--format` | 置くファイル | 読む側 |
+|---|---|---|
+| `godot` | `<名前>.png`、`<名前>.tres` | Godot 4。`.tres` は `SpriteFrames`（`AnimatedSprite2D` の `sprite_frames` に入れる）。アニメーションは 1 つで、名前は `default` |
+| `texturepacker` | `<名前>.png`、`<名前>.json` | Phaser、PixiJS。フレームの名前は `<名前>_00`、`<名前>_01`…。アニメーションの名前は `<名前>` |
+| `sheet`（省いたとき） | `<名前>.sheet.png`、`<名前>.sheet.json` | そのほか。`rects`（各フレームの位置）を、ゲームの側のスクリプトで読む |
+
+- グラフ（`*.fx.json`）は、ゲームのリポジトリの、素材のフォルダの外に置く（`fx/` など）。原本はグラフで、素材のフォルダの中身は、いつでも書き出し直せる。
+- どの形式で、どのフォルダへ書き出すかは、ゲームのリポジトリの決まりに従う（そのリポジトリの CLAUDE.md や、スクリプトに書いてある）。書いていなければ、人間に聞く。
+- グラフに `output.spritesheet` が要る。並べ方、余白、拡大は、そのノードのパラメータのとおりに出る。
+- `--export` は、`--node`、`--set` と一緒には使えない（どちらも確認用で、成果物を出さない）。
+- `godot` は、書き出し先を、Godot のプロジェクト（`project.godot` のあるフォルダ）の中にする。`.tres` は、絵を `res://` からのパスで参照する。書き出した後で、ファイルを別のフォルダへ動かさない（動かすなら、`--export` を変えて、書き出し直す）。
+- 速さ（fps）と、繰り返すか（loop）は、取り込み用のファイルに入っている（`godot` は `speed` と `loop`、`texturepacker` は `meta.fps` と `meta.loop`）。ゲームの側のコードに、数字を書き写さない。グラフを直して書き出し直せば、ゲームの側は変えずに済む。
+- 置く位置の基準は、絵の中央（どの形式でも）。エフェクトを出したい点を、そのまま位置に入れる。
+- ゲームの側のコード（エフェクトを出す所）を書いたら、その動きも確かめる。素材を再生する検査がリポジトリにあっても、それが見るのは、素材が再生できるかまでで、あなたが書いたコードは通らないことが多い。確かめる方法がなければ、入力を送って、出たかどうかを調べる小さいスクリプトを書く。確かめられなかったら、そう伝える。
+- 絵は、ふつうのアルファ合成で、位置を整数にして、等倍で置くと、コンタクトシートと同じ見た目になる。
+
+人間が、エディタ（`fxgraph editor`）で直している間は、見張りを動かしておくと、直すたびに、ゲームの素材のフォルダへ書き出し直される。
+
+```sh
+fxgraph render fx --watch --export assets/fx --format godot
+```
+
+- 見張りは、Ctrl+C を押すまで終わらない。あなたは、これを実行しない（終わるのを待ち続けることになる）。人間に、このコマンドを伝える。あなたが書き出すときは、`--watch` なしで実行する。
+- 見張りの出力は、1 回につき 1 行と、警告だけ。絵を確かめるときは、`--watch` なしで描いて、コンタクトシートを見る。
+
+Godot（4.7 で確かめた）:
+
+```gdscript
+var sprite := AnimatedSprite2D.new()
+sprite.sprite_frames = load("res://assets/fx/hit.tres")
+sprite.position = hit_position
+add_child(sprite)
+sprite.animation_finished.connect(sprite.queue_free) # 1 回きりのエフェクトは、終わったら消す
+sprite.play(&"default")
+```
+
+Godot は、PNG を、取り込んだものから読む。書き出し直した後は、エディタに戻る（取り込み直される）か、`godot --headless --path <プロジェクトのフォルダ> --import` を実行する。
+PNG の隣に Godot が作る `<名前>.png.import` は、消さない。
+Godot の取り込みの既定（Fix Alpha Border）は、ごく薄い画素の色を、近くの濃い画素の色に変える。にじみの裾の色が、わずかに変わる（測った例では、最大 16 階調、画素の 0.1%）。ふつうは、そのままでよい。
+
+Phaser（4.2 で確かめた）:
+
+```js
+// preload
+this.load.atlas("hit", "assets/fx/hit.png", "assets/fx/hit.json");
+
+// create。JSON の meta と animations は、テクスチャの customData に入っている
+const data = this.textures.get("hit").customData;
+this.anims.create({
+  key: "hit",
+  frames: data.animations.hit.map((frame) => ({ key: "hit", frame })),
+  frameRate: data.meta.fps,
+  repeat: data.meta.loop ? -1 : 0,
+});
+const sprite = this.add.sprite(x, y, "hit");
+sprite.once(Phaser.Animations.Events.ANIMATION_COMPLETE, () => sprite.destroy()); // 1 回きりのエフェクトは、終わったら消す
+sprite.play("hit");
+```
+
+PixiJS（8.23 で確かめた）:
+
+```js
+const sheet = await Assets.load("assets/fx/hit.json"); // 絵（meta.image）も、一緒に読まれる
+const sprite = new AnimatedSprite(sheet.animations.hit);
+sprite.animationSpeed = sheet.data.meta.fps / 60; // animationSpeed は、1 で 60 フレーム毎秒
+sprite.loop = sheet.data.meta.loop;
+sprite.onComplete = () => sprite.destroy(); // 1 回きりのエフェクトは、終わったら消す
+app.stage.addChild(sprite);
+sprite.play();
+```
 
 ## よくある失敗と直し方
 
@@ -377,6 +478,7 @@ tween の `from` と `to` が違う値のままだと、継ぎ目で絵が跳ぶ
 | 色を変えたら、縁や影だけ元の色のまま | 縁や影を、固定の色か別の params で書いている | 主役の色の、色の式にする（`"darken($color, 0.6)"`、`"lighten($color, 0.8)"`） |
 | 影や縁が濁る。炎が、橙の濃淡だけで平板 | 影や芯を、`darken` と `lighten` だけで作っている（色相が全部同じ） | `hue` で色相を少し回し、`saturate` で彩度を上げる（`"darken(saturate(hue($color, -16), 1.2), 0.5)"`、`"lighten(hue($color, 21), 0.6)"`） |
 | 小さく縮めたら、形がつぶれた | 数 px の大きさでは、十字が点や線になる。輪は、太さが 1px を切ると点線になる | 0 まで縮めずに、小さくなる手前で消す（`color.opacity`、同じ時刻のキーで跳ばす）。細い輪は、太さではなく不透明度で消す |
+| 小さいキャンバス（64px 以下）で、星や十字が、点や玉になる | 腕の太さが 1px を切る。`shape.polygon` の星は、半径が 7px ほどだと、腕が残らない。レシピは、128px のキャンバスで作ってある | 小さい十字は、先のとがった線（`shape.line` の `taper` 1）を 2 本、`composite.layers` の `max` で重ねる。太さは 2px 以上にする。大きさを params の式で書くなら、下限を付ける（`"max($size * 0.09, 0.03)"`）。レシピを小さいキャンバスに写すときは、太さと `softness` が何 px になるかを確かめる |
 | 星や葉、花に見える | 先細りの形を、等間隔で放射状に並べた | 形を変える。本数を減らして大きさを変える。向きをそろえて束ねる |
 | フレームごとに形が跳ぶ | ノイズの `evolve` が速い。`distort.displace` の `amount` が大きく、`map` の模様が大きい | `evolve` を 1 フレームに 0.03〜0.06 にする。`amount` を下げるか、`map` の `scale` を上げる |
 | 動きが単調 | 全部が同じ時間で動いている。ease が linear | 要素ごとに `start`、`end` をずらす。出だしを `outExpo` に |
@@ -405,3 +507,4 @@ tween の `from` と `to` が違う値のままだと、継ぎ目で絵が跳ぶ
 - [ ] ノード ID が役割を表している（`fireBall`、`shockRing`。`n1` や `circle2` にしない）。意図が伝わりにくい所に `comment` がある。
 - [ ] ループ素材なら、最後のフレームが最初につながる。ループでなければ、最後のフレームが空か、ほぼ空。
 - [ ] `output.spritesheet` がある。
+- [ ] ゲームに入れるなら、`--export` で書き出した（「ゲームに入れる」）。書き出した後で、グラフを直していない（直したら、書き出し直す）。ゲームの側で、再生されることを確かめた。

@@ -56,6 +56,11 @@ export class ImageStore {
     return { width: loaded.image.width, height: loaded.image.height };
   };
 
+  /** 読もうとした画像の、絶対パス。読めなかったものも含む。見張るとき（render --watch）に使う。 */
+  files(): string[] {
+    return [...this.cache.keys()].map((path) => resolve(this.baseDir, path));
+  }
+
   /** 読めた画像を、ブラウザへ渡す形にする。 */
   encoded(): Record<string, EncodedImage> {
     const result: Record<string, EncodedImage> = {};

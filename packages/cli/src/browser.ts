@@ -39,11 +39,16 @@ export class RenderSession {
     private readonly page: Page,
   ) {}
 
-  static async launch(): Promise<RenderSession> {
+  /**
+   * ownSignals を true にすると、Ctrl+C（SIGINT）などを、呼び出した側が受ける。呼び出した側は、終わるときに close を呼ぶ。
+   * 既定では、Playwright が受けて、ブラウザを閉じ、プロセスを終了コード 130 で終わらせる。
+   */
+  static async launch(options: { ownSignals?: boolean } = {}): Promise<RenderSession> {
     const bundle = readFileSync(bundlePath(), "utf8");
+    const signals = options.ownSignals ? { handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false } : {};
     let browser: Browser;
     try {
-      browser = await chromium.launch({ headless: true, args: CHROMIUM_ARGS });
+      browser = await chromium.launch({ headless: true, args: CHROMIUM_ARGS, ...signals });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       const missing = message.includes("Executable doesn't exist");
