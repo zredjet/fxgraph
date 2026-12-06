@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "description": "渦巻く水流の紋。2 位相フローマップで継ぎ目なく流れ続ける水の魔方陣オーラ。水属性の待機・足元エフェクト。サンプル集の「滞留 × 水」",
+  "canvas": { "size": [128, 128], "frames": 24, "fps": 24, "loop": true },
+  "params": {
+    "color": { "type": "color", "value": "#33b8ff", "label": "水の色" },
+    "flow": { "type": "number", "value": 0.11, "min": 0.02, "max": 0.18, "label": "流れの強さ" },
+    "glow": { "type": "number", "value": 0.75, "min": 0, "max": 1.8, "label": "光の強さ" }
+  },
+  "variants": {
+    "poison": { "color": "#5ce67a", "flow": 0.11, "glow": 0.7 },
+    "lava": { "color": "#ff6a2b", "flow": 0.095, "glow": 0.95 }
+  },
+  "nodes": {
+    "outerRing": { "type": "shape.ring", "center": [0.5, 0.5], "radius": 0.27, "width": 0.085, "softness": 0.045 },
+    "caustic": { "type": "noise.voronoi", "scale": 6, "mode": "edge", "seed": 17 },
+    "causticSoft": { "type": "color.levels", "in": "caustic", "inMin": 0, "inMax": 0.55, "gamma": 1.4 },
+    "ringTex": { "type": "composite.blend", "a": "outerRing", "b": "causticSoft", "mode": "multiply" },
+    "innerCore": { "type": "shape.circle", "center": [0.5, 0.5], "radius": 0.13, "softness": 0.085 },
+    "baseShape": { "type": "composite.layers", "in1": "outerRing", "in2": "ringTex", "in3": "innerCore", "mode": "screen" },
+    "map": { "type": "noise.fbm", "scale": 3.5, "octaves": 3, "seed": 23 },
+    "flowed": { "type": "distort.flow", "in": "baseShape", "map": "map", "strength": "$flow", "phase": "t", "mapMode": "curl", "speed": 1 },
+    "colored": {
+      "type": "color.ramp",
+      "in": "flowed",
+      "stops": [[0, "#00000000"], [0.16, "darken($color, 0.55)"], [0.55, "$color"], [0.92, "lighten($color, 0.7)"]]
+    },
+    "bloom": { "type": "filter.bloom", "in": "colored", "threshold": 0.45, "knee": 0.25, "radiusPx": 8, "levels": 3, "strength": "$glow", "tint": "$color", "mode": "screen" },
+    "out": { "type": "output.spritesheet", "in": "bloom" }
+  }
+}

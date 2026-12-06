@@ -5,38 +5,54 @@
 //
 // ノードの操作は、scope を渡すと、部品の中のノードを書き換える（SPEC 14.5）。渡さなければ、グラフのノード。
 
-import type { JsonValue } from "@fxgraph/core";
+import { validateText, type JsonValue } from "@fxgraph/core";
 import {
   addGraphParam,
   addNode,
   addPartInput,
   addPartParam,
+  cleanGraphCst,
   clearLayout,
   connectInput,
   createPart,
   dissolvePart,
+  duplicateNodes,
+  importPart,
   inlineGraphParam,
+  insertNodeOnEdge,
+  pasteNodes,
   removeGraphParam,
+  removeGroup,
   removeNode,
   removePart,
   removePartInput,
   removePartParam,
+  removeVariant,
   renameGraphParam,
   renameNode,
   renamePartInput,
   renamePartParam,
   setCanvasValue,
+  setClips,
   setDescription,
+  setEvents,
+  setFrameDurations,
   setGraphParamMeta,
   setGraphParamValue,
+  setGroup,
   setLayout,
   setNodeValue,
   setPartMeta,
   setPartOut,
   setPartParamMeta,
   setPartParamValue,
+  setVariant,
+  type ClipEntryInput,
   type EditScope,
+  type EventEntryInput,
   type GraphParamMeta,
+  type GroupEntryInput,
+  type PasteNodeInput,
 } from "@fxgraph/core/edit";
 import type { EditOp } from "../sync/document";
 import { registryFor } from "./parts";
@@ -84,6 +100,26 @@ export function renameNodeOp(node: string, name: string, scope?: EditScope): Edi
   return { label: `${node} の名前の変更`, node, apply: (text) => renameNode(text, registryFor(text), node, name, scope) };
 }
 
+/** 選んだノードを複製する。ID は今の中身から先に決めておく（複製後に選択するため）。 */
+export function duplicateNodesOp(text: string, nodeIds: readonly string[], scope?: EditScope): { op: EditOp; ids: string[] } {
+  const { ids } = duplicateNodes(text, registryFor(text), nodeIds, scope);
+  const label = nodeIds.length === 1 ? `${nodeIds[0]} の複製` : `${nodeIds.length} 個のノードの複製`;
+  return { ids, op: { label, apply: (current) => duplicateNodes(current, registryFor(current), nodeIds, scope).text } };
+}
+
+/** 線の間にノードを 1 つ挟む。ID は今の中身から先に決めておく（挟んだ後に選択するため）。 */
+export function insertNodeOnEdgeOp(text: string, target: string, input: string, type: string, scope?: EditScope): { op: EditOp; id: string } {
+  const { id } = insertNodeOnEdge(text, registryFor(text), target, input, type, scope);
+  return {
+    id,
+    op: {
+      label: `線の間に ${id} を挟む`,
+      node: target,
+      apply: (current) => insertNodeOnEdge(current, registryFor(current), target, input, type, scope).text,
+    },
+  };
+}
+
 export function layoutOp(positions: Record<string, readonly [number, number]>, scope?: EditScope): EditOp {
   return { label: "ノードの位置の変更", apply: (text) => setLayout(text, positions, scope) };
 }
@@ -92,8 +128,8 @@ export function clearLayoutOp(scope?: EditScope): EditOp {
   return { label: "自動配置", apply: (text) => clearLayout(text, scope) };
 }
 
-export function paramValueOp(name: string, label: string, value: JsonValue): EditOp {
-  return { label: `${label}の変更`, mergeKey: `param:${name}`, apply: (text) => setGraphParamValue(text, name, value) };
+export function paramValueOp(name: string, label: string, value: JsonValue, merge = true): EditOp {
+  return { label: `${label}の変更`, ...(merge ? { mergeKey: `param:${name}` } : {}), apply: (text) => setGraphParamValue(text, name, value) };
 }
 
 /** ノードの値を、調整値につなぐ所。scope は、そのノードのある場所（部品の中なら、その部品）。 */
@@ -133,8 +169,8 @@ export function descriptionOp(value: string | undefined): EditOp {
   return { label: "説明の変更", apply: (text) => setDescription(text, value) };
 }
 
-export function canvasOp(key: string, label: string, value: JsonValue): EditOp {
-  return { label: `${label}の変更`, mergeKey: `canvas:${key}`, apply: (text) => setCanvasValue(text, key, value) };
+export function canvasOp(key: string, label: string, value: JsonValue | undefined, merge = true): EditOp {
+  return { label: `${label}の変更`, ...(merge ? { mergeKey: `canvas:${key}` } : {}), apply: (text) => setCanvasValue(text, key, value) };
 }
 
 // ---- 部品（SPEC 14.5） ----
@@ -206,4 +242,168 @@ export function dissolvePartOp(text: string, node: string): { op: EditOp; ids: s
 /** 部品を消す。使われている間は、消せない。 */
 export function removePartOp(name: string): EditOp {
   return { label: `部品 ${name} の削除`, apply: (text) => removePart(text, name) };
+}
+
+// ---- 無効化（バイパス）、events、variants、groups ----
+
+/** 1 つ以上のノードの disabled をまとめて切り替える。false のときはキーを消す。 */
+export function toggleDisableOp(nodeIds: readonly string[], disabled: boolean, scope?: EditScope): EditOp {
+  const label =
+    nodeIds.length === 1
+      ? `${nodeIds[0]} を${disabled ? "無効化" : "有効化"}`
+      : `${nodeIds.length} 個のノードを${disabled ? "無効化" : "有効化"}`;
+  return {
+    label,
+    ...(nodeIds.length === 1 ? { node: nodeIds[0]! } : {}),
+    apply: (text) => {
+      let result = text;
+      for (const id of nodeIds) {
+        result = setNodeValue(result, registryFor(result), id, "disabled", disabled ? true : undefined, scope);
+      }
+      return result;
+    },
+  };
+}
+
+/** タイムラインのフレームイベント配列を更新する。 */
+export function setEventsOp(events: readonly EventEntryInput[], label = "イベントの変更"): EditOp {
+  return { label, apply: (text) => setEvents(text, events) };
+}
+
+/** 名前付きバリアントを保存（追加または更新）する。 */
+export function setVariantOp(name: string, overrides: Readonly<Record<string, JsonValue>>): EditOp {
+  return { label: `バリアント ${name} の保存`, apply: (text) => setVariant(text, name, overrides) };
+}
+
+/** 名前付きバリアントを削除する。 */
+export function removeVariantOp(name: string): EditOp {
+  return { label: `バリアント ${name} の削除`, apply: (text) => removeVariant(text, name) };
+}
+
+/** バリアントの上書き値を params へまとめて適用する（1 回の Undo で戻せる）。 */
+export function applyVariantOp(name: string, overrides: Readonly<Record<string, JsonValue>>): EditOp {
+  return {
+    label: `バリアント ${name} の適用`,
+    apply: (text) => {
+      let result = text;
+      for (const [paramName, value] of Object.entries(overrides)) {
+        result = setGraphParamValue(result, paramName, value);
+      }
+      return result;
+    },
+  };
+}
+
+/** ノードグループを作成・更新する。 */
+export function setGroupOp(id: string, group: GroupEntryInput, scope?: EditScope): EditOp {
+  return { label: `グループ「${group.label}」の更新`, apply: (text) => setGroup(text, id, group, scope) };
+}
+
+/** ノードグループを解除する。 */
+export function removeGroupOp(id: string, scope?: EditScope): EditOp {
+  return { label: `グループ ${id} の解除`, apply: (text) => removeGroup(text, id, scope) };
+}
+
+// ---- Wave 12: clips、frameDurations、ノード貼付、共通部品ライブラリ取込 ----
+
+/** クリップ区間配列を更新する。 */
+export function setClipsOp(clips: readonly ClipEntryInput[], label = "クリップの変更"): EditOp {
+  return { label, apply: (text) => setClips(text, clips) };
+}
+
+/** フレームごとの表示時間倍率（canvas.frameDurations）を更新する。 */
+export function setFrameDurationsOp(durations: readonly number[] | undefined, label = "コマ尺の変更"): EditOp {
+  return { label, apply: (text) => setFrameDurations(text, durations) };
+}
+
+/** クリップボードのノード群を貼り付ける（1 回の Undo で戻せる）。 */
+export function pasteNodesOp(
+  text: string,
+  items: readonly PasteNodeInput[],
+  scope?: EditScope,
+  offset: readonly [number, number] = [36, 36],
+): { op: EditOp; ids: string[] } {
+  const { ids } = pasteNodes(text, registryFor(text), items, scope, offset);
+  return {
+    ids,
+    op: {
+      label: ids.length === 1 ? `${ids[0]} の貼り付け` : `${ids.length} 個のノードの貼り付け`,
+      apply: (current) => pasteNodes(current, registryFor(current), items, scope, offset).text,
+    },
+  };
+}
+
+/** 共通部品ライブラリから部品を取り込み、同時にその部品を使うノードを 1 つ配置する（1 回の Undo で戻せる）。 */
+export function importPartAndAddOp(
+  text: string,
+  sourceText: string,
+  partName: string,
+  alreadyExists: boolean,
+  position?: readonly [number, number],
+): { op: EditOp; id: string } {
+  const apply = (current: string): { text: string; id: string } => {
+    const withPart = alreadyExists ? current : importPart(current, sourceText, partName).text;
+    const added = addNode(withPart, registryFor(withPart), `part.${partName}`);
+    return position ? { text: setLayout(added.text, { [added.id]: position }), id: added.id } : added;
+  };
+  const { id } = apply(text);
+  return {
+    id,
+    op: {
+      label: `部品 ${partName} の追加`,
+      node: id,
+      apply: (current) => apply(current).text,
+    },
+  };
+}
+
+// ---- Wave 13: グラフ画面ワンクリック掃除、エッジ上ドロップ割り込み接続 ----
+
+/** 未使用ノード・未使用 params・孤立 layout / groups を収束するまで掃除する（1 回の Undo で戻せる）。 */
+export function cleanGraphOp(label = "未使用要素の整理"): EditOp {
+  return {
+    label,
+    apply: (current) => {
+      let text = current;
+      for (let pass = 0; pass < 4; pass++) {
+        const reg = registryFor(text);
+        const validated = validateText(text, reg);
+        if (!validated.ok) break;
+        const removeNodes = validated.issues
+          .filter((i) => i.code === "W_UNREACHABLE" && i.path.startsWith("nodes."))
+          .map((i) => i.path.slice("nodes.".length))
+          .filter((id) => !id.includes("."));
+        const removeParams = validated.issues
+          .filter((i) => i.code === "W_UNUSED_PARAM" && i.path.startsWith("params."))
+          .map((i) => i.path.slice("params.".length))
+          .filter((name) => !name.includes("."));
+        const cleaned = cleanGraphCst(text, reg, { removeNodes, removeParams, pruneLayout: true, pruneGroups: true });
+        if (cleaned.text === text) break;
+        text = cleaned.text;
+      }
+      return text;
+    },
+  };
+}
+
+/** 既存の浮遊ノードを既存エッジ（source -> target.targetInput）の途中に割り込み接続し、移動先座標も保存する（1 回の Undo）。 */
+export function spliceExistingNodeOnEdgeOp(
+  nodeId: string,
+  nodeInput: string,
+  edgeSource: string,
+  edgeTarget: string,
+  edgeTargetInput: string,
+  position: readonly [number, number],
+  scope?: EditScope,
+): EditOp {
+  return {
+    label: `${nodeId} を ${edgeSource} → ${edgeTarget} に挿入`,
+    node: nodeId,
+    apply: (current) => {
+      const reg = registryFor(current);
+      let next = connectInput(current, reg, nodeId, nodeInput, edgeSource, scope);
+      next = connectInput(next, registryFor(next), edgeTarget, edgeTargetInput, nodeId, scope);
+      return setLayout(next, { [nodeId]: position }, scope);
+    },
+  };
 }

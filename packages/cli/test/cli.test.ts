@@ -102,7 +102,7 @@ describe("fxgraph nodes", () => {
     expect(result.status).toBe(0);
     const types = result.stdout.split("\n").map((line) => line.split(/\s+/)[0]).filter((word) => word?.includes("."));
     expect(types).toEqual([...registry.keys()]);
-    expect(types).toHaveLength(37);
+    expect(types).toHaveLength(75);
   });
 
   it("type を指定すると、入力、パラメータ、使用例を出す", () => {
@@ -407,6 +407,121 @@ describe("fxgraph new", () => {
     expect(runCli("new", join(temp, "new-bad.fx.json"), "--template", "sprite").stderr).toContain("--image");
     expect(existsSync(join(temp, "new-bad.fx.json"))).toBe(false);
   });
+
+  it("--from でプリセット・レシピ・既存ファイルから作成でき、--size / --frames / --set が適用される", () => {
+    const fromPreset = join(temp, "from-fire.fx.json");
+    const r1 = runCli("new", fromPreset, "--from", "burst-fire", "--size", "96x96", "--frames", "12", "--set", "fireColor=#44ccff", "--set", "glow=1.4");
+    expect(r1.status, r1.stderr).toBe(0);
+    expect(r1.stdout).toContain("プリセット burst-fire");
+    const g1 = JSON.parse(readFileSync(fromPreset, "utf8")) as { canvas: { size: number[]; frames: number }; params: { fireColor: { value: string }; glow: { value: number } } };
+    expect(g1.canvas).toMatchObject({ size: [96, 96], frames: 12 });
+    expect(g1.params.fireColor.value).toBe("#44ccff");
+    expect(g1.params.glow.value).toBe(1.4);
+    expect(runCli("validate", fromPreset).stdout).toBe(`ok ${fromPreset}（警告 0 件）\n`);
+
+    const fromRecipe = join(temp, "from-slash.fx.json");
+    const r2 = runCli("new", fromRecipe, "--from", "slash");
+    expect(r2.status, r2.stderr).toBe(0);
+    expect(r2.stdout).toContain("レシピ slash");
+    expect(runCli("validate", fromRecipe).status).toBe(0);
+
+    // 存在しないプリセットは候補を示す。
+    const bad = runCli("new", join(temp, "nope.fx.json"), "--from", "burst-fir");
+    expect(bad.status).toBe(1);
+    expect(bad.stderr).toContain("--from burst-fire");
+    expect(existsSync(join(temp, "nope.fx.json"))).toBe(false);
+  });
+});
+
+describe("fxgraph presets（Wave 7）", () => {
+  it("プリセットとレシピの一覧・検索・JSON 出力ができる", () => {
+    const all = runCli("presets", "--json");
+    expect(all.status, all.stderr).toBe(0);
+    const list = JSON.parse(all.stdout) as { name: string; kind: string }[];
+    expect(list.filter((e) => e.kind === "preset").length).toBeGreaterThanOrEqual(16);
+    expect(list.filter((e) => e.kind === "recipe").length).toBeGreaterThanOrEqual(7);
+
+    const ice = runCli("presets", "ice");
+    expect(ice.status).toBe(0);
+    expect(ice.stdout).toContain("burst-ice");
+    expect(ice.stdout).not.toContain("burst-fire");
+  });
+});
+
+describe("fxgraph part（Wave 7）", () => {
+  it("part list で一覧を出し、part import で別ファイルの部品を取り込める（--as・--force 対応）", () => {
+    const listed = runCli("part", "list", "examples/parts.fx.json", "--json");
+    expect(listed.status, listed.stderr).toBe(0);
+    const parts = JSON.parse(listed.stdout) as { name: string; type: string; label: string }[];
+    expect(parts).toHaveLength(1);
+    expect(parts[0]).toMatchObject({ name: "orb", type: "part.orb", label: "回る玉" });
+
+    const target = join(temp, "part-target.fx.json");
+    copyFileSync(join(root, "examples/shockwave.fx.json"), target);
+    const imported = runCli("part", "import", target, "examples/parts.fx.json", "orb");
+    expect(imported.status, imported.stderr).toBe(0);
+    expect(imported.stdout).toContain("imported part.orb");
+    // 部品が参照するグラフ params（reach、flat）も自動で取り込まれ、エラーなく検証を通る。
+    expect(imported.stdout).toContain("reach");
+    expect(imported.stdout).toContain("flat");
+    const validated = runCli("validate", target);
+    expect(validated.status, validated.stdout).toBe(0);
+    expect(validated.stdout).toContain(`ok ${target}`);
+
+    // 同じ名前は --force なしで拒否、--as で別名取り込みできる。
+    expect(runCli("part", "import", target, "examples/parts.fx.json", "orb").status).toBe(1);
+    const aliased = runCli("part", "import", target, "examples/parts.fx.json", "orb", "--as", "orbAlt");
+    expect(aliased.status, aliased.stderr).toBe(0);
+    expect(aliased.stdout).toContain("別名 part.orbAlt");
+    const afterList = JSON.parse(runCli("part", "list", target, "--json").stdout) as { name: string }[];
+    expect(afterList.map((p) => p.name)).toEqual(["orb", "orbAlt"]);
+  });
+});
+
+describe("fxgraph set（Wave 8）", () => {
+  it("params と canvas.* を CST パッチで書き換え、触っていない行を 1 バイトも変えない", () => {
+    const target = join(temp, "set-shock.fx.json");
+    const original = readFileSync(join(root, "examples/shockwave.fx.json"), "utf8");
+    writeFileSync(target, original);
+
+    const res = runCli("set", target, "color=#3090ff", "power=1.5", "canvas.size=96x96", "canvas.frames=12", "canvas.anchor=0.5,0.8");
+    expect(res.status, res.stdout + res.stderr).toBe(0);
+    expect(res.stdout).toContain("updated");
+
+    const updated = readFileSync(target, "utf8");
+    const origLines = original.split("\n");
+    const nextLines = updated.split("\n");
+    expect(nextLines).toHaveLength(origLines.length);
+    // nodes 以降の行は 1 バイトも変わらない。
+    for (let i = 8; i < origLines.length; i++) {
+      expect(nextLines[i]).toBe(origLines[i]);
+    }
+    const parsed = JSON.parse(updated) as { canvas: { size: number[]; frames: number; anchor: number[] }; params: { color: { value: string }; power: { value: number } } };
+    expect(parsed.canvas.size).toEqual([96, 96]);
+    expect(parsed.canvas.frames).toBe(12);
+    expect(parsed.canvas.anchor).toEqual([0.5, 0.8]);
+    expect(parsed.params.color.value).toBe("#3090ff");
+    expect(parsed.params.power.value).toBe(1.5);
+    expect(runCli("validate", target).status).toBe(0);
+  });
+
+  it("書き換え後に検証エラーになる値や未知パラメータは、ファイルを変更せず終了コード 1 を返す", () => {
+    const target = join(temp, "set-invalid.fx.json");
+    const original = readFileSync(join(root, "examples/shockwave.fx.json"), "utf8");
+    writeFileSync(target, original);
+
+    // canvas.frames=0 は検証エラー -> ファイル未変更。
+    const badFrames = runCli("set", target, "canvas.frames=0");
+    expect(badFrames.status).toBe(1);
+    expect(badFrames.stdout).toContain("ファイルは変更していません");
+    expect(readFileSync(target, "utf8")).toBe(original);
+
+    // 未知パラメータは候補を提示 -> ファイル未変更。
+    const unknown = runCli("set", target, "colr=#ffffff");
+    expect(unknown.status).toBe(1);
+    expect(unknown.stderr).toContain("color=#ffffff");
+    expect(readFileSync(target, "utf8")).toBe(original);
+  });
 });
 
 describe("fxgraph（その他）", () => {
@@ -428,5 +543,257 @@ describe("fxgraph（その他）", () => {
     expect(runCli("render", "examples/shockwave.fx.json", "--scale", "0").status).toBe(1);
     expect(runCli("render", "examples/shockwave.fx.json", "--bg", "red").status).toBe(1);
     expect(runCli("render", "examples/shockwave.fx.json", "--nope").status).toBe(1);
+    // --manifest は --export と併用必須、--strict は --watch と併用不可。
+    expect(runCli("render", "examples/shockwave.fx.json", "--manifest", join(temp, "m.json")).status).toBe(1);
+    expect(runCli("render", "examples/shockwave.fx.json", "--watch", "--strict").status).toBe(1);
+    // diff の引数不足・競合。
+    expect(runCli("diff", "examples/shockwave.fx.json").status).toBe(1);
+    expect(runCli("diff", "examples/shockwave.fx.json", "examples/orb.fx.json", "--set", "color=#ffffff").status).toBe(1);
+    // pack / preview の引数不足・誤り。
+    expect(runCli("pack").status).toBe(1);
+    expect(runCli("pack", "examples/orb.fx.json").status).toBe(1);
+    expect(runCli("pack", "examples/orb.fx.json", "--out", join(temp, "p"), "--format", "bad").status).toBe(1);
+    expect(runCli("preview").status).toBe(1);
+    expect(runCli("preview", "examples/orb.fx.json", "--scale", "0").status).toBe(1);
+  });
+});
+
+describe("fxgraph info（Wave 9）", () => {
+  it("テキスト要約・--json・--mermaid をブラウザなしで出力できる", () => {
+    const txt = runCli("info", "examples/hex-glitch.fx.json");
+    expect(txt.status, txt.stderr).toBe(0);
+    expect(txt.stdout).toContain("hex-glitch.fx.json");
+    expect(txt.stdout).toContain("128×128");
+    expect(txt.stdout).toContain("pattern 1");
+    expect(txt.stdout).toContain("distort 1");
+    expect(txt.stdout).toContain("$color");
+
+    const jsonRes = runCli("info", "examples/hex-glitch.fx.json", "--json");
+    expect(jsonRes.status, jsonRes.stderr).toBe(0);
+    const info = JSON.parse(jsonRes.stdout) as {
+      canvas: { size: [number, number]; frames: number; fps: number; loop: boolean };
+      params: { name: string; type: string; usedBy: string[] }[];
+      nodes: { rawCount: number; compiledCount: number; depth: number; estimatedPassesPerFrame: number; stateful: string[]; byCategory: Record<string, number> };
+      memory: { frameBytes: number; allFramesBytes: number };
+      outputs: { id: string; type: string; in: string }[];
+    };
+    expect(info.canvas).toMatchObject({ size: [128, 128], frames: 12, fps: 24, loop: false });
+    expect(info.params.map((p) => p.name)).toContain("color");
+    expect(info.nodes.rawCount).toBeGreaterThanOrEqual(8);
+    expect(info.nodes.depth).toBeGreaterThanOrEqual(3);
+    expect(info.nodes.estimatedPassesPerFrame).toBeGreaterThanOrEqual(info.nodes.compiledCount);
+    expect(info.nodes.byCategory.pattern).toBe(1);
+    expect(info.memory.frameBytes).toBe(128 * 128 * 4);
+    expect(info.memory.allFramesBytes).toBe(128 * 128 * 4 * 12);
+    expect(info.outputs).toHaveLength(1);
+
+    const mmd = runCli("info", "examples/hex-glitch.fx.json", "--mermaid");
+    expect(mmd.status, mmd.stderr).toBe(0);
+    expect(mmd.stdout).toContain("flowchart LR");
+    expect(mmd.stdout).toContain("pattern.grid");
+    expect(mmd.stdout).toContain("-->");
+
+    // 状態を持つノードも正しく検出される。
+    const sparksInfo = JSON.parse(runCli("info", "examples/sparks.fx.json", "--json").stdout) as { nodes: { stateful: string[] } };
+    expect(sparksInfo.nodes.stateful.length).toBeGreaterThanOrEqual(1);
+
+    // エラーケース: 引数競合・不正なグラフ。
+    expect(runCli("info", "examples/hex-glitch.fx.json", "--json", "--mermaid").status).toBe(1);
+    expect(runCli("info", write("broken-info.fx.json", broken)).status).toBe(1);
+  });
+
+  it("render / pack の --variant・--codegen・audit の引数エラーは E_ARGS を返す（Wave 10）", () => {
+    // --codegen は --export と併用必須。
+    const badCodegen = runCli("render", "examples/shockwave.fx.json", "--codegen", "ts");
+    expect(badCodegen.status).toBe(1);
+    expect(badCodegen.stderr).toContain("E_ARGS");
+    // 不正な codegen ターゲット。
+    const badTarget = runCli("render", "examples/shockwave.fx.json", "--export", join(temp, "no"), "--codegen", "rust");
+    expect(badTarget.status).toBe(1);
+    expect(badTarget.stderr).toContain("E_ARGS");
+    // 不正な --variant 構文。
+    const badVar = runCli("render", "examples/shockwave.fx.json", "--variant", "broken");
+    expect(badVar.status).toBe(1);
+    expect(badVar.stderr).toContain("E_ARGS");
+    // 重複 --variant 名。
+    const dupVar = runCli("pack", "examples/shockwave.fx.json", "--out", join(temp, "no"), "--variant", "a:seed=1", "--variant", "a:seed=2");
+    expect(dupVar.status).toBe(1);
+    expect(dupVar.stderr).toContain("E_ARGS");
+    // audit 引数なし。
+    const badAudit = runCli("audit");
+    expect(badAudit.status).toBe(1);
+    expect(badAudit.stderr).toContain("E_ARGS");
+  });
+
+  it("Wave 12: fxgraph clean（ドライラン / --write / --json）と新コマンドの引数検査", () => {
+    const dirtyFile = write(
+      "dirty-clean.fx.json",
+      JSON.stringify(
+        {
+          version: 1,
+          canvas: { size: [64, 64], frames: 4 },
+          params: { color: "#ff5500", unused: 1.2 },
+          nodes: {
+            c: { type: "shape.circle" },
+            dead: { type: "shape.rect" },
+            fill: { type: "color.fill", in: "c", color: "$color" },
+            out: { type: "output.spritesheet", in: "fill" },
+          },
+          groups: { g: { label: "死んだ枠", nodes: ["dead"] } },
+          layout: { c: [0, 0], ghost: [10, 20] },
+        },
+        null,
+        2,
+      ),
+    );
+    const before = readFileSync(dirtyFile, "utf8");
+    const dry = runCli("clean", dirtyFile, "--json");
+    expect(dry.status, dry.stderr).toBe(0);
+    const dryJson = JSON.parse(dry.stdout) as { files: { removedNodes: string[]; removedParams: string[]; prunedGroups: string[]; removedLayout: string[] }[] };
+    expect(dryJson.files[0]?.removedNodes).toEqual(["dead"]);
+    expect(dryJson.files[0]?.removedParams).toEqual(["unused"]);
+    expect(dryJson.files[0]?.prunedGroups).toEqual(["g"]);
+    expect(dryJson.files[0]?.removedLayout).toContain("ghost");
+    expect(readFileSync(dirtyFile, "utf8")).toBe(before);
+
+    const applied = runCli("clean", dirtyFile, "--write");
+    expect(applied.status, applied.stderr).toBe(0);
+    const cleaned = JSON.parse(readFileSync(dirtyFile, "utf8")) as { nodes: Record<string, unknown>; params: Record<string, unknown>; groups?: unknown };
+    expect("dead" in cleaned.nodes).toBe(false);
+    expect("unused" in cleaned.params).toBe(false);
+    expect(cleaned.groups).toBeUndefined();
+    expect(runCli("validate", dirtyFile).status).toBe(0);
+
+    // 新コマンド引数エラーチェック
+    expect(runCli("fix").status).toBe(1);
+    expect(runCli("snapshot").status).toBe(1);
+    expect(runCli("verify").status).toBe(1);
+    expect(runCli("analyze").status).toBe(1);
+    expect(runCli("clean").status).toBe(1);
+  });
+
+  it("Wave 12 回帰: clean の連鎖掃除＆variants 整合・壊れた GIF / manifest の終了コード 1", () => {
+    // 1. dead ノードだけが参照する param が連鎖的に消え、variants 側も整合する。
+    const cascadeFile = write(
+      "cascade-clean.fx.json",
+      JSON.stringify(
+        {
+          version: 1,
+          canvas: { size: [64, 64], frames: 4 },
+          params: { mainColor: "#ff5500", deadOnly: 0.4 },
+          variants: {
+            vDeadOnly: { deadOnly: 0.9 },
+            vMixed: { mainColor: "#00aaff", deadOnly: 0.8 },
+          },
+          nodes: {
+            c: { type: "shape.circle" },
+            dead: { type: "shape.rect", width: "$deadOnly" },
+            fill: { type: "color.fill", in: "c", color: "$mainColor" },
+            out: { type: "output.spritesheet", in: "fill" },
+          },
+        },
+        null,
+        2,
+      ),
+    );
+    const res = runCli("clean", cascadeFile, "--write", "--json");
+    expect(res.status, res.stderr).toBe(0);
+    const report = JSON.parse(res.stdout) as { files: { removedNodes: string[]; removedParams: string[]; written: boolean }[] };
+    expect(report.files[0]?.removedNodes).toEqual(["dead"]);
+    expect(report.files[0]?.removedParams).toEqual(["deadOnly"]);
+    expect(report.files[0]?.written).toBe(true);
+    const cleaned = JSON.parse(readFileSync(cascadeFile, "utf8")) as { variants: Record<string, unknown> };
+    expect(cleaned.variants).toEqual({ vMixed: { mainColor: "#00aaff" } });
+    expect(runCli("validate", cascadeFile).status).toBe(0);
+
+    // 2. 壊れた GIF を analyze に渡しても E_INTERNAL(2) ではなく E_IMAGE(1) で終わる。
+    const badGif = join(temp, "broken.gif");
+    writeFileSync(badGif, Buffer.from("GIF89a\x00\x00\x00\x00\x00\x00\x00;", "binary"));
+    const analyzeBad = runCli("analyze", badGif);
+    expect(analyzeBad.status).toBe(1);
+    expect(analyzeBad.stderr).toContain("E_IMAGE");
+
+    // 3. 壊れた manifest.json を verify に渡すと E_STRUCTURE(1) で終わる。
+    const badSnapDir = join(temp, "bad-snaps");
+    mkdirSync(badSnapDir, { recursive: true });
+    writeFileSync(join(badSnapDir, "manifest.json"), "{broken json");
+    const verifyBad = runCli("verify", cascadeFile, "--dir", badSnapDir);
+    expect(verifyBad.status).toBe(1);
+    expect(verifyBad.stderr).toContain("E_STRUCTURE");
+  });
+
+  it("Wave 13: diff --structure・recolor（--theme / --palette / --variant / --out）と新コマンド引数検査", () => {
+    // 1. diff --structure（Chromium 不要で即座にノード・パラメータ・配線差分を抽出）
+    const before = write(
+      "struct-a.fx.json",
+      JSON.stringify(
+        {
+          version: 1,
+          canvas: { size: [64, 64], frames: 8 },
+          params: { color: "#ff4400" },
+          nodes: {
+            c: { type: "shape.circle", radius: 0.3 },
+            fill: { type: "color.fill", in: "c", color: "$color" },
+            out: { type: "output.spritesheet", in: "fill" },
+          },
+        },
+        null,
+        2,
+      ),
+    );
+    const after = write(
+      "struct-b.fx.json",
+      JSON.stringify(
+        {
+          version: 1,
+          canvas: { size: [64, 64], frames: 12 },
+          params: { color: "#00ccff", glow: 6 },
+          nodes: {
+            c: { type: "shape.circle", radius: 0.35 },
+            fill: { type: "color.fill", in: "c", color: "$color" },
+            g: { type: "filter.glow", in: "fill", radiusPx: "$glow" },
+            out: { type: "output.spritesheet", in: "g" },
+          },
+        },
+        null,
+        2,
+      ),
+    );
+    const structRes = runCli("diff", before, after, "--structure", "--json");
+    expect(structRes.status, structRes.stderr).toBe(0);
+    const diffJson = JSON.parse(structRes.stdout) as {
+      identical: boolean;
+      canvas: { key: string }[];
+      params: { added: string[]; changed: { key: string }[] };
+      nodes: { added: { id: string }[]; changed: { id: string; inputsChanged: { key: string }[] }[] };
+    };
+    expect(diffJson.identical).toBe(false);
+    expect(diffJson.canvas.map((c) => c.key)).toEqual(["frames"]);
+    expect(diffJson.params.added).toEqual(["glow"]);
+    expect(diffJson.params.changed.map((c) => c.key)).toEqual(["color"]);
+    expect(diffJson.nodes.added.map((n) => n.id)).toEqual(["g"]);
+    expect(diffJson.nodes.changed.find((n) => n.id === "out")?.inputsChanged.map((i) => i.key)).toEqual(["in"]);
+
+    // 2. recolor --theme --variant --write と --palette --out
+    const recolorSrc = write("recolor-src.fx.json", readFileSync(join(root, "examples/shatter-flare.fx.json"), "utf8"));
+    const addVar = runCli("recolor", recolorSrc, "--theme", "poison", "--variant", "toxic", "--write", "--json");
+    expect(addVar.status, addVar.stderr).toBe(0);
+    const addVarJson = JSON.parse(addVar.stdout) as { variant: string; changes: { target: string }[] };
+    expect(addVarJson.variant).toBe("toxic");
+    expect(addVarJson.changes.length).toBeGreaterThanOrEqual(2);
+    expect(runCli("validate", recolorSrc).status).toBe(0);
+    expect(JSON.parse(readFileSync(recolorSrc, "utf8")).variants.toxic).toBeDefined();
+
+    const recoloredOut = join(temp, "recolored-cyber.fx.json");
+    const palRes = runCli("recolor", recolorSrc, "--palette", "#120828,#b026ff,#ff44cc,#ffe8ff", "--out", recoloredOut, "--json");
+    expect(palRes.status, palRes.stderr).toBe(0);
+    expect(runCli("validate", recoloredOut).status).toBe(0);
+    expect(JSON.parse(readFileSync(recoloredOut, "utf8")).params.coreColor.value).not.toBe("#48d8ff");
+
+    // 3. 新コマンド引数エラーチェック
+    expect(runCli("optimize").status).toBe(1);
+    expect(runCli("score").status).toBe(1);
+    expect(runCli("recolor").status).toBe(1);
+    expect(runCli("recolor", recolorSrc, "--theme", "unknownTheme").status).toBe(1);
   });
 });

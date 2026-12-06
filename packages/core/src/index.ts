@@ -1,9 +1,9 @@
 // core のうち、Node でもブラウザでも動く部分の入口。レンダラは `@fxgraph/core/render` から読む。
 
 export * from "./graph/types";
-export { parseColor, premultiply } from "./graph/color";
+export { parseColor, premultiply, rgbToHsv, hsvToRgb, hslToRgb } from "./graph/color";
 export { compileGraph, validateText, type CompileOptions, type CompileResult, type ImageInfo, type Registry, type ValidateResult } from "./graph/compile";
-export { ease } from "./graph/easing";
+export { cubicBezierEase, ease, formatEaseSpec, isCubicBezierEase, isEaseSpec } from "./graph/easing";
 export {
   COLOR_EXPR_FUNCTIONS,
   COLOR_SIGNATURES,
@@ -26,11 +26,40 @@ export { parseJson, type JsonParseResult } from "./graph/json";
 export { evalExpr, frameTime, gradientLut, resolveParams, timeAt } from "./graph/resolve";
 export { MAX_SLICES, PREROLL_LAPS, frameMoments, frameSlices, frameStep, type Moment } from "./graph/pace";
 export { traceGuides, type GuideTrace } from "./graph/trace";
-export { MAX_SHEET_SIZE, sheetCell, sheetLayout, sheetOptions, type SheetLayout, type SheetOptions } from "./graph/sheet";
+export {
+  MAX_SHEET_SIZE,
+  frameTrimBox,
+  packAtlasPages,
+  packAtlasRects,
+  packTrimmedSheet,
+  sheetCell,
+  sheetLayout,
+  sheetOptions,
+  type AtlasPackOptions,
+  type AtlasPage,
+  type AtlasPageOptions,
+  type PackedAtlasLayout,
+  type PackedAtlasPages,
+  type SheetLayout,
+  type SheetOptions,
+  type TrimmedSheetLayout,
+} from "./graph/sheet";
+export {
+  formatFrameRanges,
+  frameDifference,
+  frameStats,
+  loopSeam,
+  renderWarnings,
+  type FrameStats,
+  type LoopSeam,
+  type RenderWarning,
+} from "./graph/stats";
 export { suggest } from "./graph/suggest";
 export { constParams, defineNode, isAnimatable, p } from "./nodes/define";
 export type {
   Filter,
+  ForceFieldData,
+  GizmoDef,
   GuidePoint,
   InputDef,
   InputSpec,
@@ -45,5 +74,16 @@ export type {
   Wrap,
 } from "./nodes/define";
 export { createRegistry, registry } from "./nodes/registry";
-export type { BrowserApi, BrowserResult, EncodedImage, OpenOptions, OpenResult } from "./browser-api";
-export type { ChangeEvent, GraphResponse, ImageEntry } from "./editor-api";
+export type { BrowserApi, BrowserResult, EncodedImage, EncodedLayers, OpenOptions, OpenResult } from "./browser-api";
+export type {
+  ChangeEvent,
+  EditorPartLibraryEntry,
+  EditorPartsLibraryResponse,
+  EditorPresetSummary,
+  EditorPresetsResponse,
+  GalleryFileEntry,
+  GalleryResponse,
+  GraphResponse,
+  ImageEntry,
+  RefInfo,
+} from "./editor-api";

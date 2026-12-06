@@ -1,0 +1,82 @@
+{
+  "version": 1,
+  "description": "回転するサンバースト光条と内側リム発光オーブ（pattern.rays・filter.innerGlow・color.channel・filter.glow threshold の例）",
+  "canvas": { "size": [128, 128], "frames": 12, "fps": 20, "loop": false },
+  "params": {
+    "color": { "type": "color", "value": "#ffd24a", "label": "光の色" },
+    "rimColor": { "type": "color", "value": "#5ee4ff", "label": "リムの色" },
+    "rays": { "type": "int", "value": 12, "min": 6, "max": 24, "label": "光条の本数" },
+    "seed": { "type": "int", "value": 3, "min": 0, "max": 99, "label": "乱数の種" }
+  },
+  "nodes": {
+    "burst": {
+      "type": "pattern.rays",
+      "count": "$rays",
+      "width": 0.34,
+      "innerRadius": 0.08,
+      "outerRadius": { "keys": [[0, 0.14, "outExpo"], [0.35, 0.42], [1, 0.36]] },
+      "rotate": "36 * t",
+      "jitter": 0.4,
+      "softness": 0.18,
+      "seed": "$seed"
+    },
+    "burstColor": {
+      "type": "color.ramp",
+      "in": "burst",
+      "stops": [[0, "#00000000"], [0.35, "darken($color, 0.25)"], [0.8, "$color"], [1, "#ffffff"]]
+    },
+    "burstAlpha": {
+      "type": "color.channel",
+      "in": "burstColor",
+      "mode": "lumaToAlpha",
+      "gain": 1.1,
+      "gamma": 1,
+      "unmultiply": true
+    },
+    "burstFade": {
+      "type": "color.opacity",
+      "in": "burstAlpha",
+      "opacity": { "keys": [[0, 0, "outQuad"], [0.22, 0.95], [0.7, 0.6], [1, 0]] }
+    },
+    "orbShape": {
+      "type": "shape.circle",
+      "radius": { "keys": [[0, 0.04, "outBack"], [0.32, 0.18], [0.8, 0.16], [1, 0.02]] },
+      "softness": 0.008
+    },
+    "orbBase": {
+      "type": "color.fill",
+      "in": "orbShape",
+      "color": "darken($rimColor, 0.72)"
+    },
+    "orbRim": {
+      "type": "filter.innerGlow",
+      "in": "orbBase",
+      "radiusPx": 8,
+      "strength": 1.8,
+      "choke": 0.12,
+      "color": "$rimColor",
+      "mode": "add"
+    },
+    "orbFade": {
+      "type": "color.opacity",
+      "in": "orbRim",
+      "opacity": { "keys": [[0, 0.2], [0.25, 1], [0.75, 1], [1, 0]] }
+    },
+    "combined": {
+      "type": "composite.blend",
+      "a": "burstFade",
+      "b": "orbFade",
+      "mode": "normal"
+    },
+    "bloom": {
+      "type": "filter.glow",
+      "in": "combined",
+      "radiusPx": 5,
+      "strength": 1.1,
+      "threshold": 0.55,
+      "color": "$color",
+      "mode": "behind"
+    },
+    "out": { "type": "output.spritesheet", "in": "bloom" }
+  }
+}

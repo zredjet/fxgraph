@@ -1,0 +1,69 @@
+{
+  "version": 1,
+  "description": "放射ブラーと色相スペクトル変化による加速バースト（filter.motionBlur と hsl() 色式の例）",
+  "canvas": {
+    "size": [128, 128],
+    "frames": 12,
+    "fps": 24,
+    "loop": false
+  },
+  "params": {
+    "hueStart": { "type": "number", "value": 195, "min": 0, "max": 360, "label": "開始色相" },
+    "blur": { "type": "number", "value": 0.12, "min": 0.02, "max": 0.22, "label": "ブラー量" }
+  },
+  "nodes": {
+    "star": {
+      "type": "shape.polygon",
+      "center": [0.5, 0.5],
+      "sides": 6,
+      "radius": { "from": 0.06, "to": 0.25, "start": 0, "end": 0.6, "ease": "outExpo" },
+      "star": 0.45,
+      "rotate": { "from": 0, "to": 75, "ease": "outQuad" },
+      "softness": 0.015
+    },
+    "ring": {
+      "type": "shape.ring",
+      "center": [0.5, 0.5],
+      "radius": { "from": 0.05, "to": 0.28, "start": 0, "end": 0.75, "ease": "outCubic" },
+      "width": { "from": 0.05, "to": 0.01 },
+      "softness": 0.015
+    },
+    "merged": {
+      "type": "composite.blend",
+      "a": "star",
+      "b": "ring",
+      "mode": "screen"
+    },
+    "colored": {
+      "type": "color.ramp",
+      "in": "merged",
+      "stops": ["#00000000", "hsl($hueStart, 0.9, 0.55)", "#e8fbff"]
+    },
+    "lit": {
+      "type": "filter.glow",
+      "in": "colored",
+      "radiusPx": 5,
+      "strength": 1.1,
+      "color": "hsl($hueStart + 120 * t, 0.95, 0.6)",
+      "mode": "behind"
+    },
+    "streaked": {
+      "type": "filter.motionBlur",
+      "in": "lit",
+      "mode": "radial",
+      "amount": "$blur * (1 - 0.5 * t)",
+      "center": [0.5, 0.5],
+      "samples": 14,
+      "centered": false
+    },
+    "fade": {
+      "type": "color.opacity",
+      "in": "streaked",
+      "opacity": { "from": 1, "to": 0, "start": 0.55, "end": 1, "ease": "inQuad" }
+    },
+    "out": {
+      "type": "output.spritesheet",
+      "in": "fade"
+    }
+  }
+}

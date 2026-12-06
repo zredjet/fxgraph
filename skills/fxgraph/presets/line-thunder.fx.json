@@ -1,0 +1,73 @@
+{
+  "version": 1,
+  "description": "電撃ビーム。鋭い稲妻が左から右へ一閃し、残像ブラーと色収差を伴って放電して消える。用途は、攻撃と貫通弾。サンプル集の「線 × 雷」",
+  "canvas": { "size": [128, 128], "frames": 14, "fps": 24, "loop": false },
+  "params": {
+    "size": { "type": "number", "value": 0.28, "min": 0.18, "max": 0.34, "label": "太さと振幅" },
+    "color": { "type": "color", "value": "#ffe047", "label": "雷の色" },
+    "seed": { "type": "int", "value": 4, "min": 0, "max": 99, "label": "折れ方" }
+  },
+  "nodes": {
+    "mainBolt": {
+      "type": "shape.bolt",
+      "start": [0.12, 0.5],
+      "end": ["0.18 + 0.68 * min(1, t * 3.5)", 0.5],
+      "segments": 8,
+      "jag": "$size * 0.28",
+      "width": "$size * 0.14",
+      "taper": 0.5,
+      "taperSide": "end",
+      "softness": 0.008,
+      "evolve": "floor(t * 7)",
+      "seed": "$seed"
+    },
+    "subBolt": {
+      "type": "shape.bolt",
+      "start": [0.14, 0.5],
+      "end": ["0.18 + 0.64 * min(1, t * 3.2)", 0.5],
+      "segments": 6,
+      "jag": "$size * 0.38",
+      "width": "$size * 0.07",
+      "taper": 0.7,
+      "taperSide": "end",
+      "softness": 0.006,
+      "evolve": "floor(t * 7) + 2",
+      "seed": "$seed"
+    },
+    "muzzle": {
+      "type": "shape.polygon",
+      "center": [0.16, 0.5],
+      "sides": 4,
+      "star": 0.72,
+      "radius": { "keys": [[0, 0.03, "outExpo"], [0.18, "$size * 0.45"], [0.65, "$size * 0.18"], [1, 0]] },
+      "rotate": "45 * t",
+      "softness": 0.008
+    },
+    "beamRaw": { "type": "composite.layers", "in1": "mainBolt", "in2": "subBolt", "in3": "muzzle", "mode": "max" },
+    "beamBlur": {
+      "type": "filter.motionBlur",
+      "in": "beamRaw",
+      "mode": "directional",
+      "amount": { "keys": [[0, 0.06], [0.3, 0.03], [1, 0.01]] },
+      "angle": 0,
+      "samples": 8,
+      "centered": true
+    },
+    "tint": {
+      "type": "color.ramp",
+      "in": "beamBlur",
+      "stops": [[0, "#00000000"], [0.22, "darken(saturate(hue($color, -18), 1.25), 0.38)"], [0.58, "$color"], [0.9, "#ffffff"]]
+    },
+    "glow": { "type": "filter.glow", "in": "tint", "radiusPx": 5, "strength": 1.1, "threshold": 0.3, "color": "$color", "mode": "behind" },
+    "split": {
+      "type": "filter.chromatic",
+      "in": "glow",
+      "mode": "linear",
+      "amount": { "keys": [[0, 0.014], [0.3, 0.018], [0.7, 0.006], [1, 0]] },
+      "angle": 0
+    },
+    "fade": { "type": "color.opacity", "in": "split", "opacity": { "keys": [[0, 0.9], [0.25, 1], [0.68, 0.8], [1, 0]] } },
+    "out": { "type": "output.spritesheet", "in": "fade" },
+    "preview": { "type": "output.gif", "in": "fade", "scale": 2 }
+  }
+}

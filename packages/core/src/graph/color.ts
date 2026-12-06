@@ -59,6 +59,19 @@ export function hsvToRgb(h: number, s: number, v: number): [number, number, numb
   return [channel(5), channel(3), channel(1)];
 }
 
+/** 色相（0〜1）、彩度（0〜1）、明度（0〜1）の HSL をストレート RGB にする。色の式の hsl() が使う。 */
+export function hslToRgb(h: number, s: number, l: number): [number, number, number] {
+  const h1 = mod(h, 1);
+  const s1 = Math.min(1, Math.max(0, s));
+  const l1 = Math.min(1, Math.max(0, l));
+  const a = s1 * Math.min(l1, 1 - l1);
+  const channel = (n: number): number => {
+    const k = mod(n + h1 * 12, 12);
+    return l1 - a * Math.max(-1, Math.min(k - 3, 9 - k, 1));
+  };
+  return [channel(0), channel(8), channel(4)];
+}
+
 /** ストレートアルファをプリマルチプライドにする。内部の色はすべてこの形で持つ（SPEC 5 章）。 */
 export function premultiply(color: readonly [number, number, number, number]): Rgba {
   const [r, g, b, a] = color;

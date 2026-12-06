@@ -3,46 +3,109 @@ import { compileGraph, createRegistry, defineNode, isAnimatable, p, registry, ty
 import { fragmentSource, uniformDeclarations } from "../src/nodes/glsl";
 
 describe("レジストリ", () => {
-  it("Phase 0 の 8 個、Phase 1 の 23 個、particle.emit、Phase 3 の 2 個、出力ノード 3 個が登録されている（SPEC 8 章）", () => {
+  it("全 75 ノードが登録されている（SPEC 8 章）", () => {
     expect([...registry.keys()]).toEqual([
       "shape.circle",
       "shape.ring",
+      "shape.arc",
       "shape.rect",
       "shape.polygon",
+      "shape.star",
       "shape.line",
+      "shape.bolt",
+      "shape.curve",
       "gradient.linear",
       "gradient.radial",
       "gradient.angular",
       "noise.fbm",
       "noise.voronoi",
+      "pattern.grid",
+      "pattern.rays",
+      "pattern.caustics",
       "image.load",
       "transform.affine",
       "transform.radial",
       "transform.tile",
+      "transform.mirror",
       "distort.displace",
+      "distort.flow",
+      "distort.ribbon",
+      "distort.refract",
+      "distort.shatter",
       "distort.polar",
+      "distort.swirl",
+      "distort.pinch",
+      "distort.wave",
+      "distort.perspective",
+      "distort.glitch",
       "particle.emit",
       "particle.simulate",
       "filter.glow",
+      "filter.bloom",
+      "filter.lensFlare",
+      "filter.innerGlow",
       "filter.blur",
+      "filter.motionBlur",
       "filter.outline",
+      "filter.edge",
+      "filter.dropShadow",
+      "filter.bevel",
+      "filter.halftone",
+      "filter.crt",
       "filter.threshold",
+      "filter.metaball",
       "filter.dissolve",
       "filter.pixelate",
+      "filter.chromatic",
+      "filter.shade",
+      "filter.normalMap",
+      "filter.morphology",
       "filter.trail",
+      "filter.echo",
       "color.ramp",
       "color.opacity",
       "color.fill",
       "color.hsv",
       "color.levels",
+      "color.tonemap",
       "color.quantize",
+      "color.dither",
+      "color.paletteSwap",
+      "color.channel",
       "composite.blend",
       "composite.layers",
       "composite.mask",
       "output.spritesheet",
       "output.gif",
       "output.sequence",
+      "output.apng",
+      "output.webp",
     ]);
+  });
+
+  it("gizmos 宣言があるノードはすべて実在するパラメータ名を参照する", () => {
+    let gizmoNodes = 0;
+    for (const def of registry.values()) {
+      if (!def.gizmos || def.gizmos.length === 0) continue;
+      gizmoNodes++;
+      for (const g of def.gizmos) {
+        if (g.kind === "point" || g.kind === "hline") {
+          expect(def.params[g.param], `${def.type}.${g.param}`).toBeDefined();
+        } else if (g.kind === "radius") {
+          expect(def.params[g.param], `${def.type}.${g.param}`).toBeDefined();
+          if (g.center) expect(def.params[g.center], `${def.type}.${g.center}`).toBeDefined();
+        } else if (g.kind === "line") {
+          expect(def.params[g.start], `${def.type}.${g.start}`).toBeDefined();
+          expect(def.params[g.end], `${def.type}.${g.end}`).toBeDefined();
+        } else if (g.kind === "bezier") {
+          expect(def.params[g.start], `${def.type}.${g.start}`).toBeDefined();
+          expect(def.params[g.control1], `${def.type}.${g.control1}`).toBeDefined();
+          expect(def.params[g.control2], `${def.type}.${g.control2}`).toBeDefined();
+          expect(def.params[g.end], `${def.type}.${g.end}`).toBeDefined();
+        }
+      }
+    }
+    expect(gizmoNodes).toBeGreaterThanOrEqual(14);
   });
 
   it("全ノードに summary があり、全パラメータと全入力に doc がある", () => {
@@ -53,9 +116,9 @@ describe("レジストリ", () => {
     }
   });
 
-  it("出力ノードは 3 種類", () => {
+  it("出力ノードは 5 種類", () => {
     const outputs = [...registry.values()].filter((def) => def.impl.kind === "output").map((def) => def.type);
-    expect(outputs).toEqual(["output.spritesheet", "output.gif", "output.sequence"]);
+    expect(outputs).toEqual(["output.spritesheet", "output.gif", "output.sequence", "output.apng", "output.webp"]);
   });
 
   it("seed はアニメーション不可。int、enum、gradient は常に不可", () => {
@@ -85,10 +148,10 @@ describe("レジストリ", () => {
     }
   });
 
-  it("状態を持つノードは 2 種類（SPEC 14.2）", () => {
-    expect([...registry.values()].filter((def) => def.stateful).map((def) => def.type)).toEqual(["particle.simulate", "filter.trail"]);
+  it("状態を持つノードは 3 種類（SPEC 14.2）", () => {
+    expect([...registry.values()].filter((def) => def.stateful).map((def) => def.type)).toEqual(["particle.simulate", "filter.trail", "filter.echo"]);
     // 出る時刻を決めるパラメータは、動かせない。動かすと、出る時刻そのものがフレームごとに変わる。
-    for (const name of ["start", "life", "lifeJitter", "stagger"]) expect(isAnimatable(registry.get("particle.simulate")!.params[name]!), name).toBe(false);
+    for (const name of ["start", "life", "lifeJitter", "stagger", "subLife"]) expect(isAnimatable(registry.get("particle.simulate")!.params[name]!), name).toBe(false);
     expect(isAnimatable(registry.get("particle.simulate")!.params.origin!)).toBe(true);
   });
 

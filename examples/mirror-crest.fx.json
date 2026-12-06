@@ -1,0 +1,96 @@
+{
+  "version": 1,
+  "description": "万華鏡ミラーで単一の弧と菱形から織り上げる回転魔法紋章（ループ・transform.mirror の例）",
+  "canvas": {
+    "size": [128, 128],
+    "frames": 12,
+    "fps": 24,
+    "loop": true
+  },
+  "params": {
+    "slices": { "type": "int", "value": 6, "min": 4, "max": 12, "label": "分割数" },
+    "color": { "type": "color", "value": "#4cc4ff", "label": "紋章の色" },
+    "glow": { "type": "number", "value": 0.9, "min": 0, "max": 2, "label": "発光の強さ" }
+  },
+  "nodes": {
+    "petal": {
+      "type": "shape.ring",
+      "center": [0.64, 0.56],
+      "radius": "0.13 + 0.01 * sin(t * TAU)",
+      "width": 0.022,
+      "arcStart": -115,
+      "arcLength": 140,
+      "taper": 0.65,
+      "softness": 0.008
+    },
+    "gem": {
+      "type": "shape.polygon",
+      "center": [0.68, 0.5],
+      "sides": 4,
+      "radius": "0.052 + 0.006 * sin(t * TAU)",
+      "softness": 0.006
+    },
+    "orb": {
+      "type": "shape.circle",
+      "center": [0.76, 0.5],
+      "radius": "0.02 + 0.004 * cos(t * TAU)",
+      "softness": 0.008
+    },
+    "motif": {
+      "type": "composite.layers",
+      "in1": "petal",
+      "in2": "gem",
+      "in3": "orb",
+      "mode": "screen"
+    },
+    "mirrored": {
+      "type": "transform.mirror",
+      "in": "motif",
+      "mode": "kaleidoscope",
+      "slices": "$slices",
+      "angle": "8 * sin(t * TAU)"
+    },
+    "ring": {
+      "type": "shape.ring",
+      "center": [0.5, 0.5],
+      "radius": 0.34,
+      "width": 0.016,
+      "softness": 0.006
+    },
+    "core": {
+      "type": "shape.polygon",
+      "center": [0.5, 0.5],
+      "sides": "$slices",
+      "radius": "0.075 + 0.008 * sin(t * TAU)",
+      "softness": 0.006
+    },
+    "combined": {
+      "type": "composite.layers",
+      "in1": "mirrored",
+      "in2": "ring",
+      "in3": "core",
+      "mode": "screen"
+    },
+    "spun": {
+      "type": "transform.affine",
+      "in": "combined",
+      "rotate": "360 / $slices * t"
+    },
+    "colored": {
+      "type": "color.ramp",
+      "in": "spun",
+      "stops": ["#00000000", "darken($color, 0.25)", "$color", "lighten($color, 0.55)"]
+    },
+    "lit": {
+      "type": "filter.glow",
+      "in": "colored",
+      "radiusPx": 5,
+      "strength": "$glow",
+      "color": "$color"
+    },
+    "out": {
+      "type": "output.spritesheet",
+      "in": "lit"
+    }
+  }
+}

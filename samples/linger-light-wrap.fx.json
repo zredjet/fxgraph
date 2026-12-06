@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "description": "キャラを包む 2 層オーラ。遠近パースで床に寝かせた光の輪を前後 2 層（in / back）へ同時出力するループ素材。用途は、強化と常時オーラ。サンプル集の「滞留 × 光」",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 16, "loop": true, "anchor": [0.5, 0.72] },
+  "params": {
+    "color": { "type": "color", "value": "#ffd866", "label": "オーラの色" },
+    "tilt": { "type": "number", "value": 58, "min": 35, "max": 68, "label": "輪の傾き" }
+  },
+  "nodes": {
+    "arcA": { "type": "shape.ring", "radius": 0.36, "width": 0.06, "arcStart": "360 * t", "arcLength": 200, "taper": 0.7, "softness": 0.015 },
+    "arcB": { "type": "shape.ring", "radius": 0.28, "width": 0.045, "arcStart": "180 - 360 * t", "arcLength": 220, "taper": 0.7, "softness": 0.015 },
+    "rings": { "type": "composite.blend", "a": "arcA", "b": "arcB", "mode": "lighten" },
+    "tilted": { "type": "distort.perspective", "in": "rings", "tiltX": "$tilt", "fov": 1.35, "scale": 0.9 },
+    "placed": { "type": "transform.affine", "in": "tilted", "translate": [0, 0.16] },
+    "tint": {
+      "type": "color.ramp",
+      "in": "placed",
+      "stops": [[0, "#00000000"], [0.28, "darken(saturate(hue($color, -14), 1.25), 0.42)"], [0.65, "$color"], [1, "#ffffff"]]
+    },
+    "glow": { "type": "filter.glow", "in": "tint", "radiusPx": 4, "strength": 0.9, "threshold": 0.35, "color": "$color", "mode": "behind" },
+    "frontMask": { "type": "shape.rect", "center": [0.5, 0.83], "width": 1.0, "height": 0.34, "softness": 0.015 },
+    "frontLayer": { "type": "composite.mask", "in": "glow", "mask": "frontMask" },
+    "backLayer": { "type": "composite.mask", "in": "glow", "mask": "frontMask", "invert": true },
+    "out": { "type": "output.spritesheet", "in": "frontLayer", "back": "backLayer" },
+    "preview": { "type": "output.gif", "in": "frontLayer", "back": "backLayer", "scale": 2 }
+  }
+}

@@ -5,7 +5,26 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sheetCell, sheetLayout } from "@fxgraph/core";
 import { afterAll, describe, expect, it } from "vitest";
-import { exportFiles, findGodotProject, frameNames, godotSpriteFrames, texturePackerJson, type ExportSheet } from "../src/export";
+import { generateCatalogCode, generateGdCatalog, generateTsCatalog, parseCodegen } from "../src/codegen";
+import { parseVariants } from "../src/variants";
+import {
+  asepriteJson,
+  exportFiles,
+  findGodotProject,
+  frameNames,
+  godotSpriteFrames,
+  manifestEntry,
+  manifestJson,
+  packedAsepriteJson,
+  packedExportFiles,
+  packedGodotSpriteFrames,
+  packedSheetJson,
+  packedTexturePackerJson,
+  sheetJson,
+  texturePackerJson,
+  type ExportSheet,
+  type PackedAtlas,
+} from "../src/export";
 
 const temp = mkdtempSync(join(tmpdir(), "fxgraph-export-"));
 afterAll(() => rmSync(temp, { recursive: true, force: true }));
@@ -146,11 +165,349 @@ describe("書き出すファイル", () => {
     const plain = exportFiles("sheet", sheet, { source: "pixel-fire.fx.json", resDir: null });
     const atlas = exportFiles("texturepacker", sheet, { source: "pixel-fire.fx.json", resDir: null });
     const godot = exportFiles("godot", sheet, { source: "pixel-fire.fx.json", resDir: "res://assets/fx" });
+    const aseprite = exportFiles("aseprite", sheet, { source: "pixel-fire.fx.json", resDir: null });
     expect(names(plain)).toEqual(["pixel-fire.sheet.png", "pixel-fire.sheet.json"]);
     expect(names(atlas)).toEqual(["pixel-fire.png", "pixel-fire.json"]);
     expect(names(godot)).toEqual(["pixel-fire.png", "pixel-fire.tres"]);
-    for (const files of [plain, atlas, godot]) expect(files[0]!.data).toBe(sheet.png);
+    expect(names(aseprite)).toEqual(["pixel-fire.png", "pixel-fire.json"]);
+    for (const files of [plain, atlas, godot, aseprite]) expect(files[0]!.data).toBe(sheet.png);
     expect(godot[1]!.data).toContain('path="res://assets/fx/pixel-fire.png"');
     expect(exportFiles("godot", sheet, { source: "pixel-fire.fx.json", resDir: "res://" })[1]!.data).toContain('path="res://pixel-fire.png"');
+  });
+});
+
+describe("aseprite・manifest の書き出し（Wave 8）", () => {
+  const sheet = sample({ fps: 24, loop: false, anchor: [0.5, 0.75] });
+
+  it("asepriteJson に duration（ms）・frameTags・slices（anchor pivot）・fxgraph メタが入る", () => {
+    const parsed = JSON.parse(asepriteJson(sheet, "pixel-fire.png", "pixel-fire.fx.json")) as {
+      frames: Record<string, { duration: number; frame: { x: number; y: number; w: number; h: number } }>;
+      meta: {
+        image: string;
+        frameTags: { name: string; from: number; to: number; direction: string; repeat?: string }[];
+        slices: { name: string; keys: { pivot: { x: number; y: number } }[] }[];
+        fxgraph: { source: string; fps: number; loop: boolean; anchor: [number, number] };
+      };
+    };
+    expect(Object.keys(parsed.frames)).toHaveLength(5);
+    expect(parsed.frames["pixel-fire_00"]!.duration).toBe(42);
+    expect(parsed.meta.image).toBe("pixel-fire.png");
+    expect(parsed.meta.frameTags).toEqual([{ name: "pixel-fire", from: 0, to: 4, direction: "forward", repeat: "1" }]);
+    // cellWidth=96, cellHeight=128, anchor=[0.5, 0.75] -> pivot=(48, 96)
+    expect(parsed.meta.slices[0]!.keys[0]!.pivot).toEqual({ x: 48, y: 96 });
+    expect(parsed.meta.fxgraph).toMatchObject({ source: "pixel-fire.fx.json", fps: 24, loop: false, anchor: [0.5, 0.75] });
+
+    // loop: true のときは repeat を省略（無限ループ）。
+    const looping = JSON.parse(asepriteJson(sample({ loop: true }), "pixel-fire.png", "pixel-fire.fx.json")) as {
+      meta: { frameTags: { repeat?: string }[] };
+    };
+    expect(looping.meta.frameTags[0]!.repeat).toBeUndefined();
+  });
+
+  it("manifestJson はアセット名順で決定的な JSON を生成する", () => {
+    const sB = sample({ name: "zeta", loop: true });
+    const sA = sample({ name: "alpha", loop: false, additive: true });
+    const eB = manifestEntry(sB, exportFiles("aseprite", sB, { source: "zeta.fx.json", resDir: null }), "zeta.fx.json", "front");
+    const eA = manifestEntry(sA, exportFiles("aseprite", sA, { source: "alpha.fx.json", resDir: null }), "alpha.fx.json");
+    const text1 = manifestJson([eB, eA], "aseprite");
+    const text2 = manifestJson([eA, eB], "aseprite");
+    expect(text1).toBe(text2);
+    const parsed = JSON.parse(text1) as { version: number; format: string; count: number; assets: { name: string; layer?: string; additive: boolean }[] };
+    expect(parsed.version).toBe(1);
+    expect(parsed.format).toBe("aseprite");
+    expect(parsed.count).toBe(2);
+    expect(parsed.assets.map((a) => a.name)).toEqual(["alpha", "zeta"]);
+    expect(parsed.assets[0]!.additive).toBe(true);
+    expect(parsed.assets[0]!.layer).toBeUndefined();
+    expect(parsed.assets[1]!.layer).toBe("front");
+  });
+});
+
+describe("anchor・trim・additive の書き出し", () => {
+  const layout = sheetLayout(2, 64, 64, { columns: 2, padding: 2, margin: 0, scale: 1 });
+  const rich: ExportSheet = {
+    name: "pillar",
+    png: new Uint8Array([1, 2, 3]),
+    width: 72,
+    height: 50,
+    rects: [
+      [0, 0, 30, 50],
+      [32, 0, 40, 40],
+    ],
+    sourceRects: [
+      [17, 10, 30, 50],
+      [12, 20, 40, 40],
+    ],
+    layout,
+    premultiplied: false,
+    trimmed: true,
+    additive: true,
+    anchor: [0.5, 0.85],
+    fps: 24,
+    loop: false,
+  };
+
+  it("sheet.json に anchor、trimmed、additive、sourceRects が入る", () => {
+    const parsed = JSON.parse(sheetJson(rich, "pillar.sheet.png", "pillar.fx.json")) as Record<string, unknown>;
+    expect(parsed.anchor).toEqual([0.5, 0.85]);
+    expect(parsed.trimmed).toBe(true);
+    expect(parsed.additive).toBe(true);
+    expect(parsed.sourceRects).toEqual(rich.sourceRects);
+  });
+
+  it("texturepacker に anchor、trimmed、spriteSourceSize、meta.additive が反映される", () => {
+    const atlas = JSON.parse(texturePackerJson(rich, "pillar.png")) as Atlas & { meta: { additive: boolean } };
+    expect(atlas.frames["pillar_00"]).toEqual({
+      frame: { x: 0, y: 0, w: 30, h: 50 },
+      rotated: false,
+      trimmed: true,
+      spriteSourceSize: { x: 17, y: 10, w: 30, h: 50 },
+      sourceSize: { w: 64, h: 64 },
+      anchor: { x: 0.5, y: 0.85 },
+    });
+    expect(atlas.meta.additive).toBe(true);
+  });
+
+  it("godot の AtlasTexture に margin を出力し、resource に anchor / offset / additive のメタデータを出力する", () => {
+    const tres = godotSpriteFrames(rich, "res://fx/pillar.png");
+    expect(tres).toContain("region = Rect2(0, 0, 30, 50)\nmargin = Rect2(17, 10, 34, 14)");
+    expect(tres).toContain("region = Rect2(32, 0, 40, 40)\nmargin = Rect2(12, 20, 24, 24)");
+    expect(tres).toContain("metadata/fxgraph_anchor = Vector2(0.5, 0.85)");
+    // (0.5 - 0.85) * 64 = -22.4
+    expect(tres).toContain("metadata/fxgraph_offset = Vector2(0.0, -22.4)");
+    expect(tres).toContain("metadata/fxgraph_additive = true");
+  });
+});
+
+describe("統合メガアトラス書き出し（Wave 9: fxgraph pack）", () => {
+  const atlas: PackedAtlas = {
+    name: "vfx",
+    png: new Uint8Array([9, 8, 7]),
+    width: 256,
+    height: 128,
+    trimmed: true,
+    entries: [
+      {
+        name: "spark",
+        source: "spark.fx.json",
+        frameWidth: 64,
+        frameHeight: 64,
+        fps: 24,
+        loop: false,
+        anchor: [0.5, 0.5],
+        trimmed: true,
+        rects: [
+          [0, 0, 40, 40],
+          [42, 0, 44, 38],
+        ],
+        sourceRects: [
+          [12, 12, 40, 40],
+          [10, 14, 44, 38],
+        ],
+      },
+      {
+        name: "flame",
+        source: "flame.fx.json",
+        frameWidth: 48,
+        frameHeight: 64,
+        fps: 12,
+        loop: true,
+        anchor: [0.5, 0.75],
+        trimmed: true,
+        rects: [[90, 0, 32, 48]],
+        sourceRects: [[8, 10, 32, 48]],
+      },
+    ],
+  };
+
+  it("packedSheetJson / packedTexturePackerJson / packedAsepriteJson / packedGodotSpriteFrames が複数アニメーションを 1 ファイルへ書き出す", () => {
+    const sheet = JSON.parse(packedSheetJson(atlas, "vfx.sheet.png")) as {
+      image: string;
+      size: number[];
+      animations: Record<string, { frames: number; fps: number; loop: boolean; rects: number[][] }>;
+    };
+    expect(sheet.image).toBe("vfx.sheet.png");
+    expect(sheet.size).toEqual([256, 128]);
+    expect(Object.keys(sheet.animations)).toEqual(["spark", "flame"]);
+    expect(sheet.animations.spark!.frames).toBe(2);
+    expect(sheet.animations.flame!.loop).toBe(true);
+
+    const tp = JSON.parse(packedTexturePackerJson(atlas, "vfx.png")) as {
+      frames: Record<string, { frame: { x: number; y: number; w: number; h: number }; trimmed: boolean }>;
+      animations: Record<string, string[]>;
+      meta: { image: string; size: { w: number; h: number } };
+    };
+    expect(Object.keys(tp.frames)).toEqual(["spark_00", "spark_01", "flame_00"]);
+    expect(tp.animations).toEqual({ spark: ["spark_00", "spark_01"], flame: ["flame_00"] });
+    expect(tp.frames.spark_00!.trimmed).toBe(true);
+    expect(tp.meta.size).toEqual({ w: 256, h: 128 });
+
+    const ase = JSON.parse(packedAsepriteJson(atlas, "vfx.png")) as {
+      frames: Record<string, { duration: number }>;
+      meta: { frameTags: { name: string; from: number; to: number; repeat?: string }[]; slices: { name: string }[] };
+    };
+    expect(ase.meta.frameTags).toEqual([
+      { name: "spark", from: 0, to: 1, direction: "forward", repeat: "1" },
+      { name: "flame", from: 2, to: 2, direction: "forward" },
+    ]);
+    expect(ase.meta.slices.map((s) => s.name)).toEqual(["spark:anchor", "flame:anchor"]);
+
+    const godot = packedGodotSpriteFrames(atlas, "res://fx/vfx.png");
+    expect(godot).toContain('path="res://fx/vfx.png"');
+    expect(godot).toContain('"name": &"spark"');
+    expect(godot).toContain('"name": &"flame"');
+    expect(godot).toContain("margin = Rect2(12, 12, 24, 24)");
+
+    // packedExportFiles は形式に応じた 2 ファイルを返す。
+    expect(packedExportFiles("sheet", atlas, { resDir: null }).map((f) => f.name)).toEqual(["vfx.sheet.png", "vfx.sheet.json"]);
+    expect(packedExportFiles("texturepacker", atlas, { resDir: null }).map((f) => f.name)).toEqual(["vfx.png", "vfx.json"]);
+    expect(packedExportFiles("aseprite", atlas, { resDir: null }).map((f) => f.name)).toEqual(["vfx.png", "vfx.json"]);
+    expect(packedExportFiles("godot", atlas, { resDir: "res://fx" }).map((f) => f.name)).toEqual(["vfx.png", "vfx.tres"]);
+  });
+});
+
+describe("Wave 10: --variant 解析と --codegen（TS / Godot 4）", () => {
+  it("parseVariants は複数バリアントと vec2 カンマを正しく分割し、重複や構文誤りを弾く", () => {
+    const parsed = parseVariants(["fire:color=#ff5500,center=0.5,0.6,size=1.2", "ice:color=#44ccff"]);
+    expect(parsed).toEqual([
+      {
+        name: "fire",
+        overrides: [
+          { name: "color", text: "#ff5500", value: "#ff5500" },
+          { name: "center", text: "0.5,0.6", value: [0.5, 0.6] },
+          { name: "size", text: "1.2", value: 1.2 },
+        ],
+        raw: "fire:color=#ff5500,center=0.5,0.6,size=1.2",
+      },
+      {
+        name: "ice",
+        overrides: [{ name: "color", text: "#44ccff", value: "#44ccff" }],
+        raw: "ice:color=#44ccff",
+      },
+    ]);
+    expect(() => parseVariants(["bad"])).toThrow();
+    expect(() => parseVariants(["a:x=1", "a:x=2"])).toThrow();
+    expect(() => parseVariants(["bad/name:x=1"])).toThrow();
+    expect(() => parseVariants(["a:bad"])).toThrow();
+  });
+
+  it("generateTsCatalog / generateGdCatalog は決定的にソートされた型付きカタログを生成する", () => {
+    expect(parseCodegen("ts")).toBe("ts");
+    expect(parseCodegen("gd")).toBe("gd");
+    expect(parseCodegen(undefined)).toBeNull();
+    expect(() => parseCodegen("csharp")).toThrow();
+
+    const entries = [
+      {
+        name: "slash-ice",
+        source: "slash.fx.json",
+        image: "vfx.png",
+        data: "vfx.json",
+        size: [256, 128] as const,
+        frameSize: [128, 128] as const,
+        frames: 8,
+        fps: 24,
+        loop: false,
+        anchor: [0.5, 0.75] as const,
+        trimmed: true,
+        premultiplied: false,
+        additive: true,
+      },
+      {
+        name: "burst-fire",
+        source: "burst.fx.json",
+        image: "vfx.png",
+        data: "vfx.json",
+        size: [256, 128] as const,
+        frameSize: [128, 128] as const,
+        frames: 12,
+        fps: 20,
+        loop: true,
+        anchor: [0.5, 0.5] as const,
+        trimmed: false,
+        premultiplied: true,
+        additive: false,
+        layer: "front" as const,
+      },
+    ];
+
+    const tsA = generateTsCatalog(entries, { format: "texturepacker", atlas: "vfx" });
+    const tsB = generateCatalogCode("ts", [...entries].reverse(), { format: "texturepacker", atlas: "vfx" });
+    expect(tsA).toBe(tsB);
+    expect(tsA).toContain('export type FxName = "burst-fire" | "slash-ice";');
+    expect(tsA).toContain("export const FX_CATALOG = {");
+    expect(tsA).toContain('layer: "front"');
+    expect(tsA).toContain("additive: true");
+    expect(tsA).toContain("as const satisfies Record<FxName, FxCatalogEntry>;");
+
+    const gdA = generateGdCatalog(entries, { format: "godot", atlas: "vfx", resDir: "res://fx" });
+    const gdB = generateCatalogCode("gd", [...entries].reverse(), { format: "godot", atlas: "vfx", resDir: "res://fx" });
+    expect(gdA).toBe(gdB);
+    expect(gdA).toContain("extends RefCounted");
+    expect(gdA).toContain('const FORMAT := "godot"');
+    expect(gdA).toContain('const ATLAS := "vfx"');
+    expect(gdA).toContain('const BURST_FIRE := "burst-fire"');
+    expect(gdA).toContain('"offset": Vector2(0.0, -32.0)');
+    expect(gdA).toContain('"resource": "res://fx/vfx.json"');
+    expect(gdA).toContain('"layer": "front"');
+  });
+});
+
+describe("Wave 12: マルチクリップ（clips）の全エンジン形式・コード生成出力", () => {
+  it("Godot 4 複数アニメーション・Aseprite frameTags・TexturePacker animations・sheet.json・TS/GD コード生成に反映される", () => {
+    const clips = [
+      { name: "intro", from: 0, to: 1, loop: false },
+      { name: "loop", from: 2, to: 3, loop: true },
+      { name: "outro", from: 4, to: 4, loop: false },
+    ] as const;
+    const sheet = sample({ name: "crystal", clips: [...clips] });
+
+    const sheetMeta = JSON.parse(sheetJson(sheet, "crystal.sheet.png", "crystal.fx.json")) as { clips?: unknown[] };
+    expect(sheetMeta.clips).toEqual([...clips]);
+
+    const tp = JSON.parse(texturePackerJson(sheet, "crystal.png")) as { animations: Record<string, string[]> };
+    expect(tp.animations.crystal).toHaveLength(5);
+    expect(tp.animations.intro).toEqual(["crystal_00", "crystal_01"]);
+    expect(tp.animations.loop).toEqual(["crystal_02", "crystal_03"]);
+    expect(tp.animations.outro).toEqual(["crystal_04"]);
+
+    const ase = JSON.parse(asepriteJson(sheet, "crystal.png", "crystal")) as {
+      meta: { frameTags: { name: string; from: number; to: number; repeat?: string }[] };
+    };
+    expect(ase.meta.frameTags).toEqual([
+      { name: "intro", from: 0, to: 1, direction: "forward", repeat: "1" },
+      { name: "loop", from: 2, to: 3, direction: "forward" },
+      { name: "outro", from: 4, to: 4, direction: "forward", repeat: "1" },
+    ]);
+
+    const godot = godotSpriteFrames(sheet, "res://fx/crystal.png");
+    expect(godot).toContain('"name": &"intro"');
+    expect(godot).toContain('"name": &"loop"');
+    expect(godot).toContain('"name": &"outro"');
+    expect(godot).toContain('"loop": 1');
+    expect(godot).toContain('"loop": 0');
+
+    const entry = {
+      name: "crystal",
+      source: "crystal.fx.json",
+      image: "crystal.png",
+      data: "crystal.tres",
+      size: [512, 256] as const,
+      frameSize: [128, 128] as const,
+      frames: 5,
+      fps: 24,
+      loop: false,
+      anchor: [0.5, 0.5] as const,
+      trimmed: false,
+      premultiplied: true,
+      additive: false,
+      clips: [...clips],
+    };
+    const ts = generateTsCatalog([entry], { format: "texturepacker" });
+    expect(ts).toContain('name: "intro"');
+    expect(ts).toContain('name: "loop", from: 2, to: 3, loop: true');
+    const gd = generateGdCatalog([entry], { format: "godot", resDir: "res://fx" });
+    expect(gd).toContain('"clips": [');
+    expect(gd).toContain('"name": "loop"');
   });
 });

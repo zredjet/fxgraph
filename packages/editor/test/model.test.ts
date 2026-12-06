@@ -4,6 +4,11 @@ import { describe, expect, it } from "vitest";
 import { EASE_NAMES, evalExpr, gradientLut, isAnimatable, registry, timeAt, validateText, type GuidePoint, type JsonValue, type ParamDef } from "@fxgraph/core";
 import { setNodeValue } from "@fxgraph/core/edit";
 import { tokensToCss } from "../../../scripts/aizome-tokens.mjs";
+import { DEFAULT_NORMAL_LIGHT, shadeNormalMapImage } from "../src/model/normalLight";
+import { alignNodePositions, extractGraphPalette, findDroppedEdgeTarget } from "../src/model/palette";
+import { cleanGraphOp, spliceExistingNodeOnEdgeOp } from "../src/model/ops";
+import { formatUvArray, samplePixel } from "../src/model/probe";
+import { applyTweenTiming, extractTimelineTracks, frameToNormTime, moveTimelineKey, normTimeToFrame, shiftParticleStart, shiftTimelineSpan } from "../src/model/timeline";
 import {
   EASE_MENU,
   KEYS_ORDER,
@@ -38,7 +43,7 @@ import {
   withTweenKey,
 } from "../src/model/curve";
 import { colorKind, gradientAt, gradientHexAt, insertStop, moveStop, readGradient, removeStop, toPairs } from "../src/model/gradient";
-import { buildModel, compiledId, editScope, issueInner, issueNode, issuePart, scopeModel } from "../src/model/graph";
+import { buildModel, compiledId, editScope, issueInner, issueNode, issuePart, relatedNodeIds, scopeModel } from "../src/model/graph";
 import {
   MOVING_CATEGORIES,
   OFFSET_THRESHOLD,
@@ -58,7 +63,8 @@ import {
   splitTrack,
 } from "../src/model/guides";
 import { categoryLabel, sentences, shortLabel, shortSummary } from "../src/model/labels";
-import { addNodeOp, addPartParamOp, connectOp, createPartOp, dissolvePartOp, layoutOp, nodeValueOp, removeOp, removePartOp, renameNodeOp } from "../src/model/ops";
+import { addNodeOp, addPartParamOp, applyVariantOp, connectOp, createPartOp, dissolvePartOp, layoutOp, nodeValueOp, removeGroupOp, removeOp, removePartOp, removeVariantOp, renameNodeOp, setEventsOp, setGroupOp, setVariantOp, toggleDisableOp } from "../src/model/ops";
+import { extractGizmos, gizmoEditOp } from "../src/model/gizmo";
 import { PART_PREFIX, partName, partValues, registryFor, shadowText } from "../src/model/parts";
 import {
   classify,
@@ -146,7 +152,7 @@ describe("ファイルの中身から、画面用の形を作る", () => {
   it("調整値、ノード、キャンバスを読む", () => {
     const model = buildModel(shockwave)!;
     expect(model.description).toBe("中心から広がって消える衝撃波");
-    expect(model.canvas).toEqual({ width: 128, height: 128, frames: 16, fps: 24, loop: false });
+    expect(model.canvas).toEqual({ width: 128, height: 128, frames: 16, fps: 24, loop: false, anchor: [0.5, 0.5] });
     expect(model.params).toEqual([
       { name: "color", type: "color", value: "#ffb347", label: "色" },
       { name: "power", type: "number", value: 1, min: 0, max: 3, label: "光の強さ" },
@@ -453,7 +459,7 @@ describe("曲線の点を、つまんで直す（SPEC 14.3）", () => {
     expect(curvePoints(validateText(shockwave, registry).graph!.nodes.tint!, "stops", canvas)).toBeNull();
   });
 
-  it("動きのメニューは、10 種類を、入りと出が横に並ぶ順に出す。形は、core の ease から描く", () => {
+  it("動きのメニューは、14 種類を、入りと出が横に並ぶ順に出す。形は、core の ease から描く", () => {
     expect([...EASE_MENU].sort()).toEqual([...EASE_NAMES].sort());
     expect(EASE_MENU.slice(0, 4)).toEqual(["linear", "step", "inQuad", "outQuad"]);
     expect(easeIconPath("linear")).toBe("M 3 21 L 37 3");
@@ -856,7 +862,7 @@ describe("部品（SPEC 2.6）を使っているノードを、1 つのノード
       ["dot", {}],
       ["pre", { in: "dot" }],
       ["lit", { in: "pre" }],
-      ["out", { in: "lit" }],
+      ["out", { in: "lit", back: null, normal: null }],
     ]);
   });
 
@@ -1073,5 +1079,284 @@ describe("部品（SPEC 2.6）を使っているノードを、1 つのノード
     const all = buildGuides(graph, registry);
     expect(all.map((set) => set.node.id)).toEqual(["a.sim", "b.sim"]);
     expect(all[0]!.frames).not.toEqual(all[1]!.frames);
+  });
+});
+
+describe("複数ノード・タイミング一覧とピクセルスポイト（Wave 8）", () => {
+  it("extractTimelineTracks は tween / keys / particle ノードの動作区間を抽出し、shiftTimelineSpan と applyTweenTiming が正しく丸める", () => {
+    const model = buildModel(shockwave)!;
+    const tracks = extractTimelineTracks(model);
+    expect(tracks.map((t) => [t.nodeId, t.paramName, t.kind, t.start, t.end, t.editable])).toEqual([
+      ["ring", "radius", "tween", 0, 1, true],
+      ["ring", "width", "tween", 0, 1, true],
+      ["fade", "opacity", "tween", 0.5, 1, true],
+    ]);
+
+    const canvas = { frames: 16, loop: false };
+    expect(frameToNormTime(0, canvas)).toBe(0);
+    expect(frameToNormTime(15, canvas)).toBe(1);
+    expect(normTimeToFrame(0.5, canvas)).toBe(8);
+    // start を左へドラッグするとフレーム刻みに吸着し、end を追い越さない。
+    expect(shiftTimelineSpan(0.5, 1, "start", 0.21, 0, canvas)).toEqual([0.2, 1]);
+    expect(shiftTimelineSpan(0.5, 1, "start", 1.2, 0, canvas)[0]).toBeLessThan(1);
+    // move は長さを保って移動する。
+    expect(shiftTimelineSpan(0, 0.4, "move", 0.4, 0.2, canvas)).toEqual([0.2, 0.6]);
+    // applyTweenTiming は既存の ease などを保ったまま start/end を更新する。
+    expect(applyTweenTiming({ from: 1, to: 0, start: 0.5, end: 1 }, 0.2, 0.8)).toEqual({ from: 1, to: 0, start: 0.2, end: 0.8 });
+    // 既定値のままの start=0 / end=1 は余計に増やさない。
+    expect(applyTweenTiming({ from: 0.05, to: 0.36, ease: "outCubic" }, 0, 1)).toEqual({ from: 0.05, to: 0.36, ease: "outCubic" });
+
+    // keys と particle.emit の両方を抽出できる。
+    const mixed = buildModel(
+      JSON.stringify({
+        version: 1,
+        canvas: { size: [64, 64], frames: 12 },
+        nodes: {
+          dot: { type: "shape.circle", radius: { keys: [[0.1, 0.1], [0.5, 0.2], [0.9, 0.05]] } },
+          emit: { type: "particle.emit", in: "dot", count: 6, start: 0.2, life: 0.4, stagger: 0.15 },
+          out: { type: "output.spritesheet", in: "emit" },
+        },
+      }),
+    )!;
+    const mixedTracks = extractTimelineTracks(mixed);
+    expect(mixedTracks.map((t) => [t.nodeId, t.kind, t.start, t.end, t.keyTimes])).toEqual([
+      ["dot", "keys", 0.1, 0.9, [0.1, 0.5, 0.9]],
+      ["emit", "particle", 0.2, 0.75, []],
+    ]);
+  });
+
+  it("samplePixel は RGBA・HEX・アルファ%・UV 中心座標を正確に返す", () => {
+    // 4×2 の画像。(2, 1) に半透明赤、(0, 0) に不透明青。
+    const data = new Uint8Array(4 * 2 * 4);
+    data.set([0x10, 0x80, 0xff, 0xff], 0);
+    data.set([0xff, 0x20, 0x40, 0x80], (1 * 4 + 2) * 4);
+    const opaque = samplePixel({ width: 4, height: 2, data }, 0, 0)!;
+    expect(opaque).toEqual({ x: 0, y: 0, u: 0.125, v: 0.25, r: 16, g: 128, b: 255, a: 255, hex: "#1080ff", alphaPercent: 100 });
+    const semi = samplePixel({ width: 4, height: 2, data }, 2, 1)!;
+    expect(semi).toEqual({ x: 2, y: 1, u: 0.625, v: 0.75, r: 255, g: 32, b: 64, a: 128, hex: "#ff204080", alphaPercent: 50 });
+    expect(formatUvArray(semi.u, semi.v)).toBe("[0.625, 0.75]");
+  });
+});
+
+describe("Timeline v2（keys / particle 直接ドラッグ）と 2D ライト試照（Wave 9）", () => {
+  it("keys と particle トラックは editable=true になり、moveTimelineKey と shiftParticleStart が正しく動作する", () => {
+    const mixed = buildModel(
+      JSON.stringify({
+        version: 1,
+        canvas: { size: [64, 64], frames: 16 },
+        nodes: {
+          dot: { type: "shape.circle", radius: { keys: [[0.1, 0.1], [0.5, 0.2], [0.9, 0.05]] } },
+          emit: { type: "particle.emit", in: "dot", count: 6, start: 0.2, life: 0.4, stagger: 0.1 },
+          out: { type: "output.spritesheet", in: "emit" },
+        },
+      }),
+    )!;
+    const tracks = extractTimelineTracks(mixed);
+    expect(tracks.map((t) => [t.nodeId, t.kind, t.editable, t.particleSpan])).toEqual([
+      ["dot", "keys", true, undefined],
+      ["emit", "particle", true, 0.5],
+    ]);
+
+    const canvas = { frames: 16, loop: false };
+    // 中央のキー（0.5）を 0.4 へ移動。隣（0.1 / 0.9）は追い越さない。
+    const moved = moveTimelineKey(tracks[0]!.rawKeys!, tracks[0]!.keyTimes, 1, 0.41, canvas);
+    expect(moved.nextTimes).toEqual([0.1, 0.4, 0.9]);
+    const clamped = moveTimelineKey(tracks[0]!.rawKeys!, tracks[0]!.keyTimes, 1, 0.99, canvas);
+    expect(clamped.nextTimes[1]).toBe(0.9);
+
+    // パーティクルの start を 0.3333 へシフトすると、end は start + span（0.8333）になる。
+    expect(shiftParticleStart(0.5, 0.34, 0, canvas)).toEqual([0.3333, 0.8333]);
+    expect(shiftParticleStart(0.5, 0.8, 0, canvas)).toEqual([0.8, 1]);
+  });
+
+  it("shadeNormalMapImage は法線方向に応じて上縁・下縁の明暗を計算し、invertY で上下が反転し、透明画素を保つ", () => {
+    // 3×3 の法線マップ: 上中央=(128, 255, 180) [+Y 上向き斜面], 下中央=(128, 0, 180) [-Y 下向き斜面], 隅=透明。
+    const data = new Uint8ClampedArray(3 * 3 * 4);
+    const setPx = (x: number, y: number, rgba: [number, number, number, number]) => {
+      data.set(rgba, (y * 3 + x) * 4);
+    };
+    setPx(1, 0, [128, 240, 190, 255]); // 上斜面 (+Y)
+    setPx(1, 1, [128, 128, 255, 255]); // 平坦 (+Z)
+    setPx(1, 2, [128, 16, 190, 255]); // 下斜面 (-Y)
+
+    // ライトを上中央（0.5, 0.0）に置くと、OpenGL +Y 上向きの上斜面の方が下斜面より明るい。
+    const lit = shadeNormalMapImage(
+      { width: 3, height: 3, data },
+      { ...DEFAULT_NORMAL_LIGHT, lightX: 0.5, lightY: 0.0, lightZ: 0.35, color: [1, 1, 1], invertY: false },
+    );
+    const luma = (buf: Uint8ClampedArray, x: number, y: number) => {
+      const i = (y * 3 + x) * 4;
+      return buf[i]! + buf[i + 1]! + buf[i + 2]!;
+    };
+    expect(luma(lit, 1, 0)).toBeGreaterThan(luma(lit, 1, 2) + 80);
+    // 透明な隅 (0, 0) は透明のまま。
+    expect(lit[3]).toBe(0);
+
+    // invertY: true にすると G の解釈が反転するため、下斜面側の方が明るくなる。
+    const litInv = shadeNormalMapImage(
+      { width: 3, height: 3, data },
+      { ...DEFAULT_NORMAL_LIGHT, lightX: 0.5, lightY: 0.0, lightZ: 0.35, color: [1, 1, 1], invertY: true },
+    );
+    expect(luma(litInv, 1, 2)).toBeGreaterThan(luma(litInv, 1, 0) + 80);
+  });
+});
+
+describe("グラフデータフローハイライト（Wave 10）", () => {
+  it("relatedNodeIds は選択ノードの上流・下流を再帰的にたどり、無関係な枝を除外する", () => {
+    const model = buildModel(readFileSync(`${root}examples/sunburst-rim.fx.json`, "utf8"))!;
+    // 選択なしはすべて空。
+    const empty = relatedNodeIds(model.nodes, []);
+    expect(empty.related.size).toBe(0);
+
+    // burstAlpha を選択: 上流は burst / burstColor、下流は burstFade / combined / bloom / out。
+    // 別枝の orbShape / orbBase / orbRim / orbFade は含まれない。
+    const flow = relatedNodeIds(model.nodes, ["burstAlpha"]);
+    expect([...flow.upstream].sort()).toEqual(["burst", "burstColor"]);
+    expect([...flow.downstream].sort()).toEqual(["bloom", "burstFade", "combined", "out"]);
+    expect(flow.related.has("burstAlpha")).toBe(true);
+    for (const unrelated of ["orbShape", "orbBase", "orbRim", "orbFade"]) {
+      expect(flow.related.has(unrelated), unrelated).toBe(false);
+    }
+
+    // 複数選択（burst と orbRim）: 両方の上流・下流を合算する。
+    const multi = relatedNodeIds(model.nodes, ["burst", "orbRim"]);
+    expect(multi.upstream.has("orbShape")).toBe(true);
+    expect(multi.upstream.has("orbBase")).toBe(true);
+    expect(multi.downstream.has("burstColor")).toBe(true);
+    expect(multi.downstream.has("orbFade")).toBe(true);
+    expect(multi.downstream.has("out")).toBe(true);
+  });
+});
+
+describe("Wave 11: ギズモ・バイパス・イベント・バリアント・グループモデル", () => {
+  it("extractGizmos はノード定義の gizmos から点・半径・曲線・床・基準点と編集可否を生成し、gizmoEditOp が CST 編集を返す", () => {
+    const curveGraph = readFileSync(`${root}examples/curve-slash.fx.json`, "utf8");
+    const curveModel = buildModel(curveGraph)!;
+    const curveNode = curveModel.nodes.find((n) => n.type === "shape.curve")!;
+    const gizmos = extractGizmos(curveModel, curveNode.id, 4, { includeAnchor: true });
+    expect(gizmos.some((g) => g.kind === "anchor")).toBe(true);
+    const bezier = gizmos.find((g) => g.kind === "bezier");
+    expect(bezier).toBeDefined();
+    if (bezier && bezier.kind === "bezier") {
+      expect(bezier.points).toHaveLength(4);
+      const nextText = gizmoEditOp(bezier.targets[1], [0.4, 0.25]).apply(curveGraph);
+      expect(validateText(nextText, registry).ok).toBe(true);
+    }
+
+    // 基準点の移動は canvas.anchor を更新し、[0.5, 0.5] で既定値へ戻す。
+    const anchor = gizmos.find((g) => g.kind === "anchor")!;
+    const movedAnchor = gizmoEditOp(anchor.target, [0.5, 0.85]).apply(curveGraph);
+    expect(buildModel(movedAnchor)!.canvas.anchor).toEqual([0.5, 0.85]);
+    const resetAnchor = gizmoEditOp(anchor.target, [0.5, 0.5]).apply(movedAnchor);
+    expect(buildModel(resetAnchor)!.canvas.anchor).toEqual([0.5, 0.5]);
+  });
+
+  it("buildModel は events・variants・groups・frameDurations・disabled を読み込み、各 EditOp で往復できる", () => {
+    const src = readFileSync(`${root}examples/tonemap-bloom.fx.json`, "utf8");
+    const model = buildModel(src)!;
+    expect(model.events.map((e) => e.name)).toEqual(["charge", "hit", "dissipate"]);
+    expect(model.variants.map((v) => v.name)).toEqual(["ice", "holy", "void"]);
+    expect(model.canvas.frameDurations).toHaveLength(16);
+
+    const muted = toggleDisableOp(["bloom"], true).apply(src);
+    expect(buildModel(muted)!.nodes.find((n) => n.id === "bloom")!.disabled).toBe(true);
+    const unmuted = toggleDisableOp(["bloom"], false).apply(muted);
+    expect(buildModel(unmuted)!.nodes.find((n) => n.id === "bloom")!.disabled).toBe(false);
+
+    const applied = applyVariantOp("ice", model.variants[0]!.overrides).apply(src);
+    expect(buildModel(applied)!.params.find((p) => p.name === "color")!.value).toBe("#26c6ff");
+
+    const saved = setVariantOp("emerald", { color: "#34d399" }).apply(src);
+    expect(buildModel(saved)!.variants.some((v) => v.name === "emerald")).toBe(true);
+    const removed = removeVariantOp("emerald").apply(saved);
+    expect(buildModel(removed)!.variants.some((v) => v.name === "emerald")).toBe(false);
+
+    const grouped = setGroupOp("g1", { label: "発光", color: "#4f8cff", nodes: ["bloom", "mapped"] }).apply(src);
+    expect(buildModel(grouped)!.groups).toEqual([{ id: "g1", label: "発光", color: "#4f8cff", nodes: ["bloom", "mapped"] }]);
+    const ungrouped = removeGroupOp("g1").apply(grouped);
+    expect(buildModel(ungrouped)!.groups).toEqual([]);
+
+    const editedEvents = setEventsOp([{ frame: 5, name: "boom" }]).apply(src);
+    expect(buildModel(editedEvents)!.events).toEqual([{ frame: 5, name: "boom" }]);
+  });
+});
+
+describe("Wave 13: パレット抽出・ノード整列・エッジ上ドロップ挿入・ワンクリック整理", () => {
+  it("extractGraphPalette は params とノードの色を重複排除して抽出する", () => {
+    const src = readFileSync(`${root}examples/shatter-flare.fx.json`, "utf8");
+    const model = buildModel(src)!;
+    const swatches = extractGraphPalette(model);
+    expect(swatches.some((s) => s.hex === "#48d8ff" && s.source.kind === "param")).toBe(true);
+    expect(swatches.some((s) => s.hex === "#9ae8ff" && s.source.kind === "param")).toBe(true);
+    expect(new Set(swatches.map((s) => s.hex)).size).toBe(swatches.length);
+  });
+
+  it("alignNodePositions は 8 モード（揃え 6 種＋均等 2 種）の座標を正しく算出する", () => {
+    const boxes = [
+      { id: "a", x: 10, y: 20, width: 100, height: 60 },
+      { id: "b", x: 250, y: 140, width: 100, height: 80 },
+      { id: "c", x: 90, y: 300, width: 100, height: 60 },
+    ];
+    expect(alignNodePositions(boxes, "left")).toEqual({ a: [10, 20], b: [10, 140], c: [10, 300] });
+    expect(alignNodePositions(boxes, "right")).toEqual({ a: [250, 20], b: [250, 140], c: [250, 300] });
+    expect(alignNodePositions(boxes, "top")).toEqual({ a: [10, 20], b: [250, 20], c: [90, 20] });
+    expect(alignNodePositions(boxes, "bottom")).toEqual({ a: [10, 300], b: [250, 280], c: [90, 300] });
+    expect(alignNodePositions(boxes, "centerX").a?.[0]).toBe(130);
+    expect(alignNodePositions(boxes, "centerY").a?.[1]).toBe(160);
+    const distH = alignNodePositions(boxes, "distributeH");
+    expect(distH.a?.[0]).toBe(10);
+    expect(distH.c?.[0]).toBe(130);
+    expect(distH.b?.[0]).toBe(250);
+    const distV = alignNodePositions(boxes, "distributeV");
+    expect(distV.a?.[1]).toBe(20);
+    expect(distV.b?.[1]).toBe(150);
+    expect(distV.c?.[1]).toBe(300);
+  });
+
+  it("findDroppedEdgeTarget と spliceExistingNodeOnEdgeOp が浮遊ノードを既存エッジへ割り込み接続する", () => {
+    const boxes = new Map([
+      ["a", { id: "a", x: 0, y: 100, width: 160, height: 80 }],
+      ["b", { id: "b", x: 400, y: 100, width: 160, height: 80 }],
+      ["mid", { id: "mid", x: 200, y: 100, width: 160, height: 80 }],
+    ]);
+    const hit = findDroppedEdgeTarget(boxes.get("mid")!, [{ source: "a", target: "b", input: "in" }], boxes);
+    expect(hit).toEqual({ source: "a", target: "b", input: "in" });
+    // 接続先ノード本体の上に置いただけでは誤ってエッジ割り込みしない。
+    const miss = findDroppedEdgeTarget({ id: "mid", x: 380, y: 100, width: 160, height: 80 }, [{ source: "a", target: "b", input: "in" }], boxes);
+    expect(miss).toBeNull();
+
+    const graph = `{
+  "version": 1,
+  "canvas": { "size": [64, 64], "frames": 4 },
+  "nodes": {
+    "a": { "type": "shape.circle" },
+    "mid": { "type": "filter.blur" },
+    "out": { "type": "output.spritesheet", "in": "a" }
+  }
+}`;
+    const spliced = spliceExistingNodeOnEdgeOp("mid", "in", "a", "out", "in", [200, 100]).apply(graph);
+    expect(validateText(spliced, registry).ok).toBe(true);
+    const parsed = JSON.parse(spliced) as { nodes: { mid: { in?: string }; out: { in?: string } }; layout: { mid?: [number, number] } };
+    expect(parsed.nodes.mid.in).toBe("a");
+    expect(parsed.nodes.out.in).toBe("mid");
+    expect(parsed.layout.mid).toEqual([200, 100]);
+  });
+
+  it("cleanGraphOp は未使用ノードと連鎖未使用パラメータを 1 回で掃除する", () => {
+    const dirty = `{
+  "version": 1,
+  "canvas": { "size": [64, 64], "frames": 4 },
+  "params": { "deadR": 0.3 },
+  "nodes": {
+    "a": { "type": "shape.circle" },
+    "dead": { "type": "shape.circle", "radius": "$deadR" },
+    "out": { "type": "output.spritesheet", "in": "a" }
+  }
+}`;
+    const cleaned = cleanGraphOp().apply(dirty);
+    expect(validateText(cleaned, registry).ok).toBe(true);
+    const parsed = JSON.parse(cleaned) as { nodes: Record<string, unknown>; params?: unknown };
+    expect("dead" in parsed.nodes).toBe(false);
+    expect(parsed.params).toBeUndefined();
   });
 });

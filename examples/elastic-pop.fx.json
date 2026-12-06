@@ -1,0 +1,77 @@
+{
+  "version": 1,
+  "description": "ため・行き過ぎ・弾み・バウンド（inBack / outBack / outElastic / outBounce）と新しい式関数（hash / remap / pingpong / atan2）を使った星ポップ演出",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 24, "loop": false },
+  "params": {
+    "color": { "type": "color", "value": "#ffd24a", "label": "星の色" },
+    "ringColor": { "type": "color", "value": "#58c8ff", "label": "輪の色" },
+    "size": { "type": "number", "value": 0.24, "min": 0.14, "max": 0.3, "label": "大きさ" }
+  },
+  "nodes": {
+    "star": {
+      "type": "shape.polygon",
+      "sides": 5,
+      "star": 0.48,
+      "radius": { "keys": [[0, 0.04, "outElastic"], [0.45, "$size", "inBack"], [0.9, 0.01], [1, 0]] },
+      "rotate": { "from": -25, "to": 35, "start": 0, "end": 0.75, "ease": "outBack" },
+      "softness": 0.014,
+      "comment": "outElastic で勢いよく弾んで現れ、inBack で一瞬膨らんでから吸い込まれて消える"
+    },
+    "starTint": {
+      "type": "color.ramp",
+      "in": "star",
+      "stops": [[0, "#00000000"], [0.35, "darken($color, 0.2)"], [0.7, "$color"], [1, "lighten($color, 0.35)"]]
+    },
+    "starFade": {
+      "type": "color.opacity",
+      "in": "starTint",
+      "opacity": { "keys": [[0, 0], [0.08, 1], [0.75, 1], [0.95, 0]] }
+    },
+    "ring": {
+      "type": "shape.ring",
+      "radius": { "from": 0.06, "to": "$size * 1.45", "start": 0.06, "end": 0.8, "ease": "outBounce" },
+      "width": "clamp(remap(t, 0.06, 0.85, 0.055, 0.008), 0.005, 0.06)",
+      "softness": 0.012,
+      "comment": "outBounce で弾みながら広がる外輪。太さは remap で減衰させる"
+    },
+    "ringTint": {
+      "type": "color.ramp",
+      "in": "ring",
+      "stops": [[0, "#00000000"], [0.5, "$ringColor"], [1, "#ffffff"]]
+    },
+    "ringFade": {
+      "type": "color.opacity",
+      "in": "ringTint",
+      "opacity": { "keys": [[0, 0], [0.1, 0.9], [0.65, 0.65], [0.92, 0]] }
+    },
+    "spark": {
+      "type": "shape.circle",
+      "center": ["0.5 + cos(atan2(1, 1) + hash(frame) * 0.15) * (0.1 + 0.18 * pingpong(t * 2))", "0.5 - sin(atan2(1, 1) + hash(frame) * 0.15) * (0.1 + 0.18 * pingpong(t * 2))"],
+      "radius": "0.028 * (1 - smoothstep(0.5, 0.92, t))",
+      "softness": 0.012,
+      "comment": "atan2・hash・pingpong を組み合わせた揺らぐきらめき"
+    },
+    "sparkTint": {
+      "type": "color.fill",
+      "in": "spark",
+      "color": "#ffffff"
+    },
+    "merged": {
+      "type": "composite.layers",
+      "in1": "ringFade",
+      "in2": "starFade",
+      "in3": "sparkTint",
+      "mode": "add"
+    },
+    "glow": {
+      "type": "filter.glow",
+      "in": "merged",
+      "radiusPx": 5,
+      "strength": 0.9,
+      "color": "$color",
+      "mode": "behind"
+    },
+    "out": { "type": "output.spritesheet", "in": "glow" },
+    "apng": { "type": "output.apng", "in": "glow", "scale": 1, "repeat": false }
+  }
+}

@@ -6,7 +6,7 @@
 //
 // 評価は JavaScript の倍精度で行い、結果を uniform として渡す。GLSL では計算しないので、GPU による差は出ない。
 
-import { COLOR_FORMATS, NAMED_COLORS, hsvToRgb, parseColor, premultiply, rgbToHsv } from "./color";
+import { COLOR_FORMATS, NAMED_COLORS, hslToRgb, hsvToRgb, parseColor, premultiply, rgbToHsv } from "./color";
 import type { Rgba } from "./types";
 
 /** 式の構文木。`$名前` は読み取りの時点で数値に置き換えてある（params は定数なので）。 */
@@ -26,6 +26,7 @@ const FUNCTIONS = {
   max: [2, Infinity],
   clamp: [3, 3],
   mix: [3, 3],
+  remap: [5, 5],
   abs: [1, 1],
   sign: [1, 1],
   floor: [1, 1],
@@ -33,12 +34,15 @@ const FUNCTIONS = {
   round: [1, 1],
   fract: [1, 1],
   mod: [2, 2],
+  pingpong: [1, 1],
   sqrt: [1, 1],
   pow: [2, 2],
   sin: [1, 1],
   cos: [1, 1],
+  atan2: [2, 2],
   step: [2, 2],
   smoothstep: [3, 3],
+  hash: [1, 1],
 } as const satisfies Record<string, readonly [number, number]>;
 
 export type ExprFunction = keyof typeof FUNCTIONS;
@@ -50,6 +54,7 @@ const SIGNATURES: Record<ExprFunction, string> = {
   max: "max(a, b, ...)",
   clamp: "clamp(x, 下限, 上限)",
   mix: "mix(a, b, 割合)",
+  remap: "remap(x, 元下限, 元上限, 先下限, 先上限)",
   abs: "abs(x)",
   sign: "sign(x)",
   floor: "floor(x)",
@@ -57,12 +62,15 @@ const SIGNATURES: Record<ExprFunction, string> = {
   round: "round(x)",
   fract: "fract(x)",
   mod: "mod(x, 周期)",
+  pingpong: "pingpong(x)",
   sqrt: "sqrt(x)",
   pow: "pow(x, 指数)",
   sin: "sin(ラジアン)",
   cos: "cos(ラジアン)",
+  atan2: "atan2(y, x)",
   step: "step(境界, x)",
   smoothstep: "smoothstep(下端, 上端, x)",
+  hash: "hash(x)",
 };
 
 const CONSTANTS: Record<string, number> = { PI: Math.PI, TAU: Math.PI * 2 };
@@ -76,7 +84,9 @@ export const EXPR_CONSTANTS = Object.keys(CONSTANTS);
 export type ColorAst =
   | { op: "color"; value: Rgba }
   | { op: "mix"; a: ColorAst; b: ColorAst; amount: ExprAst }
-  | { op: "darken" | "lighten" | "alpha" | "hue" | "saturate"; color: ColorAst; amount: ExprAst };
+  | { op: "darken" | "lighten" | "alpha" | "hue" | "saturate"; color: ColorAst; amount: ExprAst }
+  | { op: "rgb"; c1: ExprAst; c2: ExprAst; c3: ExprAst }
+  | { op: "hsl"; c1: ExprAst; c2: ExprAst; c3: ExprAst };
 
 /** 色の関数と、引数の型。 */
 const COLOR_FUNCTIONS = {
@@ -86,6 +96,8 @@ const COLOR_FUNCTIONS = {
   alpha: ["color", "number"],
   hue: ["color", "number"],
   saturate: ["color", "number"],
+  rgb: ["number", "number", "number"],
+  hsl: ["number", "number", "number"],
 } as const satisfies Record<string, readonly ("color" | "number")[]>;
 
 export type ColorFunction = keyof typeof COLOR_FUNCTIONS;
@@ -99,6 +111,8 @@ export const COLOR_SIGNATURES: Record<ColorFunction, string> = {
   alpha: "alpha(色, 倍率)",
   hue: "hue(色, 度)",
   saturate: "saturate(色, 倍率)",
+  rgb: "rgb(赤, 緑, 青)",
+  hsl: "hsl(度, 彩度, 明度)",
 };
 
 const COLOR_FUNCTION_LIST = COLOR_EXPR_FUNCTIONS.map((name) => COLOR_SIGNATURES[name]).join("、");
@@ -322,7 +336,7 @@ class Parser {
     const kinds: readonly ("color" | "number")[] = COLOR_FUNCTIONS[fn];
     this.index++; // "("
     const colors: ColorAst[] = [];
-    let amount: ExprAst | null = null;
+    const numbers: ExprAst[] = [];
     let count = 0;
     if (!this.isOp(")")) {
       for (;;) {
@@ -330,7 +344,7 @@ class Parser {
         // 引数が多すぎるときは、数だけを数える（型が決まらないので、中身は読まない）。
         if (kind === undefined) this.skipArgument();
         else if (kind === "color") colors.push(this.color());
-        else amount = this.sum();
+        else numbers.push(this.sum());
         count++;
         if (this.isOp(",")) {
           this.index++;
@@ -346,11 +360,12 @@ class Parser {
       throw new ExprError(next.pos, `${name}( のかっこが閉じていません。")" が必要です。`);
     }
     this.index++;
-    if (count !== kinds.length || amount === null) {
+    if (count !== kinds.length || numbers.length === 0) {
       throw new ExprError(pos, `${name} の引数の数が違います（${count} 個）。${COLOR_SIGNATURES[fn]} と書きます。`);
     }
-    if (fn === "mix") return { op: "mix", a: colors[0]!, b: colors[1]!, amount };
-    return { op: fn, color: colors[0]!, amount };
+    if (fn === "rgb" || fn === "hsl") return { op: fn, c1: numbers[0]!, c2: numbers[1]!, c3: numbers[2]! };
+    if (fn === "mix") return { op: "mix", a: colors[0]!, b: colors[1]!, amount: numbers[0]! };
+    return { op: fn, color: colors[0]!, amount: numbers[0]! };
   }
 
   /** 引数 1 つを読み飛ばす。かっこの中のカンマでは止まらない。 */
@@ -551,6 +566,9 @@ export function isConstantColor(ast: ColorAst): boolean {
       return true;
     case "mix":
       return isConstantColor(ast.a) && isConstantColor(ast.b) && isConstantExpr(ast.amount);
+    case "rgb":
+    case "hsl":
+      return isConstantExpr(ast.c1) && isConstantExpr(ast.c2) && isConstantExpr(ast.c3);
     default:
       return isConstantColor(ast.color) && isConstantExpr(ast.amount);
   }
@@ -565,6 +583,12 @@ export function colorLocals(ast: ColorAst, into = new Set<string>()): Set<string
       colorLocals(ast.a, into);
       colorLocals(ast.b, into);
       exprLocals(ast.amount, into);
+      break;
+    case "rgb":
+    case "hsl":
+      exprLocals(ast.c1, into);
+      exprLocals(ast.c2, into);
+      exprLocals(ast.c3, into);
       break;
     default:
       colorLocals(ast.color, into);
@@ -587,9 +611,25 @@ const NOT_A_COLOR: Rgba = [NaN, NaN, NaN, NaN];
  * - darken は黒へ、lighten は白へ、ストレートアルファの RGB を寄せる。アルファは変えない。
  * - alpha は、アルファに倍率を掛ける（プリマルチプライドでは、4 成分すべてに掛ける）。
  * - hue は色相を回し、saturate は彩度に倍率を掛ける。ノードの color.hsv と同じ式。アルファは変えない。
+ * - rgb は赤・緑・青（各 0〜1）から、hsl は色相（度）・彩度・明度（各 0〜1）から不透明な色を作る。
  */
 export function evalColorAst(ast: ColorAst, time: FrameTime, local: (name: string) => number): Rgba {
   if (ast.op === "color") return ast.value;
+  if (ast.op === "rgb") {
+    const r = unit(evalAst(ast.c1, time, local));
+    const g = unit(evalAst(ast.c2, time, local));
+    const b = unit(evalAst(ast.c3, time, local));
+    if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b)) return NOT_A_COLOR;
+    return [r, g, b, 1];
+  }
+  if (ast.op === "hsl") {
+    const h = evalAst(ast.c1, time, local);
+    const s = unit(evalAst(ast.c2, time, local));
+    const l = unit(evalAst(ast.c3, time, local));
+    if (!Number.isFinite(h) || !Number.isFinite(s) || !Number.isFinite(l)) return NOT_A_COLOR;
+    const [r, g, b] = hslToRgb(h / 360, s, l);
+    return [r, g, b, 1];
+  }
   const amount = evalAst(ast.amount, time, local);
   if (ast.op === "hue" || ast.op === "saturate") {
     // 度と倍率は丸めない。数値でなければ、色にならない（呼び出し側でエラーにする）。
@@ -671,8 +711,26 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
   return u * u * (3 - 2 * u);
 }
 
+/** 決定的な整数ハッシュ（0 以上 1 未満）。glsl.ts の fx_hash と同じ混合定数を使う。 */
+function hash1(value: number): number {
+  if (!Number.isFinite(value)) return NaN;
+  let x = ((Math.floor(value) | 0) + 0x9e3779b9) >>> 0;
+  x ^= x >>> 16;
+  x = Math.imul(x, 0x7feb352d) >>> 0;
+  x ^= x >>> 15;
+  x = Math.imul(x, 0x846ca68b) >>> 0;
+  x ^= x >>> 16;
+  return (x >>> 8) / 16777216;
+}
+
+/** 0〜1 の間を往復する三角波（周期 2）。0 で 0、1 で 1、2 で 0。 */
+function pingpong(x: number): number {
+  const m = x - 2 * Math.floor(x / 2);
+  return m <= 1 ? m : 2 - m;
+}
+
 function call(fn: ExprFunction, v: readonly number[]): number {
-  const [a = 0, b = 0, c = 0] = v;
+  const [a = 0, b = 0, c = 0, d = 0, e = 0] = v;
   switch (fn) {
     case "min":
       return Math.min(...v);
@@ -682,6 +740,8 @@ function call(fn: ExprFunction, v: readonly number[]): number {
       return Math.min(c, Math.max(b, a));
     case "mix":
       return a + (b - a) * c;
+    case "remap":
+      return d + ((a - b) / (c - b)) * (e - d);
     case "abs":
       return Math.abs(a);
     case "sign":
@@ -696,6 +756,8 @@ function call(fn: ExprFunction, v: readonly number[]): number {
       return a - Math.floor(a);
     case "mod":
       return a - b * Math.floor(a / b);
+    case "pingpong":
+      return pingpong(a);
     case "sqrt":
       return Math.sqrt(a);
     case "pow":
@@ -704,10 +766,14 @@ function call(fn: ExprFunction, v: readonly number[]): number {
       return Math.sin(a);
     case "cos":
       return Math.cos(a);
+    case "atan2":
+      return Math.atan2(a, b);
     case "step":
       return b < a ? 0 : 1;
     case "smoothstep":
       return smoothstep(a, b, c);
+    case "hash":
+      return hash1(a);
   }
 }
 

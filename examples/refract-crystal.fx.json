@@ -1,0 +1,106 @@
+{
+  "version": 1,
+  "description": "法線マップによる屈折・RGB 色収差・フレネル光沢と立体ベベルを組み合わせた 3 クリップ構成の魔法クリスタル（distort.refract・filter.bevel・pattern.caustics・clips の見本）",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 16, "loop": false },
+  "params": {
+    "color": { "type": "color", "value": "#38c6ff", "label": "結晶の色" },
+    "refract": { "type": "number", "value": 0.09, "min": 0.02, "max": 0.2, "label": "屈折の強さ" },
+    "seed": { "type": "int", "value": 3, "min": 0, "max": 99, "label": "波紋模様" }
+  },
+  "clips": [
+    { "name": "intro", "from": 0, "to": 3 },
+    { "name": "loop", "from": 4, "to": 11, "loop": true },
+    { "name": "outro", "from": 12, "to": 15 }
+  ],
+  "nodes": {
+    "gemShape": {
+      "type": "shape.polygon",
+      "sides": 6,
+      "radius": {
+        "keys": [
+          [0, 0.08, "spring"],
+          [0.24, 0.28, "inOutQuad"],
+          [0.5, 0.3, "inOutQuad"],
+          [0.74, 0.28, "inQuad"],
+          [0.94, 0]
+        ]
+      },
+      "rotate": { "from": -12, "to": 18, "ease": "inOutQuad" },
+      "softness": 0.015
+    },
+    "gemNormal": {
+      "type": "filter.normalMap",
+      "in": "gemShape",
+      "strength": 2.4,
+      "bevelPx": 5
+    },
+    "caustics": {
+      "type": "pattern.caustics",
+      "scale": 4,
+      "phase": "t * 1.5",
+      "contrast": 2.4,
+      "layers": 2,
+      "seed": "$seed"
+    },
+    "bgGradGray": {
+      "type": "gradient.radial",
+      "center": [0.46, 0.44],
+      "radius": 0.48
+    },
+    "bgGrad": {
+      "type": "color.ramp",
+      "in": "bgGradGray",
+      "stops": [
+        [0, "lighten($color, 0.45)"],
+        [0.48, "$color"],
+        [1, "darken(hue($color, 28), 0.62)"]
+      ]
+    },
+    "causticTint": {
+      "type": "color.ramp",
+      "in": "caustics",
+      "stops": [[0, "#00000000"], [0.45, "lighten($color, 0.35)"], [1, "#e6f9ff"]]
+    },
+    "crystalFill": {
+      "type": "composite.layers",
+      "in1": "bgGrad",
+      "in2": "causticTint",
+      "mode": "screen"
+    },
+    "refracted": {
+      "type": "distort.refract",
+      "in": "crystalFill",
+      "normal": "gemNormal",
+      "strength": "$refract",
+      "dispersion": 0.24,
+      "fresnel": 0.7,
+      "fresnelColor": "#d8f8ff",
+      "fresnelPower": 2.4,
+      "maskByNormal": true
+    },
+    "beveled": {
+      "type": "filter.bevel",
+      "in": "refracted",
+      "widthPx": 5,
+      "angle": -135,
+      "elevation": 40,
+      "strength": 1.6,
+      "highlight": "#e8f8ff",
+      "shadow": "darken(hue($color, 35), 0.78)",
+      "specular": 0.85,
+      "shininess": 28
+    },
+    "outlined": {
+      "type": "filter.outline",
+      "in": "beveled",
+      "widthPx": 2,
+      "color": "darken(hue($color, 30), 0.76)"
+    },
+    "finalFade": {
+      "type": "color.opacity",
+      "in": "outlined",
+      "opacity": { "keys": [[0, 0.85], [0.18, 1], [0.8, 1], [0.94, 0]] }
+    },
+    "out": { "type": "output.spritesheet", "in": "finalFade" }
+  }
+}

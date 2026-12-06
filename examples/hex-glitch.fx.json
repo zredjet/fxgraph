@@ -1,0 +1,73 @@
+{
+  "version": 1,
+  "description": "六角グリッドとデジタルグリッチが走る SF シールド展開（pattern.grid と distort.glitch の例）",
+  "canvas": {
+    "size": [128, 128],
+    "frames": 12,
+    "fps": 24,
+    "loop": false
+  },
+  "params": {
+    "color": { "type": "color", "value": "#38e8ff", "label": "シールド色" },
+    "glitch": { "type": "number", "value": 0.05, "min": 0, "max": 0.14, "label": "グリッチの強さ" }
+  },
+  "nodes": {
+    "hex": {
+      "type": "pattern.grid",
+      "mode": "hex",
+      "scale": 7,
+      "thickness": 0.16,
+      "offset": [0, "-1.2 * t"],
+      "softness": 0.05
+    },
+    "disc": {
+      "type": "shape.circle",
+      "center": [0.5, 0.5],
+      "radius": { "from": 0.08, "to": 0.34, "start": 0, "end": 0.45, "ease": "outCubic" },
+      "softness": 0.04
+    },
+    "masked": {
+      "type": "composite.mask",
+      "in": "hex",
+      "mask": "disc"
+    },
+    "rim": {
+      "type": "shape.ring",
+      "center": [0.5, 0.5],
+      "radius": { "from": 0.08, "to": 0.34, "start": 0, "end": 0.45, "ease": "outCubic" },
+      "width": 0.025,
+      "softness": 0.012
+    },
+    "combined": {
+      "type": "composite.blend",
+      "a": "masked",
+      "b": "rim",
+      "mode": "lighten"
+    },
+    "colored": {
+      "type": "color.ramp",
+      "in": "combined",
+      "stops": ["#00000000", "darken($color, 0.35)", "$color", "lighten($color, 0.55)"]
+    },
+    "glitched": {
+      "type": "distort.glitch",
+      "in": "colored",
+      "amount": "$glitch * sin(t * PI)",
+      "slices": 14,
+      "density": 0.45,
+      "rgbSplitPx": 2.5,
+      "scanlines": 0.18,
+      "speed": 10,
+      "seed": 7
+    },
+    "fade": {
+      "type": "color.opacity",
+      "in": "glitched",
+      "opacity": { "from": 1, "to": 0, "start": 0.65, "end": 1, "ease": "inQuad" }
+    },
+    "out": {
+      "type": "output.spritesheet",
+      "in": "fade"
+    }
+  }
+}

@@ -1,0 +1,667 @@
+// `fxgraph build [fxgraph.config.json]`（Wave 11）。
+// プロジェクト設定ファイル（fxgraph.config.json）に従い、複数ターゲット（export / pack）を
+// 決定的フレームキャッシュ付きで一括ビルドする。未変更グラフは Chromium を起動せず瞬時にスキップする。
+
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
+import { parseArgs } from "node:util";
+import {
+  MAX_SHEET_SIZE,
+  compileGraph,
+  constParams,
+  parseJson,
+  registry,
+  validateText,
+  type CompiledGraph,
+  type JsonObject,
+  type JsonValue,
+  type ResolvedValue,
+} from "@fxgraph/core";
+import { RenderSession } from "../browser";
+import { evaluateBudget, hasBudget, parseBudgetObject, type BudgetSpec, type BudgetSubject } from "../budget";
+import { clearRenderCache, computeRenderCacheKey, readRenderCache, writeRenderCache, type CachedFrames } from "../cache";
+import { defaultCodegenFileName, generateCatalogCode, parseCodegen, type CodegenTarget } from "../codegen";
+import { compositeOver } from "../contact";
+import { CliError } from "../errors";
+import { exportFiles, findGodotProject, manifestEntry, manifestJson, type ExportFormat, type ExportManifestEntry, type ExportSheet } from "../export";
+import { countIssues, formatIssue, formatTable, readGraphFile } from "../format";
+import { ImageStore } from "../images";
+import type { Override } from "../overrides";
+import { frameStats, loopSeam, renderWarnings } from "../stats";
+import type { VariantSpec } from "../variants";
+import { parsePackFormat, writePackedAtlases, type RawPackEntry } from "./pack";
+import { applyOverrides, buildSheet, expandPaths, extractGraphVariants, graphName, type BuiltSheetResult } from "./render";
+
+const USAGE = "`fxgraph build [fxgraph.config.json] [--target <名前>]... [--no-cache] [--clean-cache] [--strict] [--watch]` の形で実行する。";
+
+interface BuildTargetConfig {
+  name: string;
+  kind: "pack" | "export";
+  inputs: string[];
+  out: string;
+  format: ExportFormat;
+  atlas: string;
+  trim: boolean;
+  dedupe: boolean;
+  webp: boolean;
+  maxSize: number;
+  padding: number;
+  margin: number;
+  powerOfTwo: boolean;
+  scale: number;
+  scales: number[];
+  allVariants: boolean;
+  variants: VariantSpec[];
+  manifest?: string;
+  codegen: CodegenTarget | null;
+  codegenOut?: string;
+}
+
+interface BuildConfig {
+  configPath: string;
+  baseDir: string;
+  cacheDir: string;
+  budget?: BudgetSpec;
+  targets: BuildTargetConfig[];
+}
+
+function isObject(value: JsonValue | undefined): value is JsonObject {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function resolveFrom(baseDir: string, path: string): string {
+  return resolve(baseDir, path);
+}
+
+function parseConfigFile(configPath: string): BuildConfig {
+  const abs = resolve(configPath);
+  if (!existsSync(abs)) {
+    throw new CliError(
+      "E_ARGS",
+      configPath,
+      `ビルド設定ファイル "${configPath}" が見つかりません。`,
+      '`fxgraph.config.json` を作成するか、`fxgraph build <設定ファイル>` でパスを指定する。',
+    );
+  }
+  const parsed = parseJson(readFileSync(abs, "utf8"));
+  if (!parsed.value || !isObject(parsed.value)) {
+    throw new CliError("E_STRUCTURE", configPath, "ビルド設定ファイルは JSON オブジェクトで書きます。");
+  }
+  const root = parsed.value;
+  if (root.version !== 1) {
+    throw new CliError("E_VERSION", `${configPath}:version`, `version 1 が必要です（実際は ${JSON.stringify(root.version)}）。`, '"version": 1 と書く。');
+  }
+  const baseDir = dirname(abs);
+  const cacheDir = typeof root.cacheDir === "string" && root.cacheDir.trim() !== "" ? resolveFrom(baseDir, root.cacheDir) : join(baseDir, ".fxgraph-cache");
+  if (!Array.isArray(root.targets) || root.targets.length === 0) {
+    throw new CliError("E_STRUCTURE", `${configPath}:targets`, "targets 配列に 1 つ以上のビルドターゲットを書いてください。");
+  }
+
+  const targets: BuildTargetConfig[] = [];
+  const seenNames = new Set<string>();
+  root.targets.forEach((raw, idx) => {
+    const tPath = `${configPath}:targets[${idx}]`;
+    if (!isObject(raw)) {
+      throw new CliError("E_STRUCTURE", tPath, "各ターゲットはオブジェクトで書きます。");
+    }
+    const name = typeof raw.name === "string" && raw.name.trim() !== "" ? raw.name.trim() : `target-${idx + 1}`;
+    if (seenNames.has(name)) {
+      throw new CliError("E_ARGS", `${tPath}.name`, `ターゲット名 "${name}" が重複しています。`);
+    }
+    seenNames.add(name);
+
+    const kind = raw.kind === "pack" || raw.kind === "export" ? raw.kind : null;
+    if (!kind) {
+      throw new CliError("E_ARGS", `${tPath}.kind`, `kind は "pack" か "export" です（実際は ${JSON.stringify(raw.kind)}）。`);
+    }
+    if (!Array.isArray(raw.inputs) || raw.inputs.length === 0 || !raw.inputs.every((item) => typeof item === "string")) {
+      throw new CliError("E_ARGS", `${tPath}.inputs`, "inputs にはグラフファイルやフォルダのパス配列を書いてください。");
+    }
+    if (typeof raw.out !== "string" || raw.out.trim() === "") {
+      throw new CliError("E_ARGS", `${tPath}.out`, "out に出力先フォルダを書いてください。");
+    }
+    const format = parsePackFormat(typeof raw.format === "string" ? raw.format : undefined);
+    const codegen = parseCodegen(typeof raw.codegen === "string" ? raw.codegen : undefined);
+    const atlas = typeof raw.atlas === "string" && raw.atlas.trim() !== "" ? raw.atlas.trim() : name;
+    const maxSize =
+      typeof raw.maxSize === "number" && Number.isInteger(raw.maxSize) && raw.maxSize >= 64 && raw.maxSize <= MAX_SHEET_SIZE
+        ? raw.maxSize
+        : MAX_SHEET_SIZE;
+    const padding = typeof raw.padding === "number" && Number.isInteger(raw.padding) && raw.padding >= 0 ? raw.padding : 1;
+    const margin = typeof raw.margin === "number" && Number.isInteger(raw.margin) && raw.margin >= 0 ? raw.margin : 0;
+    const scale = typeof raw.scale === "number" && Number.isInteger(raw.scale) && raw.scale >= 1 && raw.scale <= 16 ? raw.scale : 1;
+    let scales: number[] = [scale];
+    if (raw.scales !== undefined) {
+      if (
+        !Array.isArray(raw.scales) ||
+        raw.scales.length === 0 ||
+        !raw.scales.every((s) => typeof s === "number" && Number.isInteger(s) && s >= 1 && s <= 16)
+      ) {
+        throw new CliError("E_ARGS", `${tPath}.scales`, "scales には 1〜16 の整数配列を指定してください（例: [1, 2]）。");
+      }
+      scales = [...new Set(raw.scales as number[])].sort((a, b) => a - b);
+    }
+
+    const variants: VariantSpec[] = [];
+    if (isObject(raw.variants)) {
+      for (const [vName, vOverrides] of Object.entries(raw.variants)) {
+        if (!isObject(vOverrides)) continue;
+        const overrides: Override[] = Object.entries(vOverrides).map(([k, v]) => ({ name: k, value: v, text: JSON.stringify(v) }));
+        variants.push({ name: vName, overrides, raw: `${vName}:${overrides.map((o) => `${o.name}=${o.text}`).join(",")}` });
+      }
+    }
+
+    targets.push({
+      name,
+      kind,
+      inputs: raw.inputs.map((p) => resolveFrom(baseDir, p as string)),
+      out: resolveFrom(baseDir, raw.out),
+      format,
+      atlas,
+      trim: raw.trim === true,
+      dedupe: raw.dedupe === true,
+      webp: raw.webp === true,
+      maxSize,
+      padding,
+      margin,
+      powerOfTwo: raw.pot === true,
+      scale,
+      scales,
+      allVariants: raw.allVariants === true,
+      variants,
+      ...(typeof raw.manifest === "string" ? { manifest: resolveFrom(baseDir, raw.manifest) } : {}),
+      codegen,
+      ...(typeof raw.codegenOut === "string" ? { codegenOut: resolveFrom(baseDir, raw.codegenOut) } : {}),
+    });
+  });
+
+  let budget: BudgetSpec | undefined;
+  if (root.budget !== undefined) {
+    if (!isObject(root.budget)) {
+      throw new CliError("E_STRUCTURE", `${configPath}:budget`, "budget はオブジェクトで書いてください。");
+    }
+    budget = parseBudgetObject(root.budget, `${configPath}:budget`);
+  }
+  return { configPath: abs, baseDir, cacheDir, ...(budget ? { budget } : {}), targets };
+}
+
+interface BuildJob {
+  file: string;
+  name: string;
+  graph: CompiledGraph;
+  json: JsonValue;
+  images: ImageStore;
+}
+
+function prepareTargetJobs(target: BuildTargetConfig): { jobs: BuildJob[]; failed: number } {
+  const files = expandPaths(target.inputs, /\.fx\.json$/);
+  if (files.length === 0) {
+    throw new CliError("E_ARGS", target.name, `ターゲット "${target.name}" の入力（${target.inputs.join("、")}）に *.fx.json がありません。`);
+  }
+  const jobs: BuildJob[] = [];
+  const seen = new Set<string>();
+  let failed = 0;
+  for (const file of files) {
+    const base = graphName(file);
+    const text = readGraphFile(file);
+    const variantList: (VariantSpec | null)[] = [];
+    if (target.allVariants) {
+      variantList.push(null);
+      const map = new Map<string, VariantSpec>();
+      for (const v of extractGraphVariants(file)) map.set(v.name, v);
+      for (const v of target.variants) map.set(v.name, v);
+      variantList.push(...map.values());
+    } else if (target.variants.length > 0) {
+      variantList.push(...target.variants);
+    } else {
+      variantList.push(null);
+    }
+    for (const variant of variantList) {
+      const name = variant ? `${base}-${variant.name}` : base;
+      if (seen.has(name)) {
+        throw new CliError("E_ARGS", target.name, `ターゲット "${target.name}" 内でアニメーション名 "${name}" が重複しています。`);
+      }
+      seen.add(name);
+      const images = new ImageStore(file);
+      let validated;
+      if (variant && variant.overrides.length > 0) {
+        const parsed = parseJson(text);
+        if (parsed.value !== undefined) {
+          const overridden = applyOverrides(parsed.value, variant.overrides);
+          const compiled = compileGraph(overridden, registry, { image: images.info });
+          const issues = [...parsed.issues, ...compiled.issues];
+          const ok = !issues.some((i) => i.severity === "error");
+          validated = { ok, issues, graph: ok ? compiled.graph : null, parts: compiled.parts, json: overridden };
+        } else {
+          validated = validateText(text, registry, { image: images.info });
+        }
+      } else {
+        validated = validateText(text, registry, { image: images.info });
+      }
+      for (const issue of validated.issues) console.error(formatIssue(issue));
+      if (!validated.ok || !validated.graph || validated.json === undefined) {
+        const { errors, warnings } = countIssues(validated.issues);
+        console.error(`ng ${file}${variant ? `（バリアント ${variant.name}）` : ""}（エラー ${errors} 件、警告 ${warnings} 件）。`);
+        failed++;
+        continue;
+      }
+      jobs.push({ file, name, graph: validated.graph, json: validated.json, images });
+    }
+  }
+  return { jobs, failed };
+}
+
+async function runBuildOnce(
+  config: BuildConfig,
+  selectedNames: readonly string[],
+  options: { useCache: boolean; strict: boolean },
+): Promise<{ code: number; watchedFiles: string[] }> {
+  const started = performance.now();
+  const targets = selectedNames.length > 0 ? config.targets.filter((t) => selectedNames.includes(t.name)) : config.targets;
+  if (selectedNames.length > 0 && targets.length !== selectedNames.length) {
+    const missing = selectedNames.filter((n) => !config.targets.some((t) => t.name === n));
+    throw new CliError("E_ARGS", "--target", `ターゲット "${missing.join("、")}" は設定にありません。あるのは ${config.targets.map((t) => t.name).join("、")} です。`);
+  }
+
+  let session: RenderSession | null = null;
+  const ensureSession = async (): Promise<RenderSession> => {
+    if (!session) session = await RenderSession.launch();
+    return session;
+  };
+
+  let cacheHits = 0;
+  let renderedCount = 0;
+  let warningCount = 0;
+  let hadError = false;
+  const watchedSet = new Set<string>([config.configPath]);
+  const summaryRows: string[][] = [];
+  const budgetSubjects: BudgetSubject[] = [];
+
+  try {
+    for (const target of targets) {
+      let resDir: string | null = null;
+      if (target.format === "godot") {
+        const project = findGodotProject(target.out);
+        if (!project) {
+          throw new CliError(
+            "E_EXPORT",
+            target.name,
+            `ターゲット "${target.name}" の出力先 ${target.out} は Godot プロジェクトの中にありません。`,
+            "project.godot のあるフォルダ配下を out に指定する。",
+          );
+        }
+        resDir = project.resDir;
+      }
+
+      const { jobs, failed } = prepareTargetJobs(target);
+      if (failed > 0) {
+        hadError = true;
+        continue;
+      }
+
+      const renderedJobs: { job: BuildJob; frames: CachedFrames; avgCoverage: number }[] = [];
+      for (const job of jobs) {
+        watchedSet.add(resolve(job.file));
+        for (const imgPath of job.images.files()) watchedSet.add(imgPath);
+
+        const encodedImages = job.images.encoded();
+        const cacheKey = computeRenderCacheKey(job.json, encodedImages);
+        let frames = options.useCache ? readRenderCache(config.cacheDir, cacheKey) : null;
+        if (frames) {
+          cacheHits++;
+        } else {
+          const s = await ensureSession();
+          const opened = await s.open(job.json, { images: encodedImages });
+          const { width, height, frames: frameCount } = job.graph.canvas;
+          const front: Uint8Array[] = [];
+          const back: Uint8Array[] | null = opened.hasBack ? [] : null;
+          const normal: Uint8Array[] | null = opened.hasNormal ? [] : null;
+          for (let f = 0; f < frameCount; f++) {
+            if (back !== null || normal !== null) {
+              const layers = await s.renderLayers(f);
+              front.push(layers.front);
+              if (back !== null) back.push(layers.back!);
+              if (normal !== null) normal.push(layers.normal!);
+            } else {
+              front.push(await s.renderFrame(f));
+            }
+          }
+          frames = { width, height, front, back, normal };
+          if (options.useCache) writeRenderCache(config.cacheDir, cacheKey, frames);
+          renderedCount++;
+        }
+
+        const { width, height, loop } = job.graph.canvas;
+        const combined = frames.back ? frames.front.map((f, i) => compositeOver(frames.back![i]!, f)) : frames.front;
+        const stats = combined.map((frame, i) => frameStats(i, frame, width, height));
+        const avgCoverage = stats.length > 0 ? stats.reduce((sum, st) => sum + st.coverage, 0) / stats.length : 0;
+        const seam = loop ? loopSeam(combined) : null;
+        const warns = renderWarnings(stats, loop, seam);
+        if (warns.length > 0) {
+          warningCount += warns.length;
+          for (const w of warns) console.log(formatIssue({ severity: "warning", path: job.file, ...w }));
+        }
+        renderedJobs.push({ job, frames, avgCoverage });
+      }
+
+      if (target.kind === "pack") {
+        const rawEntries: RawPackEntry[] = [];
+        for (const { job, frames } of renderedJobs) {
+          const { width, height, fps, frameDurations, loop, anchor } = job.graph.canvas;
+          const source = basename(job.file);
+          const events = job.graph.events.length > 0 ? job.graph.events.map((e) => ({ frame: e.frame, name: e.name })) : undefined;
+          const clips = job.graph.clips.length > 0 ? job.graph.clips.map((c) => ({ name: c.name, from: c.from, to: c.to, loop: c.loop })) : undefined;
+          if (frames.back) {
+            rawEntries.push(
+              {
+                name: `${job.name}-front`,
+                source,
+                width,
+                height,
+                fps,
+                ...(frameDurations ? { frameDurations } : {}),
+                loop,
+                anchor,
+                ...(events ? { events } : {}),
+                ...(clips ? { clips } : {}),
+                frames: frames.front,
+                normalFrames: frames.normal,
+                layer: "front",
+              },
+              {
+                name: `${job.name}-back`,
+                source,
+                width,
+                height,
+                fps,
+                ...(frameDurations ? { frameDurations } : {}),
+                loop,
+                anchor,
+                ...(events ? { events } : {}),
+                ...(clips ? { clips } : {}),
+                frames: frames.back,
+                layer: "back",
+              },
+            );
+          } else {
+            rawEntries.push({
+              name: job.name,
+              source,
+              width,
+              height,
+              fps,
+              ...(frameDurations ? { frameDurations } : {}),
+              loop,
+              anchor,
+              ...(events ? { events } : {}),
+              ...(clips ? { clips } : {}),
+              frames: frames.front,
+              normalFrames: frames.normal,
+            });
+          }
+        }
+        const multiScale = target.scales.length > 1;
+        const allPackedManifest: ExportManifestEntry[] = [];
+        let totalPages = 0;
+        for (const s of target.scales) {
+          const suffix = multiScale && s > 1 ? `@${s}x` : "";
+          const packed = await writePackedAtlases(rawEntries, {
+            outDir: target.out,
+            atlasName: `${target.atlas}${suffix}`,
+            format: target.format,
+            resDir,
+            trim: target.trim,
+            dedupe: target.dedupe,
+            webp: target.webp,
+            maxSize: target.maxSize,
+            padding: target.padding,
+            margin: target.margin,
+            powerOfTwo: target.powerOfTwo,
+            scale: s,
+            ...(multiScale ? {} : target.manifest ? { manifest: target.manifest } : {}),
+            codegen: multiScale ? null : target.codegen,
+            ...(multiScale ? {} : target.codegenOut ? { codegenOut: target.codegenOut } : {}),
+            encodeWebp: async (rgba, w, h) => (await ensureSession()).encodeWebp(rgba, w, h),
+          });
+          totalPages += packed.pages.length;
+          for (const entry of packed.manifestEntries) {
+            allPackedManifest.push(
+              multiScale
+                ? { ...entry, name: `${entry.name}${suffix}`, scale: s }
+                : s > 1
+                  ? { ...entry, scale: s }
+                  : entry,
+            );
+          }
+          for (const page of packed.pages) {
+            budgetSubjects.push({
+              name: `${target.name}/${page.atlas.name}`,
+              sheetWidth: page.atlas.width,
+              sheetHeight: page.atlas.height,
+              fileBytes: page.atlas.png.length,
+            });
+          }
+        }
+        if (multiScale && target.manifest) {
+          mkdirSync(dirname(target.manifest), { recursive: true });
+          writeFileSync(target.manifest, manifestJson(allPackedManifest, target.format));
+        }
+        if (multiScale && target.codegen !== null) {
+          const codegenPath = target.codegenOut ?? join(target.out, defaultCodegenFileName(target.codegen));
+          mkdirSync(dirname(codegenPath), { recursive: true });
+          writeFileSync(codegenPath, generateCatalogCode(target.codegen, allPackedManifest, { format: target.format, resDir }));
+        }
+        for (const { job, avgCoverage } of renderedJobs) {
+          budgetSubjects.push({
+            name: `${target.name}/${job.name}`,
+            sheetWidth: 0,
+            sheetHeight: 0,
+            frames: job.graph.canvas.frames,
+            avgCoverage,
+          });
+        }
+        summaryRows.push([
+          target.name,
+          "pack",
+          target.format,
+          `${allPackedManifest.length} 種 / ${totalPages} ページ${multiScale ? `（${target.scales.map((s) => `${s}x`).join(",")}）` : ""}`,
+          target.out,
+        ]);
+      } else {
+        mkdirSync(target.out, { recursive: true });
+        const multiScale = target.scales.length > 1;
+        const manifestEntries: ExportManifestEntry[] = [];
+        for (const s of target.scales) {
+          const suffix = multiScale && s > 1 ? `@${s}x` : "";
+          for (const { job, frames, avgCoverage } of renderedJobs) {
+            const sheetNode = job.graph.outputs.find((o) => o.type === "output.spritesheet");
+            const baseParams = sheetNode ? constParams(sheetNode.params) : {};
+            const effectiveParams: Record<string, ResolvedValue> = {
+              ...baseParams,
+              ...(target.trim ? { trim: true } : {}),
+              ...(target.dedupe ? { dedupe: true } : {}),
+              ...(target.powerOfTwo ? { powerOfTwo: true } : {}),
+              ...(s > 1 || multiScale ? { scale: s } : {}),
+            };
+            const source = basename(job.file);
+            const wantWebp = target.webp || effectiveParams.webp === true;
+            const attachWebp = async (built: BuiltSheetResult): Promise<ExportSheet> => {
+              if (!wantWebp) return built.sheet;
+              const sess = await ensureSession();
+              return { ...built.sheet, webp: await sess.encodeWebp(built.rgba, built.sheet.width, built.sheet.height) };
+            };
+            const sheetsToExport: { sheet: ExportSheet; layer?: "front" | "back" }[] = [];
+            if (frames.back) {
+              sheetsToExport.push(
+                {
+                  sheet: await attachWebp(
+                    buildSheet({
+                      params: effectiveParams,
+                      frames: frames.front,
+                      normalFrames: frames.normal,
+                      canvas: job.graph.canvas,
+                      events: job.graph.events,
+                      clips: job.graph.clips,
+                      name: `${job.name}-front${suffix}`,
+                    }),
+                  ),
+                  layer: "front",
+                },
+                {
+                  sheet: await attachWebp(
+                    buildSheet({
+                      params: effectiveParams,
+                      frames: frames.back,
+                      canvas: job.graph.canvas,
+                      events: job.graph.events,
+                      clips: job.graph.clips,
+                      name: `${job.name}-back${suffix}`,
+                    }),
+                  ),
+                  layer: "back",
+                },
+              );
+            } else {
+              sheetsToExport.push({
+                sheet: await attachWebp(
+                  buildSheet({
+                    params: effectiveParams,
+                    frames: frames.front,
+                    normalFrames: frames.normal,
+                    canvas: job.graph.canvas,
+                    events: job.graph.events,
+                    clips: job.graph.clips,
+                    name: `${job.name}${suffix}`,
+                  }),
+                ),
+              });
+            }
+            for (const { sheet, layer } of sheetsToExport) {
+              const items = exportFiles(target.format, sheet, { source, resDir });
+              for (const item of items) writeFileSync(join(target.out, item.name), item.data);
+              const entry = manifestEntry(sheet, items, source, layer);
+              manifestEntries.push(multiScale ? { ...entry, scale: s } : entry);
+              budgetSubjects.push({
+                name: `${target.name}/${sheet.name}`,
+                sheetWidth: sheet.width,
+                sheetHeight: sheet.height,
+                fileBytes: sheet.png.length,
+                frames: sheet.rects.length,
+                avgCoverage,
+              });
+            }
+          }
+        }
+        if (target.manifest) {
+          mkdirSync(dirname(target.manifest), { recursive: true });
+          writeFileSync(target.manifest, manifestJson(manifestEntries, target.format));
+        }
+        if (target.codegen !== null) {
+          const codegenPath = target.codegenOut ?? join(target.out, defaultCodegenFileName(target.codegen));
+          mkdirSync(dirname(codegenPath), { recursive: true });
+          writeFileSync(codegenPath, generateCatalogCode(target.codegen, manifestEntries, { format: target.format, resDir }));
+        }
+        summaryRows.push([
+          target.name,
+          "export",
+          target.format,
+          `${manifestEntries.length} 種${multiScale ? `（${target.scales.map((s) => `${s}x`).join(",")}）` : ""}`,
+          target.out,
+        ]);
+      }
+    }
+  } finally {
+    if (session) await (session as RenderSession).close();
+  }
+
+  const budgetReport = hasBudget(config.budget) ? evaluateBudget(budgetSubjects, config.budget) : null;
+  if (budgetReport) warningCount += budgetReport.violations.length;
+
+  const elapsed = ((performance.now() - started) / 1000).toFixed(2);
+  console.log(`build ${basename(config.configPath)}（${elapsed} 秒、キャッシュヒット ${cacheHits} 件 / 再描画 ${renderedCount} 件${warningCount > 0 ? ` / 警告 ${warningCount} 件` : ""}）`);
+  console.log(formatTable([["target", "kind", "format", "assets", "out"], ...summaryRows]));
+  if (budgetReport) {
+    console.log(`予算計測: 推定 VRAM 合計 ${budgetReport.totalVramMb.toFixed(2)} MB / シート PNG 合計 ${budgetReport.totalFileKb.toFixed(1)} KB`);
+    for (const v of budgetReport.violations) console.log(`  warning W_BUDGET: ${v.message}`);
+  }
+
+  if (hadError) return { code: 1, watchedFiles: [...watchedSet] };
+  if (options.strict && warningCount > 0) {
+    console.log(`--strict が指定されているため、警告 ${warningCount} 件により終了コード 1 で終わります。`);
+    return { code: 1, watchedFiles: [...watchedSet] };
+  }
+  return { code: 0, watchedFiles: [...watchedSet] };
+}
+
+function fileStamp(file: string): string {
+  try {
+    const s = statSync(file);
+    return `${s.mtimeMs}:${s.size}`;
+  } catch {
+    return "missing";
+  }
+}
+
+export async function runBuild(args: string[]): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args,
+    options: {
+      target: { type: "string", multiple: true },
+      "no-cache": { type: "boolean" },
+      "clean-cache": { type: "boolean" },
+      strict: { type: "boolean" },
+      watch: { type: "boolean" },
+    },
+    allowPositionals: true,
+  });
+
+  if (positionals.length > 1) {
+    throw new CliError("E_ARGS", "build", "設定ファイルは 1 つだけ指定してください。", USAGE);
+  }
+  const configPath = positionals[0] ?? "fxgraph.config.json";
+  const selectedTargets = values.target ?? [];
+  const useCache = values["no-cache"] !== true;
+  const strict = values.strict === true;
+  const watch = values.watch === true;
+
+  let config = parseConfigFile(configPath);
+  if (values["clean-cache"] === true) {
+    clearRenderCache(config.cacheDir);
+  }
+
+  const first = await runBuildOnce(config, selectedTargets, { useCache, strict });
+  if (!watch) return first.code;
+
+  let stopping = false;
+  const stop = (): void => {
+    stopping = true;
+  };
+  process.once("SIGINT", stop);
+  process.once("SIGTERM", stop);
+
+  let watched = first.watchedFiles;
+  let lastSnapshot = watched.map((f) => `${f}=${fileStamp(f)}`).join("\n");
+  console.log(`見張っています（${watched.length} ファイル）。変更を検知すると差分ビルドします。Ctrl+C で終わります。`);
+
+  while (!stopping) {
+    await new Promise((r) => setTimeout(r, 300));
+    if (stopping) break;
+    const current = watched.map((f) => `${f}=${fileStamp(f)}`).join("\n");
+    if (current === lastSnapshot) continue;
+    try {
+      config = parseConfigFile(configPath);
+      const next = await runBuildOnce(config, selectedTargets, { useCache, strict });
+      watched = next.watchedFiles;
+      lastSnapshot = watched.map((f) => `${f}=${fileStamp(f)}`).join("\n");
+    } catch (error) {
+      if (error instanceof CliError) {
+        console.error(formatIssue({ severity: "error", code: error.code, path: error.path, message: error.message, ...(error.hint ? { hint: error.hint } : {}) }));
+      } else {
+        throw error;
+      }
+      lastSnapshot = current;
+    }
+  }
+  console.log("見張りを終わります。");
+  return 0;
+}

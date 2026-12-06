@@ -165,6 +165,26 @@ describe("色の式の評価", () => {
     expectColor(color("mix(#000000, #ffffff, strength / 4)", 0, { strength: 2 }), [0.5, 0.5, 0.5, 1]);
   });
 
+  it("rgb と hsl は数値から色を作る（Wave 9）。0〜1 へ丸め、hsl の度数は循環する", () => {
+    expectColor(color("rgb(1, 0.5, 0)"), [1, 0.5, 0, 1]);
+    expectColor(color("rgb(-0.5, 0.25, 2)"), [0, 0.25, 1, 1]);
+    expectColor(color("hsl(0, 1, 0.5)"), [1, 0, 0, 1]);
+    expectColor(color("hsl(120, 1, 0.5)"), [0, 1, 0, 1]);
+    expectColor(color("hsl(240, 1, 0.5)"), [0, 0, 1, 1]);
+    expectColor(color("hsl(-120, 1, 0.5)"), [0, 0, 1, 1]);
+    expectColor(color("hsl(360 * 2 + 60, 1, 0.5)"), [1, 1, 0, 1]);
+    // 彩度 0 は明度の灰色、明度 0 は黒、明度 1 は白。
+    expectColor(color("hsl(180, 0, 0.4)"), [0.4, 0.4, 0.4, 1]);
+    expectColor(color("hsl(180, 1, 0)"), [0, 0, 0, 1]);
+    expectColor(color("hsl(180, 1, 1)"), [1, 1, 1, 1]);
+    // 入れ子・時間 t との組み合わせ。
+    expectColor(color("alpha(hsl(120 * t, 1, 0.5), 0.5)", 1), [0, 0.5, 0, 0.5]);
+    expectColor(color("mix(rgb(1, 0, 0), hsl(240, 1, 0.5), 0.5)"), [0.5, 0, 0.5, 1]);
+    // NaN / Infinity は色にならない。
+    expect(color("rgb(1 / 0, 0, 0)").every(Number.isNaN)).toBe(true);
+    expect(color("hsl(sqrt(-1), 1, 0.5)").every(Number.isNaN)).toBe(true);
+  });
+
   it("量が数値にならなければ、結果も数値にならない（検証でエラーにする）", () => {
     expect(color("alpha($color, 1 / 0)").every(Number.isNaN)).toBe(true);
     expect(color("darken($color, sqrt(-1))").slice(0, 3).every(Number.isNaN)).toBe(true);
@@ -180,12 +200,14 @@ describe("色の式の誤り", () => {
     expect(problem("alpha()").message).toBe("alpha の引数の数が違います（0 個）。alpha(色, 倍率) と書きます。");
     expect(problem("hue($color)").message).toBe("hue の引数の数が違います（1 個）。hue(色, 度) と書きます。");
     expect(problem("saturate($color, 1, 2)").message).toBe("saturate の引数の数が違います（3 個）。saturate(色, 倍率) と書きます。");
+    expect(problem("rgb(1, 0.5)").message).toBe("rgb の引数の数が違います（2 個）。rgb(赤, 緑, 青) と書きます。");
+    expect(problem("hsl(120, 1)").message).toBe("hsl の引数の数が違います（2 個）。hsl(度, 彩度, 明度) と書きます。");
   });
 
   it("未知の関数には、色の関数の一覧を示す", () => {
     const unknown = problem("brighten($color, 0.2)");
     expect(unknown.pos).toBe(0);
-    expect(unknown.message).toBe('"brighten" という色の関数はありません。色の関数は mix(色, 色, 割合)、darken(色, 量)、lighten(色, 量)、alpha(色, 倍率)、hue(色, 度)、saturate(色, 倍率) です。');
+    expect(unknown.message).toBe('"brighten" という色の関数はありません。色の関数は mix(色, 色, 割合)、darken(色, 量)、lighten(色, 量)、alpha(色, 倍率)、hue(色, 度)、saturate(色, 倍率)、rgb(赤, 緑, 青)、hsl(度, 彩度, 明度) です。');
     // よくある別の呼び名には、直し方を示す。
     expect(unknown.hint).toBe('"lighten" と書く。');
     expect(problem("saturation($color, 0.5)").hint).toBe('"saturate" と書く。');
@@ -197,7 +219,7 @@ describe("色の式の誤り", () => {
   it("色の場所に数値", () => {
     expect(problem("darken(0.5, 0.2)")).toMatchObject({ pos: 7 });
     expect(problem("darken(0.5, 0.2)").message).toContain("ここには色が必要です（数値が書かれています）。");
-    expect(problem("darken(0.5, 0.2)").message).toContain('色は、色の値（"#rgb"、"#rgba"、"#rrggbb"、"#rrggbbaa"）、$名前（color の params）、色の関数（mix(色, 色, 割合)、darken(色, 量)、lighten(色, 量)、alpha(色, 倍率)、hue(色, 度)、saturate(色, 倍率)）のどれかで書きます。');
+    expect(problem("darken(0.5, 0.2)").message).toContain('色は、色の値（"#rgb"、"#rgba"、"#rrggbb"、"#rrggbbaa"）、$名前（color の params）、色の関数（mix(色, 色, 割合)、darken(色, 量)、lighten(色, 量)、alpha(色, 倍率)、hue(色, 度)、saturate(色, 倍率)、rgb(赤, 緑, 青)、hsl(度, 彩度, 明度)）のどれかで書きます。');
     expect(problem("0.5").message).toContain("ここには色が必要です");
     expect(problem("-$size").message).toContain('ここには色が必要です（"-" が書かれています）');
     expect(problem("sin(t)").message).toContain("sin は数値の関数です。ここには色が必要です。");

@@ -85,6 +85,31 @@ export class RenderSession {
     return new Uint8Array(Buffer.from(base64, "base64"));
   }
 
+  /** 1 フレームを描き、手前・奥・法線マップ（なければ null）を返す。 */
+  async renderLayers(frame: number): Promise<{ front: Uint8Array; back: Uint8Array | null; normal: Uint8Array | null }> {
+    const layers = unwrap(await this.page.evaluate((index) => globalThis.__fxgraph.renderLayers(index), frame));
+    return {
+      front: new Uint8Array(Buffer.from(layers.front, "base64")),
+      back: layers.back !== null ? new Uint8Array(Buffer.from(layers.back, "base64")) : null,
+      normal: layers.normal !== null ? new Uint8Array(Buffer.from(layers.normal, "base64")) : null,
+    };
+  }
+
+  /** 指定フレームの特定ノードの出力を描く（`--diagnose` 等の中間診断用）。 */
+  async renderNode(frame: number, nodeId: string): Promise<Uint8Array | null> {
+    const base64 = unwrap(await this.page.evaluate(([f, id]) => globalThis.__fxgraph.renderNode(f, id), [frame, nodeId] as const));
+    return base64 !== null ? new Uint8Array(Buffer.from(base64, "base64")) : null;
+  }
+
+  /** RGBA 画像を WebP バイナリへエンコードする（外部パッケージ不要・Chromium ネイティブ）。 */
+  async encodeWebp(rgba: Uint8Array, width: number, height: number, quality = 0.95): Promise<Buffer> {
+    const base64 = Buffer.from(rgba.buffer, rgba.byteOffset, rgba.byteLength).toString("base64");
+    const encoded = unwrap(
+      await this.page.evaluate(([data, w, h, q]) => globalThis.__fxgraph.encodeWebp(data, w, h, q), [base64, width, height, quality] as const),
+    );
+    return Buffer.from(encoded, "base64");
+  }
+
   async close(): Promise<void> {
     await this.browser.close();
   }

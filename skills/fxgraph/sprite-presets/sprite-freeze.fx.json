@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "description": "スプライト凍結加工。キャラを氷色へ寄せ、霜の結晶と青い縁取りを重ねて小刻みに震わせる",
+  "canvas": { "size": [24, 24], "frames": 8, "fps": 12, "loop": true },
+  "params": {
+    "iceColor": { "type": "color", "value": "#7be3ff", "label": "氷の色" },
+    "rimColor": { "type": "color", "value": "#d8f8ff", "label": "霜の縁取り色" },
+    "freeze": { "type": "number", "value": 0.55, "min": 0.1, "max": 0.9, "label": "凍結の強さ" }
+  },
+  "nodes": {
+    "sprite": { "type": "image.load", "path": "assets/slime.png" },
+    "shiver": {
+      "type": "transform.affine",
+      "in": "sprite",
+      "translate": ["0.03 * sin(TAU * t * 4)", "0"]
+    },
+    "tint": { "type": "color.fill", "in": "shiver", "color": "$iceColor", "amount": "$freeze" },
+    "frost": { "type": "noise.voronoi", "scale": 7, "mode": "edge", "seed": 5 },
+    "frostTint": { "type": "color.ramp", "in": "frost", "stops": [[0, "#ffffffcc"], [0.35, "#7be3ff66"], [1, "#00000000"]] },
+    "frostClipped": { "type": "composite.mask", "in": "frostTint", "mask": "shiver" },
+    "iced": { "type": "composite.blend", "a": "tint", "b": "frostClipped", "mode": "screen" },
+    "edged": { "type": "filter.outline", "in": "iced", "widthPx": 1, "color": "$rimColor", "shape": "diamond" },
+    "out": { "type": "output.spritesheet", "in": "edged" }
+  }
+}

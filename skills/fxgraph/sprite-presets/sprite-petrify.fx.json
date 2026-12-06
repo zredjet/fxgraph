@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "description": "スプライト石化加工。彩度を落として石の色調へ変え、ひび割れ模様と暗い輪郭を加える",
+  "canvas": { "size": [24, 24], "frames": 8, "fps": 12, "loop": true },
+  "params": {
+    "stoneColor": { "type": "color", "value": "#8b8f99", "label": "石の色" },
+    "outlineColor": { "type": "color", "value": "#2d3138", "label": "輪郭の色" }
+  },
+  "nodes": {
+    "sprite": { "type": "image.load", "path": "assets/slime.png" },
+    "desat": { "type": "color.hsv", "in": "sprite", "saturation": 0.1, "value": "0.88 + 0.06 * sin(TAU * t)" },
+    "stone": { "type": "color.fill", "in": "desat", "color": "$stoneColor", "amount": 0.5 },
+    "cracks": { "type": "noise.voronoi", "scale": 5, "mode": "edge", "seed": 12 },
+    "crackDark": { "type": "color.ramp", "in": "cracks", "stops": [[0, "#1f2228cc"], [0.22, "#00000000"], [1, "#00000000"]] },
+    "crackClipped": { "type": "composite.mask", "in": "crackDark", "mask": "sprite" },
+    "cracked": { "type": "composite.blend", "a": "stone", "b": "crackClipped", "mode": "normal" },
+    "edged": { "type": "filter.outline", "in": "cracked", "widthPx": 1, "color": "$outlineColor", "shape": "round" },
+    "out": { "type": "output.spritesheet", "in": "edged" }
+  }
+}

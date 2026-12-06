@@ -5,6 +5,7 @@ export default defineNode({
   summary: "アニメーション GIF を書き出す。動きの確認や、人に見せるときに使う。256 色に減色されるので、ゲームに組み込む素材には output.spritesheet を使う",
   inputs: {
     in: { doc: "出力する画像。ほかの出力ノードと同じノードをつなぐ" },
+    back: { optional: true, doc: "奥の絵（任意）。キャラクターの後ろに敷く層を同時に書き出すときにつなぐ" },
   },
   params: {
     scale: p.int({ default: 2, hardMin: 1, hardMax: 8, doc: "拡大する倍率（整数倍に拡大する。最近傍）" }),

@@ -1,0 +1,94 @@
+{
+  "version": 1,
+  "description": "結晶スターが光学フレアを放ちながらボロノイ破片へ砕け散る見本（shape.star・distort.shatter・filter.lensFlare）",
+  "canvas": { "size": [128, 128], "frames": 12, "fps": 20, "loop": false },
+  "params": {
+    "coreColor": { "type": "color", "value": "#48d8ff", "label": "結晶の色" },
+    "flareColor": { "type": "color", "value": "#9ae8ff", "label": "フレアの色" },
+    "cells": { "type": "number", "value": 6, "min": 3, "max": 12, "label": "破片の細かさ" }
+  },
+  "variants": {
+    "gold": { "coreColor": "#ffb830", "flareColor": "#ffe98a" },
+    "crimson": { "coreColor": "#ff3b6b", "flareColor": "#ff9ab8" }
+  },
+  "events": [
+    { "frame": 2, "name": "shatter_impact", "comment": "結晶が砕け始める瞬間" }
+  ],
+  "clips": [
+    { "name": "charge", "from": 0, "to": 2 },
+    { "name": "shatter", "from": 3, "to": 11 }
+  ],
+  "nodes": {
+    "crystal": {
+      "type": "shape.star",
+      "center": [0.5, 0.5],
+      "points": 6,
+      "outerRadius": { "keys": [[0, 0.08], [0.22, 0.25, "outBack"], [1, 0.25]] },
+      "innerRadius": { "keys": [[0, 0.04], [0.22, 0.13, "outBack"], [1, 0.13]] },
+      "rotation": { "from": -15, "to": 12, "end": 0.25, "ease": "outQuad" },
+      "sharpness": 0.28,
+      "softness": 0.008
+    },
+    "colored": { "type": "color.fill", "in": "crystal", "color": "$coreColor" },
+    "beveled": {
+      "type": "filter.bevel",
+      "in": "colored",
+      "widthPx": 3.5,
+      "angle": -135,
+      "elevation": 42,
+      "strength": 1.35,
+      "highlight": "#eefaff",
+      "shadow": "#0c2244",
+      "specular": 0.85,
+      "shininess": 26
+    },
+    "shattered": {
+      "type": "distort.shatter",
+      "in": "beveled",
+      "cells": "$cells",
+      "progress": { "keys": [[0, 0], [0.2, 0, "outQuad"], [0.95, 0.92, "outCubic"], [1, 1]] },
+      "spread": 0.15,
+      "gravity": 0.05,
+      "spin": 200,
+      "center": [0.5, 0.5],
+      "edgeGap": { "keys": [[0, 0], [0.18, 0.02], [0.5, 0.06], [1, 0.08]] },
+      "fade": 0.95,
+      "seed": 5
+    },
+    "glint": {
+      "type": "shape.star",
+      "center": [0.5, 0.5],
+      "points": 4,
+      "outerRadius": { "keys": [[0, 0.02], [0.2, 0.3, "outExpo"], [0.45, 0.04, "inQuad"], [1, 0.01]] },
+      "innerRadius": { "keys": [[0, 0.01], [0.2, 0.045, "outExpo"], [0.45, 0.01], [1, 0.002]] },
+      "sharpness": 0.72,
+      "softness": 0.012
+    },
+    "glintTint": { "type": "color.fill", "in": "glint", "color": "$flareColor" },
+    "glintFade": {
+      "type": "color.opacity",
+      "in": "glintTint",
+      "opacity": { "keys": [[0, 0], [0.18, 0.92, "outQuad"], [0.48, 0, "inQuad"], [1, 0]] }
+    },
+    "merged": { "type": "composite.blend", "a": "shattered", "b": "glintFade", "mode": "screen" },
+    "flared": {
+      "type": "filter.lensFlare",
+      "in": "merged",
+      "threshold": 0.55,
+      "intensity": { "keys": [[0, 0.1], [0.2, 1.05, "outCubic"], [0.55, 0.22, "outQuad"], [1, 0]] },
+      "streakLength": 0.24,
+      "streakAngle": 0,
+      "rays": 4,
+      "ghosts": 2,
+      "ghostSpread": 0.55,
+      "tint": "$flareColor"
+    },
+    "tonemapped": { "type": "color.tonemap", "in": "flared", "mode": "aces", "exposure": 1.0 },
+    "endFade": {
+      "type": "color.opacity",
+      "in": "tonemapped",
+      "opacity": { "keys": [[0, 1], [0.78, 1], [1, 0, "inQuad"]] }
+    },
+    "out": { "type": "output.spritesheet", "in": "endFade" }
+  }
+}

@@ -29,7 +29,24 @@ describe("問題のないグラフ", () => {
     const result = compileGraph(base() as JsonValue, registry);
     expect(result.issues).toEqual([]);
     expect(result.graph?.order).toEqual(["circle"]);
-    expect(result.graph?.canvas).toEqual({ width: 32, height: 32, frames: 4, fps: 24, loop: false });
+    expect(result.graph?.canvas).toEqual({ width: 32, height: 32, frames: 4, fps: 24, loop: false, anchor: [0.5, 0.5] });
+  });
+
+  it("canvas.anchor を指定できる（0〜1 の UV）", () => {
+    const graph = base();
+    graph.canvas.anchor = [0.5, 0.85];
+    const result = compileGraph(graph as JsonValue, registry);
+    expect(result.issues).toEqual([]);
+    expect(result.graph?.canvas.anchor).toEqual([0.5, 0.85]);
+  });
+
+  it("canvas.anchor が範囲外や型違いなら E_CANVAS", () => {
+    const badRange = base();
+    badRange.canvas.anchor = [0.5, 1.2];
+    expect(find(check(badRange), "E_CANVAS").path).toBe("canvas.anchor");
+    const badType = base();
+    badType.canvas.anchor = "bottom";
+    expect(find(check(badType), "E_CANVAS").path).toBe("canvas.anchor");
   });
 
   it("省略したパラメータは既定値になる", () => {
@@ -395,14 +412,14 @@ describe("メッセージだけで直せるようにする", () => {
     const graph = base();
     graph.nodes.circle = { type: "shape.ring", thickness: 0.05 };
     const issue = find(check(graph), "E_UNKNOWN_KEY");
-    expect(issue.message).toBe('ノード "circle"（shape.ring）に "thickness" というパラメータはありません。使えるのは center、radius、width、softness、arcStart、arcLength、taper、comment です。');
+    expect(issue.message).toBe('ノード "circle"（shape.ring）に "thickness" というパラメータはありません。使えるのは center、radius、width、softness、arcStart、arcLength、taper、taperSide、comment、disabled です。');
     expect(issue.hint).toBeUndefined();
   });
 
   it("未知の type に近い候補がなければ、同じカテゴリの種類を出す", () => {
     const graph = base();
-    graph.nodes.circle = { type: "shape.blob" };
-    expect(find(check(graph), "E_UNKNOWN_TYPE").message).toBe('"shape.blob" というノードの種類はありません。"shape." で始まる種類は shape.circle、shape.ring、shape.rect、shape.polygon、shape.line です。');
+    graph.nodes.circle = { type: "shape.cloud" };
+    expect(find(check(graph), "E_UNKNOWN_TYPE").message).toBe('"shape.cloud" というノードの種類はありません。"shape." で始まる種類は shape.circle、shape.ring、shape.arc、shape.rect、shape.polygon、shape.star、shape.line、shape.bolt、shape.curve です。');
   });
 
   it("途中までしか書いていない type にも候補を示す。出力ノードがないとは重ねて言わない", () => {
@@ -482,5 +499,223 @@ describe("メッセージだけで直せるようにする", () => {
     const issue = find(check(graph), "E_ANIM");
     expect(issue.message).toBe("時刻が昇順に並んでいません（0.6 の後に 0.5）。キーは時刻（0〜1）の小さい順に書きます。");
     expect(issue.hint).toBeUndefined();
+  });
+
+  it("2 層出力（output.*.back）: back につながるノードも到達可能になり、共通の上流は 1 回だけ並べる", () => {
+    const graph = base();
+    graph.nodes.shared = { type: "shape.circle", radius: 0.3 };
+    graph.nodes.front = { type: "color.fill", in: "shared", color: "#ff0000" };
+    graph.nodes.back = { type: "color.fill", in: "shared", color: "#0000ff" };
+    graph.nodes.out = { type: "output.spritesheet", in: "front", back: "back" };
+    delete graph.nodes.circle;
+    const compiled = compileGraph(graph, registry);
+    expect(compiled.issues).toEqual([]);
+    expect(compiled.graph).not.toBeNull();
+    expect(compiled.graph!.source).toBe("front");
+    expect(compiled.graph!.backSource).toBe("back");
+    expect(compiled.graph!.order.filter((id) => id === "shared")).toHaveLength(1);
+    expect(compiled.graph!.order).toEqual(expect.arrayContaining(["shared", "front", "back"]));
+  });
+
+  it("2 層出力: 複数の出力ノードの back が食い違えば E_OUTPUT、存在しない ID は E_BAD_REF", () => {
+    const graph = base();
+    graph.nodes.backNode = { type: "shape.rect" };
+    graph.nodes.out = { type: "output.spritesheet", in: "circle", back: "backNode" };
+    graph.nodes.gif = { type: "output.gif", in: "circle" };
+    expect(codes(graph)).toEqual(["E_OUTPUT"]);
+
+    graph.nodes.gif = { type: "output.gif", in: "circle", back: "backNode" };
+    expect(codes(graph)).toEqual([]);
+
+    graph.nodes.out = { type: "output.spritesheet", in: "circle", back: "missing" };
+    graph.nodes.gif = { type: "output.gif", in: "circle", back: "missing" };
+    expect(codes(graph)).toEqual(["E_BAD_REF", "E_BAD_REF"]);
+  });
+
+  it("color.paletteSwap: from と to の色数が合わないか 32 色を超えると E_RANGE", () => {
+    const graph = base();
+    graph.nodes.swap = { type: "color.paletteSwap", in: "circle", from: ["#ff0000", "#00ff00"], to: ["#0000ff", "#ffff00", "#ff00ff"] };
+    graph.nodes.out = { type: "output.spritesheet", in: "swap" };
+    const mismatch = find(check(graph), "E_RANGE");
+    expect(mismatch.message).toContain("from（2 色）と to（3 色）");
+
+    const many = Array.from({ length: 33 }, () => "#ffffff");
+    graph.nodes.swap = { type: "color.paletteSwap", in: "circle", from: many, to: many };
+    expect(codes(graph)).toEqual(["E_RANGE", "E_RANGE"]);
+
+    // 正常: 色の式も to に書ける。
+    graph.params = { accent: "#ee4466" };
+    graph.nodes.swap = { type: "color.paletteSwap", in: "circle", from: ["#44cc66", "#228844"], to: ["$accent", "darken($accent, 0.3)"] };
+    expect(codes(graph)).toEqual([]);
+  });
+
+  it("output.apng と image.load.cell の検証が通る", () => {
+    const graph = base();
+    graph.nodes.out = { type: "output.apng", in: "circle", scale: 2, repeat: false };
+    expect(codes(graph)).toEqual([]);
+
+    const sprite = {
+      version: 1,
+      canvas: { size: [16, 16], frames: 4 },
+      nodes: {
+        img: { type: "image.load", path: "hero.png", columns: 4, cell: "floor(pingpong(t * 2) * 3)" },
+        out: { type: "output.apng", in: "img" },
+      },
+    };
+    expect(compileGraph(sprite, registry).issues).toEqual([]);
+  });
+
+  it("Wave 11: events・variants・groups・frameDurations・disabled・output.*.normal を検証する", () => {
+    const valid = {
+      version: 1,
+      canvas: { size: [64, 64], frames: 4, fps: 24, frameDurations: [1, 2, 1.5, 1] },
+      params: { color: "#ff8800", power: 1 },
+      variants: { ice: { color: "#38e8ff", power: 1.4 } },
+      events: [
+        { frame: 1, name: "hit", comment: "ヒット" },
+        { frame: 3, name: "end" },
+      ],
+      groups: { core: { label: "中心", color: "#4f8cff", nodes: ["circle", "tint"] } },
+      nodes: {
+        circle: { type: "shape.circle" },
+        tint: { type: "color.fill", in: "circle", color: "$color", disabled: true },
+        glow: { type: "filter.glow", in: "tint", strength: "$power" },
+        norm: { type: "filter.normalMap", in: "glow" },
+        out: { type: "output.spritesheet", in: "glow", normal: "norm", dedupe: true, webp: true },
+      },
+    };
+    const res = compileGraph(valid as JsonValue, registry);
+    expect(res.issues).toEqual([]);
+    expect(res.graph!.events).toEqual([
+      { frame: 1, name: "hit", comment: "ヒット" },
+      { frame: 3, name: "end" },
+    ]);
+    expect(res.graph!.variants).toEqual({ ice: { color: "#38e8ff", power: 1.4 } });
+    expect(res.graph!.groups).toEqual([{ id: "core", label: "中心", color: "#4f8cff", nodes: ["circle", "tint"] }]);
+    expect(res.graph!.canvas.frameDurations).toEqual([1, 2, 1.5, 1]);
+    expect(res.graph!.nodes.tint!.disabled).toBe(true);
+    expect(res.graph!.normalSource).toBe("norm");
+
+    // 長さ違いの frameDurations と範囲外のイベントフレームはそれぞれエラー。
+    expect(
+      compileGraph(
+        {
+          ...valid,
+          canvas: { size: [64, 64], frames: 4, frameDurations: [1, 1] },
+        } as JsonValue,
+        registry,
+      ).issues.map((i) => i.code),
+    ).toContain("E_CANVAS");
+    expect(
+      compileGraph(
+        {
+          ...valid,
+          events: [{ frame: 4, name: "oob" }],
+        } as JsonValue,
+        registry,
+      ).issues.map((i) => i.code),
+    ).toContain("E_EVENT_FRAME");
+
+    // 出力ノードへの disabled は未知のキーエラー。
+    expect(
+      compileGraph(
+        {
+          version: 1,
+          canvas: { size: [64, 64], frames: 4 },
+          nodes: {
+            circle: { type: "shape.circle" },
+            out: { type: "output.spritesheet", in: "circle", disabled: true },
+          },
+        },
+        registry,
+      ).issues.map((i) => i.code),
+    ).toContain("E_UNKNOWN_KEY");
+
+    // 存在しない param を上書きする variant はエラー。
+    expect(
+      compileGraph(
+        {
+          version: 1,
+          canvas: { size: [64, 64], frames: 4 },
+          params: { color: "#ff8800" },
+          variants: { bad: { missing: 1 } },
+          nodes: {
+            circle: { type: "shape.circle" },
+            tint: { type: "color.fill", in: "circle", color: "$color" },
+            out: { type: "output.spritesheet", in: "tint" },
+          },
+        },
+        registry,
+      ).issues.map((i) => i.code),
+    ).toContain("E_VARIANT_PARAM");
+  });
+
+  it("Wave 12: clips・spring・カスタム cubic-bezier の検証", () => {
+    const valid = compileGraph(
+      {
+        version: 1,
+        canvas: { size: [64, 64], frames: 12 },
+        clips: [
+          { name: "intro", from: 0, to: 3 },
+          { name: "loop", from: 4, to: 8, loop: true },
+          { name: "outro", from: 9, to: 11 },
+        ],
+        nodes: {
+          circle: {
+            type: "shape.circle",
+            radius: { from: 0.1, to: 0.4, ease: [0.22, 1, 0.36, 1] },
+            softness: { keys: [[0, 0.01, "spring"], [1, 0.05]] },
+          },
+          out: { type: "output.spritesheet", in: "circle" },
+        },
+      },
+      registry,
+    );
+    expect(valid.issues).toEqual([]);
+    expect(valid.graph?.clips).toEqual([
+      { name: "intro", from: 0, to: 3, loop: false },
+      { name: "loop", from: 4, to: 8, loop: true },
+      { name: "outro", from: 9, to: 11, loop: false },
+    ]);
+
+    // 範囲外・逆転・重複クリップ名・範囲外 cubic-bezier はエラー。
+    expect(
+      compileGraph(
+        {
+          version: 1,
+          canvas: { size: [64, 64], frames: 8 },
+          clips: [{ name: "bad", from: 5, to: 3 }],
+          nodes: { c: { type: "shape.circle" }, out: { type: "output.spritesheet", in: "c" } },
+        },
+        registry,
+      ).issues.map((i) => i.code),
+    ).toContain("E_CLIP_RANGE");
+    expect(
+      compileGraph(
+        {
+          version: 1,
+          canvas: { size: [64, 64], frames: 8 },
+          clips: [
+            { name: "dup", from: 0, to: 3 },
+            { name: "dup", from: 4, to: 7 },
+          ],
+          nodes: { c: { type: "shape.circle" }, out: { type: "output.spritesheet", in: "c" } },
+        },
+        registry,
+      ).issues.map((i) => i.code),
+    ).toContain("E_CLIP_DUPLICATE");
+    expect(
+      compileGraph(
+        {
+          version: 1,
+          canvas: { size: [64, 64], frames: 8 },
+          nodes: {
+            c: { type: "shape.circle", radius: { from: 0.1, to: 0.3, ease: [1.5, 0, 0.5, 1] } },
+            out: { type: "output.spritesheet", in: "c" },
+          },
+        },
+        registry,
+      ).issues.map((i) => i.code),
+    ).toContain("E_ANIM");
   });
 });

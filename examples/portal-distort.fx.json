@@ -1,0 +1,177 @@
+{
+  "version": 1,
+  "description": "遠近パースで床へ寝かせた魔法陣が波紋とレンズ収縮で脈打ち、円周から光の粒が昇るループ素材（distort.perspective・distort.pinch・distort.wave の見本）",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 16, "loop": true },
+  "params": {
+    "color": { "type": "color", "value": "#4de2ff", "label": "魔法陣の色" },
+    "tilt": { "type": "number", "value": 58, "min": 25, "max": 70, "label": "奥へ倒す角度" }
+  },
+  "nodes": {
+    "outerRing": {
+      "type": "shape.ring",
+      "center": [0.5, 0.5],
+      "radius": 0.36,
+      "width": 0.028,
+      "softness": 0.008
+    },
+    "innerRing": {
+      "type": "shape.ring",
+      "center": [0.5, 0.5],
+      "radius": 0.25,
+      "width": 0.018,
+      "softness": 0.006
+    },
+    "star": {
+      "type": "shape.polygon",
+      "center": [0.5, 0.5],
+      "sides": 6,
+      "radius": 0.33,
+      "star": 0.48,
+      "rotate": "60 * t",
+      "softness": 0.008
+    },
+    "starHole": {
+      "type": "shape.polygon",
+      "center": [0.5, 0.5],
+      "sides": 6,
+      "radius": 0.28,
+      "star": 0.44,
+      "rotate": "60 * t",
+      "softness": 0.008
+    },
+    "starFrame": {
+      "type": "composite.mask",
+      "in": "star",
+      "mask": "starHole",
+      "invert": true
+    },
+    "coreNoise": {
+      "type": "noise.fbm",
+      "scale": 4,
+      "octaves": 3,
+      "tile": true,
+      "evolve": "t",
+      "evolveLoop": 1,
+      "seed": 9
+    },
+    "coreDisc": {
+      "type": "shape.circle",
+      "center": [0.5, 0.5],
+      "radius": 0.32,
+      "softness": 0.12
+    },
+    "coreTex": {
+      "type": "composite.mask",
+      "in": "coreNoise",
+      "mask": "coreDisc"
+    },
+    "coreDim": {
+      "type": "color.opacity",
+      "in": "coreTex",
+      "opacity": 0.55
+    },
+    "flatMagic": {
+      "type": "composite.layers",
+      "in1": "coreDim",
+      "in2": "starFrame",
+      "in3": "innerRing",
+      "in4": "outerRing",
+      "mode": "max"
+    },
+    "rippled": {
+      "type": "distort.wave",
+      "in": "flatMagic",
+      "mode": "ripple",
+      "amplitude": 0.014,
+      "frequency": 7,
+      "phase": "t",
+      "center": [0.5, 0.5]
+    },
+    "pinched": {
+      "type": "distort.pinch",
+      "in": "rippled",
+      "center": [0.5, 0.5],
+      "radius": 0.44,
+      "strength": "-0.15 + 0.22 * sin(t * TAU)",
+      "falloff": 1.6
+    },
+    "magicColor": {
+      "type": "color.ramp",
+      "in": "pinched",
+      "stops": [[0, "#00000000"], [0.3, "darken(hue($color, 45), 0.5)"], [0.7, "$color"], [1, "#ffffff"]]
+    },
+    "groundPlane": {
+      "type": "distort.perspective",
+      "in": "magicColor",
+      "tiltX": "$tilt",
+      "fov": 1.45,
+      "pivot": [0.5, 0.5],
+      "scale": 0.92
+    },
+    "placed": {
+      "type": "transform.affine",
+      "in": "groundPlane",
+      "translate": [0, 0.16]
+    },
+    "mote": {
+      "type": "shape.circle",
+      "center": [0.5, 0.5],
+      "radius": 0.022,
+      "softness": 0.01
+    },
+    "risingMotes": {
+      "type": "particle.emit",
+      "in": "mote",
+      "count": 18,
+      "origin": [0.5, 0.66],
+      "area": [0.64, 0.2],
+      "emitShape": "ring",
+      "direction": -90,
+      "spread": 16,
+      "distance": 0.44,
+      "distanceJitter": 0.35,
+      "life": 0.65,
+      "stagger": 1,
+      "ease": "outQuad",
+      "scaleStart": 0.7,
+      "scaleEnd": 0.2,
+      "scalePeak": 0.3,
+      "fadeIn": 0.15,
+      "fadeOut": 0.4,
+      "twinkle": 0.45,
+      "edgeFade": 0.08,
+      "colorOverLife": [[0, "#ffffff"], [0.4, "$color"], [1, "darken(hue($color, 50), 0.35)"]],
+      "mode": "add",
+      "seed": 4
+    },
+    "merged": {
+      "type": "composite.blend",
+      "a": "placed",
+      "b": "risingMotes",
+      "mode": "add"
+    },
+    "backdrop": {
+      "type": "filter.glow",
+      "in": "merged",
+      "radiusPx": 5,
+      "strength": 0.85,
+      "color": "#16204a",
+      "mode": "only"
+    },
+    "glow": {
+      "type": "filter.glow",
+      "in": "merged",
+      "radiusPx": 4,
+      "strength": 0.6,
+      "color": "$color",
+      "mode": "behind"
+    },
+    "final": {
+      "type": "composite.blend",
+      "a": "backdrop",
+      "b": "glow",
+      "mode": "normal"
+    },
+    "out": { "type": "output.spritesheet", "in": "final", "columns": 4 }
+  }
+}

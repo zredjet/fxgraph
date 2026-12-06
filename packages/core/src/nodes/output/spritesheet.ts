@@ -5,7 +5,9 @@ export default defineNode({
   type: "output.spritesheet",
   summary: "最終出力。in の画像を全フレーム並べたスプライトシート（PNG）と、各フレームの位置を書いた JSON にする。並べ方、余白、拡大、アルファの形式を選べる",
   inputs: {
-    in: { doc: "出力する画像" },
+    in: { doc: "出力する画像（2 層出力のときは手前の絵）" },
+    back: { optional: true, doc: "奥の絵（任意）。キャラクターの後ろに敷く層を同時に書き出すときにつなぐ" },
+    normal: { optional: true, doc: "法線マップ（任意）。filter.normalMap の出力をつなぐと、in と完全に同じトリム矩形・アトラス配置で同期ペア書き出しする" },
   },
   params: {
     columns: p.int({ default: 0, hardMin: 0, max: 16, doc: "列数。0 は自動（フレーム数の平方根の切り上げ）。フレーム数以上にすると横 1 列、1 にすると縦 1 列" }),
@@ -13,7 +15,11 @@ export default defineNode({
     marginPx: p.int({ default: 0, hardMin: 0, max: 16, unit: "px", doc: "外周の余白（px）。拡大しても変わらない" }),
     scale: p.int({ default: 1, hardMin: 1, hardMax: 16, doc: "拡大する倍率（フレームを整数倍に拡大する。最近傍）。ドット絵を大きく書き出すときに使う" }),
     premultiplied: p.bool({ default: false, doc: "乗算済みアルファ（プリマルチプライド）。書き出す PNG の色を、その画素のアルファを掛けた値にする。絵の見た目と透明度は変えない（色の持ち方だけが変わる）。取り込み先がその形式を求めるときだけ使う" }),
-    powerOfTwo: p.bool({ default: false, doc: "2 のべき乗に切り上げる（シートの幅と高さ）。増えた分は右と下の透明な余白になる" }),
+    additive: p.bool({ default: false, doc: "加算合成用（黒背景、アルファなし）。透明な背景を黒に焼き込んだ不透明な画像として書き出す。ゲーム側で加算合成（Godot の BLEND_MODE_ADD、Phaser / PixiJS の add）として再生する発光エフェクトに使う" }),
+    trim: p.bool({ default: false, doc: "余白の切り詰め（トリミング）。フレームごとの透明（加算合成用では黒）な余白を削ってシートを小さく詰める。元の位置は sheet.json の sourceRects、TexturePacker の spriteSourceSize、Godot の AtlasTexture.margin に記録する" }),
+    dedupe: p.bool({ default: false, doc: "重複フレームの共有（デデュープ）。内容が完全に一致するフレームをシート上に 1 回だけ配置し、rects で同じ矩形を参照して面積を削減する" }),
+    webp: p.bool({ default: false, doc: "WebP も出力。PNG に加えて *.sheet.webp も書き出す（Web 向けの容量削減）" }),
+    powerOfTwo: p.bool({ default: false, doc: "2 のべき乗に切り上げる（シートの幅と高さ）。増えた分は右と下の余白になる" }),
   },
   output: true,
   check({ canvas, params }) {

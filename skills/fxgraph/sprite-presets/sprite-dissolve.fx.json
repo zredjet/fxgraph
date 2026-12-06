@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "description": "スプライト消滅ディゾルブ加工。ノイズの縁が光りながら燃え尽きるように消える演出",
+  "canvas": { "size": [24, 24], "frames": 12, "fps": 16, "loop": false },
+  "params": {
+    "edgeColor": { "type": "color", "value": "#ff8826", "label": "焼失エッジの色" }
+  },
+  "events": [
+    { "frame": 6, "name": "half", "comment": "半分消滅" }
+  ],
+  "nodes": {
+    "sprite": { "type": "image.load", "path": "assets/slime.png" },
+    "dissolved": {
+      "type": "filter.dissolve",
+      "in": "sprite",
+      "amount": { "keys": [[0, 1], [0.08, 0, "outQuad"], [0.95, 1, "inQuad"], [1, 1]] },
+      "softness": 0.08,
+      "edgeWidth": 0.16,
+      "edgeColor": "$edgeColor",
+      "scale": 5,
+      "seed": 4
+    },
+    "out": { "type": "output.spritesheet", "in": "dissolved" }
+  }
+}

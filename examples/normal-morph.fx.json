@@ -1,0 +1,76 @@
+{
+  "version": 1,
+  "description": "膨張・収縮シルエットと接線空間法線マップの生成（filter.morphology と filter.normalMap の例）",
+  "canvas": {
+    "size": [128, 128],
+    "frames": 12,
+    "fps": 24,
+    "loop": true
+  },
+  "params": {
+    "bevel": { "type": "number", "value": 5, "min": 1, "max": 12, "label": "ベベル幅" },
+    "strength": { "type": "number", "value": 1.6, "min": 0.4, "max": 3.5, "label": "凹凸の強さ" },
+    "pulse": { "type": "number", "value": 2.5, "min": 0, "max": 5, "label": "膨張の振れ幅" }
+  },
+  "nodes": {
+    "outer_shape": {
+      "type": "shape.polygon",
+      "center": [0.5, 0.5],
+      "sides": 8,
+      "radius": 0.29,
+      "rotate": 22.5,
+      "softness": 0.008
+    },
+    "outer_gray": {
+      "type": "color.fill",
+      "in": "outer_shape",
+      "color": "#707070"
+    },
+    "outer": {
+      "type": "filter.morphology",
+      "in": "outer_gray",
+      "mode": "dilate",
+      "radiusPx": "$pulse * (0.5 - 0.5 * cos(t * TAU))",
+      "shape": "circle"
+    },
+    "inner_shape": {
+      "type": "shape.polygon",
+      "center": [0.5, 0.5],
+      "sides": 4,
+      "radius": 0.19,
+      "star": 0.65,
+      "rotate": "90 * t",
+      "softness": 0.006
+    },
+    "inner_gray": {
+      "type": "color.fill",
+      "in": "inner_shape",
+      "color": "#d8d8d8"
+    },
+    "inner": {
+      "type": "filter.morphology",
+      "in": "inner_gray",
+      "mode": "erode",
+      "radiusPx": "1.5 * (0.5 - 0.5 * cos(t * TAU))",
+      "shape": "diamond"
+    },
+    "height_map": {
+      "type": "composite.blend",
+      "a": "outer",
+      "b": "inner",
+      "mode": "normal"
+    },
+    "normal": {
+      "type": "filter.normalMap",
+      "in": "height_map",
+      "bevelPx": "$bevel",
+      "strength": "$strength",
+      "channel": "luma",
+      "keepAlpha": true
+    },
+    "out": {
+      "type": "output.spritesheet",
+      "in": "normal"
+    }
+  }
+}

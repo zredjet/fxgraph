@@ -5,9 +5,11 @@ import {
   Background,
   BackgroundVariant,
   Handle,
+  MiniMap,
   Position,
   ReactFlow,
   ReactFlowProvider,
+  ViewportPortal,
   applyEdgeChanges,
   applyNodeChanges,
   useReactFlow,
@@ -18,18 +20,52 @@ import {
   type NodeChange,
   type NodeProps,
 } from "@xyflow/react";
-import { createContext, memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
-import { registry, type CompiledGraph } from "@fxgraph/core";
-import { autoLayout, connectInput, partPlan } from "@fxgraph/core/edit";
+import { createContext, memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { registry, type CompiledGraph, type EditorPartLibraryEntry } from "@fxgraph/core";
+import { autoLayout, connectInput, partPlan, type PasteNodeInput } from "@fxgraph/core/edit";
+import type { NodeProfile } from "@fxgraph/core/render";
 import { Badge, Button, Icon, TextField } from "../aizome/components";
-import { compiledId, editScope, issueInner, issueNode, issuePart, scopeModel, type NodeView, type PartView } from "../model/graph";
+import { compiledId, editScope, issueInner, issueNode, issuePart, relatedNodeIds, scopeModel, type FlowHighlight, type GroupView, type NodeView, type PartView } from "../model/graph";
 import { categoryLabel, shortSummary } from "../model/labels";
-import { addNodeOp, clearLayoutOp, connectOp, createPartOp, dissolvePartOp, layoutOp, removeOp, removePartOp, renameNodeOp } from "../model/ops";
+import {
+  addNodeOp,
+  cleanGraphOp,
+  clearLayoutOp,
+  connectOp,
+  createPartOp,
+  dissolvePartOp,
+  duplicateNodesOp,
+  importPartAndAddOp,
+  insertNodeOnEdgeOp,
+  layoutOp,
+  pasteNodesOp,
+  removeGroupOp,
+  removeOp,
+  removePartOp,
+  renameNodeOp,
+  setGroupOp,
+  spliceExistingNodeOnEdgeOp,
+  toggleDisableOp,
+} from "../model/ops";
+import { alignNodePositions, findDroppedEdgeTarget, type AlignBox, type AlignMode, type GraphEdgeRef } from "../model/palette";
 import { PART_PREFIX, registryFor } from "../model/parts";
-import { ImageCanvas, Layer, TransportButtons, frameCount, useFrameImage, useLayer } from "./common";
+import {
+  AnchorOverlay,
+  ImageCanvas,
+  Layer,
+  SpeedButton,
+  TransportButtons,
+  frameCount,
+  useBackFrameImage,
+  useFrameImage,
+  useLayer,
+  useNodeFrameImage,
+} from "./common";
+import { GizmoOverlay } from "./GizmoOverlay";
 import { GuideNotes, GuideOverlay, GuideToggle, useGuideView } from "./Guides";
 import { Inspector } from "./Inspector";
 import { nameProblem } from "./ParamForm";
+import { LayerSwitch, RefOverlay, RefToggle } from "./RefOverlay";
 import { SessionContext, useDoc, useEditor, usePreviewVersion, useSession, useUi, useValidSelection, type Session } from "./state";
 
 // ノードの大きさと間隔。設計キャンバスの絵と同じ（幅 148、段の間 32、同じ段のノードの間 16）。
@@ -69,6 +105,39 @@ interface CardData extends Record<string, unknown> {
 }
 type CardNode = Node<CardData, "fx">;
 
+const CLIPBOARD_KEY = "fxgraph.editor.clipboard";
+
+function writeNodeClipboard(items: readonly PasteNodeInput[]): void {
+  try {
+    localStorage.setItem(CLIPBOARD_KEY, JSON.stringify({ v: 1, items }));
+  } catch {
+    // ストレージが使えない環境では無視する。
+  }
+}
+
+function readNodeClipboard(): PasteNodeInput[] | null {
+  try {
+    const raw = localStorage.getItem(CLIPBOARD_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { v?: unknown; items?: unknown };
+    if (parsed.v !== 1 || !Array.isArray(parsed.items)) return null;
+    const valid: PasteNodeInput[] = [];
+    for (const item of parsed.items) {
+      if (typeof item !== "object" || item === null || Array.isArray(item)) continue;
+      const obj = item as { id?: unknown; raw?: unknown; position?: unknown };
+      if (typeof obj.id !== "string" || typeof obj.raw !== "object" || obj.raw === null || Array.isArray(obj.raw)) continue;
+      const pos =
+        Array.isArray(obj.position) && obj.position.length === 2 && typeof obj.position[0] === "number" && typeof obj.position[1] === "number"
+          ? ([obj.position[0], obj.position[1]] as readonly [number, number])
+          : undefined;
+      valid.push({ id: obj.id, raw: obj.raw as PasteNodeInput["raw"], ...(pos ? { position: pos } : {}) });
+    }
+    return valid.length > 0 ? valid : null;
+  } catch {
+    return null;
+  }
+}
+
 /** ノードの絵と印。ノードを作り直さずに渡すため、別に配る。 */
 interface GraphContextValue {
   thumbnails: ReadonlyMap<string, ImageData>;
@@ -88,11 +157,21 @@ interface GraphContextValue {
   failed: ReadonlySet<string>;
   /** 選んでいるノードと、線でつながっている丸（`ノード ID/入力名`、出力は `ノード ID/`）。 */
   active: ReadonlySet<string>;
+  /** 選択中ノードの上流・下流（データフローハイライト用）。 */
+  flow: FlowHighlight;
+  /** ノードが 1 つ以上選ばれているか。 */
+  hasSelection: boolean;
   /** 線を引いている間の、引き始めのノード。 */
   connecting: string | null;
   /** 線を引いている間の、つなげる入力（`ノード ID/入力名`）。 */
   targets: ReadonlySet<string>;
   editable: boolean;
+  /** ノードの無効化（バイパス）を切り替える。 */
+  onToggleDisable: (id: string, nextDisabled: boolean) => void;
+  /** プロファイラ表示 ON 時の各コンパイル済みノードの描画時間。 */
+  profiles: Readonly<Record<string, NodeProfile>> | null;
+  /** ヒートマップ正規化用の最大描画時間（ms）。 */
+  maxProfileMs: number;
 }
 
 const GraphContext = createContext<GraphContextValue | null>(null);
@@ -132,12 +211,12 @@ function GraphBody(): ReactNode {
   );
 }
 
-/** 押したときに出すメニューの中身。menu: 操作の一覧、rename: 名前を変える、make: 部品にする。 */
-type MenuMode = "menu" | "rename" | "make";
+/** 押したときに出すメニューの中身。menu: 操作の一覧、rename: 名前を変える、make: 部品にする、group: グループにまとめる。 */
+type MenuMode = "menu" | "rename" | "make" | "group";
 
 function GraphStage({ selection }: { selection: readonly string[] }): ReactNode {
   const { ui, engine } = useEditor();
-  const { frame } = useUi();
+  const { frame, showMinimap, showProfiler } = useUi();
   const doc = useDoc();
   const { model, editable, edit } = useSession();
   const flow = useReactFlow<CardNode>();
@@ -146,11 +225,18 @@ function GraphStage({ selection }: { selection: readonly string[] }): ReactNode 
   const [connecting, setConnecting] = useState<string | null>(null);
   /** ノードのメニュー。ids が 2 つ以上なら、まとめて選んだノードのメニュー。 */
   const [menu, setMenu] = useState<{ ids: string[]; x: number; y: number; mode: MenuMode } | null>(null);
+  /** 線のメニュー。mode が "insert" なら、間に挟むノードの種類を選ぶ一覧を出す。 */
+  const [edgeMenu, setEdgeMenu] = useState<{ source: string; target: string; input: string; x: number; y: number; mode: "menu" | "insert" } | null>(null);
+  /** 空白キャンバス右クリックメニュー（貼り付け用）。 */
+  const [paneMenu, setPaneMenu] = useState<{ x: number; y: number } | null>(null);
+  /** クイックノード検索ジャンプモーダル（Ctrl/Cmd+K）。 */
+  const [searchOpen, setSearchOpen] = useState(false);
   /** 部品の中を見ているなら、その場所（SPEC 14.5）。編集の操作は、scope の場所を書き換える。 */
   const inside = model.scope;
   const scope = editScope(model);
   const openedPart = inside ? model.parts.find((candidate) => candidate.name === inside.part) : undefined;
   const picked = useMemo(() => new Set(selection), [selection]);
+  const flowHighlight = useMemo(() => relatedNodeIds(model.nodes, selection), [model.nodes, selection]);
   const dragStart = useRef(new Map<string, { x: number; y: number }>());
 
   // ---- 配置 ----
@@ -214,6 +300,116 @@ function GraphStage({ selection }: { selection: readonly string[] }): ReactNode 
     [ui, flow, inPart],
   );
 
+  /** ノード検索から選んだノードへフォーカス＆中央寄せ。 */
+  const jumpToNode = useCallback(
+    (id: string): void => {
+      ui.set({ selection: [id] });
+      const pos = positions[id];
+      if (pos) {
+        const view = model.nodes.find((n) => n.id === id);
+        const h = view ? nodeHeight(shownInputs(view).length) : nodeHeight(0);
+        void flow.setCenter(pos[0] + NODE_WIDTH / 2, pos[1] + h / 2, { zoom: Math.max(flow.getZoom(), 0.9), duration: 150 });
+      }
+      setSearchOpen(false);
+    },
+    [ui, positions, model.nodes, flow],
+  );
+
+  const copyNodes = useCallback(
+    (ids: readonly string[]): boolean => {
+      const items: PasteNodeInput[] = [];
+      for (const id of ids) {
+        const node = model.nodes.find((n) => n.id === id);
+        if (!node || node.kind !== "node" || node.isOutput) continue;
+        const pos = positions[id];
+        items.push({ id: node.id, raw: node.raw, ...(pos ? { position: pos } : {}) });
+      }
+      if (items.length === 0) return false;
+      writeNodeClipboard(items);
+      return true;
+    },
+    [model.nodes, positions],
+  );
+
+  const pasteClipboard = useCallback((): boolean => {
+    if (!editable) return false;
+    const items = readNodeClipboard();
+    if (!items || items.length === 0) return false;
+    try {
+      const { op, ids } = pasteNodesOp(doc.text, items, scope);
+      if (edit(op) === null) {
+        ui.set({ selection: ids });
+        return true;
+      }
+    } catch {
+      // 貼り付けできない組み合わせ（存在しない部品など）は無視する。
+    }
+    return false;
+  }, [doc.text, edit, editable, scope, ui]);
+
+  // グラフ画面専用のキーボードショートカット（Ctrl/Cmd+K ノード検索、Ctrl/Cmd+C/V コピー/貼付、Ctrl/Cmd+D 複製、F 全体表示）。
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.defaultPrevented) return;
+      const target = event.target as HTMLElement | null;
+      const inText = target !== null && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable);
+      const lower = event.key.toLowerCase();
+
+      if ((event.metaKey || event.ctrlKey) && lower === "k") {
+        event.preventDefault();
+        setSearchOpen((open) => !open);
+        return;
+      }
+      if ((event.metaKey || event.ctrlKey) && lower === "c") {
+        if (inText) return;
+        const current = ui.getState().selection;
+        if (current.length === 0) return;
+        if (copyNodes(current)) event.preventDefault();
+        return;
+      }
+      if ((event.metaKey || event.ctrlKey) && lower === "v") {
+        if (inText || !editable) return;
+        if (pasteClipboard()) event.preventDefault();
+        return;
+      }
+      if ((event.metaKey || event.ctrlKey) && lower === "d") {
+        if (inText || !editable) return;
+        const current = ui.getState().selection.filter((id) => {
+          const node = model.nodes.find((n) => n.id === id);
+          return node !== undefined && node.kind === "node" && !node.isOutput;
+        });
+        if (current.length === 0) return;
+        event.preventDefault();
+        try {
+          const { op, ids } = duplicateNodesOp(doc.text, current, scope);
+          if (edit(op) === null) ui.set({ selection: ids });
+        } catch {
+          // 複製できない組み合わせは無視する。
+        }
+        return;
+      }
+      if (!event.metaKey && !event.ctrlKey && !event.altKey && !inText && lower === "m") {
+        if (!editable || target?.closest('[role="menu"], [role="dialog"]')) return;
+        const targets = ui.getState().selection.filter((id) => {
+          const node = model.nodes.find((n) => n.id === id);
+          return node !== undefined && node.kind === "node" && !node.isOutput;
+        });
+        if (targets.length === 0) return;
+        event.preventDefault();
+        const allDisabled = targets.every((id) => model.nodes.find((n) => n.id === id)?.disabled === true);
+        edit(toggleDisableOp(targets, !allDisabled, scope));
+        return;
+      }
+      if (!event.metaKey && !event.ctrlKey && !event.altKey && !inText && lower === "f") {
+        if (target?.closest('[role="menu"], [role="dialog"]')) return;
+        event.preventDefault();
+        fit();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [copyNodes, doc.text, edit, editable, fit, model.nodes, pasteClipboard, scope, ui]);
+
   // ---- React Flow に渡すノードと線 ----
   const derivedNodes = useMemo<CardNode[]>(
     () =>
@@ -230,6 +426,15 @@ function GraphStage({ selection }: { selection: readonly string[] }): ReactNode 
       })),
     [model.nodes, positions, picked, editable],
   );
+  const isEdgeOnFlow = useCallback(
+    (source: string, target: string): boolean => {
+      if (picked.size === 0) return false;
+      const upOrSel = (id: string): boolean => picked.has(id) || flowHighlight.upstream.has(id);
+      const downOrSel = (id: string): boolean => picked.has(id) || flowHighlight.downstream.has(id);
+      return (upOrSel(source) && upOrSel(target)) || (downOrSel(source) && downOrSel(target));
+    },
+    [picked, flowHighlight],
+  );
   const derivedEdges = useMemo<Edge[]>(
     () =>
       model.nodes.flatMap((view) =>
@@ -242,13 +447,13 @@ function GraphStage({ selection }: { selection: readonly string[] }): ReactNode 
                   target: view.id,
                   targetHandle: input,
                   deletable: editable,
-                  className: picked.has(source) || picked.has(view.id) ? "fx-edge--active" : "",
+                  className: picked.size === 0 ? "" : isEdgeOnFlow(source, view.id) ? "fx-edge--active" : "fx-edge--dimmed",
                 },
               ]
             : [],
         ),
       ),
-    [model.nodes, positions, picked, editable],
+    [model.nodes, positions, picked, isEdgeOnFlow, editable],
   );
 
   // React Flow は、ドラッグ中の位置や、測った大きさ、線の選択を、渡したノードと線に書き足していく。
@@ -323,13 +528,13 @@ function GraphStage({ selection }: { selection: readonly string[] }): ReactNode 
     const result = new Set<string>();
     for (const view of model.nodes) {
       for (const [input, source] of Object.entries(view.inputs)) {
-        if (source === null || (!picked.has(source) && !picked.has(view.id))) continue;
+        if (source === null || !isEdgeOnFlow(source, view.id)) continue;
         result.add(`${source}/`);
         result.add(`${view.id}/${input}`);
       }
     }
     return result;
-  }, [model.nodes, picked]);
+  }, [model.nodes, isEdgeOnFlow]);
   /** そのつなぎ方ができるか。循環になるつなぎ方などは、編集の操作が断る。 */
   const canConnect = useCallback(
     (source: string, target: string, input: string): boolean => {
@@ -351,16 +556,46 @@ function GraphStage({ selection }: { selection: readonly string[] }): ReactNode 
     }
     return result;
   }, [connecting, model.nodes, canConnect]);
+  const onToggleDisable = useCallback(
+    (id: string, nextDisabled: boolean): void => {
+      if (!editable) return;
+      edit(toggleDisableOp([id], nextDisabled, scope));
+    },
+    [editable, edit, scope],
+  );
+  const profiles = useMemo(() => (showProfiler ? engine.profileFrame(frame) : null), [engine, frame, version, showProfiler]);
+  const maxProfileMs = useMemo(() => {
+    if (!profiles) return 0;
+    let max = 0;
+    for (const p of Object.values(profiles)) if (p.ms > max) max = p.ms;
+    return max;
+  }, [profiles]);
   const context = useMemo<GraphContextValue>(
-    () => ({ thumbnails, outputs, out: openedPart?.out ?? null, partLabels, changed, failed, active, connecting, targets, editable }),
-    [thumbnails, outputs, openedPart?.out, partLabels, changed, failed, active, connecting, targets, editable],
+    () => ({
+      thumbnails,
+      outputs,
+      out: openedPart?.out ?? null,
+      partLabels,
+      changed,
+      failed,
+      active,
+      flow: flowHighlight,
+      hasSelection: picked.size > 0,
+      connecting,
+      targets,
+      editable,
+      onToggleDisable,
+      profiles,
+      maxProfileMs,
+    }),
+    [thumbnails, outputs, openedPart?.out, partLabels, changed, failed, active, flowHighlight, picked.size, connecting, targets, editable, onToggleDisable, profiles, maxProfileMs],
   );
 
   /** ドラッグを始めたときの位置を覚える。 */
   const rememberStart = (dragged: CardNode[]): void => {
     dragStart.current = new Map(dragged.map((node) => [node.id, node.position]));
   };
-  /** 動かしたノードの位置だけを、ファイルに書く。押しただけ（ほとんど動いていない）なら、書かない。 */
+  /** 動かしたノードの位置だけを、ファイルに書く。押しただけ（ほとんど動いていない）なら、書かない。単一の未接続ノードを既存エッジ上へ落としたら自動で間に挿入する。 */
   const writeMoved = (dragged: CardNode[]): void => {
     const moved: Record<string, [number, number]> = {};
     for (const node of dragged) {
@@ -368,7 +603,58 @@ function GraphStage({ selection }: { selection: readonly string[] }): ReactNode 
       if (!start || Math.hypot(node.position.x - start.x, node.position.y - start.y) < 2) continue;
       moved[node.id] = [node.position.x, node.position.y];
     }
-    if (Object.keys(moved).length > 0) edit(layoutOp(moved, scope));
+    const movedIds = Object.keys(moved);
+    if (movedIds.length === 0) return;
+
+    // エッジ上ドロップ自動割り込み挿入（単一の浮遊ノードのみ対象）。
+    if (movedIds.length === 1 && editable) {
+      const targetId = movedIds[0]!;
+      const card = dragged.find((n) => n.id === targetId);
+      const view = card?.data.view;
+      if (card && view && view.kind === "node" && !view.isOutput) {
+        const inputNames = Object.keys(view.inputs);
+        const primaryInput = inputNames.includes("in") ? "in" : inputNames[0];
+        const allInputsFree = inputNames.every((k) => view.inputs[k] === null);
+        const hasConsumer = model.nodes.some((n) => Object.values(n.inputs).includes(view.id));
+        if (primaryInput && allInputsFree && !hasConsumer) {
+          const boxes = new Map<string, AlignBox>();
+          for (const n of nodes) {
+            const pos = n.id === targetId ? card.position : n.position;
+            boxes.set(n.id, {
+              id: n.id,
+              x: pos.x,
+              y: pos.y,
+              width: NODE_WIDTH,
+              height: nodeHeight(shownInputs(n.data.view).length),
+            });
+          }
+          const edgeRefs: GraphEdgeRef[] = derivedEdges
+            .filter((e): e is Edge & { targetHandle: string } => typeof e.targetHandle === "string")
+            .map((e) => ({ source: e.source, target: e.target, input: e.targetHandle }));
+          const hit = findDroppedEdgeTarget(boxes.get(targetId)!, edgeRefs, boxes);
+          if (hit && canConnect(hit.source, targetId, primaryInput) && canConnect(targetId, hit.target, hit.input)) {
+            edit(spliceExistingNodeOnEdgeOp(targetId, primaryInput, hit.source, hit.target, hit.input, moved[targetId]!, scope));
+            return;
+          }
+        }
+      }
+    }
+    edit(layoutOp(moved, scope));
+  };
+
+  const selectedBoxes = useMemo<AlignBox[]>(() => {
+    if (!editable || picked.size < 2) return [];
+    const list: AlignBox[] = [];
+    for (const n of nodes) {
+      if (!picked.has(n.id) || n.data.view.kind !== "node") continue;
+      list.push({ id: n.id, x: n.position.x, y: n.position.y, width: NODE_WIDTH, height: nodeHeight(shownInputs(n.data.view).length) });
+    }
+    return list;
+  }, [editable, nodes, picked]);
+
+  const applyAlign = (mode: AlignMode): void => {
+    const next = alignNodePositions(selectedBoxes, mode);
+    if (Object.keys(next).length > 0) edit(layoutOp(next, scope));
   };
 
   // メニューを開いている間に、ノードがなくなることがある（外部の変更）。残っているノードだけを相手にする。
@@ -377,10 +663,44 @@ function GraphStage({ selection }: { selection: readonly string[] }): ReactNode 
   /** メニューを出しているノードが、部品を使っていれば、その部品の名前（定義のある部品だけ）。 */
   const menuPartName = menuIds.length === 1 ? (model.nodes.find((node) => node.id === menuId)?.part ?? null) : null;
   const menuPart = menuPartName !== null && model.parts.some((candidate) => candidate.name === menuPartName) ? menuPartName : null;
+  const menuHasOutput = menuIds.some((id) => model.nodes.find((node) => node.id === id)?.isOutput === true);
 
   return (
     <section className="fx-stage" aria-label="グラフ">
-      <Toolbar count={model.nodes.filter((node) => node.kind === "node").length} onFit={fit} />
+      <Toolbar count={model.nodes.filter((node) => node.kind === "node").length} onFit={fit} onSearch={() => setSearchOpen(true)} />
+      {selectedBoxes.length >= 2 && (
+        <div className="fx-align-bar" data-testid="graph-align-bar" role="toolbar" aria-label="選択ノードの整列">
+          <span className="fx-align-bar__label">{selectedBoxes.length} ノード選択中</span>
+          <button type="button" className="fx-tl__pill" data-testid="align-left" onClick={() => applyAlign("left")}>
+            左揃え
+          </button>
+          <button type="button" className="fx-tl__pill" data-testid="align-centerX" onClick={() => applyAlign("centerX")}>
+            横中央
+          </button>
+          <button type="button" className="fx-tl__pill" data-testid="align-right" onClick={() => applyAlign("right")}>
+            右揃え
+          </button>
+          <button type="button" className="fx-tl__pill" data-testid="align-top" onClick={() => applyAlign("top")}>
+            上揃え
+          </button>
+          <button type="button" className="fx-tl__pill" data-testid="align-centerY" onClick={() => applyAlign("centerY")}>
+            縦中央
+          </button>
+          <button type="button" className="fx-tl__pill" data-testid="align-bottom" onClick={() => applyAlign("bottom")}>
+            下揃え
+          </button>
+          {selectedBoxes.length >= 3 && (
+            <>
+              <button type="button" className="fx-tl__pill" data-testid="align-distributeH" onClick={() => applyAlign("distributeH")}>
+                横均等
+              </button>
+              <button type="button" className="fx-tl__pill" data-testid="align-distributeV" onClick={() => applyAlign("distributeV")}>
+                縦均等
+              </button>
+            </>
+          )}
+        </div>
+      )}
       {inside && openedPart && (
         <div className="fx-partbar" data-testid="part-band">
           {inside.unused ? (
@@ -433,31 +753,137 @@ function GraphStage({ selection }: { selection: readonly string[] }): ReactNode 
             }}
             onNodeContextMenu={(event, node) => {
               event.preventDefault();
+              event.stopPropagation();
               // 部品の入力（入力だけのノード）には、メニューを出さない。部品の設定で、名前を変える、消す。
               if (!editable || node.data.view.kind === "input") return;
               // まとめて選んだノードの 1 つを押したら、選んだ全部のメニュー。そうでなければ、押したノードを選ぶ。
               const current = ui.getState().selection;
               const ids = current.length > 1 && current.includes(node.id) ? [...current] : [node.id];
               if (ids.length === 1) ui.set({ selection: ids });
+              setEdgeMenu(null);
+              setPaneMenu(null);
               setMenu({ ids, x: event.clientX, y: event.clientY, mode: "menu" });
             }}
             onSelectionContextMenu={(event, chosen) => {
               event.preventDefault();
+              event.stopPropagation();
               if (!editable) return;
+              setEdgeMenu(null);
+              setPaneMenu(null);
               setMenu({ ids: chosen.map((node) => node.id), x: event.clientX, y: event.clientY, mode: "menu" });
+            }}
+            onEdgeContextMenu={(event, edge) => {
+              event.preventDefault();
+              event.stopPropagation();
+              if (!editable || edge.targetHandle == null) return;
+              setMenu(null);
+              setPaneMenu(null);
+              setEdgeMenu({ source: edge.source, target: edge.target, input: edge.targetHandle, x: event.clientX, y: event.clientY, mode: "menu" });
+            }}
+            onPaneContextMenu={(event) => {
+              event.preventDefault();
+              if (!editable || readNodeClipboard() === null) return;
+              if ((event.target as HTMLElement | null)?.closest(".react-flow__node")) return;
+              setMenu(null);
+              setEdgeMenu(null);
+              setPaneMenu({ x: event.clientX, y: event.clientY });
             }}
           >
             <Background variant={BackgroundVariant.Dots} gap={20} size={2} />
+            {showMinimap && (
+              <MiniMap
+                position="bottom-left"
+                className="fx-minimap"
+                pannable
+                zoomable
+                ariaLabel="グラフのミニマップ"
+              />
+            )}
+            {model.groups.length > 0 && (
+              <GroupFramesLayer
+                groups={model.groups}
+                nodes={nodes}
+                editable={editable}
+                onMoveGroup={(moved) => {
+                  if (Object.keys(moved).length > 0) edit(layoutOp(moved, scope));
+                }}
+                onPreviewMove={(moved) => {
+                  setNodes((current) =>
+                    current.map((node) => {
+                      const next = moved[node.id];
+                      return next ? { ...node, position: { x: next[0], y: next[1] } } : node;
+                    }),
+                  );
+                }}
+                onRenameGroup={(group, nextLabel) => {
+                  edit(setGroupOp(group.id, { label: nextLabel, ...(group.color ? { color: group.color } : {}), nodes: group.nodes }, scope));
+                }}
+                onRemoveGroup={(group) => {
+                  edit(removeGroupOp(group.id, scope));
+                }}
+              />
+            )}
           </ReactFlow>
         </GraphContext.Provider>
         <MiniPreview selection={selection} />
       </div>
+      {searchOpen && <NodeSearchModal nodes={model.nodes} onJump={jumpToNode} onClose={() => setSearchOpen(false)} />}
       {menu && menuId !== undefined && (
         <Layer point={menu} onClose={() => setMenu(null)}>
           {menu.mode === "make" ? (
             <MakePartForm ids={menuIds} onClose={() => setMenu(null)} />
+          ) : menu.mode === "group" ? (
+            <MakeGroupForm ids={menuIds} onClose={() => setMenu(null)} />
           ) : menuIds.length > 1 ? (
             <div className="fx-menu" role="menu" aria-label={`選んだ ${menuIds.length} 個のノードの操作`} style={{ width: 232 }}>
+              {!menuHasOutput && (
+                <>
+                  <button
+                    type="button"
+                    className="fx-menu__item"
+                    role="menuitem"
+                    onClick={() => {
+                      const allDisabled = menuIds.every((id) => model.nodes.find((n) => n.id === id)?.disabled === true);
+                      edit(toggleDisableOp(menuIds, !allDisabled, scope));
+                      setMenu(null);
+                    }}
+                  >
+                    {menuIds.every((id) => model.nodes.find((n) => n.id === id)?.disabled === true)
+                      ? `選んだ ${menuIds.length} 個を有効化する`
+                      : `選んだ ${menuIds.length} 個を無効化する`}
+                  </button>
+                  <button
+                    type="button"
+                    className="fx-menu__item"
+                    role="menuitem"
+                    onClick={() => {
+                      copyNodes(menuIds);
+                      setMenu(null);
+                    }}
+                  >
+                    選んだ {menuIds.length} 個をコピー（Ctrl+C）
+                  </button>
+                  <button
+                    type="button"
+                    className="fx-menu__item"
+                    role="menuitem"
+                    onClick={() => {
+                      try {
+                        const { op, ids } = duplicateNodesOp(doc.text, menuIds, scope);
+                        if (edit(op) === null) ui.set({ selection: ids });
+                      } catch {
+                        // 複製できない（出力ノードを含むなど）。
+                      }
+                      setMenu(null);
+                    }}
+                  >
+                    選んだ {menuIds.length} 個を複製する
+                  </button>
+                </>
+              )}
+              <button type="button" className="fx-menu__item" role="menuitem" data-testid="menu-make-group" onClick={() => setMenu({ ...menu, mode: "group" })}>
+                グループにまとめる
+              </button>
               {/* 部品の中に、部品は置けない（SPEC 2.6）。部品にするのは、グラフのノードだけ。 */}
               {!inside && (
                 <button type="button" className="fx-menu__item" role="menuitem" onClick={() => setMenu({ ...menu, mode: "make" })}>
@@ -508,6 +934,49 @@ function GraphStage({ selection }: { selection: readonly string[] }): ReactNode 
               <button type="button" className="fx-menu__item" role="menuitem" onClick={() => setMenu({ ...menu, mode: "rename" })}>
                 名前を変える
               </button>
+              {!menuHasOutput && (
+                <>
+                  <button
+                    type="button"
+                    className="fx-menu__item"
+                    role="menuitem"
+                    onClick={() => {
+                      const isDisabled = model.nodes.find((n) => n.id === menuId)?.disabled === true;
+                      edit(toggleDisableOp([menuId], !isDisabled, scope));
+                      setMenu(null);
+                    }}
+                  >
+                    {model.nodes.find((n) => n.id === menuId)?.disabled === true ? "有効化する（M）" : "無効化する（M）"}
+                  </button>
+                  <button
+                    type="button"
+                    className="fx-menu__item"
+                    role="menuitem"
+                    onClick={() => {
+                      copyNodes([menuId]);
+                      setMenu(null);
+                    }}
+                  >
+                    コピー（Ctrl+C）
+                  </button>
+                  <button
+                    type="button"
+                    className="fx-menu__item"
+                    role="menuitem"
+                    onClick={() => {
+                      try {
+                        const { op, ids } = duplicateNodesOp(doc.text, [menuId], scope);
+                        if (edit(op) === null) ui.set({ selection: ids });
+                      } catch {
+                        // 複製できない。
+                      }
+                      setMenu(null);
+                    }}
+                  >
+                    複製する
+                  </button>
+                </>
+              )}
               {menuPart && (
                 <button
                   type="button"
@@ -543,6 +1012,67 @@ function GraphStage({ selection }: { selection: readonly string[] }): ReactNode 
           )}
         </Layer>
       )}
+      {edgeMenu && (
+        <Layer point={edgeMenu} onClose={() => setEdgeMenu(null)}>
+          {edgeMenu.mode === "insert" ? (
+            <Palette
+              parts={model.parts}
+              inside={inside !== null}
+              onlyWithInput
+              label="間に挟むノードを選ぶ"
+              onPick={(type) => {
+                try {
+                  const { op, id } = insertNodeOnEdgeOp(doc.text, edgeMenu.target, edgeMenu.input, type, scope);
+                  if (edit(op) === null) ui.set({ selection: [id] });
+                } catch {
+                  // 間に挟めない。
+                }
+                setEdgeMenu(null);
+              }}
+              onOpen={(part) => {
+                ui.set({ openPart: { part: part.name, site: part.uses[0] ?? null }, selection: [] });
+                setEdgeMenu(null);
+              }}
+              onRemove={(part) => void edit(removePartOp(part.name))}
+            />
+          ) : (
+            <div className="fx-menu" role="menu" aria-label="線の操作" style={{ width: 184 }}>
+              <button type="button" className="fx-menu__item" role="menuitem" onClick={() => setEdgeMenu({ ...edgeMenu, mode: "insert" })}>
+                間にノードを挟む…
+              </button>
+              <button
+                type="button"
+                className="fx-menu__item fx-menu__item--danger"
+                role="menuitem"
+                onClick={() => {
+                  edit(connectOp(edgeMenu.target, edgeMenu.input, null, scope));
+                  setEdgeMenu(null);
+                }}
+              >
+                線を外す
+              </button>
+            </div>
+          )}
+        </Layer>
+      )}
+      {paneMenu && (
+        <Layer point={paneMenu} onClose={() => setPaneMenu(null)}>
+          <div className="fx-menu" role="menu" aria-label="グラフの操作" style={{ width: 176 }}>
+            <button
+              type="button"
+              className="fx-menu__item"
+              role="menuitem"
+              disabled={readNodeClipboard() === null}
+              onClick={() => {
+                pasteClipboard();
+                setPaneMenu(null);
+              }}
+            >
+              貼り付け（Ctrl+V）
+            </button>
+          </div>
+        </Layer>
+      )}
     </section>
   );
 }
@@ -558,10 +1088,20 @@ const Card = memo(function Card({ id, data }: NodeProps<CardNode>): ReactNode {
   const inputs = context.connecting === null ? resting : shownInputs(view, true).filter((input) => resting.includes(input) || context.targets.has(`${id}/${input}`));
   const error = context.failed.has(id);
   const thumbnail = context.outputs.get(id);
+  const flowRole = !context.hasSelection
+    ? undefined
+    : context.flow.upstream.has(id)
+      ? "upstream"
+      : context.flow.downstream.has(id)
+        ? "downstream"
+        : context.flow.related.has(id)
+          ? "selected"
+          : "dimmed";
+  const flowClass = flowRole === "dimmed" ? " fx-node--dimmed" : flowRole === "upstream" || flowRole === "downstream" ? " fx-node--flow" : "";
   if (view.kind === "input") {
     // 部品の入力（SPEC 14.5）。名前、「入力」、出力の口だけ。絵は、絵を出す所で、つないである絵。
     return (
-      <div className="fx-node fx-node--input" data-node={id} data-input="">
+      <div className={`fx-node fx-node--input${flowClass}`} data-node={id} data-input="" {...(flowRole ? { "data-flow": flowRole } : {})}>
         <div className="fx-node__head">
           <span className="fx-node__id">{id}</span>
           <span className="fx-node__type">入力</span>
@@ -581,9 +1121,33 @@ const Card = memo(function Card({ id, data }: NodeProps<CardNode>): ReactNode {
     );
   }
   return (
-    <div className={`fx-node${view.part !== null ? " fx-node--part" : ""}${error ? " fx-node--error" : ""}`} data-node={id} {...(view.part !== null ? { "data-part": view.part } : {})}>
+    <div
+      className={`fx-node${view.part !== null ? " fx-node--part" : ""}${view.disabled ? " fx-node--disabled" : ""}${error ? " fx-node--error" : ""}${flowClass}`}
+      data-node={id}
+      {...(view.part !== null ? { "data-part": view.part } : {})}
+      {...(view.disabled ? { "data-disabled": "true" } : {})}
+      {...(flowRole ? { "data-flow": flowRole } : {})}
+    >
       <div className="fx-node__head">
-        <span className="fx-node__id">{id}</span>
+        <div className="fx-node__title-row">
+          <span className="fx-node__id">{id}</span>
+          {!view.isOutput && context.editable && (
+            <button
+              type="button"
+              className={`nodrag nopan fx-node__mute${view.disabled ? " fx-node__mute--on" : ""}`}
+              data-testid={`mute-btn-${id}`}
+              aria-label={view.disabled ? `${id} を有効化` : `${id} を無効化`}
+              aria-pressed={view.disabled}
+              title={view.disabled ? "有効化（M）" : "無効化 / バイパス（M）"}
+              onClick={(event) => {
+                event.stopPropagation();
+                context.onToggleDisable(id, !view.disabled);
+              }}
+            >
+              {view.disabled ? "無効" : "M"}
+            </button>
+          )}
+        </div>
         {view.part !== null ? (
           // 部品を使っているノード（SPEC 14.5）。種類の所に、部品の名前を出す。札を 2 枚重ねた形にして、ふつうのノードと見分ける。
           <span className="fx-node__type" title={view.type}>
@@ -605,6 +1169,18 @@ const Card = memo(function Card({ id, data }: NodeProps<CardNode>): ReactNode {
       <div className="fx-node__thumb">
         <ImageCanvas image={thumbnail !== undefined ? context.thumbnails.get(thumbnail) : undefined} />
       </div>
+      {context.profiles && (() => {
+        const prof = thumbnail !== undefined ? context.profiles[thumbnail] : undefined;
+        if (!prof) return null;
+        const ratio = context.maxProfileMs > 0 ? Math.min(1, prof.ms / context.maxProfileMs) : 0;
+        const level = ratio >= 0.7 ? "hot" : ratio >= 0.35 ? "warm" : "cool";
+        return (
+          <div className={`fx-node__prof fx-node__prof--${level}`} data-testid={`prof-${id}`} title={`描画時間: ${prof.ms.toFixed(2)} ms${prof.passes > 1 ? ` (${prof.passes} pass)` : ""}`}>
+            <span className="fx-node__prof-bar" style={{ width: `${Math.max(8, Math.round(ratio * 100))}%` }} />
+            <span className="fx-node__prof-ms fx-mono fx-tabular">{prof.ms.toFixed(2)} ms</span>
+          </div>
+        );
+      })()}
       {inputs.map((input, index) => (
         <Handle
           key={input}
@@ -636,6 +1212,10 @@ const Card = memo(function Card({ id, data }: NodeProps<CardNode>): ReactNode {
         <Badge tone="danger" dot className="fx-node__badge">
           エラー
         </Badge>
+      ) : view.disabled ? (
+        <Badge className="fx-node__badge" data-testid="disabled-badge">
+          バイパス
+        </Badge>
       ) : (
         context.changed.has(id) && (
           <Badge tone="primary" className="fx-node__badge">
@@ -649,10 +1229,259 @@ const Card = memo(function Card({ id, data }: NodeProps<CardNode>): ReactNode {
 
 const NODE_TYPES = { fx: Card };
 
+// ---- グループフレーム ----
+
+const GROUP_COLORS = ["#4f8cff", "#3ec99a", "#f5a638", "#b374ff", "#f06595"] as const;
+const GROUP_PAD_X = 16;
+const GROUP_PAD_TOP = 34;
+const GROUP_PAD_BOTTOM = 16;
+
+function GroupFramesLayer({
+  groups,
+  nodes,
+  editable,
+  onPreviewMove,
+  onMoveGroup,
+  onRenameGroup,
+  onRemoveGroup,
+}: {
+  groups: readonly GroupView[];
+  nodes: readonly CardNode[];
+  editable: boolean;
+  onPreviewMove: (moved: Record<string, [number, number]>) => void;
+  onMoveGroup: (moved: Record<string, [number, number]>) => void;
+  onRenameGroup: (group: GroupView, label: string) => void;
+  onRemoveGroup: (group: GroupView) => void;
+}): ReactNode {
+  const { zoom } = useViewport();
+  const [renaming, setRenaming] = useState<{ id: string; value: string } | null>(null);
+  const byId = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes]);
+
+  const startGroupDrag = (event: ReactPointerEvent<HTMLDivElement>, group: GroupView): void => {
+    if (!editable || event.button !== 0) return;
+    if ((event.target as HTMLElement).closest("button, input")) return;
+    event.preventDefault();
+    event.stopPropagation();
+
+    const originPositions = new Map<string, [number, number]>();
+    for (const id of group.nodes) {
+      const node = byId.get(id);
+      if (node && node.data.view.kind === "node") originPositions.set(id, [node.position.x, node.position.y]);
+    }
+    if (originPositions.size === 0) return;
+
+    const startX = event.clientX;
+    const startY = event.clientY;
+    let totalDx = 0;
+    let totalDy = 0;
+
+    const shifted = (dx: number, dy: number): Record<string, [number, number]> => {
+      const result: Record<string, [number, number]> = {};
+      for (const [id, [ox, oy]] of originPositions) result[id] = [ox + dx, oy + dy];
+      return result;
+    };
+
+    const onMove = (moveEvent: PointerEvent): void => {
+      totalDx = (moveEvent.clientX - startX) / zoom;
+      totalDy = (moveEvent.clientY - startY) / zoom;
+      onPreviewMove(shifted(totalDx, totalDy));
+    };
+
+    const onUp = (): void => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      if (Math.hypot(totalDx, totalDy) >= 2) {
+        onMoveGroup(shifted(totalDx, totalDy));
+      }
+    };
+
+    const onCancel = (): void => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      onPreviewMove(shifted(0, 0));
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+  };
+
+  return (
+    <ViewportPortal>
+      {groups.map((group) => {
+        const members = group.nodes.map((id) => byId.get(id)).filter((n): n is CardNode => n !== undefined);
+        if (members.length === 0) return null;
+        let minX = Infinity;
+        let minY = Infinity;
+        let maxX = -Infinity;
+        let maxY = -Infinity;
+        for (const node of members) {
+          const h = nodeHeight(shownInputs(node.data.view).length);
+          minX = Math.min(minX, node.position.x);
+          minY = Math.min(minY, node.position.y);
+          maxX = Math.max(maxX, node.position.x + NODE_WIDTH);
+          maxY = Math.max(maxY, node.position.y + h);
+        }
+        const left = minX - GROUP_PAD_X;
+        const top = minY - GROUP_PAD_TOP;
+        const width = maxX - minX + GROUP_PAD_X * 2;
+        const height = maxY - minY + GROUP_PAD_TOP + GROUP_PAD_BOTTOM;
+        const accent = group.color ?? GROUP_COLORS[0];
+        const isRenaming = renaming?.id === group.id;
+
+        return (
+          <div
+            key={group.id}
+            className="fx-group-frame"
+            data-testid={`group-frame-${group.id}`}
+            style={{
+              left,
+              top,
+              width,
+              height,
+              borderColor: accent,
+              backgroundColor: `color-mix(in srgb, ${accent} 10%, transparent)`,
+            }}
+          >
+            <div
+              className="fx-group-frame__head"
+              style={{ color: accent }}
+              onPointerDown={(e) => startGroupDrag(e, group)}
+            >
+              {isRenaming ? (
+                <input
+                  type="text"
+                  className="fx-group-frame__input"
+                  value={renaming.value}
+                  autoFocus
+                  onChange={(e) => setRenaming({ id: group.id, value: e.target.value })}
+                  onBlur={() => {
+                    const trimmed = renaming.value.trim();
+                    if (trimmed && trimmed !== group.label) onRenameGroup(group, trimmed);
+                    setRenaming(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      const trimmed = renaming.value.trim();
+                      if (trimmed && trimmed !== group.label) onRenameGroup(group, trimmed);
+                      setRenaming(null);
+                    } else if (e.key === "Escape") {
+                      setRenaming(null);
+                    }
+                  }}
+                />
+              ) : (
+                <span
+                  className="fx-group-frame__label"
+                  title="ダブルクリックで名前変更・ドラッグでグループ移動"
+                  onDoubleClick={() => editable && setRenaming({ id: group.id, value: group.label })}
+                >
+                  {group.label}
+                </span>
+              )}
+              {editable && (
+                <button
+                  type="button"
+                  className="fx-group-frame__remove"
+                  data-testid={`group-remove-${group.id}`}
+                  aria-label={`グループ「${group.label}」を解除`}
+                  title="グループを解除（ノードは消えません）"
+                  onClick={() => onRemoveGroup(group)}
+                >
+                  ×
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      })}
+    </ViewportPortal>
+  );
+}
+
+/** 選んだノードをグループフレームにまとめるフォーム。 */
+function MakeGroupForm({ ids, onClose }: { ids: readonly string[]; onClose: () => void }): ReactNode {
+  const { model, edit } = useSession();
+  const scope = editScope(model);
+  const [label, setLabel] = useState("グループ");
+  const [color, setColor] = useState<string>(GROUP_COLORS[0]);
+  const [error, setError] = useState<string | null>(null);
+
+  const nextId = (): string => {
+    const used = new Set(model.groups.map((g) => g.id));
+    let n = 1;
+    while (used.has(`group_${n}`)) n++;
+    return `group_${n}`;
+  };
+
+  const submit = (): void => {
+    const trimmed = label.trim();
+    if (!trimmed) return;
+    const err = edit(setGroupOp(nextId(), { label: trimmed, color, nodes: ids }, scope));
+    if (err !== null) {
+      setError(err);
+      return;
+    }
+    onClose();
+  };
+
+  return (
+    <form
+      className="fx-pop"
+      role="dialog"
+      aria-label="グループを作成"
+      data-testid="make-group-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        submit();
+      }}
+    >
+      <h3 className="fx-pop__title">{ids.length} 個のノードをグループ化</h3>
+      <TextField
+        size="sm"
+        label="グループ名"
+        value={label}
+        onChange={(e) => {
+          setLabel(e.target.value);
+          setError(null);
+        }}
+        error={error ?? undefined}
+        autoFocus
+        onFocus={(e) => e.target.select()}
+      />
+      <div className="fx-group-colors" role="radiogroup" aria-label="枠の色">
+        {GROUP_COLORS.map((hex) => (
+          <button
+            key={hex}
+            type="button"
+            className="fx-group-color"
+            style={{ backgroundColor: hex }}
+            aria-label={hex}
+            aria-checked={color === hex}
+            role="radio"
+            onClick={() => setColor(hex)}
+          />
+        ))}
+      </div>
+      <div className="fx-pop__actions">
+        <Button variant="ghost" size="sm" onClick={onClose}>
+          キャンセル
+        </Button>
+        <Button variant="primary" size="sm" type="submit" data-testid="make-group-submit" disabled={label.trim() === ""}>
+          作成
+        </Button>
+      </div>
+    </form>
+  );
+}
+
 // ---- グラフの上の行 ----
 
-function Toolbar({ count, onFit }: { count: number; onFit: () => void }): ReactNode {
+function Toolbar({ count, onFit, onSearch }: { count: number; onFit: () => void; onSearch: () => void }): ReactNode {
   const { ui } = useEditor();
+  const { showMinimap, showProfiler } = useUi();
   const doc = useDoc();
   const { model, editable, edit } = useSession();
   const flow = useReactFlow();
@@ -662,6 +1491,14 @@ function Toolbar({ count, onFit }: { count: number; onFit: () => void }): ReactN
   const inside = model.scope;
   const scope = editScope(model);
   const opened = inside ? model.parts.find((candidate) => candidate.name === inside.part) : undefined;
+  const cleanableCount = useMemo(() => {
+    if (inside !== null) return 0;
+    const issues = model.issues.filter((i) => i.code === "W_UNREACHABLE" || i.code === "W_UNUSED_PARAM").length;
+    const nodeIds = new Set(model.nodes.filter((n) => n.kind === "node").map((n) => n.id));
+    const staleLayout = Object.keys(model.layout).filter((id) => !nodeIds.has(id)).length;
+    const staleGroups = model.groups.filter((g) => g.nodes.some((id) => !nodeIds.has(id))).length;
+    return issues + staleLayout + staleGroups;
+  }, [inside, model.issues, model.nodes, model.layout, model.groups]);
 
   return (
     <div className="fx-head">
@@ -690,6 +1527,31 @@ function Toolbar({ count, onFit }: { count: number; onFit: () => void }): ReactN
         </>
       )}
       <span className="fx-grow" />
+      <Button variant="ghost" size="sm" iconStart="search" aria-label="ノードを探す" title="ノードを探す（Ctrl/Cmd+K）" onClick={onSearch}>
+        探す
+      </Button>
+      <Button
+        variant={showMinimap ? "secondary" : "ghost"}
+        size="sm"
+        className={showMinimap ? "fx-ref-active" : undefined}
+        aria-pressed={showMinimap}
+        data-testid="minimap-toggle"
+        title="グラフ全体のミニマップを表示"
+        onClick={() => ui.set({ showMinimap: !showMinimap })}
+      >
+        ミニマップ
+      </Button>
+      <Button
+        variant={showProfiler ? "secondary" : "ghost"}
+        size="sm"
+        className={showProfiler ? "fx-ref-active" : undefined}
+        aria-pressed={showProfiler}
+        data-testid="profiler-toggle"
+        title="各ノードの WebGL 描画負荷（ms）を計測・表示"
+        onClick={() => ui.set({ showProfiler: !showProfiler })}
+      >
+        負荷
+      </Button>
       <Button
         variant="ghost"
         size="sm"
@@ -702,6 +1564,19 @@ function Toolbar({ count, onFit }: { count: number; onFit: () => void }): ReactN
       >
         自動配置
       </Button>
+      {editable && inside === null && cleanableCount > 0 && (
+        <Button
+          variant="ghost"
+          size="sm"
+          data-testid="graph-clean-btn"
+          title="未接続ノード・未使用 params・孤立 layout/groups を安全に整理"
+          onClick={() => {
+            if (edit(cleanGraphOp()) === null) ui.set({ selection: [] });
+          }}
+        >
+          整理（{cleanableCount}）
+        </Button>
+      )}
       <span ref={zoomMenu.setAnchor}>
         <Button variant="ghost" size="sm" iconEnd="chevron-down" aria-label="グラフの拡大率" aria-haspopup="menu" aria-expanded={zoomMenu.open} onClick={() => zoomMenu.setOpen(!zoomMenu.open)}>
           {Math.round(zoom * 100)}%
@@ -756,6 +1631,19 @@ function Toolbar({ count, onFit }: { count: number; onFit: () => void }): ReactN
               }
               palette.setOpen(false);
             }}
+            onPickLibrary={(entry) => {
+              try {
+                const alreadyExists = model.parts.some((p) => p.name === entry.name);
+                const { op, id } = importPartAndAddOp(doc.text, entry.sourceText, entry.name, alreadyExists);
+                if (edit(op) === null) {
+                  ui.set({ selection: [id] });
+                  requestAnimationFrame(onFit);
+                }
+              } catch {
+                // 取り込めない部品は無視する。
+              }
+              palette.setOpen(false);
+            }}
             onOpen={(part) => {
               // 一覧から開いたときは、ファイルの順で、最初に使っている所の値で、絵を出す。
               ui.set({ openPart: { part: part.name, site: part.uses[0] ?? null }, selection: [] });
@@ -778,90 +1666,150 @@ interface PaletteItem {
   short: string;
   /** 部品の行なら、その部品。 */
   part?: PartView;
+  /** 共通部品ライブラリのエントリなら、その情報。 */
+  library?: EditorPartLibraryEntry;
 }
 
 /**
  * ノードの種類の一覧。検索の欄と、種類別の一覧。1 行に、種類の名前と、説明の最初の文。
- * このグラフの部品（SPEC 2.6）も、最後に「部品」として並べる。置くと、その部品を使うノードになる。
+ * このグラフの部品（SPEC 2.6）と、プロジェクト内の共通部品ライブラリも並べる。
  */
 function Palette({
   parts,
   inside,
+  onlyWithInput = false,
+  label = "ノードを追加",
   onPick,
+  onPickLibrary,
   onOpen,
   onRemove,
 }: {
   parts: readonly PartView[];
   /** 部品の中に足すとき。出力ノードと、部品は、出さない（部品の中には、置けない。SPEC 2.6）。 */
   inside: boolean;
+  /** 線の間に挟むとき。入力を持つ非出力ノードだけを出す。 */
+  onlyWithInput?: boolean;
+  /** ダイアログの読み上げ名。 */
+  label?: string;
   onPick: (type: string) => void;
+  onPickLibrary?: (entry: EditorPartLibraryEntry) => void;
   onOpen: (part: PartView) => void;
   onRemove: (part: PartView) => void;
 }): ReactNode {
-  const { editable } = useSession();
+  const { editable, transport } = useSession();
   const [query, setQuery] = useState("");
+  const [libraryParts, setLibraryParts] = useState<readonly EditorPartLibraryEntry[]>([]);
+  const hasLibraryPicker = onPickLibrary !== undefined;
+  useEffect(() => {
+    if (inside || !hasLibraryPicker || !transport.partsLibrary) return;
+    let alive = true;
+    void transport
+      .partsLibrary()
+      .then((res) => {
+        if (alive) setLibraryParts(res.parts);
+      })
+      .catch(() => {
+        // ライブラリ取得失敗時は表示を省略する。
+      });
+    return () => {
+      alive = false;
+    };
+  }, [inside, hasLibraryPicker, transport]);
+
   const needle = query.trim().toLowerCase();
   const groups = useMemo(() => {
     const items: PaletteItem[] = [...registry.values()]
-      .filter((def) => !inside || !def.type.startsWith("output."))
+      .filter((def) => (!inside && !onlyWithInput ? true : !def.type.startsWith("output.")))
+      .filter((def) => !onlyWithInput || Object.keys(def.inputs).length > 0)
       .map((def) => ({ type: def.type, category: def.category, summary: def.summary, short: shortSummary(def.summary) }));
     for (const part of inside ? [] : parts) {
+      if (onlyWithInput && part.inputs.length === 0) continue;
       const summary = part.comment !== "" ? `${part.label}。${part.comment}` : part.label;
       items.push({ type: `${PART_PREFIX}${part.name}`, category: "part", summary, short: part.label, part });
     }
+    const existingNames = new Set(parts.map((p) => p.name));
+    for (const entry of inside || !hasLibraryPicker ? [] : libraryParts) {
+      if (existingNames.has(entry.name)) continue;
+      if (onlyWithInput && entry.inputs.length === 0) continue;
+      const summary = entry.comment ? `${entry.label}（${entry.source}）。${entry.comment}` : `${entry.label}（${entry.source}）`;
+      items.push({ type: `${PART_PREFIX}${entry.name}`, category: "library", summary, short: entry.label, library: entry });
+    }
     const result = new Map<string, PaletteItem[]>();
     for (const item of items) {
-      if (needle !== "" && !item.type.toLowerCase().includes(needle) && !item.summary.toLowerCase().includes(needle) && !categoryLabel(item.category).includes(needle)) continue;
+      const catLabel = item.category === "library" ? "共通部品ライブラリ" : categoryLabel(item.category);
+      if (needle !== "" && !item.type.toLowerCase().includes(needle) && !item.summary.toLowerCase().includes(needle) && !catLabel.includes(needle)) continue;
       result.set(item.category, [...(result.get(item.category) ?? []), item]);
     }
     return [...result];
-  }, [needle, parts, inside]);
+  }, [needle, parts, inside, onlyWithInput, libraryParts, hasLibraryPicker]);
 
   return (
-    <div className="fx-palette" role="dialog" aria-label="ノードを追加">
+    <div className="fx-palette" role="dialog" aria-label={label}>
       <TextField size="sm" icon="search" aria-label="ノードの種類を探す" placeholder="種類や説明で探す" value={query} onChange={(event) => setQuery(event.target.value)} autoComplete="off" spellCheck={false} />
       <div className="fx-palette__list">
         {groups.length === 0 && <p className="fx-empty">該当する種類はありません。別の言葉で探してください。</p>}
-        {groups.map(([category, defs]) => (
-          <div key={category} role="group" aria-label={categoryLabel(category)} style={{ display: "contents" }}>
-            <div className="fx-palette__group">
-              <span>{categoryLabel(category)}</span>
-              <span className="fx-mono">{category}</span>
-            </div>
-            {defs.map((def) => {
-              const part = def.part;
-              if (!part) {
-                return (
-                  <button key={def.type} type="button" className="fx-palette__item" title={def.summary} onClick={() => onPick(def.type)}>
-                    <span className="fx-palette__type">{def.type}</span>
-                    <span className="fx-palette__summary">{def.short}</span>
-                  </button>
-                );
-              }
-              // 部品の行（SPEC 14.5 の絵）。上に部品のラベル、下に種類の名前と、使っている所の数。右に「中を開く」と「消す」。
-              // 定義に誤りがあって読めなかった部品は、置けない（中を開いて、直す）。
-              return (
-                <div key={def.type} className="fx-palette__part" data-part={part.name}>
-                  <div className="fx-palette__part-row">
-                    <button type="button" className="fx-palette__item fx-palette__item--part" title={def.summary} disabled={!part.def} onClick={() => onPick(def.type)}>
-                      <span className="fx-palette__part-label">{def.short}</span>
-                      <span className="fx-palette__part-type">
-                        {def.type}　{part.uses.length} か所
+        {groups.map(([category, defs]) => {
+          const heading = category === "library" ? "共通部品ライブラリ" : categoryLabel(category);
+          return (
+            <div key={category} role="group" aria-label={heading} style={{ display: "contents" }}>
+              <div className="fx-palette__group">
+                <span>{heading}</span>
+                <span className="fx-mono">{category}</span>
+              </div>
+              {defs.map((def) => {
+                const lib = def.library;
+                if (lib && onPickLibrary) {
+                  return (
+                    <button
+                      key={`lib:${lib.source}:${lib.name}`}
+                      type="button"
+                      className="fx-palette__item"
+                      data-library="true"
+                      data-testid={`lib-part-${lib.name}`}
+                      title={def.summary}
+                      onClick={() => onPickLibrary(lib)}
+                    >
+                      <span className="fx-palette__type">
+                        {def.type} <span className="fx-caption">({lib.source})</span>
                       </span>
+                      <span className="fx-palette__summary">{def.short}（取り込んで追加）</span>
                     </button>
-                    <Button variant="ghost" size="sm" onClick={() => onOpen(part)}>
-                      中を開く
-                    </Button>
-                    <Button variant="ghost" size="sm" disabled={!editable || part.uses.length > 0} onClick={() => onRemove(part)}>
-                      消す
-                    </Button>
+                  );
+                }
+                const part = def.part;
+                if (!part) {
+                  return (
+                    <button key={def.type} type="button" className="fx-palette__item" title={def.summary} onClick={() => onPick(def.type)}>
+                      <span className="fx-palette__type">{def.type}</span>
+                      <span className="fx-palette__summary">{def.short}</span>
+                    </button>
+                  );
+                }
+                // 部品の行（SPEC 14.5 の絵）。上に部品のラベル、下に種類の名前と、使っている所の数。右に「中を開く」と「消す」。
+                // 定義に誤りがあって読めなかった部品は、置けない（中を開いて、直す）。
+                return (
+                  <div key={def.type} className="fx-palette__part" data-part={part.name}>
+                    <div className="fx-palette__part-row">
+                      <button type="button" className="fx-palette__item fx-palette__item--part" title={def.summary} disabled={!part.def} onClick={() => onPick(def.type)}>
+                        <span className="fx-palette__part-label">{def.short}</span>
+                        <span className="fx-palette__part-type">
+                          {def.type}　{part.uses.length} か所
+                        </span>
+                      </button>
+                      <Button variant="ghost" size="sm" onClick={() => onOpen(part)}>
+                        中を開く
+                      </Button>
+                      <Button variant="ghost" size="sm" disabled={!editable || part.uses.length > 0} onClick={() => onRemove(part)}>
+                        消す
+                      </Button>
+                    </div>
+                    {part.uses.length > 0 && <p className="fx-caption fx-palette__part-note">{part.uses.length} か所で使われているので、消せません。使っている所を、先に解くか、削除してください。</p>}
                   </div>
-                  {part.uses.length > 0 && <p className="fx-caption fx-palette__part-note">{part.uses.length} か所で使われているので、消せません。使っている所を、先に解くか、削除してください。</p>}
-                </div>
-              );
-            })}
-          </div>
-        ))}
+                );
+              })}
+            </div>
+          );
+        })}
       </div>
     </div>
   );
@@ -1022,12 +1970,23 @@ function RenameForm({ id, used, onSubmit, onCancel }: { id: string; used: readon
 const MINI_SIZE = 192;
 
 function MiniPreview({ selection }: { selection: readonly string[] }): ReactNode {
-  const { engine } = useEditor();
-  const { frame } = useUi();
+  const { ui, engine } = useEditor();
+  const doc = useDoc();
+  const { frame, layerView, soloPreview, compareBefore, gizmos } = useUi();
   const { model } = useSession();
   usePreviewVersion();
-  const image = useFrameImage(frame);
   const info = engine.info;
+  // 選択ノードのソロプレビュー。出力ノード以外を 1 つ選んでいるときに、そのノードだけの出力をフル解像度で確認できる。
+  const soloView = selection.length === 1 ? model.nodes.find((node) => node.id === selection[0] && node.kind === "node" && !node.isOutput) : undefined;
+  const soloCompiledId = soloView
+    ? !model.scope && soloView.part !== null
+      ? (model.compiled?.instances[soloView.id]?.out ?? null)
+      : compiledId(model, soloView.id)
+    : null;
+  const soloActive = soloPreview && soloCompiledId !== null;
+  const image = useFrameImage(frame);
+  const backImage = useBackFrameImage(frame);
+  const soloImage = useNodeFrameImage(soloActive ? soloCompiledId : null, frame);
   // 粒の補助線（SPEC 14.4）。粒のノードを 1 つだけ選んでいる間は、そのノードの分だけを出す。
   // 部品の中では、選んだノードを、絵を出す所で展開したノードに読み替える（SPEC 14.5）。
   const guides = useGuideView(selection.length === 1 ? compiledId(model, selection[0]!) : null);
@@ -1038,27 +1997,82 @@ function MiniPreview({ selection }: { selection: readonly string[] }): ReactNode
     <div className="fx-mini">
       <div className="fx-mini__head">
         <h2>プレビュー</h2>
-        <span className="fx-grow" />
         <span className="fx-head__count" data-testid="frame-count">
           {frameCount(frame, info?.frames ?? 1)}
         </span>
+        <span className="fx-grow" />
+        <RefToggle />
       </div>
       <div className="fx-mini__view">
         {info && (
           <div className="fx-mini__frame" style={shown}>
-            <ImageCanvas image={image} label={`${model.description || "プレビュー"}の ${frame + 1} フレーム目`} />
+            {soloActive ? (
+              <ImageCanvas image={soloImage} className="fx-mini__front" label={`${soloView!.id} の出力（${frame + 1} フレーム目）`} />
+            ) : (
+              <>
+                {info.hasBack && layerView !== "front" && <ImageCanvas image={backImage} className="fx-mini__back" />}
+                <RefOverlay canvasWidth={info.width} canvasHeight={info.height} />
+                {(!info.hasBack || layerView !== "back") && (
+                  <ImageCanvas image={image} className="fx-mini__front" label={`${model.description || "プレビュー"}の ${frame + 1} フレーム目`} />
+                )}
+              </>
+            )}
+            <AnchorOverlay anchor={info.anchor} />
             <GuideOverlay view={guides} width={shown.width} height={shown.height} />
+            <GizmoOverlay width={shown.width} height={shown.height} selectedNodeId={selection.length === 1 ? selection[0]! : null} />
           </div>
         )}
       </div>
       <div className="fx-mini__buttons">
         <TransportButtons />
-        <span className="fx-grow" />
-        <GuideToggle view={guides} />
+        <SpeedButton />
+        <div className="fx-mini__toggles">
+          <Button
+            variant={gizmos ? "secondary" : "ghost"}
+            size="sm"
+            className={gizmos ? "fx-ref-active" : undefined}
+            aria-label="空間ギズモ"
+            aria-pressed={gizmos}
+            data-testid="mini-gizmo-toggle"
+            title="選択中ノードの座標・半径・曲線を直接ドラッグ操作"
+            onClick={() => ui.set({ gizmos: !gizmos })}
+          >
+            ギズモ
+          </Button>
+          <GuideToggle view={guides} />
+        </div>
       </div>
+      {soloView && soloCompiledId !== null && (
+        <div className="fx-mini__solo">
+          <div className="fx-segment fx-segment--compact" role="group" aria-label="プレビュー対象">
+            <button type="button" aria-pressed={!soloActive} onClick={() => ui.set({ soloPreview: false })}>
+              最終
+            </button>
+            <button type="button" aria-pressed={soloActive} onClick={() => ui.set({ soloPreview: true })}>
+              選択
+            </button>
+          </div>
+          <span className="fx-mini__solo-name" data-testid="solo-label" title={soloActive ? `${soloView.id} の出力を表示中` : undefined}>
+            {soloActive ? `${soloView.id} の出力` : "最終出力"}
+          </span>
+        </div>
+      )}
+      {!soloActive && info?.hasBack && (
+        <div className="fx-mini__layers">
+          <LayerSwitch hasBack />
+        </div>
+      )}
       {guides.on && guides.sets.length > 0 && (
         <div className="fx-mini__guides">
           <GuideNotes view={guides} />
+        </div>
+      )}
+      {compareBefore && doc.beforeExternalText !== null && (
+        <div className="fx-mini__compare">
+          <span className="fx-caption">外部変更前を表示中</span>
+          <Button variant="ghost" size="sm" onClick={() => ui.set({ compareBefore: false })}>
+            戻す
+          </Button>
         </div>
       )}
       {info !== null && model.compiled === null && (
@@ -1066,6 +2080,91 @@ function MiniPreview({ selection }: { selection: readonly string[] }): ReactNode
           <Icon name="info" size={16} /> 検証を通るまで、直前に描けた絵を表示します。
         </p>
       )}
+    </div>
+  );
+}
+
+/** グラフ内のノードを ID・種類・コメントで検索して即ジャンプするモーダル（Ctrl/Cmd+K）。 */
+function NodeSearchModal({ nodes, onJump, onClose }: { nodes: readonly NodeView[]; onJump: (id: string) => void; onClose: () => void }): ReactNode {
+  const [query, setQuery] = useState("");
+  const [active, setActive] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const candidates = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const list = nodes.filter((node) => node.kind === "node");
+    if (!q) return list;
+    return list.filter((node) => {
+      const comment = typeof node.raw.comment === "string" ? node.raw.comment : "";
+      const summary = node.def?.summary ?? "";
+      return `${node.id} ${node.type} ${comment} ${summary}`.toLowerCase().includes(q);
+    });
+  }, [nodes, query]);
+
+  const clampedActive = Math.min(active, Math.max(0, candidates.length - 1));
+
+  useEffect(() => {
+    inputRef.current?.focus();
+  }, []);
+
+  return (
+    <div className="fx-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <div className="fx-modal fx-search-modal" role="dialog" aria-label="ノードを探す" data-testid="node-search">
+        <div className="fx-search-modal__input">
+          <Icon name="search" size={16} />
+          <input
+            ref={inputRef}
+            type="text"
+            placeholder="ノード ID・種類・コメントで検索…"
+            aria-label="ノードを検索"
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setActive(0);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.preventDefault();
+                onClose();
+              } else if (event.key === "ArrowDown") {
+                event.preventDefault();
+                setActive((i) => Math.min(candidates.length - 1, i + 1));
+              } else if (event.key === "ArrowUp") {
+                event.preventDefault();
+                setActive((i) => Math.max(0, i - 1));
+              } else if (event.key === "Enter" && candidates[clampedActive]) {
+                event.preventDefault();
+                onJump(candidates[clampedActive]!.id);
+              }
+            }}
+          />
+          <span className="fx-kbd">Esc</span>
+        </div>
+        <div className="fx-search-modal__list" role="listbox" aria-label="見つかったノード">
+          {candidates.length === 0 ? (
+            <p className="fx-caption fx-search-modal__empty">一致するノードがありません。</p>
+          ) : (
+            candidates.map((node, index) => {
+              const comment = typeof node.raw.comment === "string" ? node.raw.comment : "";
+              return (
+                <button
+                  key={node.id}
+                  type="button"
+                  role="option"
+                  aria-selected={index === clampedActive}
+                  className={`fx-search-modal__item${index === clampedActive ? " fx-search-modal__item--active" : ""}`}
+                  onMouseEnter={() => setActive(index)}
+                  onClick={() => onJump(node.id)}
+                >
+                  <span className="fx-mono fx-search-modal__id">{node.id}</span>
+                  <span className="fx-mono fx-search-modal__type">{node.type}</span>
+                  {comment && <span className="fx-search-modal__comment">{comment}</span>}
+                </button>
+              );
+            })
+          )}
+        </div>
+      </div>
     </div>
   );
 }

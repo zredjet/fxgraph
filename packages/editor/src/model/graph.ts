@@ -47,6 +47,37 @@ export interface NodeView {
   /** 入力名から、つないでいるノード ID。つないでいなければ null。 */
   inputs: Record<string, string | null>;
   isOutput: boolean;
+  /** 無効化（バイパス）されているか。出力ノードは常に false。 */
+  disabled: boolean;
+}
+
+/** タイムライン上のフレームイベント 1 件。 */
+export interface EventView {
+  frame: number;
+  name: string;
+  comment?: string;
+}
+
+/** 1 グラフ内のクリップ区間 1 件（intro / loop / outro 等）。 */
+export interface ClipView {
+  name: string;
+  from: number;
+  to: number;
+  loop: boolean;
+}
+
+/** グラフ内の名前付きバリアント 1 件。 */
+export interface VariantView {
+  name: string;
+  overrides: Record<string, JsonValue>;
+}
+
+/** グラフ上のノードグループ 1 件。 */
+export interface GroupView {
+  id: string;
+  label: string;
+  color?: string;
+  nodes: string[];
 }
 
 /** 部品（parts）の 1 つ。「グラフ」画面では、使っているノードを、1 つのノードとして出す。中は、開いたときに見せる（SPEC 14.5）。 */
@@ -69,6 +100,8 @@ export interface PartView {
   nodes: NodeView[];
   /** 中のノードの、ファイルに書かれた位置。 */
   layout: Record<string, [number, number]>;
+  /** 中のノードグループ。 */
+  groups: GroupView[];
   /** この部品を使っているノードの ID。ファイルの順。 */
   uses: string[];
 }
@@ -103,6 +136,9 @@ export interface CanvasView {
   frames: number;
   fps: number;
   loop: boolean;
+  anchor: [number, number];
+  /** 可変フレーム長（1/fps の倍率）。指定がなければ undefined。 */
+  frameDurations?: number[];
 }
 
 export interface GraphModel {
@@ -110,6 +146,14 @@ export interface GraphModel {
   description: string;
   canvas: CanvasView;
   params: ParamView[];
+  /** グラフ内の名前付きバリアント。ファイルに書いた順。 */
+  variants: VariantView[];
+  /** フレームイベント（ヒット判定・SE 等のマーカー）。 */
+  events: EventView[];
+  /** アニメーションクリップ区間（intro / loop / outro 等）。 */
+  clips: ClipView[];
+  /** ノードグループ（グラフ画面の視覚フレーム）。 */
+  groups: GroupView[];
   nodes: NodeView[];
   /** このグラフの部品。ファイルに書いた順。 */
   parts: PartView[];
@@ -183,6 +227,7 @@ function readParts(raw: JsonValue | undefined, defs: ReadonlyMap<string, NodeDef
         // 部品の中に、部品は置けない（SPEC 2.6）。中のノードは、ふつうのノード定義だけで読む。
         nodes: readNodes(entry.nodes, NO_PARTS),
         layout: readLayout(entry.layout),
+        groups: readGroups(entry.groups),
         uses: nodes.filter((node) => node.part === name).map((node) => node.id),
       },
     ];
@@ -202,7 +247,8 @@ function readNodes(raw: JsonValue | undefined, parts: ReadonlyMap<string, NodeDe
       const source = entry[name];
       inputs[name] = typeof source === "string" ? source : null;
     }
-    result.push({ id, type, def, part, raw: entry, kind: "node", inputs, isOutput: type.startsWith("output.") });
+    const isOutput = type.startsWith("output.");
+    result.push({ id, type, def, part, raw: entry, kind: "node", inputs, isOutput, disabled: !isOutput && entry.disabled === true });
   }
   return result;
 }
@@ -214,6 +260,78 @@ function readLayout(raw: JsonValue | undefined): Record<string, [number, number]
     if (Array.isArray(position) && typeof position[0] === "number" && typeof position[1] === "number") result[id] = [position[0], position[1]];
   }
   return result;
+}
+
+function readEvents(raw: JsonValue | undefined): EventView[] {
+  if (!Array.isArray(raw)) return [];
+  const result: EventView[] = [];
+  for (const item of raw) {
+    if (!isObject(item)) continue;
+    if (typeof item.frame !== "number" || !Number.isInteger(item.frame) || typeof item.name !== "string" || item.name.trim() === "") continue;
+    result.push({
+      frame: item.frame,
+      name: item.name,
+      ...(typeof item.comment === "string" && item.comment.trim() !== "" ? { comment: item.comment } : {}),
+    });
+  }
+  return result;
+}
+
+function readClips(raw: JsonValue | undefined): ClipView[] {
+  if (!Array.isArray(raw)) return [];
+  const result: ClipView[] = [];
+  for (const item of raw) {
+    if (!isObject(item)) continue;
+    if (
+      typeof item.name !== "string" ||
+      item.name.trim() === "" ||
+      typeof item.from !== "number" ||
+      !Number.isInteger(item.from) ||
+      typeof item.to !== "number" ||
+      !Number.isInteger(item.to)
+    ) {
+      continue;
+    }
+    result.push({ name: item.name, from: item.from, to: item.to, loop: item.loop === true });
+  }
+  return result;
+}
+
+function readVariants(raw: JsonValue | undefined): VariantView[] {
+  if (!isObject(raw)) return [];
+  const result: VariantView[] = [];
+  for (const [name, overrides] of Object.entries(raw)) {
+    if (!isObject(overrides)) continue;
+    result.push({ name, overrides: { ...overrides } });
+  }
+  return result;
+}
+
+function readGroups(raw: JsonValue | undefined): GroupView[] {
+  if (!isObject(raw)) return [];
+  const result: GroupView[] = [];
+  for (const [id, entry] of Object.entries(raw)) {
+    if (!isObject(entry)) continue;
+    const label = typeof entry.label === "string" && entry.label.trim() !== "" ? entry.label : id;
+    const nodes = Array.isArray(entry.nodes) ? entry.nodes.filter((n): n is string => typeof n === "string") : [];
+    result.push({
+      id,
+      label,
+      ...(typeof entry.color === "string" && entry.color.trim() !== "" ? { color: entry.color } : {}),
+      nodes,
+    });
+  }
+  return result;
+}
+
+function readFrameDurations(raw: JsonValue | undefined, frames: number): number[] | undefined {
+  if (!Array.isArray(raw) || raw.length !== frames) return undefined;
+  const nums: number[] = [];
+  for (const v of raw) {
+    if (typeof v !== "number" || !Number.isFinite(v) || v <= 0) return undefined;
+    nums.push(v);
+  }
+  return nums;
 }
 
 /** ファイルの中身から、画面が使う形を作る。JSON のオブジェクトとして読めなければ null。 */
@@ -231,6 +349,9 @@ export function buildModel(text: string, images: Record<string, ImageEntry> = {}
   rememberParts(text, result.parts);
   const canvas = isObject(json.canvas) ? json.canvas : {};
   const size = Array.isArray(canvas.size) ? canvas.size : [];
+  const rawAnchor = Array.isArray(canvas.anchor) ? canvas.anchor : [];
+  const frames = Math.max(1, Math.round(numberOr(canvas.frames, 1)));
+  const frameDurations = readFrameDurations(canvas.frameDurations, frames);
   const nodes = readNodes(json.nodes, result.parts);
   return {
     json,
@@ -238,11 +359,17 @@ export function buildModel(text: string, images: Record<string, ImageEntry> = {}
     canvas: {
       width: numberOr(size[0], 1),
       height: numberOr(size[1], 1),
-      frames: Math.max(1, Math.round(numberOr(canvas.frames, 1))),
+      frames,
       fps: numberOr(canvas.fps, 24),
       loop: canvas.loop === true,
+      anchor: [numberOr(rawAnchor[0], 0.5), numberOr(rawAnchor[1], 0.5)],
+      ...(frameDurations ? { frameDurations } : {}),
     },
     params: readParams(json.params),
+    variants: readVariants(json.variants),
+    events: readEvents(json.events),
+    clips: readClips(json.clips),
+    groups: readGroups(json.groups),
     nodes,
     parts: readParts(json.parts, result.parts, nodes),
     layout: readLayout(json.layout),
@@ -258,7 +385,7 @@ export function buildModel(text: string, images: Record<string, ImageEntry> = {}
  * site は、絵を出す所（部品を使っているノードの ID）。shadow は、どこでも使っていない部品の、仮のグラフ。
  */
 export function scopeModel(model: GraphModel, part: PartView, site: string | null, shadow: ShadowGraph | null): GraphModel {
-  const inputs: NodeView[] = part.inputs.map((name) => ({ id: name, type: "", def: undefined, part: null, raw: {}, kind: "input", inputs: {}, isOutput: false }));
+  const inputs: NodeView[] = part.inputs.map((name) => ({ id: name, type: "", def: undefined, part: null, raw: {}, kind: "input", inputs: {}, isOutput: false, disabled: false }));
   const used = site !== null ? model.nodes.find((node) => node.id === site) : undefined;
   const unused = part.uses.length === 0;
   const stand = unused && shadow?.part === part.name ? shadow : null;
@@ -266,6 +393,7 @@ export function scopeModel(model: GraphModel, part: PartView, site: string | nul
     ...model,
     nodes: [...inputs, ...part.nodes],
     layout: part.layout,
+    groups: part.groups,
     compiled: stand ? stand.compiled : model.compiled,
     scope: {
       part: part.name,
@@ -303,4 +431,63 @@ export function issuePart(issue: Issue): string | null {
 export function issueNode(issue: Issue): string | null {
   const match = /^nodes\.([a-zA-Z0-9_]+)/.exec(issue.path);
   return match ? match[1]! : null;
+}
+
+/** 選択中ノードからたどれる上流・下流の集合（データフローハイライト用）。 */
+export interface FlowHighlight {
+  /** 選択ノード（自身は除く）より上流のノード ID。 */
+  upstream: ReadonlySet<string>;
+  /** 選択ノード（自身は除く）より下流のノード ID。 */
+  downstream: ReadonlySet<string>;
+  /** 選択ノード + 上流 + 下流の和集合。 */
+  related: ReadonlySet<string>;
+}
+
+/**
+ * 選択中ノードの入力（上流）と出力先（下流）を再帰的にたどり、関係するノード集合を求める。
+ * 選択が空なら、すべて空の集合を返す。
+ */
+export function relatedNodeIds(nodes: readonly Pick<NodeView, "id" | "inputs">[], selection: readonly string[]): FlowHighlight {
+  const selected = new Set(selection);
+  if (selected.size === 0) {
+    return { upstream: new Set(), downstream: new Set(), related: new Set() };
+  }
+  const byId = new Map<string, Pick<NodeView, "id" | "inputs">>();
+  const children = new Map<string, string[]>();
+  for (const node of nodes) byId.set(node.id, node);
+  for (const node of nodes) {
+    for (const source of Object.values(node.inputs)) {
+      if (source === null || !byId.has(source)) continue;
+      let list = children.get(source);
+      if (!list) {
+        list = [];
+        children.set(source, list);
+      }
+      list.push(node.id);
+    }
+  }
+  const upstream = new Set<string>();
+  const upQueue = [...selected];
+  while (upQueue.length > 0) {
+    const current = upQueue.pop()!;
+    const node = byId.get(current);
+    if (!node) continue;
+    for (const source of Object.values(node.inputs)) {
+      if (source === null || !byId.has(source) || selected.has(source) || upstream.has(source)) continue;
+      upstream.add(source);
+      upQueue.push(source);
+    }
+  }
+  const downstream = new Set<string>();
+  const downQueue = [...selected];
+  while (downQueue.length > 0) {
+    const current = downQueue.pop()!;
+    for (const next of children.get(current) ?? []) {
+      if (selected.has(next) || downstream.has(next)) continue;
+      downstream.add(next);
+      downQueue.push(next);
+    }
+  }
+  const related = new Set<string>([...selected, ...upstream, ...downstream]);
+  return { upstream, downstream, related };
 }

@@ -1,0 +1,125 @@
+{
+  "version": 1,
+  "description": "コミック調ハーフトーン網点、速度方向ストレッチ粒子、カスタム cubic-bezier 曲線、アニメーション WebP 出力を組み合わせたポップな衝撃演出（filter.halftone・velocityStretch・cubic-bezier・output.webp の見本）",
+  "canvas": { "size": [128, 128], "frames": 12, "fps": 24, "loop": false },
+  "params": {
+    "accent": { "type": "color", "value": "#ff2e88", "label": "メイン色" },
+    "dotSize": { "type": "number", "value": 8, "min": 4, "max": 14, "label": "網点サイズ" },
+    "seed": { "type": "int", "value": 5, "min": 0, "max": 99, "label": "粒子の種" }
+  },
+  "events": [
+    { "frame": 2, "name": "pop_impact", "comment": "衝撃ポップの頂点" }
+  ],
+  "nodes": {
+    "dotField": {
+      "type": "shape.circle",
+      "radius": {
+        "keys": [
+          [0, 0.14, [0.22, 1, 0.36, 1]],
+          [0.32, 0.42, "inQuad"],
+          [0.9, 0.2]
+        ]
+      },
+      "softness": 0.32
+    },
+    "dotTint": {
+      "type": "color.ramp",
+      "in": "dotField",
+      "stops": [
+        [0, "#00000000"],
+        [0.2, "darken($accent, 0.12)"],
+        [0.7, "$accent"],
+        [1, "lighten($accent, 0.22)"]
+      ]
+    },
+    "halftone": {
+      "type": "filter.halftone",
+      "in": "dotTint",
+      "sizePx": "$dotSize",
+      "angle": 30,
+      "shape": "dot",
+      "mode": "mono",
+      "softness": 0.06,
+      "contrast": 0.85
+    },
+    "coreStar": {
+      "type": "shape.polygon",
+      "sides": 8,
+      "star": 0.54,
+      "radius": {
+        "keys": [
+          [0, 0.06, [0.22, 1, 0.36, 1]],
+          [0.26, 0.25, "inQuad"],
+          [0.82, 0]
+        ]
+      },
+      "rotate": { "from": 0, "to": 28, "ease": [0.22, 1, 0.36, 1] },
+      "softness": 0.012
+    },
+    "coreTint": {
+      "type": "color.ramp",
+      "in": "coreStar",
+      "stops": [[0, "#00000000"], [0.3, "#ffbe26"], [0.78, "#ffe761"], [1, "#fff9dc"]]
+    },
+    "coreRim": {
+      "type": "filter.outline",
+      "in": "coreTint",
+      "widthPx": 2,
+      "color": "#1a1026"
+    },
+    "sparkDot": {
+      "type": "shape.circle",
+      "radius": 0.02,
+      "softness": 0.004
+    },
+    "sparks": {
+      "type": "particle.emit",
+      "in": "sparkDot",
+      "count": 14,
+      "origin": [0.5, 0.5],
+      "area": [0.06, 0.06],
+      "direction": 0,
+      "spread": 360,
+      "distance": 0.32,
+      "distanceJitter": 0.22,
+      "start": 0.04,
+      "life": 0.62,
+      "stagger": 0.14,
+      "ease": "outExpo",
+      "scaleStart": 1.0,
+      "scaleEnd": 0.2,
+      "fadeIn": 0.04,
+      "fadeOut": 0.35,
+      "edgeFade": 0.12,
+      "align": true,
+      "velocityStretch": 2.6,
+      "mode": "max",
+      "seed": "$seed"
+    },
+    "sparkColor": {
+      "type": "color.ramp",
+      "in": "sparks",
+      "stops": [[0, "#00000000"], [0.35, "$accent"], [0.85, "#ffe066"]]
+    },
+    "sparkRim": {
+      "type": "filter.outline",
+      "in": "sparkColor",
+      "widthPx": 1,
+      "color": "#1a1026"
+    },
+    "comicMix": {
+      "type": "composite.layers",
+      "in1": "halftone",
+      "in2": "sparkRim",
+      "in3": "coreRim",
+      "mode": "normal"
+    },
+    "endFade": {
+      "type": "color.opacity",
+      "in": "comicMix",
+      "opacity": { "keys": [[0, 1], [0.74, 1], [0.92, 0]] }
+    },
+    "out": { "type": "output.spritesheet", "in": "endFade" },
+    "webp": { "type": "output.webp", "in": "endFade", "scale": 2 }
+  }
+}

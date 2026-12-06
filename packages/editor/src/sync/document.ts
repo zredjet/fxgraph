@@ -8,9 +8,9 @@
 //   操作をやり直す。やり直せなかった操作は捨てて、知らせる。
 // - 元に戻す、やり直すは、編集の前後の中身を覚えておいて戻す。ファイルが外部で変わったら、それより前には戻れない。
 
-import { parseJson, type ChangeEvent, type GraphResponse, type ImageEntry } from "@fxgraph/core";
+import { parseJson, type ChangeEvent, type GraphResponse, type ImageEntry, type RefInfo } from "@fxgraph/core";
 import { describeChanges } from "./diff";
-import type { Transport } from "./transport";
+import type { CreateFileRequest, Transport } from "./transport";
 
 /** 編集の操作。 */
 export interface EditOp {
@@ -50,6 +50,14 @@ export interface DocState {
   notices: Notice[];
   /** 外部の変更で変わったノード（「変更」の印を付ける）。 */
   changedNodes: readonly string[];
+  /** CLI の `--ref` で渡された初期のキャラ参照。なければ null。 */
+  ref: RefInfo | null;
+  /** 同じフォルダにある *.fx.json の一覧（昇順）。ファイル切り替えに使う。 */
+  files: readonly string[];
+  /** 外部の変更が入る直前のグラフ本文（ビフォー・アフター比較用。ファイルには書かない）。 */
+  beforeExternalText: string | null;
+  /** 外部の変更が入る直前の画像一覧。 */
+  beforeExternalImages: Record<string, ImageEntry> | null;
 }
 
 interface HistoryEntry {
@@ -84,6 +92,10 @@ export class DocumentStore {
     canRedo: false,
     notices: [],
     changedNodes: [],
+    ref: null,
+    files: [],
+    beforeExternalText: null,
+    beforeExternalImages: null,
   };
   private readonly listeners = new Set<() => void>();
   private readonly now: () => number;
@@ -168,8 +180,41 @@ export class DocumentStore {
     this.future = [];
     this.pending.push(op);
     this.text = after;
-    this.publish();
+    this.publish({ beforeExternalText: null, beforeExternalImages: null });
     void this.flush();
+  }
+
+  /** 同じフォルダの別のグラフファイルへ切り替える。未書き込みの操作が終わってから切り替える。 */
+  async switchFile(name: string): Promise<void> {
+    if (!this.transport.switchFile || name === this.state.name) return;
+    await this.settled();
+    try {
+      const next = await this.transport.switchFile(name);
+      this.offline = false;
+      this.accept(next);
+    } catch (error) {
+      this.publish({
+        notices: this.notice({
+          kind: "error",
+          title: "ファイルを切り替えられませんでした",
+          lines: [error instanceof Error ? error.message : String(error)],
+        }),
+      });
+    }
+  }
+
+  /** 同じフォルダに新しいグラフファイルを作成して切り替える。成功時は null、失敗時は理由を返す。 */
+  async createFile(req: CreateFileRequest): Promise<string | null> {
+    if (!this.transport.createFile) return "この環境ではファイルを作成できません。";
+    await this.settled();
+    try {
+      const next = await this.transport.createFile(req);
+      this.offline = false;
+      this.accept(next);
+      return null;
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error);
+    }
   }
 
   undo(): void {
@@ -195,8 +240,10 @@ export class DocumentStore {
     this.state = {
       ...this.state,
       notices: this.state.notices.filter((candidate) => candidate.id !== id),
-      // 外部の変更の知らせを閉じたら、「変更」の印も消す。
+      // 外部の変更の知らせを閉じたら、「変更」の印と比較スナップショットも消す。
       changedNodes: notice.kind === "external" ? [] : this.state.changedNodes,
+      beforeExternalText: notice.kind === "external" ? null : this.state.beforeExternalText,
+      beforeExternalImages: notice.kind === "external" ? null : this.state.beforeExternalImages,
     };
     this.emit();
   }
@@ -277,7 +324,8 @@ export class DocumentStore {
         // 書き込みの途中なら、済むまで待つ。自分の書き込みの通知が、書き込みの応答より先に届くことがある。
         while (this.writing) await new Promise<void>((done) => this.writeWaiters.push(done));
         const latest = this.latestEvent;
-        if (latest.revision === this.seenRevision && latest.imagesRevision === this.imagesRevision) continue;
+        const fileChanged = latest.file !== undefined && this.state.name !== "" && latest.file !== this.state.name;
+        if (!fileChanged && latest.revision === this.seenRevision && latest.imagesRevision === this.imagesRevision) continue;
         await this.reload();
         if (!this.offline) this.imagesRevision = latest.imagesRevision;
       } while (this.recheck);
@@ -299,21 +347,26 @@ export class DocumentStore {
       this.publish({ phase: "missing", broken: null });
       return;
     }
-    if (file.revision === this.seenRevision) {
-      // 中身は同じ。画像だけが変わった。
-      this.publish({ phase: "ready", name: file.name, path: file.path, images: file.images });
+    const files = file.files ?? (file.name ? [file.name] : []);
+    const switched = this.state.path !== "" && file.path !== this.state.path;
+    if (!switched && file.revision === this.seenRevision) {
+      // 中身は同じ。画像やフォルダ内一覧だけが変わった。
+      this.publish({ phase: "ready", name: file.name, path: file.path, images: file.images, ref: file.ref ?? null, files });
       return;
     }
-    this.rebase(file);
+    this.rebase(file, switched);
   }
 
   /** 新しいファイルの中身を元にして、書き込んでいない操作をやり直す。 */
-  private rebase(file: GraphResponse): void {
-    const previous = this.base?.text;
+  private rebase(file: GraphResponse, switched = false): void {
+    const previous = switched ? undefined : this.base?.text;
+    const previousImages = switched ? null : this.state.images;
+    const files = file.files ?? (file.name ? [file.name] : []);
     this.seenRevision = file.revision;
-    // ファイルが外部で変わったので、それより前には戻れない。
+    // ファイルが外部で変わった（または別のファイルに切り替えた）ので、それより前には戻れない。
     this.past = [];
     this.future = [];
+    if (switched) this.pending = [];
 
     const parsed = parseJson(file.text);
     if (parsed.value === undefined) {
@@ -321,20 +374,26 @@ export class DocumentStore {
       const [line, column] = (parsed.issues[0]?.path ?? "1:1").split(":").map(Number);
       const dropped = this.pending;
       this.pending = [];
-      this.text = this.base?.text ?? "";
+      this.text = switched ? "" : (this.base?.text ?? "");
+      if (switched) this.base = null;
       this.publish({
         phase: "ready",
         name: file.name,
         path: file.path,
         images: file.images,
+        ref: file.ref ?? null,
+        files,
         broken: { line: line || 1, column: column || 1 },
+        ...(switched ? { notices: [], changedNodes: [], beforeExternalText: null, beforeExternalImages: null } : {}),
         notices:
           dropped.length > 0
             ? this.notice({
                 kind: "conflict",
                 lines: ["同じときに、ファイルが外部で変更されました。", `ファイルを JSON として読めないため、${dropped.map((op) => op.label).join("、")}は取り消しました。`],
               })
-            : this.state.notices,
+            : switched
+              ? []
+              : this.state.notices,
       });
       return;
     }
@@ -360,16 +419,32 @@ export class DocumentStore {
     this.pending = kept;
     this.text = text;
 
-    let notices = this.state.notices;
-    let changedNodes = this.state.changedNodes;
+    let notices = switched ? [] : this.state.notices;
+    let changedNodes = switched ? [] : this.state.changedNodes;
+    let beforeExternalText = switched ? null : this.state.beforeExternalText;
+    let beforeExternalImages = switched ? null : this.state.beforeExternalImages;
     if (previous !== undefined && previous !== file.text) {
       const changes = describeChanges(previous, file.text);
       notices = this.notice({ kind: "external", lines: changes.lines });
       changedNodes = changes.nodes;
+      beforeExternalText = previous;
+      beforeExternalImages = previousImages;
       this.state = { ...this.state, notices };
     }
     if (failures.length > 0) notices = this.notice({ kind: "conflict", lines: ["同じときに、ファイルが外部で変更されました。", ...failures] });
-    this.publish({ phase: "ready", name: file.name, path: file.path, images: file.images, broken: null, notices, changedNodes });
+    this.publish({
+      phase: "ready",
+      name: file.name,
+      path: file.path,
+      images: file.images,
+      ref: file.ref ?? null,
+      files,
+      broken: null,
+      notices,
+      changedNodes,
+      beforeExternalText,
+      beforeExternalImages,
+    });
     void this.flush();
   }
 

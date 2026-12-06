@@ -1,0 +1,150 @@
+{
+  "version": 1,
+  "description": "円周から外向きに飛び出し、寿命に沿って色を変えながら慣性を引き継いだ子粒へ分裂するリングバースト（colorOverLife・emitShape・subInheritVel の見本）",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 24, "loop": false },
+  "params": {
+    "size": { "type": "number", "value": 1.0, "min": 0.6, "max": 1.3, "label": "大きさ" },
+    "seed": { "type": "int", "value": 7, "min": 0, "max": 99, "label": "模様" }
+  },
+  "nodes": {
+    "sparkShape": {
+      "type": "shape.line",
+      "start": [0.43, 0.5],
+      "end": [0.57, 0.5],
+      "width": 0.032,
+      "softness": 0.008,
+      "taper": 0.9,
+      "taperSide": "start"
+    },
+    "emberDot": {
+      "type": "shape.circle",
+      "center": [0.5, 0.5],
+      "radius": 0.026,
+      "softness": 0.012
+    },
+    "moteDot": {
+      "type": "shape.circle",
+      "center": [0.5, 0.5],
+      "radius": 0.022,
+      "softness": 0.01
+    },
+    "ringSparks": {
+      "type": "particle.simulate",
+      "in": "sparkShape",
+      "subIn": "emberDot",
+      "count": 26,
+      "origin": [0.5, 0.5],
+      "area": ["0.26 * $size", "0.26 * $size"],
+      "emitShape": "ring",
+      "radial": true,
+      "direction": 0,
+      "spread": 24,
+      "speed": "0.86 * $size",
+      "speedJitter": 0.35,
+      "start": 0.04,
+      "life": 0.44,
+      "lifeJitter": 0.25,
+      "stagger": 0.22,
+      "gravity": [0, 0.9],
+      "drag": 1.6,
+      "scaleStart": 1.0,
+      "scaleEnd": 0.45,
+      "scaleJitter": 0.25,
+      "fadeIn": 0.06,
+      "fadeOut": 0.15,
+      "edgeFade": 0.12,
+      "align": true,
+      "colorOverLife": [[0, "#ffffff"], [0.28, "#ffdd55"], [0.7, "#ff5518"], [1, "#991122"]],
+      "hueJitter": 14,
+      "valueJitter": 0.2,
+      "subCount": 3,
+      "subTrigger": "death",
+      "subDirection": 0,
+      "subSpread": 360,
+      "subSpeed": "0.28 * $size",
+      "subInheritVel": 0.6,
+      "subLife": 0.36,
+      "subGravity": [0, 1.4],
+      "subDrag": 2.4,
+      "subScaleStart": 0.85,
+      "subScaleEnd": 0.15,
+      "subColorOverLife": [[0, "#fff4b8"], [0.45, "#ff7722"], [1, "#44112200"]],
+      "mode": "add",
+      "seed": "$seed"
+    },
+    "ringMotes": {
+      "type": "particle.emit",
+      "in": "moteDot",
+      "count": 20,
+      "origin": [0.5, 0.5],
+      "area": ["0.22 * $size", "0.22 * $size"],
+      "emitShape": "ring",
+      "radial": true,
+      "direction": 0,
+      "spread": 30,
+      "distance": "0.24 * $size",
+      "distanceJitter": 0.35,
+      "start": 0.05,
+      "life": 0.55,
+      "stagger": 0.3,
+      "ease": "outCubic",
+      "scaleStart": 0.7,
+      "scaleEnd": 0.15,
+      "scalePeak": 0.35,
+      "fadeIn": 0.1,
+      "fadeOut": 0.45,
+      "twinkle": 0.4,
+      "edgeFade": 0.1,
+      "colorOverLife": [[0, "#ffffff"], [0.35, "#5ceeff"], [0.8, "#7c4dff"], [1, "#3b1c7a00"]],
+      "mode": "add",
+      "seed": "$seed"
+    },
+    "ringCore": {
+      "type": "shape.ring",
+      "center": [0.5, 0.5],
+      "radius": { "from": "0.11 * $size", "to": "0.26 * $size", "start": 0, "end": 0.45, "ease": "outCubic" },
+      "width": { "from": "0.06 * $size", "to": "0.014 * $size", "start": 0, "end": 0.45, "ease": "outQuad" },
+      "softness": 0.015
+    },
+    "ringFade": {
+      "type": "color.opacity",
+      "in": "ringCore",
+      "opacity": { "keys": [[0, 0.9], [0.22, 0.85], [0.48, 0]] }
+    },
+    "ringTint": {
+      "type": "color.ramp",
+      "in": "ringFade",
+      "stops": [[0, "#00000000"], [0.35, "#ff6a22"], [0.75, "#ffe488"], [1, "#ffffff"]]
+    },
+    "bright": {
+      "type": "composite.layers",
+      "in1": "ringTint",
+      "in2": "ringMotes",
+      "in3": "ringSparks",
+      "mode": "add"
+    },
+    "backdrop": {
+      "type": "filter.glow",
+      "in": "bright",
+      "radiusPx": 5,
+      "strength": 0.9,
+      "color": "#441438",
+      "mode": "only"
+    },
+    "glow": {
+      "type": "filter.glow",
+      "in": "bright",
+      "radiusPx": 4,
+      "strength": 0.7,
+      "color": "#ffaa44",
+      "mode": "behind"
+    },
+    "final": {
+      "type": "composite.blend",
+      "a": "backdrop",
+      "b": "glow",
+      "mode": "normal"
+    },
+    "out": { "type": "output.spritesheet", "in": "final", "columns": 4 }
+  }
+}

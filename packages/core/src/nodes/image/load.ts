@@ -14,6 +14,12 @@ export default defineNode({
     filter: p.enum({ default: "linear", options: ["linear", "nearest"], doc: "拡大縮小したときの補間。ドット絵を拡大するときは nearest。fit が none なら、どちらでも同じ" }),
     columns: p.int({ default: 1, hardMin: 1, hardMax: 256, doc: "シートの列数（画像がスプライトシートのとき）。1 コマずつ、フレーム番号の順（左から右、上から下）に切り出す。コマ数より先のフレームは、先頭に戻って繰り返す" }),
     rows: p.int({ default: 1, hardMin: 1, hardMax: 256, doc: "シートの行数（画像がスプライトシートのとき）" }),
+    cell: p.number({
+      default: -1,
+      min: -1,
+      max: 64,
+      doc: "表示するコマ番号（0 始まり、端数切り捨て）。負のときはフレーム番号の順に自動で進む。コマ数以上は先頭に戻って繰り返す。式やキーでコマ止め・倍速・逆再生ができる",
+    }),
   },
   example: { path: "sprites/hero.png", fit: "contain", filter: "nearest" },
   fragment: /* glsl */ `
@@ -32,12 +38,14 @@ vec4 node(vec2 uv) {
   if (local.x < 0.0 || local.y < 0.0 || local.x >= cellSize.x || local.y >= cellSize.y) return vec4(0.0);
 
   int count = u_columns * u_rows;
-  int index = u_frame - (u_frame / count) * count;
-  vec2 cell = vec2(float(index - (index / u_columns) * u_columns), float(index / u_columns));
+  int rawIndex = u_cell < 0.0 ? u_frame : int(floor(u_cell + 1e-5));
+  int index = rawIndex - (rawIndex / count) * count;
+  if (index < 0) index += count;
+  vec2 gridCell = vec2(float(index - (index / u_columns) * u_columns), float(index / u_columns));
   if (u_filter == FILTER_NEAREST) local = floor(local) + 0.5;
   // 隣のコマの色を拾わないように、コマの中の画素の中心までに切り詰める。
   else local = clamp(local, vec2(0.5), cellSize - 0.5);
-  return texture(u_path, (cell * cellSize + local) / u_pathSize);
+  return texture(u_path, (gridCell * cellSize + local) / u_pathSize);
 }
 `,
 });

@@ -1,11 +1,14 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
-import { registry, suggest, validateText } from "@fxgraph/core";
+import { parseJson, registry, suggest, validateText, type JsonObject, type JsonValue } from "@fxgraph/core";
+import { setCanvasValue, setGraphParamValue, setNodeValue } from "@fxgraph/core/edit";
 import { CliError } from "../errors";
 import { formatGraph, formatIssue } from "../format";
 import { ImageStore } from "../images";
+import { parseOverrides } from "../overrides";
 import { pngSize } from "../png";
+import { resolvePresetSource } from "./presets";
 
 interface TemplateOptions {
   size: [number, number];
@@ -100,59 +103,146 @@ function parseSize(text: string | undefined): [number, number] | undefined {
   return [width, height];
 }
 
-/** `fxgraph new <file> [--template <name>] [--size <WxH>] [--frames <n>] [--image <png>] [--force]`（SPEC 10.4）。 */
+/** `fxgraph new <file> [--template <name> | --from <preset|recipe|path>] [--size <WxH>] [--frames <n>] [--set <名前>=<値>]... [--image <png>] [--force]`（SPEC 10.4）。 */
 export function runNew(args: string[]): number {
   const { values, positionals } = parseArgs({
     args,
-    options: { template: { type: "string" }, size: { type: "string" }, frames: { type: "string" }, image: { type: "string" }, force: { type: "boolean" } },
+    options: {
+      template: { type: "string" },
+      from: { type: "string" },
+      size: { type: "string" },
+      frames: { type: "string" },
+      set: { type: "string", multiple: true },
+      image: { type: "string" },
+      force: { type: "boolean" },
+    },
     allowPositionals: true,
   });
   const file = positionals[0];
   if (!file || positionals.length > 1) {
-    throw new CliError("E_ARGS", "new", "作るグラフファイルを 1 つ指定します。", "`fxgraph new <file> [--template effect|loop|sprite] [--size 128x128] [--frames 16] [--image <png>]` の形で実行する。");
+    throw new CliError(
+      "E_ARGS",
+      "new",
+      "作るグラフファイルを 1 つ指定します。",
+      "`fxgraph new <file> [--template effect|loop|sprite | --from <プリセット|レシピ|パス>] [--size 128x128] [--frames 16] [--set 名前=値]... [--image <png>]` の形で実行する。",
+    );
   }
   if (!file.endsWith(".fx.json")) {
     throw new CliError("E_ARGS", file, "グラフファイルの拡張子は .fx.json です。", `\`${file.replace(/(\.json)?$/, ".fx.json")}\` にする。`);
   }
-  const name = values.template ?? (values.image ? "sprite" : "effect");
-  const template = TEMPLATES[name];
-  if (!template) {
-    const near = suggest(name, Object.keys(TEMPLATES));
-    const list = Object.entries(TEMPLATES).map(([key, item]) => `${key}（${item.doc}）`).join("、");
-    throw new CliError("E_ARGS", "--template", `"${name}" というひな形はありません。あるのは ${list} です。`, near ? `--template ${near} と書く。` : undefined);
+  if (values.from !== undefined && values.template !== undefined) {
+    throw new CliError("E_ARGS", "--from", "--from と --template は同時に指定できません。", "どちらか一方を使う。");
   }
-  let frames = template.frames;
+  const parsedSize = parseSize(values.size);
+  let parsedFrames: number | undefined;
   if (values.frames !== undefined) {
-    frames = Number(values.frames);
-    if (!Number.isInteger(frames) || frames < 1 || frames > 256) {
+    parsedFrames = Number(values.frames);
+    if (!Number.isInteger(parsedFrames) || parsedFrames < 1 || parsedFrames > 256) {
       throw new CliError("E_ARGS", "--frames", `--frames は 1〜256 の整数です（実際は ${values.frames}）。`);
     }
   }
+  const overrides = parseOverrides(values.set ?? []);
+
   if (existsSync(file) && !values.force) {
     throw new CliError("E_FILE", file, "同じ名前のファイルがすでにあります。上書きしません。", "別の名前にするか、上書きしてよければ --force を付ける。");
   }
 
-  let image: TemplateOptions["image"];
-  if (values.image !== undefined) {
-    let size: { width: number; height: number };
+  let text: string;
+  let sourceLabel: string;
+  if (values.from !== undefined) {
+    const resolved = resolvePresetSource(values.from);
+    sourceLabel = resolved.label;
     try {
-      size = pngSize(readFileSync(values.image));
+      text = readFileSync(resolved.path, "utf8");
     } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      const reason = code === "ENOENT" ? "ファイルがありません。" : error instanceof Error ? error.message : String(error);
-      throw new CliError("E_FILE", values.image, `画像を読めません。${reason}`, "PNG のパスを確かめる。");
+      throw new CliError("E_FILE", values.from, `元のグラフを読めません（${error instanceof Error ? error.message : String(error)}）。`);
     }
-    // グラフに書くパスは、グラフファイルのあるフォルダからの相対パス。区切りは "/"。
-    const path = relative(dirname(resolve(file)), resolve(values.image)).split(sep).join("/");
-    image = { path, ...size };
+    if (values.image !== undefined) {
+      let size: { width: number; height: number };
+      try {
+        size = pngSize(readFileSync(values.image));
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        const reason = code === "ENOENT" ? "ファイルがありません。" : error instanceof Error ? error.message : String(error);
+        throw new CliError("E_FILE", values.image, `画像を読めません。${reason}`, "PNG のパスを確かめる。");
+      }
+      const relPath = relative(dirname(resolve(file)), resolve(values.image)).split(sep).join("/");
+      const parsed = parseJson(text);
+      const rootObj = typeof parsed.value === "object" && parsed.value !== null && !Array.isArray(parsed.value) ? (parsed.value as JsonObject) : null;
+      const rawNodes = rootObj && typeof rootObj.nodes === "object" && rootObj.nodes !== null && !Array.isArray(rootObj.nodes) ? (rootObj.nodes as JsonObject) : null;
+      const imageNodeIds = rawNodes
+        ? Object.entries(rawNodes)
+            .filter(([, v]) => typeof v === "object" && v !== null && !Array.isArray(v) && (v as JsonObject).type === "image.load")
+            .map(([id]) => id)
+        : [];
+      if (imageNodeIds.length === 0) {
+        throw new CliError(
+          "E_ARGS",
+          "--image",
+          `元のグラフ（${sourceLabel}）に image.load ノードがないため、--image を差し込めません。`,
+          "スプライト加工プリセット（`fxgraph presets sprite`）か `--template sprite --image <png>` を使う。",
+        );
+      }
+      for (const id of imageNodeIds) {
+        text = setNodeValue(text, registry, id, "path", relPath);
+      }
+      if (parsedSize === undefined) {
+        // 元のグラフが 16×16 基準に余白を足していた分を保ってキャンバスサイズを合わせる。
+        text = setCanvasValue(text, "size", [Math.min(2048, size.width + 8), Math.min(2048, size.height + 8)]);
+      }
+    }
+    if (parsedSize !== undefined) text = setCanvasValue(text, "size", parsedSize);
+    if (parsedFrames !== undefined) text = setCanvasValue(text, "frames", parsedFrames);
+  } else {
+    const name = values.template ?? (values.image ? "sprite" : "effect");
+    const template = TEMPLATES[name];
+    if (!template) {
+      const near = suggest(name, Object.keys(TEMPLATES));
+      const list = Object.entries(TEMPLATES).map(([key, item]) => `${key}（${item.doc}）`).join("、");
+      throw new CliError("E_ARGS", "--template", `"${name}" というひな形はありません。あるのは ${list} です。`, near ? `--template ${near} と書く。` : undefined);
+    }
+    sourceLabel = `ひな形 ${name}`;
+    const frames = parsedFrames ?? template.frames;
+
+    let image: TemplateOptions["image"];
+    if (values.image !== undefined) {
+      let size: { width: number; height: number };
+      try {
+        size = pngSize(readFileSync(values.image));
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        const reason = code === "ENOENT" ? "ファイルがありません。" : error instanceof Error ? error.message : String(error);
+        throw new CliError("E_FILE", values.image, `画像を読めません。${reason}`, "PNG のパスを確かめる。");
+      }
+      // グラフに書くパスは、グラフファイルのあるフォルダからの相対パス。区切りは "/"。
+      const path = relative(dirname(resolve(file)), resolve(values.image)).split(sep).join("/");
+      image = { path, ...size };
+    }
+    text = formatGraph(template.make({ size: parsedSize ?? [128, 128], frames, ...(image ? { image } : {}) }));
   }
 
-  const text = formatGraph(template.make({ size: parseSize(values.size) ?? [128, 128], frames, ...(image ? { image } : {}) }));
-  // 書く前に、ひな形そのものを検証する。ひな形が壊れていたら、ここで分かる。
+  if (overrides.length > 0) {
+    const parsed = parseJson(text);
+    const rootObj = typeof parsed.value === "object" && parsed.value !== null && !Array.isArray(parsed.value) ? (parsed.value as JsonObject) : null;
+    const rawParams = rootObj?.params;
+    const paramNames = typeof rawParams === "object" && rawParams !== null && !Array.isArray(rawParams) ? Object.keys(rawParams) : [];
+    for (const { name, value } of overrides) {
+      if (!paramNames.includes(name)) {
+        const near = suggest(name, paramNames);
+        const list = paramNames.length > 0 ? `あるのは ${paramNames.join("、")} です。` : "このグラフに params はありません。";
+        throw new CliError("E_ARGS", "--set", `params に "${name}" はありません。${list}`, near ? `--set ${near}=… と書く。` : undefined);
+      }
+      text = setGraphParamValue(text, name, value as JsonValue);
+    }
+  }
+
+  // 書く前に検証する。--set の型違いや元ファイルの誤りがあれば、ファイルを作らずに止める。
   const result = validateText(text, registry, { image: new ImageStore(file).info });
   if (!result.ok) {
     for (const issue of result.issues) console.error(formatIssue(issue));
-    throw new CliError("E_INTERNAL", file, "ひな形が検証を通りませんでした。ファイルは作っていません。", undefined, 2);
+    const exitCode = values.from === undefined && overrides.length === 0 ? 2 : 1;
+    const code = exitCode === 2 ? "E_INTERNAL" : "E_VALIDATE";
+    throw new CliError(code, file, "検証を通らなかったため、ファイルは作っていません。", "--set の値や元のファイルの内容を確かめる。", exitCode);
   }
   try {
     mkdirSync(dirname(resolve(file)), { recursive: true });
@@ -160,7 +250,7 @@ export function runNew(args: string[]): number {
   } catch (error) {
     throw new CliError("E_WRITE", file, `ファイルを書き込めませんでした（${error instanceof Error ? error.message : String(error)}）。`, undefined, 2);
   }
-  console.log(`created ${file}（ひな形 ${name}）`);
+  console.log(`created ${file}（${sourceLabel}）`);
   console.log(`次に: fxgraph render ${file} を実行し、out/${basename(file).replace(/\.fx\.json$/, "")}/ のコンタクトシートを見る。`);
   return 0;
 }

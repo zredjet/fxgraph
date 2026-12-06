@@ -1,0 +1,71 @@
+{
+  "version": 1,
+  "description": "回復の光の柱。足元から伸びる光条と光の粒が立ち昇り、選択的ブルームで穏やかに輝いて消える。用途は、回復と強化。サンプル集の「上昇 × 光」",
+  "canvas": { "size": [128, 128], "frames": 18, "fps": 24, "loop": false, "anchor": [0.5, 0.82] },
+  "params": {
+    "size": { "type": "number", "value": 0.28, "min": 0.18, "max": 0.34, "label": "広がり" },
+    "color": { "type": "color", "value": "#7ef7b8", "label": "光の色" },
+    "seed": { "type": "int", "value": 2, "min": 0, "max": 99, "label": "模様" }
+  },
+  "nodes": {
+    "pillarRect": {
+      "type": "shape.rect",
+      "center": [0.5, 0.48],
+      "width": { "keys": [[0, "$size * 0.4", "outExpo"], [0.3, "$size * 1.15"], [0.85, "$size * 0.85"], [1, 0.02]] },
+      "height": 0.62,
+      "cornerRadius": 0.08,
+      "softness": 0.06
+    },
+    "streaks": { "type": "noise.fbm", "scale": 4.5, "stretch": [2.8, 0.6], "offset": { "from": [0, 0], "to": [0, 1.4] }, "seed": "$seed" },
+    "pillar": { "type": "composite.mask", "in": "pillarRect", "mask": "streaks" },
+    "rays": {
+      "type": "pattern.rays",
+      "center": [0.5, 0.78],
+      "count": 10,
+      "width": 0.28,
+      "innerRadius": 0.02,
+      "outerRadius": { "keys": [[0, 0.12, "outCubic"], [0.35, "$size * 1.35"], [1, "$size * 0.7"]] },
+      "rotate": "-90 + 18 * t",
+      "jitter": 0.4,
+      "softness": 0.25,
+      "seed": "$seed"
+    },
+    "raysClip": { "type": "shape.rect", "center": [0.5, 0.5], "width": 0.8, "height": 0.72, "softness": 0.08 },
+    "raysMasked": { "type": "composite.mask", "in": "rays", "mask": "raysClip" },
+    "ring": { "type": "shape.ring", "radius": { "from": "$size * 0.35", "to": "$size * 1.1", "ease": "outCubic" }, "width": 0.045, "softness": 0.015 },
+    "footRing": { "type": "transform.affine", "in": "ring", "stretch": [1, 0.32], "translate": [0, 0.28] },
+    "spark": { "type": "shape.polygon", "sides": 4, "star": 0.68, "radius": 0.045, "softness": 0.008 },
+    "motes": {
+      "type": "particle.emit",
+      "in": "spark",
+      "count": 16,
+      "origin": [0.5, 0.76],
+      "area": ["$size * 1.1", 0.06],
+      "direction": -90,
+      "spread": 18,
+      "distance": 0.52,
+      "distanceJitter": 0.4,
+      "life": 0.65,
+      "stagger": 0.8,
+      "scaleStart": 0.3,
+      "scalePeak": 0.7,
+      "scaleEnd": 0.1,
+      "twinkle": 0.6,
+      "fadeIn": 0.15,
+      "fadeOut": 0.35,
+      "edgeFade": 0.1,
+      "mode": "max",
+      "seed": "$seed"
+    },
+    "gray": { "type": "composite.layers", "in1": "pillar", "in2": "raysMasked", "in3": "footRing", "in4": "motes", "mode": "max" },
+    "tint": {
+      "type": "color.ramp",
+      "in": "gray",
+      "stops": [[0, "#00000000"], [0.22, "darken(saturate(hue($color, 18), 1.2), 0.45)"], [0.58, "$color"], [1, "#ffffff"]]
+    },
+    "bloom": { "type": "filter.glow", "in": "tint", "radiusPx": 5, "strength": 1.0, "threshold": 0.45, "color": "$color", "mode": "behind" },
+    "fade": { "type": "color.opacity", "in": "bloom", "opacity": { "keys": [[0, 0, "outQuad"], [0.18, 1], [0.75, 0.85], [1, 0]] } },
+    "out": { "type": "output.spritesheet", "in": "fade" },
+    "preview": { "type": "output.gif", "in": "fade", "scale": 2 }
+  }
+}

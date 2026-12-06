@@ -1,39 +1,140 @@
+import { runAnalyze } from "./commands/analyze";
+import { runAudit } from "./commands/audit";
+import { runBuild } from "./commands/build";
+import { runClean } from "./commands/clean";
+import { runDiff } from "./commands/diff";
+import { runDoctor } from "./commands/doctor";
 import { runEditor } from "./commands/editor";
+import { runFix } from "./commands/fix";
+import { runInfo } from "./commands/info";
 import { runNew } from "./commands/new";
 import { runNodes } from "./commands/nodes";
+import { runOptimize } from "./commands/optimize";
+import { runPack } from "./commands/pack";
+import { runPart } from "./commands/part";
+import { runPresets } from "./commands/presets";
+import { runPreview } from "./commands/preview";
+import { runRecolor } from "./commands/recolor";
 import { runRender } from "./commands/render";
+import { runScore } from "./commands/score";
+import { runSet } from "./commands/set";
+import { runSnapshot, runVerify } from "./commands/snapshot";
 import { runValidate } from "./commands/validate";
 import { CliError } from "./errors";
 import { formatIssue } from "./format";
 
 const USAGE = `使い方:
-  fxgraph new <file> [--template effect|loop|sprite] [--size <幅>x<高さ>] [--frames <n>] [--image <png>] [--force]
-                                          ひな形からグラフファイルを作る
+  fxgraph new <file> [--template effect|loop|sprite | --from <プリセット|レシピ|パス>]
+                     [--size <幅>x<高さ>] [--frames <n>] [--set <名前>=<値>]... [--image <png>] [--force]
+                                          ひな形、またはプリセット・レシピからグラフファイルを作る
+  fxgraph presets [<検索語>] [--json]      組み込みプリセット・レシピの一覧と検索
   fxgraph validate <file> [--json]        検証する
-  fxgraph render <file または フォルダ>... [--out <dir>] [--scale <n>] [--bg <color>] [--node <id>]... [--set <名前>=<値>]...
-                        [--export <dir> [--format sheet|texturepacker|godot]] [--watch]
+  fxgraph info <file> [--json | --mermaid] グラフ構造・推定コスト・params 参照・Mermaid 図を出力する
+  fxgraph audit <file または フォルダ>... [--bounds] [--budget <spec>] [--strict] [--json]
+                                          複数グラフを一括検証・描画監査し、警告・境界耐性・予算・trim 削減見込を集計する
+  fxgraph doctor [--json]                 Node・バンドル・Chromium・WebGL2 / RGBA16F 環境を一発診断する
+  fxgraph set <file> <名前>=<値>...        params や canvas.* を安全に書き換える（未編集行を保持し、検証してから保存）
+  fxgraph render <file または フォルダ>... [--out <dir>] [--scale <n>] [--bg <color>] [--ref <silhouette|PNG|GIF>] [--ref-grid <列>x<行>] [--show-anchor] [--show-events]
+                        [--node <id>]... [--disable <id>]... [--set <名前>=<値>]... [--variant <名前>:<k>=<v>,...]... [--all-variants]
+                        [--sweep <bounds|名前=値…>]... [--diagnose] [--strict] [--webp]
+                        [--export <dir> [--format sheet|texturepacker|godot|aseprite] [--manifest <file>] [--codegen ts|gd [--codegen-out <file>]]] [--watch]
                         [--image <PNG または フォルダ>]... [--image-node <id>]
                                           検証して描画する。フォルダを指定すると、直下の *.fx.json を全部描く。
-                                          --node は、途中のノードの出力を描く。
+                                          --ref は、確認用コンタクトシートに参照キャラを重ねる（成果物には入らない）。
+                                          --show-anchor / --show-events は、コンタクトシートに基準点十字やイベントバッジを重ねる。
+                                          --node は、途中のノードの出力を描く。--disable は指定ノードを一時バイパスして描く。
                                           --set は、params を一時的に変えて描く（ファイルは変えない）。
+                                          --variant / --all-variants は、グラフから色・サイズ違いを名前付きで一括書き出しする。
+                                          --sweep は、params の境界（bounds）や範囲（seed=0..9 等）を一括検証し、比較シートを出す。
+                                          --diagnose は、描画警告が出たフレームの上流ノードを自動計測し、初発の原因ノードを特定する。
+                                          --strict は、描画時の警告（端切れ等）が 1 件でもあれば終了コード 1 で終わる（CI 用）。
+                                          --webp は、WebP 版のスプライトシート画像もあわせて書き出す。
                                           --export は、成果物を、ゲームの素材のフォルダへ、取り込み形式で書き出す。
+                                          --manifest は、--export で書き出した一覧を 1 つの JSON にまとめる。
+                                          --codegen は、--export の一覧から TypeScript / Godot 4 GDScript の型付きカタログを自動生成する。
                                           --watch は、グラフと、読み込む画像を見張って、変わったら描き直す（Ctrl+C で終わる）。
                                           --image は、1 つのグラフを、画像ごとに描く（image.load が読む画像を差し替える）
+  fxgraph pack <file または フォルダ>... --out <dir> [--name <atlas>] [--format sheet|texturepacker|godot|aseprite]
+                        [--variant <名前>:<k>=<v>,...]... [--all-variants] [--trim] [--dedupe] [--webp] [--max-size <n>]
+                        [--padding <n>] [--margin <n>] [--pot] [--scale <n>] [--manifest <file>] [--codegen ts|gd [--codegen-out <file>]]
+                                          複数グラフを 1 枚（または --max-size 超過時はマルチページ）の共有アトラスへ決定的にパックする
+  fxgraph build [fxgraph.config.json] [--target <名前>]... [--no-cache] [--clean-cache] [--strict] [--watch]
+                                          プロジェクト設定ファイルに従い、決定的フレームキャッシュ付きで複数ターゲットを一括ビルドする
+  fxgraph preview <file または フォルダ>... [--out <file.html>] [--scale <n>] [--title <題名>] [--interactive]
+                                          外部通信ゼロの単一 HTML 確認ギャラリー（＋インゲーム風プレイグラウンド）を書き出す
+  fxgraph diff <before> <after> [--structure] [--out <dir>] [--scale <n>] [--bg <color>] [--json]
+  fxgraph diff <file> --set <名前>=<値>... [--structure] [--out <dir>] [--scale <n>] [--bg <color>] [--json]
+                                          2 つのグラフ（または --set 前後）の視覚差分シートと統計 JSON を出す（--structure で高速な構造差分のみ表示）
+  fxgraph optimize <file または フォルダ>... [--threshold <%>] [--collapse-holds] [--write] [--json]
+                                          trim / dedupe / 連続同一コマの frameDurations 畳み込みで VRAM・容量を最適化する
+  fxgraph score <file または フォルダ>... [--min-score <0-100>] [--json]
+                                          明暗コントラスト・時間リズム・シルエット明瞭度・余白・連続性を 0〜100 点で定量評価する
+  fxgraph recolor <file> (--theme <属性> | --palette <#hex,...> | --from-image <png|gif>) [--variant <名前>] [--out <file>] [--write] [--json]
+                                          既存グラフの色構造を別属性テーマや抽出パレットへ明度順で安全に転写・バリアント化する
+  fxgraph fix <file> [--apply] [--out <dir>] [--json]
+                                          警告の原因ノードを診断し、CST 修正パッチ案の提示（--apply で適用＆比較シート出力）を行う
+  fxgraph snapshot <file または フォルダ>... [--dir <dir>] [--json]
+                                          ビジュアル回帰テスト用の基準スナップショットとマニフェストを保存する
+  fxgraph verify <file または フォルダ>... [--dir <dir>] [--out <dir>] [--report <file.html>] [--threshold <%>] [--budget <spec>] [--json]
+                                          現在の描画結果を基準スナップショットと照合し、差分や予算違反があれば HTML レポートを出す
+  fxgraph analyze <file.png|file.gif> [--cols <n>] [--rows <n>] [--fps <n>] [--json]
+                                          参考 GIF / スプライトシートから尺・パレット・重心軌跡・イベント候補を定量抽出する
+  fxgraph clean <file または フォルダ>... [--write] [--no-layout] [--no-groups] [--json]
+                                          未使用ノード・未使用 params・孤立 layout / groups を CST 編集で安全に整理する
   fxgraph nodes [<type>] [--json] [--all] ノードの一覧、または 1 ノードの詳細。--all は全ノードの詳細
-  fxgraph editor <file> [--port <n>] [--no-open]
+  fxgraph part list <file> [--json]       ファイル内の部品（parts）の一覧
+  fxgraph part import <target> <source> <partName> [--as <別名>] [--force]
+                                          別ファイルの部品を <target> へ取り込む
+  fxgraph editor <file または フォルダ> [--port <n>] [--ref <silhouette|PNG|GIF>] [--ref-grid <列>x<行>] [--no-open]
                                           エディタのサーバーを起動する。ファイルの変更を見張り、ブラウザへ反映する
 
-終了コード: 0 成功、1 入力の誤り（検証エラー、引数、ファイル）、2 描画時のエラー`;
+終了コード: 0 成功、1 入力の誤り（検証エラー、引数、ファイル、--strict の警告）、2 描画時のエラー`;
 
 async function main(argv: string[]): Promise<number> {
   const [command, ...rest] = argv;
   switch (command) {
     case "validate":
       return runValidate(rest);
+    case "info":
+      return runInfo(rest);
+    case "audit":
+      return runAudit(rest);
+    case "build":
+      return runBuild(rest);
+    case "doctor":
+      return runDoctor(rest);
+    case "set":
+      return runSet(rest);
     case "render":
       return runRender(rest);
+    case "pack":
+      return runPack(rest);
+    case "preview":
+      return runPreview(rest);
+    case "diff":
+      return runDiff(rest);
+    case "optimize":
+      return runOptimize(rest);
+    case "score":
+      return runScore(rest);
+    case "recolor":
+      return runRecolor(rest);
+    case "fix":
+      return runFix(rest);
+    case "snapshot":
+      return runSnapshot(rest);
+    case "verify":
+      return runVerify(rest);
+    case "analyze":
+      return runAnalyze(rest);
+    case "clean":
+      return runClean(rest);
     case "nodes":
       return runNodes(rest);
+    case "presets":
+      return runPresets(rest);
+    case "part":
+      return runPart(rest);
     case "new":
       return runNew(rest);
     case "editor":
@@ -45,7 +146,7 @@ async function main(argv: string[]): Promise<number> {
       console.log(USAGE);
       return command === undefined ? 1 : 0;
     default:
-      throw new CliError("E_ARGS", command, `"${command}" というコマンドはありません。`, "new、validate、render、nodes、editor のどれかを使う。");
+      throw new CliError("E_ARGS", command, `"${command}" というコマンドはありません。`, "new、presets、validate、info、audit、build、doctor、set、render、pack、preview、diff、optimize、score、recolor、fix、snapshot、verify、analyze、clean、nodes、part、editor のどれかを使う。");
   }
 }
 

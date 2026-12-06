@@ -20,14 +20,42 @@ describe("parseColor", () => {
 });
 
 describe("ease", () => {
-  it.each(EASE_NAMES)("%s は 0 で 0、1 で 1 を返し、途中で 0〜1 の外へ出ない", (name) => {
+  const OVERSHOOT = new Set(["inBack", "outBack", "outElastic", "spring"]);
+
+  it.each(EASE_NAMES)("%s は 0 で 0、1 で 1 を返し、有限値を保つ", (name) => {
     expect(ease(name, 0)).toBe(0);
     expect(ease(name, 1)).toBe(1);
     for (let i = 0; i <= 100; i++) {
       const value = ease(name, i / 100);
-      expect(value).toBeGreaterThanOrEqual(0);
-      expect(value).toBeLessThanOrEqual(1);
+      expect(Number.isFinite(value)).toBe(true);
+      if (!OVERSHOOT.has(name)) {
+        expect(value).toBeGreaterThanOrEqual(0);
+        expect(value).toBeLessThanOrEqual(1);
+      }
     }
+  });
+
+  it("inBack / outBack / outElastic は意図通りはみ出し、outBounce は 0〜1 内で弾む", () => {
+    expect(ease("inBack", 0.35)).toBeLessThan(0);
+    expect(ease("outBack", 0.65)).toBeGreaterThan(1);
+    // outElastic は u=0.15 付近で 1 を超えて弾み、u=0.25 付近で 1 を下回って振動する。
+    expect(ease("outElastic", 0.15)).toBeGreaterThan(1.3);
+    expect(ease("outElastic", 0.25)).toBeLessThan(1);
+    // outBounce は 1 回目の着地後に跳ね返るため単調増加ではない。
+    expect(ease("outBounce", 0.4)).toBeGreaterThan(ease("outBounce", 0.55));
+    expect(ease("outBounce", 0.55)).toBeLessThan(ease("outBounce", 0.72));
+  });
+
+  it("はみ出すイージングでも、色（RGBA 4 要素）の補間は 0〜1 に収まる", () => {
+    const expr: ValueExpr = { kind: "tween", from: [0, 0, 0, 0], to: [1, 0.5, 0.2, 1], start: 0, end: 1, ease: "outElastic" };
+    const color = evalExpr(expr, 0.15) as readonly number[];
+    for (const c of color) {
+      expect(c).toBeGreaterThanOrEqual(0);
+      expect(c).toBeLessThanOrEqual(1);
+    }
+    // 数値はそのままはみ出す。
+    const num: ValueExpr = { kind: "tween", from: 0, to: 1, start: 0, end: 1, ease: "outElastic" };
+    expect(evalExpr(num, 0.15) as number).toBeGreaterThan(1.3);
   });
 
   it("代表的な値", () => {
@@ -43,6 +71,24 @@ describe("ease", () => {
   it("step は区間の終わりで切り替わる", () => {
     expect(ease("step", 0.999)).toBe(0);
     expect(ease("step", 1)).toBe(1);
+  });
+
+  it("Wave 12: spring と 4 点 cubic-bezier が決定的かつ端点を満たす", () => {
+    expect(ease("spring", 0)).toBe(0);
+    expect(ease("spring", 1)).toBe(1);
+    expect(ease("spring", 0.35)).toBeGreaterThan(1);
+    // CSS ease-out-quint 相当のカスタムベジェ [0.22, 1, 0.36, 1]。
+    const fastOut = [0.22, 1, 0.36, 1] as const;
+    expect(ease(fastOut, 0)).toBe(0);
+    expect(ease(fastOut, 1)).toBe(1);
+    expect(ease(fastOut, 0.25)).toBeGreaterThan(0.65);
+    expect(ease(fastOut, 0.5)).toBeGreaterThan(0.9);
+    // 線形ベジェ [0, 0, 1, 1] は linear と一致。
+    for (const u of [0, 0.25, 0.5, 0.75, 1]) {
+      expect(ease([0, 0, 1, 1], u)).toBeCloseTo(u, 4);
+    }
+    // オーバーシュートするカスタムベジェ（y2 > 1）。
+    expect(ease([0.34, 1.56, 0.64, 1], 0.5)).toBeGreaterThan(1);
   });
 });
 

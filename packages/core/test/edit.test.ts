@@ -6,15 +6,22 @@ import {
   addNode,
   addPartInput,
   addPartParam,
+  cleanGraphCst,
   createPart,
   dissolvePart,
+  duplicateNodes,
+  importPart,
+  insertNodeOnEdge,
   partPlan,
   partUses,
+  pasteNodes,
   removePart,
   removePartInput,
   removePartParam,
   renamePartInput,
   renamePartParam,
+  setClips,
+  setFrameDurations,
   setPartMeta,
   setPartOut,
   setPartParamMeta,
@@ -28,15 +35,20 @@ import {
   parseCst,
   patchValue,
   removeGraphParam,
+  removeGroup,
   removeNode,
+  removeVariant,
   renameGraphParam,
   renameNode,
   setCanvasValue,
   setDescription,
+  setEvents,
   setGraphParamMeta,
   setGraphParamValue,
+  setGroup,
   setLayout,
   setNodeValue,
+  setVariant,
   valueOf,
 } from "../src/edit/index";
 
@@ -1049,5 +1061,254 @@ describe("autoLayout", () => {
     const result = autoLayout(shockwave, {}, { size: (id) => (id === "ring" ? [300, 200] : [200, 100]), columnGap: 100, rowGap: 20 });
     expect(result.noise).toEqual([0, 220]);
     expect(result.warp![0]).toBe(400);
+  });
+});
+
+describe("canvas.anchor の書き換え", () => {
+  it("anchor を追加・変更・削除でき、他の行を変えない", () => {
+    const added = setCanvasValue(SHOCKWAVE, "anchor", [0.5, 0.85]);
+    expect(changedLines(SHOCKWAVE, added)).toEqual(['  "canvas": { "size": [128, 128], "frames": 16, "fps": 24, "loop": false, "anchor": [0.5, 0.85] },']);
+    expect(errorsOf(added)).toEqual([]);
+    const removed = setCanvasValue(added, "anchor", undefined);
+    expect(removed).toBe(SHOCKWAVE);
+  });
+});
+
+describe("ノードの複製・線の間への挿入・別ファイル部品の取り込み（Wave 7）", () => {
+  it("duplicateNodes: 単一ノードの複製は他行を変えず、レイアウトがあればずらして配置する", () => {
+    const withLayout = setLayout(SHOCKWAVE, { glow: [400, 120] });
+    const { text, ids } = duplicateNodes(withLayout, registry, ["glow"]);
+    expect(ids).toEqual(["glow2"]);
+    expect(errorsOf(text)).toEqual([]);
+    const parsed = JSON.parse(text) as { nodes: Record<string, { in: string; radiusPx: number }>; layout: Record<string, [number, number]> };
+    expect(parsed.nodes.glow2).toEqual(parsed.nodes.glow);
+    expect(parsed.layout.glow2).toEqual([432, 152]);
+    // 出力ノードは複製できない。
+    expect(() => duplicateNodes(SHOCKWAVE, registry, ["out"])).toThrow(EditError);
+  });
+
+  it("duplicateNodes: 複数ノードの複製は内部配線を複製先どうしに張り替え、外部入力は維持する", () => {
+    const { text, ids } = duplicateNodes(SHOCKWAVE, registry, ["tint", "glow"]);
+    expect(ids).toEqual(["tint2", "glow2"]);
+    expect(errorsOf(text)).toEqual([]);
+    const parsed = JSON.parse(text) as { nodes: Record<string, { in?: string }> };
+    // tint2 の上流（選択外の warp）はそのまま。glow2 の上流（選択内の tint）は tint2 に張り替わる。
+    expect(parsed.nodes.tint2!.in).toBe("warp");
+    expect(parsed.nodes.glow2!.in).toBe("tint2");
+    // 元の fade は元の glow につながったまま。
+    expect(parsed.nodes.fade!.in).toBe("glow");
+  });
+
+  it("insertNodeOnEdge: 既存の線の間にノードを 1 つ挟み、接続元→新ノード→接続先に張り替える", () => {
+    const withLayout = setLayout(SHOCKWAVE, { tint: [200, 100], glow: [400, 200] });
+    const { text, id } = insertNodeOnEdge(withLayout, registry, "glow", "in", "color.hsv");
+    expect(id).toBe("hsv");
+    expect(errorsOf(text)).toEqual([]);
+    const parsed = JSON.parse(text) as { nodes: Record<string, { type: string; in?: string }>; layout: Record<string, [number, number]> };
+    expect(parsed.nodes.hsv).toEqual({ type: "color.hsv", in: "tint" });
+    expect(parsed.nodes.glow!.in).toBe("hsv");
+    expect(parsed.layout.hsv).toEqual([300, 150]);
+    // 入力を持たないノードや出力ノードは挟めない。
+    expect(() => insertNodeOnEdge(SHOCKWAVE, registry, "glow", "in", "shape.circle")).toThrow(EditError);
+    expect(() => insertNodeOnEdge(SHOCKWAVE, registry, "glow", "in", "output.gif")).toThrow(EditError);
+  });
+
+  it("importPart: 別ファイルの parts を書式を保って取り込み、別名・上書き制御ができる", () => {
+    const source = `{
+  "version": 1,
+  "canvas": { "size": [64, 64], "frames": 4 },
+  "parts": {
+    "badge": {
+      "label": "光る丸",
+      "params": { "r": 0.2 },
+      "nodes": {
+        "dot": { "type": "shape.circle", "radius": "$r" }
+      },
+      "out": "dot"
+    }
+  },
+  "nodes": {
+    "a": { "type": "part.badge" },
+    "out": { "type": "output.spritesheet", "in": "a" }
+  }
+}`;
+    const first = importPart(SHOCKWAVE, source, "badge");
+    expect(first.name).toBe("badge");
+    expect(errorsOf(first.text)).toEqual([]);
+    const parsed = JSON.parse(first.text) as { parts: Record<string, { label: string; out: string }> };
+    expect(parsed.parts.badge).toMatchObject({ label: "光る丸", out: "dot" });
+
+    // 同名は既定で拒否。--as または overwrite で解決できる。
+    expect(() => importPart(first.text, source, "badge")).toThrow(EditError);
+    const aliased = importPart(first.text, source, "badge", { as: "badgeCopy" });
+    expect(aliased.name).toBe("badgeCopy");
+    expect(errorsOf(aliased.text)).toEqual([]);
+
+    const updatedSource = source.replace("光る丸", "光る丸 v2");
+    const overwritten = importPart(first.text, updatedSource, "badge", { overwrite: true });
+    expect((JSON.parse(overwritten.text) as { parts: { badge: { label: string } } }).parts.badge.label).toBe("光る丸 v2");
+  });
+
+  it("Wave 11: setEvents・setVariant/removeVariant・setGroup/removeGroup・disabled の CST 編集が書式を保ち検証を通る", () => {
+    // events 追加・ソート・削除。
+    const withEvents = setEvents(SHOCKWAVE, [
+      { frame: 8, name: "fade" },
+      { frame: 3, name: "hit", comment: "着弾" },
+    ]);
+    expect(errorsOf(withEvents)).toEqual([]);
+    expect((JSON.parse(withEvents) as { events: unknown[] }).events).toEqual([
+      { frame: 3, name: "hit", comment: "着弾" },
+      { frame: 8, name: "fade" },
+    ]);
+    const clearedEvents = setEvents(withEvents, []);
+    expect("events" in (JSON.parse(clearedEvents) as object)).toBe(false);
+
+    // variants 追加・更新・削除。
+    const withVar = setVariant(SHOCKWAVE, "ice", { color: "#45d4ff", power: 1.5 });
+    expect(errorsOf(withVar)).toEqual([]);
+    expect((JSON.parse(withVar) as { variants: Record<string, unknown> }).variants).toEqual({ ice: { color: "#45d4ff", power: 1.5 } });
+    const removedVar = removeVariant(withVar, "ice");
+    expect("variants" in (JSON.parse(removedVar) as object)).toBe(false);
+
+    // groups 追加・削除。
+    const withGroup = setGroup(SHOCKWAVE, "core", { label: "中心部", color: "#4f8cff", nodes: ["ring", "warp"] });
+    expect(errorsOf(withGroup)).toEqual([]);
+    expect((JSON.parse(withGroup) as { groups: Record<string, unknown> }).groups).toEqual({
+      core: { label: "中心部", color: "#4f8cff", nodes: ["ring", "warp"] },
+    });
+    const removedGroup = removeGroup(withGroup, "core");
+    expect("groups" in (JSON.parse(removedGroup) as object)).toBe(false);
+
+    // disabled 設定・解除。
+    const muted = setNodeValue(SHOCKWAVE, registry, "glow", "disabled", true);
+    expect(errorsOf(muted)).toEqual([]);
+    expect((JSON.parse(muted) as { nodes: { glow: { disabled?: boolean } } }).nodes.glow.disabled).toBe(true);
+    const unmuted = setNodeValue(muted, registry, "glow", "disabled", undefined);
+    expect("disabled" in (JSON.parse(unmuted) as { nodes: { glow: object } }).nodes.glow).toBe(false);
+  });
+
+  it("Wave 12: setClips・setFrameDurations・pasteNodes・cleanGraphCst の CST 編集", () => {
+    const withClips = setClips(SHOCKWAVE, [
+      { name: "intro", from: 0, to: 3 },
+      { name: "loop", from: 4, to: 11, loop: true },
+    ]);
+    expect(errorsOf(withClips)).toEqual([]);
+    expect((JSON.parse(withClips) as { clips: unknown[] }).clips).toEqual([
+      { name: "intro", from: 0, to: 3 },
+      { name: "loop", from: 4, to: 11, loop: true },
+    ]);
+    expect("clips" in (JSON.parse(setClips(withClips, [])) as object)).toBe(false);
+
+    const durs = Array.from({ length: 16 }, (_, i) => (i === 2 ? 2 : 1));
+    const withDurs = setFrameDurations(SHOCKWAVE, durs);
+    expect(errorsOf(withDurs)).toEqual([]);
+    expect((JSON.parse(withDurs) as { canvas: { frameDurations: number[] } }).canvas.frameDurations[2]).toBe(2);
+    expect("frameDurations" in (JSON.parse(setFrameDurations(withDurs, undefined)) as { canvas: object }).canvas).toBe(false);
+
+    // pasteNodes: クロスファイル相当の貼り付け（内部配線再接続＋ID衝突回避＋出力ノード除外）。
+    const pasted = pasteNodes(SHOCKWAVE, registry, [
+      { id: "tint", raw: { type: "color.fill", in: "ring", color: "#ff00ff" }, position: [100, 100] },
+      { id: "glow", raw: { type: "filter.glow", in: "tint", radiusPx: 8 }, position: [300, 100] },
+      { id: "out", raw: { type: "output.spritesheet", in: "glow" } },
+    ]);
+    expect(pasted.ids).toEqual(["tint2", "glow2"]);
+    const pastedJson = JSON.parse(pasted.text) as { nodes: Record<string, { in?: string }>; layout: Record<string, [number, number]> };
+    expect(pastedJson.nodes.tint2?.in).toBe("ring");
+    expect(pastedJson.nodes.glow2?.in).toBe("tint2");
+    expect(pastedJson.layout.tint2).toEqual([136, 136]);
+
+    // cleanGraphCst: 未接続ノード・未使用 param・孤立 layout/groups を安全に掃除。
+    const dirty = `{
+  "version": 1,
+  "canvas": { "size": [64, 64], "frames": 4 },
+  "params": {
+    "usedColor": "#ff8800",
+    "unusedParam": 0.5
+  },
+  "nodes": {
+    "c": { "type": "shape.circle" },
+    "orphan": { "type": "shape.rect" },
+    "tint": { "type": "color.fill", "in": "c", "color": "$usedColor" },
+    "out": { "type": "output.spritesheet", "in": "tint" }
+  },
+  "groups": {
+    "g1": { "label": "孤立", "nodes": ["orphan", "ghost"] }
+  },
+  "layout": {
+    "c": [0, 0],
+    "ghost": [50, 50]
+  }
+}`;
+    const cleaned = cleanGraphCst(dirty, registry, {
+      removeNodes: ["orphan"],
+      removeParams: ["unusedParam"],
+      pruneLayout: true,
+      pruneGroups: true,
+    });
+    expect(cleaned.removedNodes).toEqual(["orphan"]);
+    expect(cleaned.removedParams).toEqual(["unusedParam"]);
+    expect(cleaned.removedLayout).toContain("ghost");
+    expect(cleaned.prunedGroups).toEqual(["g1"]);
+    expect(errorsOf(cleaned.text)).toEqual([]);
+  });
+
+  it("Wave 12 回帰: pasteNodes（部品スコープの入力ポート保持・part.* / 未知型除外）と cleanGraphCst（variants 掃除）", () => {
+    const withPart = `{
+  "version": 1,
+  "canvas": { "size": [64, 64], "frames": 4 },
+  "parts": {
+    "aura": {
+      "label": "オーラ",
+      "inputs": ["src"],
+      "nodes": {
+        "g": { "type": "filter.glow", "in": "src", "radiusPx": 6 }
+      },
+      "out": "g"
+    }
+  },
+  "nodes": {
+    "c": { "type": "shape.circle" },
+    "a": { "type": "part.aura", "src": "c" },
+    "out": { "type": "output.spritesheet", "in": "a" }
+  }
+}`;
+    // 部品内貼り付け: part.* と未知型は除外され、部品の入力ポート "src" への配線は保持される。
+    const pastedInPart = pasteNodes(
+      withPart,
+      registry,
+      [
+        { id: "g", raw: { type: "filter.glow", in: "src", radiusPx: 10 } },
+        { id: "nested", raw: { type: "part.aura", src: "src" } },
+        { id: "unknown", raw: { type: "nonexistent.node" } },
+      ],
+      { part: "aura" },
+    );
+    expect(pastedInPart.ids).toEqual(["g2"]);
+    const parsedPart = JSON.parse(pastedInPart.text) as { parts: { aura: { nodes: Record<string, { in?: string }> } } };
+    expect(parsedPart.parts.aura.nodes.g2?.in).toBe("src");
+    expect(errorsOf(pastedInPart.text)).toEqual([]);
+
+    // cleanGraphCst: 未使用パラメータ削除時に variants 側の参照も掃除し、空になったバリアントも消す。
+    const withVariants = `{
+  "version": 1,
+  "canvas": { "size": [64, 64], "frames": 4 },
+  "params": {
+    "usedColor": "#ff8800",
+    "unusedScale": 1.0
+  },
+  "variants": {
+    "onlyUnused": { "unusedScale": 2.0 },
+    "mixed": { "usedColor": "#00ccff", "unusedScale": 1.5 }
+  },
+  "nodes": {
+    "c": { "type": "shape.circle" },
+    "fill": { "type": "color.fill", "in": "c", "color": "$usedColor" },
+    "out": { "type": "output.spritesheet", "in": "fill" }
+  }
+}`;
+    const cleaned = cleanGraphCst(withVariants, registry, { removeParams: ["unusedScale"] });
+    expect(errorsOf(cleaned.text)).toEqual([]);
+    const parsedClean = JSON.parse(cleaned.text) as { variants: Record<string, Record<string, unknown>> };
+    expect(parsedClean.variants).toEqual({ mixed: { usedColor: "#00ccff" } });
   });
 });

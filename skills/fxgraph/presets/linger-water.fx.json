@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "description": "水面の波紋ループ。同心円波でゆらぐ水面に内側リム光とセル陰影を重ねた滞留エフェクト。用途は、環境と水辺の足元。サンプル集の「滞留 × 水」",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 16, "loop": true, "anchor": [0.5, 0.55] },
+  "params": {
+    "color": { "type": "color", "value": "#39b8ff", "label": "水の色" },
+    "wave": { "type": "number", "value": 0.018, "min": 0.005, "max": 0.03, "label": "波の揺れ" }
+  },
+  "nodes": {
+    "pool": { "type": "shape.circle", "radius": 0.34, "softness": 0.025 },
+    "waved": { "type": "distort.wave", "in": "pool", "mode": "ripple", "amplitude": "$wave", "frequency": 6, "phase": "2 * t" },
+    "poolColor": { "type": "color.fill", "in": "waved", "color": "darken(saturate($color, 1.1), 0.35)" },
+    "shaded": { "type": "filter.shade", "in": "poolColor", "lightAngle": -135, "bevelPx": 7, "strength": 1.6, "highlight": 0.45, "shadow": 0.45, "steps": 3 },
+    "rim": { "type": "filter.innerGlow", "in": "shaded", "radiusPx": 6, "strength": 1.35, "choke": 0.15, "color": "lighten($color, 0.72)", "mode": "screen" },
+    "ringA": { "type": "shape.ring", "radius": "0.06 + 0.25 * fract(t)", "width": 0.022, "softness": 0.01 },
+    "ringAFade": { "type": "color.opacity", "in": "ringA", "opacity": "0.75 * sin(PI * fract(t))" },
+    "ringB": { "type": "shape.ring", "radius": "0.06 + 0.25 * fract(t + 0.5)", "width": 0.022, "softness": 0.01 },
+    "ringBFade": { "type": "color.opacity", "in": "ringB", "opacity": "0.75 * sin(PI * fract(t + 0.5))" },
+    "ripples": { "type": "composite.blend", "a": "ringAFade", "b": "ringBFade", "mode": "lighten" },
+    "rippleTint": { "type": "color.fill", "in": "ripples", "color": "lighten($color, 0.8)" },
+    "all": { "type": "composite.blend", "a": "rim", "b": "rippleTint", "mode": "normal" },
+    "flat": { "type": "transform.affine", "in": "all", "stretch": [1, 0.55] },
+    "out": { "type": "output.spritesheet", "in": "flat" },
+    "preview": { "type": "output.gif", "in": "flat", "scale": 2 }
+  }
+}

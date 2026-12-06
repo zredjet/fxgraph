@@ -1,0 +1,90 @@
+{
+  "version": 1,
+  "description": "マスク形状に沿ったパーティクル放出と色相シフト分身エコー、法線マップ同時書き出し（filter.echo・emitMask・output.spritesheet.normal の例）",
+  "canvas": {
+    "size": [128, 128],
+    "frames": 16,
+    "fps": 24,
+    "loop": true
+  },
+  "params": {
+    "color": { "type": "color", "value": "#5ad2ff", "label": "軌道の色" },
+    "hueStep": { "type": "number", "value": 42, "min": -90, "max": 90, "label": "残像の色相ずれ" }
+  },
+  "nodes": {
+    "ringMask": {
+      "type": "shape.ring",
+      "center": [0.5, 0.5],
+      "radius": 0.25,
+      "width": 0.045,
+      "softness": 0.01
+    },
+    "sparkDot": {
+      "type": "shape.circle",
+      "center": [0.5, 0.5],
+      "radius": 0.16,
+      "softness": 0.09
+    },
+    "ringSparks": {
+      "type": "particle.simulate",
+      "in": "sparkDot",
+      "emitMask": "ringMask",
+      "count": 28,
+      "life": 0.45,
+      "speed": 0.08,
+      "speedJitter": 0.4,
+      "spread": 360,
+      "scaleStart": 0.25,
+      "scaleEnd": 0.06,
+      "fadeIn": 0.15,
+      "fadeOut": 0.45,
+      "edgeFade": 0.12,
+      "colorOverLife": [[0, "$color"], [0.6, "lighten($color, 0.55)"], [1, "darken($color, 0.4)"]],
+      "mode": "add",
+      "seed": 7
+    },
+    "runner": {
+      "type": "shape.polygon",
+      "center": ["0.5 + 0.24 * cos(TAU * t)", "0.5 + 0.24 * sin(TAU * t)"],
+      "sides": 4,
+      "star": 0.45,
+      "radius": 0.075,
+      "rotate": "360 * t",
+      "softness": 0.01
+    },
+    "runnerColor": {
+      "type": "color.fill",
+      "in": "runner",
+      "color": "$color"
+    },
+    "echoed": {
+      "type": "filter.echo",
+      "in": "runnerColor",
+      "copies": 4,
+      "delay": 1,
+      "decay": 0.65,
+      "hueStep": "$hueStep",
+      "mode": "normal"
+    },
+    "combined": {
+      "type": "composite.layers",
+      "in1": "ringSparks",
+      "in2": "echoed",
+      "mode": "screen"
+    },
+    "normalMap": {
+      "type": "filter.normalMap",
+      "in": "combined",
+      "bevelPx": 3,
+      "strength": 1.4,
+      "channel": "alpha",
+      "keepAlpha": true
+    },
+    "out": {
+      "type": "output.spritesheet",
+      "in": "combined",
+      "normal": "normalMap",
+      "dedupe": true
+    }
+  }
+}

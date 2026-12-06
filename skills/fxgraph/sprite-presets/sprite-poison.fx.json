@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "description": "スプライト毒状態加工。紫の脈動カラーとシルエットから立ち昇る毒泡を重ねるループ素材",
+  "canvas": { "size": [24, 24], "frames": 12, "fps": 12, "loop": true },
+  "params": {
+    "poisonColor": { "type": "color", "value": "#a84dff", "label": "毒の色" },
+    "bubbleColor": { "type": "color", "value": "#7cff5e", "label": "泡の色" }
+  },
+  "nodes": {
+    "sprite": { "type": "image.load", "path": "assets/slime.png" },
+    "pulse": { "type": "color.fill", "in": "sprite", "color": "$poisonColor", "amount": "0.2 + 0.25 * (0.5 - 0.5 * cos(TAU * t))" },
+    "dot": { "type": "shape.circle", "center": [0.5, 0.5], "radius": 0.28, "softness": 0.1 },
+    "bubbles": {
+      "type": "particle.simulate",
+      "in": "dot",
+      "emitMask": "sprite",
+      "count": 8,
+      "life": 0.65,
+      "direction": -90,
+      "spread": 35,
+      "speed": 0.22,
+      "scaleStart": 0.18,
+      "scaleEnd": 0.08,
+      "fadeIn": 0.15,
+      "fadeOut": 0.35,
+      "edgeFade": 0.15,
+      "colorOverLife": [[0, "$bubbleColor"], [1, "$poisonColor"]],
+      "mode": "normal",
+      "seed": 9
+    },
+    "combined": { "type": "composite.layers", "in1": "pulse", "in2": "bubbles", "mode": "normal" },
+    "out": { "type": "output.spritesheet", "in": "combined" }
+  }
+}

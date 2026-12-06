@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "description": "スライムの体色だけをパレット置換で赤に変え（目と輪郭はそのまま）、cell の pingpong 式で跳ね返りループする。フルアルファ APNG とスプライトシートを出力",
+  "canvas": { "size": [24, 24], "frames": 8, "fps": 10, "loop": true },
+  "params": {
+    "bodyColor": { "type": "color", "value": "#e84868", "label": "体の色" },
+    "glow": { "type": "number", "value": 0.45, "min": 0, "max": 1.5, "label": "オーラの強さ" }
+  },
+  "nodes": {
+    "sprite": {
+      "type": "image.load",
+      "path": "assets/slime-bounce.png",
+      "columns": 4,
+      "cell": "round(pingpong(t * 2) * 3)",
+      "comment": "4 コマのシートを pingpong で 0→1→2→2→3→2→2→1 と往復させ、つなぎ目で重複なくループする"
+    },
+    "recolor": {
+      "type": "color.paletteSwap",
+      "in": "sprite",
+      "from": ["#8fe08f", "#4fc04f", "#2f8f3f"],
+      "to": ["lighten($bodyColor, 0.45)", "$bodyColor", "darken($bodyColor, 0.35)"],
+      "tolerance": 0.06,
+      "softness": 0,
+      "comment": "ハイライト・ベース・影の 3 色だけを置換し、輪郭線と目はそのまま残す"
+    },
+    "aura": {
+      "type": "filter.glow",
+      "in": "recolor",
+      "radiusPx": 2,
+      "strength": "$glow",
+      "color": "$bodyColor",
+      "mode": "behind",
+      "comment": "半透明のにじみを背後に足す（APNG では 8 ビットアルファがそのまま残る）"
+    },
+    "sheet": { "type": "output.spritesheet", "in": "aura", "columns": 8, "scale": 4 },
+    "apng": { "type": "output.apng", "in": "aura", "scale": 4, "repeat": true }
+  }
+}

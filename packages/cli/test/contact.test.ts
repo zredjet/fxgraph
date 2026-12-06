@@ -1,6 +1,6 @@
 import { sheetCell, sheetLayout } from "@fxgraph/core";
 import { describe, expect, it } from "vitest";
-import { composeContactSheet, composeSheet, contactLayout, premultiplyFrame, scaleFrame } from "../src/contact";
+import { buildSilhouette, composeContactSheet, composeSheet, contactLayout, premultiplyFrame, scaleFrame } from "../src/contact";
 
 function solid(width: number, height: number, rgba: [number, number, number, number]): Uint8Array {
   const data = new Uint8Array(width * height * 4);
@@ -137,5 +137,34 @@ describe("composeContactSheet", () => {
   it("同じ入力からは同じ画像ができる", () => {
     const frames = [solid(8, 8, [10, 20, 30, 40])];
     expect(Buffer.from(composeContactSheet(frames, 8, 8).data).equals(Buffer.from(composeContactSheet(frames, 8, 8).data))).toBe(true);
+  });
+
+  it("2 層と参照キャラは 背景 → 奥(back) → 参照キャラ(ref) → 手前(front) の順に重ねる", () => {
+    // 1 コマ 8×8、背景黒、奥は赤(不透明)、参照キャラは緑(半透明 50%)、手前は青(半透明 50%)。
+    // 期待値（おおよそ）: back=[255,0,0] → ref over back=[128,128,0] → front over that=[64,64,128]。
+    const back = [solid(8, 8, [255, 0, 0, 255])];
+    const ref = { width: 8, height: 8, data: solid(8, 8, [0, 255, 0, 128]) };
+    const front = [solid(8, 8, [0, 0, 255, 128])];
+    const contact = composeContactSheet(front, 8, 8, { scale: 2, background: [0, 0, 0], backFrames: back, ref });
+    const [r, g, b, a] = pixel(contact, 4 + 15, 4 + 15);
+    expect(a).toBe(255);
+    expect(r).toBeGreaterThan(55);
+    expect(r).toBeLessThan(75);
+    expect(g).toBeGreaterThan(55);
+    expect(g).toBeLessThan(75);
+    expect(b).toBeGreaterThan(120);
+    expect(b).toBeLessThan(136);
+  });
+});
+
+describe("buildSilhouette", () => {
+  it("同じサイズから同じ人型シルエットを作る。中央に不透明画素があり、外周は透明", () => {
+    const a = buildSilhouette(64, 64);
+    const b = buildSilhouette(64, 64);
+    expect(Buffer.from(a.data).equals(Buffer.from(b.data))).toBe(true);
+    // 左上隅は透明、胴体中央（32, 32）と頭（32, 20）は不透明。
+    expect(a.data[3]).toBe(0);
+    expect(a.data[(32 * 64 + 32) * 4 + 3]).toBeGreaterThan(200);
+    expect(a.data[(20 * 64 + 32) * 4 + 3]).toBeGreaterThan(200);
   });
 });

@@ -1,0 +1,120 @@
+{
+  "version": 1,
+  "description": "3 次ベジェのリボン変形に波紋コースティクスを流し込み、spring イージングとクリップ区間を持つ水流斬撃（distort.ribbon・pattern.caustics・clips・spring の見本）",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 24, "loop": false },
+  "params": {
+    "color": { "type": "color", "value": "#1ecbff", "label": "水流の色" },
+    "ribbonWidth": { "type": "number", "value": 0.16, "min": 0.08, "max": 0.28, "label": "リボンの太さ" },
+    "seed": { "type": "int", "value": 7, "min": 0, "max": 99, "label": "模様" }
+  },
+  "events": [
+    { "frame": 4, "name": "slash_hit", "comment": "斬撃のヒット判定" }
+  ],
+  "clips": [
+    { "name": "windup", "from": 0, "to": 3 },
+    { "name": "slash", "from": 4, "to": 10 },
+    { "name": "fade", "from": 11, "to": 15 }
+  ],
+  "nodes": {
+    "caustics": {
+      "type": "pattern.caustics",
+      "scale": 4,
+      "phase": "t * 2",
+      "contrast": 2.4,
+      "layers": 2,
+      "seed": "$seed"
+    },
+    "bandBase": {
+      "type": "gradient.linear",
+      "start": [0.5, 0],
+      "end": [0.5, 0.5],
+      "wrap": "mirror"
+    },
+    "waterPattern": {
+      "type": "composite.layers",
+      "in1": "bandBase",
+      "in2": "caustics",
+      "mode": "screen"
+    },
+    "waterTex": {
+      "type": "color.ramp",
+      "in": "waterPattern",
+      "stops": [
+        [0, "#00000000"],
+        [0.24, "darken(hue($color, -18), 0.52)"],
+        [0.62, "$color"],
+        [0.92, "lighten($color, 0.55)"],
+        [1, "#e8fbff"]
+      ]
+    },
+    "ribbon": {
+      "type": "distort.ribbon",
+      "in": "waterTex",
+      "start": [0.16, 0.78],
+      "control1": [0.22, 0.16],
+      "control2": [0.78, 0.84],
+      "end": [0.84, 0.22],
+      "width": { "keys": [[0, "$ribbonWidth * 0.4", "spring"], [0.32, "$ribbonWidth", "outCubic"], [0.88, "$ribbonWidth * 0.25"]] },
+      "softness": 0.012,
+      "trimStart": { "from": 0, "to": 0.98, "start": 0.28, "end": 0.92, "ease": "inQuad" },
+      "trimEnd": { "from": 0.15, "to": 1, "start": 0, "end": 0.42, "ease": "outCubic" },
+      "taper": 0.9,
+      "taperSide": "both",
+      "scroll": "t * 1.6",
+      "repeat": 1.6,
+      "vMirror": true
+    },
+    "ribbonFade": {
+      "type": "color.opacity",
+      "in": "ribbon",
+      "opacity": { "keys": [[0, 0.9], [0.6, 1], [0.92, 0]] }
+    },
+    "ribbonRim": {
+      "type": "filter.outline",
+      "in": "ribbonFade",
+      "widthPx": 2,
+      "color": "darken(hue($color, -24), 0.76)"
+    },
+    "dropShape": {
+      "type": "shape.circle",
+      "radius": 0.022,
+      "softness": 0.006
+    },
+    "drops": {
+      "type": "particle.emit",
+      "in": "dropShape",
+      "count": 14,
+      "origin": [0.5, 0.5],
+      "area": [0.34, 0.34],
+      "direction": -35,
+      "spread": 170,
+      "distance": 0.22,
+      "distanceJitter": 0.45,
+      "start": 0.12,
+      "life": 0.52,
+      "stagger": 0.28,
+      "ease": "outCubic",
+      "scaleStart": 1.1,
+      "scaleEnd": 0.25,
+      "fadeIn": 0.06,
+      "fadeOut": 0.42,
+      "edgeFade": 0.12,
+      "align": true,
+      "velocityStretch": 1.8,
+      "mode": "max",
+      "seed": "$seed"
+    },
+    "dropColor": {
+      "type": "color.ramp",
+      "in": "drops",
+      "stops": [[0, "#00000000"], [0.35, "darken($color, 0.28)"], [0.8, "lighten($color, 0.55)"]]
+    },
+    "merged": {
+      "type": "composite.layers",
+      "in1": "ribbonRim",
+      "in2": "dropColor",
+      "mode": "normal"
+    },
+    "out": { "type": "output.spritesheet", "in": "merged" }
+  }
+}

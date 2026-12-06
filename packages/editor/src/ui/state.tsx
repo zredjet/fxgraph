@@ -6,10 +6,25 @@ import type { SourceImage } from "@fxgraph/core/render";
 import type { GraphModel, ShadowGraph } from "../model/graph";
 import type { PreviewEngine } from "../preview/engine";
 import type { DocState, DocumentStore, EditOp } from "../sync/document";
+import type { Transport } from "../sync/transport";
 
 export type Screen = "tune" | "graph";
 export type Background = "dark" | "light" | "checker";
 export type Theme = "dark" | "light";
+export type RefMode = "off" | "silhouette" | "custom";
+export type LayerView = "all" | "front" | "back";
+export type PlaybackSpeed = 0.25 | 0.5 | 1;
+export type GridOverlay = "off" | "guides" | "grid";
+export type VisionMode = "normal" | "protanopia" | "deuteranopia" | "tritanopia" | "grayscale";
+
+export interface CustomRef {
+  name: string;
+  url: string;
+  width: number;
+  height: number;
+  /** アニメーション参照（GIF / スプライトシート）の各コマ URL。省略時は url を全フレーム共通表示。 */
+  frameUrls?: readonly string[];
+}
 
 export interface UiState {
   screen: Screen;
@@ -25,10 +40,46 @@ export interface UiState {
   /** 何フレーム目か（0 始まり）。 */
   frame: number;
   playing: boolean;
+  /** 再生の速さ（倍率。0.25、0.5、1）。ファイルには書かない。 */
+  speed: PlaybackSpeed;
+  /** オニオンスキン（前後のフレームを半透明で重ねて表示）。ファイルには書かない。 */
+  onionSkin: boolean;
+  /** 「グラフ」画面の小プレビューで、選択中の 1 ノードだけを表示するか（ソロプレビュー）。ファイルには書かない。 */
+  soloPreview: boolean;
+  /** 外部変更前のプレビューを表示して比較するか（ファイルには書かない）。 */
+  compareBefore: boolean;
+  /** プレビューのピクセル・UV スポイト（ファイルには書かない）。 */
+  probe: boolean;
+  /** プレビューの 2D ライト試照モード（法線マップ検証用。ファイルには書かない）。 */
+  normalLight: boolean;
+  /** プレビューの補助グリッド（中央線・セーフマージン / ピクセル格子。ファイルには書かない）。 */
+  gridOverlay: GridOverlay;
+  /** プレビュー上の直接操作ギズモ（中心・半径・線・曲線・基準点。ファイルには書かない）。 */
+  gizmos: boolean;
+  /** 「調整」画面でプレビュー表示中のバリアント名。null なら既定（ファイルそのまま）。ファイルには書かない。 */
+  activeVariant: string | null;
+  /** 区間ループ再生中のクリップ名。null なら全フレームを再生する（ファイルには書かない）。 */
+  activeClip: string | null;
+  /** 「調整」画面でバリアント一覧を同時比較マトリクス表示するか（ファイルには書かない）。 */
+  variantMatrix: boolean;
+  /** プレビューの色覚特性シミュレーション（通常 / P型 / D型 / T型 / 明度。ファイルには書かない）。 */
+  visionMode: VisionMode;
+  /** 「グラフ」画面のミニマップ表示（ファイルには書かない）。 */
+  showMinimap: boolean;
+  /** 「グラフ」画面のノード負荷プロファイラ表示（ファイルには書かない）。 */
+  showProfiler: boolean;
+  /** 「調整」画面の複数ノード・タイミング一覧パネルを開くか（ファイルには書かない）。 */
+  timeline: boolean;
   /** 「グラフ」画面で見ていた所。まだ開いていなければ null。 */
   graphView: { x: number; y: number; zoom: number } | null;
   /** プレビューに、粒の補助線を重ねるか（SPEC 14.4）。ブラウザに覚えておく。ファイルには書かない。 */
   guides: boolean;
+  /** プレビューに重ねる参照キャラ（ファイルには書かない）。 */
+  refMode: RefMode;
+  /** ユーザーが選んだ、または CLI `--ref` で渡された参照画像。 */
+  refCustom: CustomRef | null;
+  /** 2 層出力（output.*.back あり）のプレビューで表示する層。 */
+  layerView: LayerView;
   /**
    * 「グラフ」画面で、中を開いている部品（SPEC 14.5）。site は、絵を出す所（部品を使っているノードの ID。どこでも使っていなければ null）。
    * 開いていなければ null。画面の中だけで持つ（ファイルにも、ブラウザにも書かない。読み込み直すと、グラフに戻る）。
@@ -65,14 +116,34 @@ export class UiStore {
     focusParam: null,
     frame: 0,
     playing: false,
+    speed: 1,
+    onionSkin: false,
+    soloPreview: false,
+    compareBefore: false,
+    probe: false,
+    normalLight: false,
+    gridOverlay: "off",
+    gizmos: false,
+    activeVariant: null,
+    activeClip: null,
+    variantMatrix: false,
+    visionMode: "normal",
+    showMinimap: false,
+    showProfiler: false,
+    timeline: false,
     graphView: null,
     guides: storedGuides(),
+    refMode: "off",
+    refCustom: null,
+    layerView: "all",
     openPart: null,
   };
   private readonly listeners = new Set<() => void>();
-  private timer: ReturnType<typeof setInterval> | undefined;
+  private timer: ReturnType<typeof setTimeout> | undefined;
   private frames = 1;
   private fps = 24;
+  private frameDurations: readonly number[] | undefined;
+  private clipRange: readonly [number, number] | null = null;
 
   constructor() {
     document.documentElement.dataset.theme = this.state.theme;
@@ -105,12 +176,32 @@ export class UiStore {
     for (const listener of this.listeners) listener();
   }
 
-  /** プレビューのフレーム数と速さ。変わったら、再生の間隔を合わせる。 */
-  setTiming(frames: number, fps: number): void {
-    if (frames === this.frames && fps === this.fps) return;
+  /** プレビューのフレーム数と速さ（可変フレーム長を含む）。変わったら、再生の間隔を合わせる。 */
+  setTiming(frames: number, fps: number, frameDurations?: readonly number[]): void {
+    const sameDurations =
+      frameDurations === this.frameDurations ||
+      (frameDurations !== undefined &&
+        this.frameDurations !== undefined &&
+        frameDurations.length === this.frameDurations.length &&
+        frameDurations.every((v, i) => v === this.frameDurations![i]));
+    if (frames === this.frames && fps === this.fps && sameDurations) return;
     this.frames = frames;
     this.fps = fps;
+    this.frameDurations = frameDurations;
     if (this.state.frame >= frames) this.set({ frame: 0 });
+    if (this.state.playing) this.startTimer();
+  }
+
+  /** クリップ区間ループの範囲を設定する（null で全フレーム再生へ戻す）。 */
+  setClipRange(range: readonly [number, number] | null): void {
+    const same =
+      (range === null && this.clipRange === null) ||
+      (range !== null && this.clipRange !== null && range[0] === this.clipRange[0] && range[1] === this.clipRange[1]);
+    if (same) return;
+    this.clipRange = range;
+    if (range !== null && (this.state.frame < range[0] || this.state.frame > range[1])) {
+      this.set({ frame: Math.max(0, Math.min(this.frames - 1, range[0])) });
+    }
     if (this.state.playing) this.startTimer();
   }
 
@@ -122,19 +213,45 @@ export class UiStore {
   /** フレーム送り。再生中なら、止めてから送る。 */
   step(delta: number): void {
     this.setPlaying(false);
+    if (this.clipRange) {
+      const [lo, hi] = this.clipRange;
+      const span = Math.max(1, hi - lo + 1);
+      const next = lo + ((((this.state.frame - lo + delta) % span) + span) % span);
+      this.setFrame(next);
+      return;
+    }
     this.setFrame(this.state.frame + delta);
   }
 
   setPlaying(playing: boolean): void {
     if (playing === this.state.playing) return;
-    clearInterval(this.timer);
+    clearTimeout(this.timer);
     this.set({ playing });
     if (playing) this.startTimer();
   }
 
+  /** 再生速度を変える。再生中なら間隔をすぐ合わせる。 */
+  setSpeed(speed: PlaybackSpeed): void {
+    if (speed === this.state.speed) return;
+    this.set({ speed });
+    if (this.state.playing) this.startTimer();
+  }
+
   private startTimer(): void {
-    clearInterval(this.timer);
-    this.timer = setInterval(() => this.setFrame(this.state.frame + 1), 1000 / this.fps);
+    clearTimeout(this.timer);
+    const mult = this.frameDurations?.[this.state.frame] ?? 1;
+    const ms = Math.max(8, Math.round((1000 * mult) / (this.fps * this.state.speed)));
+    this.timer = setTimeout(() => {
+      if (!this.state.playing) return;
+      if (this.clipRange) {
+        const [lo, hi] = this.clipRange;
+        const next = this.state.frame >= hi || this.state.frame < lo ? lo : this.state.frame + 1;
+        this.setFrame(next);
+      } else {
+        this.setFrame(this.state.frame + 1);
+      }
+      this.startTimer();
+    }, ms);
   }
 }
 
@@ -184,6 +301,8 @@ export interface Session {
   preview(op: EditOp | null): void;
   /** どこでも使っていない部品を開いている間の、絵を出すための仮のグラフ（SPEC 14.5）。なければ null。 */
   shadow: ShadowGraph | null;
+  /** サーバーとの通信（書き出し・プリセット・新規作成に使う）。 */
+  transport: Transport;
 }
 
 export const SessionContext = createContext<Session | null>(null);

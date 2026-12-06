@@ -32,9 +32,18 @@ export const EASE_NAMES = [
   "inOutCubic",
   "inExpo",
   "outExpo",
+  "inBack",
+  "outBack",
+  "outElastic",
+  "outBounce",
+  "spring",
   "step",
 ] as const;
 export type EaseName = (typeof EASE_NAMES)[number];
+/** CSS 互換の 3 次ベジェ曲線イージング `[x1, y1, x2, y2]`（`x1, x2` は 0〜1、`y1, y2` ははみ出し可）。 */
+export type CubicBezierEase = readonly [x1: number, y1: number, x2: number, y2: number];
+/** イージング指定。名前付きイージング、または 3 次ベジェ曲線 `[x1, y1, x2, y2]`。 */
+export type EaseSpec = EaseName | CubicBezierEase;
 
 /** params に書ける型（SPEC 2.3）。 */
 export const PARAM_TYPES = ["number", "int", "bool", "vec2", "color"] as const;
@@ -53,7 +62,7 @@ export interface Gradient {
 }
 
 /** キーフレーム。3 つ目は、このキーから次のキーまでの ease。省略すると keys 全体の ease。 */
-export type KeyFrame = readonly [time: number, value: Lerpable, ease?: EaseName];
+export type KeyFrame = readonly [time: number, value: Lerpable, ease?: EaseSpec];
 
 /** 読み込む画像（file 型のパラメータ）。大きさは、画像を調べられなかったときは 0。 */
 export interface FileRef {
@@ -69,8 +78,8 @@ export interface FileRef {
  */
 export type ValueExpr =
   | { kind: "const"; value: number | boolean | readonly number[] }
-  | { kind: "tween"; from: Lerpable; to: Lerpable; start: number; end: number; ease: EaseName }
-  | { kind: "keys"; keys: readonly KeyFrame[]; ease: EaseName }
+  | { kind: "tween"; from: Lerpable; to: Lerpable; start: number; end: number; ease: EaseSpec }
+  | { kind: "keys"; keys: readonly KeyFrame[]; ease: EaseSpec }
   /** t や、同じノードの別のパラメータを使う式（SPEC 3.4）。parts が 1 個なら number、2 個なら vec2。 */
   | { kind: "expr"; parts: readonly ExprAst[] }
   /** t や、同じノードの別のパラメータを使う色の式（SPEC 3.6）。 */
@@ -87,6 +96,33 @@ export interface CompiledCanvas {
   frames: number;
   fps: number;
   loop: boolean;
+  /** 置く位置の基準点（UV、各 0〜1）。省略時は [0.5, 0.5]（中央）。 */
+  anchor: Vec2;
+  /** フレームごとの表示時間倍率（長さ frames、各 0.05〜100）。省略時はすべて 1。 */
+  frameDurations?: readonly number[];
+}
+
+/** フレーム単位のゲーム側タイミングイベント（ヒット判定・SE・画面揺れ等）。 */
+export interface CompiledEvent {
+  readonly frame: number;
+  readonly name: string;
+  readonly comment?: string;
+}
+
+/** 1 グラフ内のアニメーションクリップ区間（intro / loop / outro などの分割再生・書き出し用）。 */
+export interface CompiledClip {
+  readonly name: string;
+  readonly from: number;
+  readonly to: number;
+  readonly loop: boolean;
+}
+
+/** グラフ上のノードグループ（非描画メタデータ。エディタの背景枠や Mermaid subgraph に使う）。 */
+export interface CompiledGroup {
+  readonly id: string;
+  readonly label: string;
+  readonly color?: string;
+  readonly nodes: readonly string[];
 }
 
 export interface CompiledNode {
@@ -96,6 +132,8 @@ export interface CompiledNode {
   inputs: Record<string, string | null>;
   /** 定義にある全パラメータ。省略されたものは既定値。 */
   params: Record<string, ValueExpr>;
+  /** 一時バイパス／ミュート。true のとき、入力があるノードは主入力を素通し、生成ノードは透明を出力する。 */
+  disabled?: boolean;
 }
 
 /** 部品を使っているノード 1 つ（SPEC 2.6）。検証の時点で、中のノードに展開してある。 */
@@ -114,10 +152,14 @@ export interface CompiledGraph {
   nodes: Record<string, CompiledNode>;
   /** source からたどれるノードの評価順。source 自身を最後に含む。出力ノードは含まない。 */
   order: string[];
-  /** 出力ノード。1 つ以上で、種類ごとに 1 つまで。どれも同じノードを in にする（SPEC 2.4）。 */
+  /** 出力ノード。1 つ以上で、種類ごとに 1 つまで。どれも同じノードを in（と back・normal）にする（SPEC 2.4）。 */
   outputs: CompiledNode[];
   /** 描画結果として読み出すノードの ID。出力ノードの in。途中のノードを描くときは、そのノード。 */
   source: string;
+  /** 奥の層として読み出すノードの ID。出力ノードの back。つないでいないか、途中のノードを描くときは null。 */
+  backSource: string | null;
+  /** 同期ペア法線マップとして読み出すノードの ID。出力ノードの normal。つないでいないか、途中のノードを描くときは null。 */
+  normalSource: string | null;
   /**
    * 出力につながる、状態を持つノード（評価順）。1 フレームをいくつに区切って計算するかを、ここから決める（SPEC 14.2）。
    * 途中のノードを描くとき（source が出力ノードの in でないとき）も、出力につながるノードを入れる。
@@ -129,4 +171,12 @@ export interface CompiledGraph {
    * nodes と order には、展開した後のノードだけが入る。ここから、ファイルのノード ID と、展開した後の ID を結び付ける。
    */
   instances: Record<string, CompiledInstance>;
+  /** 名前付きフレームイベント（frame 昇順・name 昇順）。 */
+  events: readonly CompiledEvent[];
+  /** 1 グラフ内のアニメーションクリップ区間（intro / loop / outro 等）。 */
+  clips: readonly CompiledClip[];
+  /** グラフ内に定義された名前付きバリアント（params の上書き辞書）。 */
+  variants: Readonly<Record<string, Readonly<Record<string, JsonValue>>>>;
+  /** グラフ上のノードグループ（非描画メタデータ）。 */
+  groups: readonly CompiledGroup[];
 }

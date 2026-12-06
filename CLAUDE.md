@@ -1,4 +1,4 @@
-# fxgraph（仮称）
+# fxgraph
 
 2Dゲーム用のエフェクト作成と画像加工を、ノードグラフで行うツール。
 Claude（CLI 経由）と人間（GUI エディタ経由）が、同じグラフファイルを編集する。
@@ -7,23 +7,17 @@ Claude（CLI 経由）と人間（GUI エディタ経由）が、同じグラフ
 - 進め方と完了条件: `docs/ROADMAP.md`
 - ノードの一覧: `docs/NODES.md`（ノード定義から生成する）
 - エフェクトを作る手順とレシピ: `skills/fxgraph/SKILL.md`。このリポジトリでエフェクトを作るときも、これに従う
-- 構成図（人間向け）: https://claude.ai/artifact/CmHbxKP8cDz928eJX8bV32
-
-名称 `fxgraph` と拡張子 `.fx.json` は仮。変えるときは全ファイルで一括して変える。
 
 ## 現在のフェーズ
 
-Phase 4（ゲーム連携）。2026-11-14 に、人間の指示で着手した。作るものは、ROADMAP の Phase 4。進め方、決めたこと、作ったものは、SPEC 14.6。
-取り込み形式を作るエンジンは、人間が 2026-11-14 に決めた（Godot 4 と、Web の Phaser、PixiJS）。完了条件は、確認用の小さいゲームを、このリポジトリの隣のフォルダに作って確かめる（人間が、同じ日に決めた）。場所は `../fxgraph-demo-game`（SPEC 14.6「確認用のゲーム」）。
-成果物を、ゲームの素材のフォルダへ、取り込み形式で書き出す（`render --export`、`--format`）のは、同じ日に作った。Phaser、PixiJS、Godot の 3 つとも、確認用のゲームで再生を確かめた（Godot は、Homebrew で入れた 4.7.2）。ファイルを見張って、書き出し直す（`render --watch`）のも、同じ日に作った。エディタの画面で直すと、3 つのエンジンに反映されることを、確認用のゲームで確かめた（画面を操作したのは、スクリプト。人間は、まだ確かめていない）。
-完了条件の 1 つ目（頼んでから、ゲームの中で再生されるまで）は、確認用のゲームで、別の Claude に 1 題頼んで確かめた（同じ日。人間は、まだ、絵と動きを見ていない）。複数画像への一括適用（`render --image`）も、同じ日に作った。
-プリセット集は、サンプル集を、スキルと一緒に持ち出せるようにしたもの（人間が、同じ日に決めた。`skills/fxgraph/presets/`。SPEC 14.6「プリセット集」）。同じ日に作った。
-MCP サーバーは、作らない（人間が、同じ日に決めた。CLI とスキルだけで、頼んでから再生されるまでが、一続きでできたため）。
-Phase 4 で作る物は、これで出そろった。残りは、人間の確認（完了条件の 2 つと、サンプル集の絵。ROADMAP の Phase 4 と「サンプル集」）。
+Phase 4（ゲーム連携）は終えた。2026-11-14 に人間の指示で着手し、作る物は同日に出そろい、完了条件の 2 つは 2026-12-05 に人間が OK と判定した（ROADMAP の Phase 4、SPEC 14.6）。
+取り込み形式を作るエンジンは、人間が 2026-11-14 に決めた（Godot 4 と、Web の Phaser、PixiJS）。完了条件は、確認用の小さいゲームを、このリポジトリの隣のフォルダに作って確かめた（場所は `../fxgraph-demo-game`、SPEC 14.6「確認用のゲーム」）。
+成果物を、ゲームの素材のフォルダへ、取り込み形式で書き出す（`render --export`、`--format`）、ファイルを見張って書き出し直す（`render --watch`）、複数画像への一括適用（`render --image`）、プリセット集（`skills/fxgraph/presets/`）を実装した。MCP サーバーは、CLI とスキルだけで足りるため作らない（人間が決定）。
+サンプル集の十字 16 個（`samples/`）も、2026-12-05 に人間が OK と判定した（ROADMAP の「サンプル集」）。さらに同日以降、拡張候補の Wave 1〜12 に続き、Wave 13（4 軸厳選拡張：① 表現力ブレイクスルー：新 6 ノード `distort.shatter`・`filter.lensFlare`・`shape.arc`・`shape.star`・`filter.edge`・`filter.crt`（計 75 ノード）＋`particle.simulate` 外部フォースフィールド入力 `forceMap`/`forceStrength`/`forceMode` ② パイプライン最適化＆LOD：`fxgraph optimize`（trim/dedupe 削減試算＆連続同一フレーム `frameDurations` 圧縮）、`fxgraph.config.json` マルチ解像度 `scales` LOD 一括ビルド（`@2x` 書き出し・統合マニフェスト `scale`・予算検査） ③ エディタ比較・配色・レイアウト UX：`TuneScreen` バリアント・マトリクス同時比較ビュー、色覚多様性シミュレーション（5 種）＋抽出カラーパレットバー、`GraphScreen` 複数選択整列バー（8 種）・Drag-on-Edge 自動挿入・ワンクリック整理ボタン ④ AI × 人間協業＆自動化：`fxgraph score` 5 軸 100 点定量品質評価、`fxgraph recolor` テーマ／パレット／参照画像からの一括カラーリマッピング、`fxgraph diff --structure` ブラウザレス構造差分、新サンプル 3 種で計 33 プリセット＋スプライト加工プリセット 3 種追加で計 9 種）を実装し終えた（ROADMAP の「ノードと機能の追加の候補」）。
 Phase 3（表現力）は終えた。状態を持つノード（`particle.simulate`、`filter.trail`。規則は SPEC 14.2、ノードごとの式は SPEC 8.5）、曲線と色の帯のつまみ（SPEC 14.3）、粒の補助線（SPEC 14.4）、サブグラフ（部品。形式は SPEC 2.6、画面は SPEC 14.5）を、2026-11-14 に作った。完了条件と、人間が確かめた内容は、ROADMAP の Phase 3。
 サンプル集（属性と、動きの型を軸にした、見本の集まり）は、エディタの作業と並行して進める。軸は、人間が 2026-11-14 に決めた（動きの型 7 つと、属性 10 個。最初は、十字に 16 個。ROADMAP の「サンプル集」）。見本は、`samples/` に置く（人間が、同じ日に決めた）。作った見本と、人間が絵を見たかは、ROADMAP の「サンプル集」の「作る順」。
 Phase 2（エディタ）は終えた。画面（`packages/editor`）は 2026-11-13 に実装し、人間が確かめた（「基本的に OK」。ROADMAP の Phase 2）。設計キャンバスにない操作（行を消す、`comment` と `description` を直す、複数のノードをまとめて扱う）と、Aizome の書体のファイルは、人間の指示で 2026-11-14 に足した。
-画面は、SPEC 14.1 と 14.3〜14.5 の「画面の設計」と、14.1 に URL のある設計キャンバスに従う。実装のときに決めた細部は、それぞれの「画面の実装」。設計にない画面や操作を足すときは、先に人間へ確認する。
+画面は、SPEC 14.1 と 14.3〜14.5 の「画面の設計」に従う。実装のときに決めた細部は、それぞれの「画面の実装」。設計にない画面や操作を足すときは、先に人間へ確認する。
 Phase 0 と Phase 1 の結果は `docs/PHASE0_REPORT.md` と `docs/PHASE1_REPORT.md`。
 フェーズが進んだらこの節を書き換える。
 
@@ -67,17 +61,38 @@ pnpm test                                          # バンドル、型検査、
 UPDATE_EXPECTED=1 pnpm test                        # 基準画像（examples/expected/）を作り直す
 pnpm docs:nodes                                    # docs/NODES.md を作り直す
 pnpm skill:sync                                    # スキルのレシピを examples/recipe-*.fx.json から、プリセットと一覧を samples/ から写す
-pnpm fxgraph new out/try/spark.fx.json             # ひな形を作る（--template loop、--image <png>）
+pnpm fxgraph new out/try/spark.fx.json             # ひな形を作る（--template loop、--from <プリセット|レシピ|パス>、--set 名前=値、--image <png>）
+pnpm fxgraph presets [検索語]                      # 組み込みプリセット・レシピの一覧・検索
 pnpm fxgraph validate examples/shockwave.fx.json
-pnpm fxgraph render examples/shockwave.fx.json    # out/shockwave/ に出力
+pnpm fxgraph info examples/hex-glitch.fx.json [--json | --mermaid]       # ブラウザなしで構造・コスト・params 使用箇所・Mermaid 図を表示
+pnpm fxgraph set out/try/spark.fx.json color='#3090ff' canvas.frames=12  # params や canvas.* を CST パッチで安全に書き換える
+pnpm fxgraph render examples/shockwave.fx.json    # out/shockwave/ に出力（--show-anchor、--show-events、--diagnose、--disable <id>、--all-variants、--webp 可）
+pnpm fxgraph render examples/wrap-aura.fx.json --ref silhouette   # 参照キャラ（silhouette または PNG）をコンタクトシートに重ねて確認
 pnpm fxgraph render examples/shockwave.fx.json --node ring   # 途中のノードの出力を描く
 pnpm fxgraph render examples/shockwave.fx.json --set power=2 # params を一時的に変えて描く（ファイルは変えない）
-pnpm fxgraph render examples/shockwave.fx.json --export <ゲームの素材のフォルダ> --format godot   # 成果物を、取り込み形式で書き出す（texturepacker、sheet もある）
+pnpm fxgraph render examples/trim-additive.fx.json --sweep bounds --strict # params の境界を一括検証し、警告があれば終了コード 1（CI 用）
+pnpm fxgraph render examples/tonemap-bloom.fx.json --all-variants --export <ゲームの素材のフォルダ> --format godot --manifest <manifest.json> --codegen gd  # 成果物＋型付きカタログ（ts/gd）を書き出す（--variant / --all-variants / --webp 可）
+pnpm fxgraph pack examples/sunburst-rim.fx.json --all-variants --out out/atlas --name orbs --format texturepacker --trim --dedupe --max-size 2048 --webp --codegen ts  # 複数グラフやバリアントを統合アトラスへ棚詰め（自動マルチページ分割・重複排除・同期法線・WebP 対応）
+pnpm fxgraph build [fxgraph.config.json] [--target <名前>] [--no-cache] [--clean-cache] [--strict] [--watch]  # プロジェクト設定に従いフレームキャッシュ・マルチ解像度 scales LOD 付きで一括ビルド
+pnpm fxgraph optimize samples [--threshold 5] [--collapse-holds] [--write] [--json]  # trim/dedupe 削減試算と連続同一フレームの frameDurations 圧縮
+pnpm fxgraph score samples [--min-score 75] [--json]               # 5 軸 100 点定量品質評価（明暗・リズム・明瞭度・構図・連続性）＋S〜D グレード＋改善提案
+pnpm fxgraph recolor out/try/spark.fx.json --theme ice [--variant ice] [--out out/ice.fx.json | --write]  # 10 テーマ・パレット・参照画像から一括カラーリマッピング
+pnpm fxgraph audit samples --strict [--bounds] [--budget max-vram=1MB,max-frames=16] [--json]  # プロジェクト全体の検証・描画警告・境界スイープ・アセット予算・--trim 削減率を一括監査
+pnpm fxgraph fix out/try/spark.fx.json [--apply] [--out out/fix]  # 描画警告を自動診断して CST 修正パッチを提案・適用し前後比較シートを出力
+pnpm fxgraph snapshot samples [--dir .fxgraph-snapshots]          # プロジェクト全体の回帰テスト用スナップショット基準を保存
+pnpm fxgraph verify samples [--dir .fxgraph-snapshots] [--budget ...] [--report out/verify.html]  # 基準とピクセル比較＋予算検査し、外部 URL ゼロの HTML レポートを出力
+pnpm fxgraph analyze ref.gif [--cols 4 --rows 4 --fps 24] [--json] # 参照 GIF / PNG / シートを定量解析（パレット・重心軌跡・ピークフレーム・ループ連続性）
+pnpm fxgraph clean samples [--write] [--no-layout] [--no-groups]  # 未接続ノード・未使用 params・孤立 layout/groups を CST 編集で安全に掃除
+pnpm fxgraph doctor [--json]                             # Node・登録ノード・バンドル・フォント・ヘッドレス Chromium WebGL2/RGBA16F 環境を診断
+pnpm fxgraph preview examples/ribbon-slash.fx.json --interactive --out out/gallery.html  # 外部 URL ゼロの HTML ギャラリー＆クリック発射プレイグラウンドを生成
+pnpm fxgraph diff examples/shockwave.fx.json --set color='#3090ff' # 2 ファイル、または --set 前後の視覚差分シートと diff.json を出力（--structure でブラウザレス構造差分）
 pnpm fxgraph render samples --watch                # フォルダのグラフを全部描き、変わったら描き直す（Ctrl+C で終わる。--export と一緒に使う）
 pnpm fxgraph render examples/sprite-recolor.fx.json --image <PNG のフォルダ>   # 1 つのグラフを、画像ごとに描く（image.load が読む画像を差し替える）
 pnpm fxgraph nodes                                 # ノード一覧
 pnpm fxgraph nodes shape.ring                      # 1 ノードの詳細（種類をいくつでも並べて書ける）
-pnpm fxgraph editor out/try/spark.fx.json          # エディタを起動して、ブラウザで開く（--no-open で開かない。Ctrl+C で終わる）
+pnpm fxgraph part list examples/parts.fx.json      # グラフ内の部品（parts）の一覧
+pnpm fxgraph part import target.fx.json source.fx.json orb [--as <別名>] [--force]  # 別ファイルの部品を取り込む
+pnpm fxgraph editor out/try/spark.fx.json          # エディタを起動して、ブラウザで開く（フォルダ指定でファイル切替可、--ref silhouette|<png>、--no-open 可）
 FXGRAPH_EDITOR_DEV=1 pnpm build                    # エディタの画面を、縮めずに、React の開発用の検査つきでまとめる（不具合を調べるとき）
 ```
 

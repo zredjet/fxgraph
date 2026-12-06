@@ -1,9 +1,9 @@
 // 2 つの画面で使う部品。浮いている面、確定してから書き込む入力欄、絵を写す canvas、再生のボタン。
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Button, TextField, type TextFieldProps } from "../aizome/components";
-import { useEditor, usePreviewVersion, useUi } from "./state";
+import { Badge, Button, Icon, TextField, type TextFieldProps } from "../aizome/components";
+import { useEditor, usePreviewVersion, useUi, type PlaybackSpeed } from "./state";
 
 // ---- 浮いている面（メニュー、入力の小窓） ----
 
@@ -138,12 +138,32 @@ export function ImageCanvas({ image, className, style, label }: { image: ImageDa
   return <canvas ref={ref} width={1} height={1} className={className} style={style} {...(label ? { role: "img", "aria-label": label } : { "aria-hidden": true })} />;
 }
 
-/** あるフレームの絵。グラフが変わると、描き直す。 */
+/** あるフレームの絵（手前の層）。グラフが変わると、描き直す。 */
 export function useFrameImage(frame: number): ImageData | null {
   const { engine } = useEditor();
   const version = usePreviewVersion();
   // version は、同じフレームでも描き直すために依存に入れている。
   return useMemo(() => engine.frame(frame), [engine, frame, version]);
+}
+
+/** あるフレームの奥の層（output.*.back）。2 層出力でなければ null。 */
+export function useBackFrameImage(frame: number): ImageData | null {
+  const { engine } = useEditor();
+  const version = usePreviewVersion();
+  return useMemo(() => engine.backFrame(frame), [engine, frame, version]);
+}
+
+/** 指定した 1 ノードの出力（ソロプレビュー用）。 */
+export function useNodeFrameImage(nodeId: string | null, frame: number): ImageData | null {
+  const { engine } = useEditor();
+  const version = usePreviewVersion();
+  return useMemo(() => (nodeId !== null ? engine.nodeFrame(nodeId, frame) : null), [engine, nodeId, frame, version]);
+}
+
+/** 描画統計・警告の更新を受け取る。 */
+export function useRenderStatsVersion(): number {
+  const { engine } = useEditor();
+  return useSyncExternalStore(engine.subscribeStats, engine.getStatsVersion);
 }
 
 /** 前のフレーム、再生と停止、次のフレーム。 */
@@ -155,6 +175,175 @@ export function TransportButtons(): ReactNode {
       <Button variant="ghost" size="sm" iconStart="frame-prev" aria-label="前のフレーム" onClick={() => ui.step(-1)} />
       <Button variant="ghost" size="sm" iconStart={playing ? "pause" : "play"} aria-label={playing ? "停止" : "再生"} onClick={() => ui.setPlaying(!playing)} />
       <Button variant="ghost" size="sm" iconStart="frame-next" aria-label="次のフレーム" onClick={() => ui.step(1)} />
+    </>
+  );
+}
+
+const SPEEDS: readonly PlaybackSpeed[] = [0.25, 0.5, 1];
+
+/** 再生速度の切り替え（0.25×、0.5×、1×）。 */
+export function SpeedButton(): ReactNode {
+  const { ui } = useEditor();
+  const { speed } = useUi();
+  const menu = useLayer();
+  return (
+    <>
+      <span ref={menu.setAnchor}>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="fx-speed-btn"
+          data-testid="speed"
+          aria-label="再生速度"
+          aria-haspopup="menu"
+          aria-expanded={menu.open}
+          onClick={() => menu.setOpen(!menu.open)}
+        >
+          {speed}×
+        </Button>
+      </span>
+      {menu.open && (
+        <Layer anchor={menu.anchor} align="start" onClose={() => menu.setOpen(false)}>
+          <div className="fx-menu" role="menu" aria-label="再生速度">
+            {SPEEDS.map((value) => (
+              <button
+                key={value}
+                type="button"
+                className="fx-menu__item"
+                role="menuitemradio"
+                aria-checked={speed === value}
+                onClick={() => {
+                  ui.setSpeed(value);
+                  menu.setOpen(false);
+                }}
+              >
+                {value}×{value === 1 ? "（等倍）" : "（スロー）"}
+              </button>
+            ))}
+          </div>
+        </Layer>
+      )}
+    </>
+  );
+}
+
+/** 1 フレームの画像を単色で薄く着色した ImageData を作る（オニオンスキン用）。 */
+function tintImage(image: ImageData | null, rgb: readonly [number, number, number], opacity: number): ImageData | null {
+  if (!image) return null;
+  const out = new Uint8ClampedArray(image.data.length);
+  const src = image.data;
+  for (let i = 0; i < src.length; i += 4) {
+    const a = src[i + 3]!;
+    if (a === 0) continue;
+    out[i] = Math.round(src[i]! * 0.25 + rgb[0] * 0.75);
+    out[i + 1] = Math.round(src[i + 1]! * 0.25 + rgb[1] * 0.75);
+    out[i + 2] = Math.round(src[i + 2]! * 0.25 + rgb[2] * 0.75);
+    out[i + 3] = Math.round(a * opacity);
+  }
+  return new ImageData(out, image.width, image.height);
+}
+
+/**
+ * オニオンスキン。前フレーム（シアン）と次フレーム（マゼンタ）を薄く重ねる。
+ * ループ素材では先頭と末尾がつながるので、継ぎ目のズレもその場で確かめられる。
+ */
+export function OnionSkinOverlay({ frame, frames, loop }: { frame: number; frames: number; loop: boolean }): ReactNode {
+  const { onionSkin } = useUi();
+  const prevIndex = frame > 0 ? frame - 1 : loop && frames > 1 ? frames - 1 : -1;
+  const nextIndex = frame + 1 < frames ? frame + 1 : loop && frames > 1 ? 0 : -1;
+  const prevRaw = useFrameImage(onionSkin && prevIndex >= 0 ? prevIndex : -1);
+  const nextRaw = useFrameImage(onionSkin && nextIndex >= 0 ? nextIndex : -1);
+  const prev = useMemo(() => tintImage(prevRaw, [72, 204, 255], 0.42), [prevRaw]);
+  const next = useMemo(() => tintImage(nextRaw, [255, 118, 186], 0.36), [nextRaw]);
+  if (!onionSkin || frames <= 1) return null;
+  return (
+    <>
+      {prev && <ImageCanvas image={prev} className="fx-onion fx-onion--prev" />}
+      {next && <ImageCanvas image={next} className="fx-onion fx-onion--next" />}
+    </>
+  );
+}
+
+/** 基準点（canvas.anchor）が中央 [0.5, 0.5] 以外のときに重ねる十字マーカー。ファイルにも成果物にも入らない。 */
+export function AnchorOverlay({ anchor }: { anchor: readonly [number, number] }): ReactNode {
+  if (anchor[0] === 0.5 && anchor[1] === 0.5) return null;
+  const left = `${anchor[0] * 100}%`;
+  const top = `${anchor[1] * 100}%`;
+  return (
+    <div className="fx-anchor" data-anchor="true" style={{ left, top }} aria-hidden="true">
+      <svg viewBox="-10 -10 20 20" width={20} height={20}>
+        <line x1={-8} y1={0} x2={8} y2={0} className="fx-anchor__outline" />
+        <line x1={0} y1={-8} x2={0} y2={8} className="fx-anchor__outline" />
+        <line x1={-7} y1={0} x2={7} y2={0} className="fx-anchor__line" />
+        <line x1={0} y1={-7} x2={0} y2={7} className="fx-anchor__line" />
+        <circle cx={0} cy={0} r={2} className="fx-anchor__dot" />
+      </svg>
+    </div>
+  );
+}
+
+/** 描画結果のリアルタイム警告（W_CLIPPED / W_BLOWN_OUT / W_ENDS_VISIBLE / W_LOOP_SEAM / W_EMPTY）。 */
+export function RenderWarningsButton(): ReactNode {
+  const { ui, engine } = useEditor();
+  useRenderStatsVersion();
+  const warnings = engine.warnings();
+  const layer = useLayer();
+  if (warnings.length === 0) return null;
+  return (
+    <>
+      <span ref={layer.setAnchor}>
+        <button
+          type="button"
+          className="fx-warn-btn"
+          data-testid="render-warnings"
+          aria-haspopup="dialog"
+          aria-expanded={layer.open}
+          onClick={() => layer.setOpen(!layer.open)}
+        >
+          <Icon name="alert-triangle" size={14} />
+          <span>描画警告 {warnings.length} 件</span>
+        </button>
+      </span>
+      {layer.open && (
+        <Layer anchor={layer.anchor} align="end" onClose={() => layer.setOpen(false)}>
+          <div className="fx-problems" role="dialog" aria-label="描画警告">
+            <div className="fx-problems__head">
+              <span>描画警告</span>
+              <span className="fx-caption">{warnings.length} 件</span>
+            </div>
+            <div className="fx-problems__list">
+              {warnings.map((warning, index) => (
+                <div key={index} className="fx-problem">
+                  <div className="fx-problem__code">
+                    <Badge>警告</Badge>
+                    <span>{warning.code}</span>
+                  </div>
+                  <p>{warning.message}</p>
+                  {warning.hint && <p className="fx-problem__hint">直し方: {warning.hint}</p>}
+                  {warning.frames && warning.frames.length > 0 && (
+                    <div className="fx-problem__frames">
+                      {warning.frames.slice(0, 6).map((frameIndex) => (
+                        <Button
+                          key={frameIndex}
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => {
+                            ui.setPlaying(false);
+                            ui.setFrame(frameIndex);
+                            layer.setOpen(false);
+                          }}
+                        >
+                          フレーム {frameIndex + 1}
+                        </Button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        </Layer>
+      )}
     </>
   );
 }

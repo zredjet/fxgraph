@@ -1,7 +1,7 @@
 // サーバーとのやり取り（SPEC 14.1「サーバー」）。画面は、ここを通してだけファイルを読み書きする。
 // テストでは、同じ形の偽物に差し替える。
 
-import type { ChangeEvent, EncodedImage, GraphResponse } from "@fxgraph/core";
+import type { ChangeEvent, EditorPartsLibraryResponse, EditorPresetsResponse, EncodedImage, GalleryResponse, GraphResponse } from "@fxgraph/core";
 
 export type PutResult =
   /** 書けた。 */
@@ -13,6 +13,23 @@ export type PutResult =
   /** サーバーに届かなかった。後でやり直す。 */
   | { kind: "offline"; message: string };
 
+export interface CreateFileRequest {
+  name: string;
+  source: "current" | "preset";
+  preset?: string;
+}
+
+export interface ExportFileRequest {
+  kind: "gif" | "apng" | "sheet" | "webp";
+  width: number;
+  height: number;
+  fps: number;
+  loop: boolean;
+  frameDurations?: number[];
+  frames?: string[];
+  frameWebps?: string[];
+}
+
 export interface Transport {
   /** ファイルを読む。ファイルがなければ null。サーバーに届かなければ例外。 */
   get(): Promise<GraphResponse | null>;
@@ -20,6 +37,18 @@ export interface Transport {
   put(text: string, baseRevision: string | null): Promise<PutResult>;
   /** 画像の中身を取る。 */
   image(key: string): Promise<EncodedImage>;
+  /** 同じフォルダの別の .fx.json ファイルへ切り替える。 */
+  switchFile?(file: string): Promise<GraphResponse>;
+  /** 同じフォルダにある *.fx.json の一覧（ギャラリー用）。 */
+  gallery?(): Promise<GalleryResponse>;
+  /** 組み込みプリセット一覧（新規作成用）。 */
+  presets?(): Promise<EditorPresetsResponse>;
+  /** 共通部品ライブラリ一覧（GUI から 1 クリック取込用）。 */
+  partsLibrary?(): Promise<EditorPartsLibraryResponse>;
+  /** 現在のグラフ複製またはプリセットから新規ファイルを作成して切り替える。 */
+  createFile?(req: CreateFileRequest): Promise<GraphResponse>;
+  /** レンダリング済みフレーム群をサーバーで GIF / APNG / スプライトシート PNG へエンコードする。 */
+  exportFile?(req: ExportFileRequest): Promise<Blob>;
   /** ファイルの変更の通知を受ける。返り値を呼ぶと、止める。 */
   subscribe(onChange: (event: ChangeEvent) => void, onConnection: (connected: boolean) => void): () => void;
 }
@@ -68,6 +97,54 @@ export function httpTransport(): Transport {
       const response = await fetch(`/api/image/${key}`);
       if (!response.ok) throw new Error(await errorMessage(response));
       return (await response.json()) as EncodedImage;
+    },
+
+    async switchFile(file) {
+      const response = await fetch("/api/switch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ file }),
+      });
+      if (!response.ok) throw new Error(await errorMessage(response));
+      return (await response.json()) as GraphResponse;
+    },
+
+    async gallery() {
+      const response = await fetch("/api/gallery", { cache: "no-store" });
+      if (!response.ok) throw new Error(await errorMessage(response));
+      return (await response.json()) as GalleryResponse;
+    },
+
+    async presets() {
+      const response = await fetch("/api/presets", { cache: "no-store" });
+      if (!response.ok) throw new Error(await errorMessage(response));
+      return (await response.json()) as EditorPresetsResponse;
+    },
+
+    async partsLibrary() {
+      const response = await fetch("/api/parts-library", { cache: "no-store" });
+      if (!response.ok) throw new Error(await errorMessage(response));
+      return (await response.json()) as EditorPartsLibraryResponse;
+    },
+
+    async createFile(req) {
+      const response = await fetch("/api/files", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(req),
+      });
+      if (!response.ok) throw new Error(await errorMessage(response));
+      return (await response.json()) as GraphResponse;
+    },
+
+    async exportFile(req) {
+      const response = await fetch("/api/export", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(req),
+      });
+      if (!response.ok) throw new Error(await errorMessage(response));
+      return await response.blob();
     },
 
     subscribe(onChange, onConnection) {

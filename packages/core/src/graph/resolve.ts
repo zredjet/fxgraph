@@ -17,7 +17,11 @@ export function timeAt(frame: number, canvas: { frames: number; loop: boolean })
 
 function lerp(a: Lerpable, b: Lerpable, u: number): Lerpable {
   if (typeof a === "number" && typeof b === "number") return a + (b - a) * u;
-  if (typeof a !== "number" && typeof b !== "number") return a.map((value, i) => value + ((b[i] ?? value) - value) * u);
+  if (typeof a !== "number" && typeof b !== "number") {
+    // 色（プリマルチプライド RGBA の 4 要素）は、はみ出すイージング（outBack など）でも 0〜1 の範囲を保つ。
+    const k = a.length === 4 ? Math.min(1, Math.max(0, u)) : u;
+    return a.map((value, i) => value + ((b[i] ?? value) - value) * k);
+  }
   // 検証で from と to の型をそろえてあるので、ここには来ない。
   throw new Error("補間する 2 つの値の型が違います。");
 }

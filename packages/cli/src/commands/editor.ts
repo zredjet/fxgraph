@@ -1,11 +1,12 @@
 // fxgraph editor（SPEC 10.6、14.1）。グラフファイルを 1 つ開いて、ローカルサーバーを起動する。
 
 import { spawn } from "node:child_process";
-import { existsSync, statSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, readdirSync, statSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { CliError } from "../errors";
 import { startEditorServer, type EditorServer } from "../editor/server";
+import { loadRefSpec, parseRefGrid } from "../ref";
 
 /** ポートを指定しなかったときに、最初に試すポート。使われていれば、次の番号を順に試す。 */
 const DEFAULT_PORT = 5179;
@@ -15,10 +16,11 @@ function isInUse(error: unknown): boolean {
   return error instanceof Error && "code" in error && error.code === "EADDRINUSE";
 }
 
-async function start(file: string, port: number | null): Promise<EditorServer> {
+async function start(file: string, port: number | null, ref: string | undefined, refGrid: readonly [number, number] | null): Promise<EditorServer> {
+  const extra = { ...(ref !== undefined ? { ref } : {}), ...(refGrid !== null ? { refGrid } : {}) };
   if (port !== null) {
     try {
-      return await startEditorServer({ file, port });
+      return await startEditorServer({ file, port, ...extra });
     } catch (error) {
       if (isInUse(error)) throw new CliError("E_PORT", "--port", `ポート ${port} は、ほかのプログラムが使っています。`, "別の番号を指定するか、--port を外す（空いているポートを探す）。");
       throw error;
@@ -26,7 +28,7 @@ async function start(file: string, port: number | null): Promise<EditorServer> {
   }
   for (let candidate = DEFAULT_PORT; candidate < DEFAULT_PORT + PORT_TRIES; candidate++) {
     try {
-      return await startEditorServer({ file, port: candidate });
+      return await startEditorServer({ file, port: candidate, ...extra });
     } catch (error) {
       if (!isInUse(error)) throw error;
     }
@@ -51,15 +53,39 @@ export async function runEditor(argv: string[]): Promise<number> {
   const { values, positionals } = parseArgs({
     args: argv,
     allowPositionals: true,
-    options: { port: { type: "string" }, "no-open": { type: "boolean", default: false } },
+    options: {
+      port: { type: "string" },
+      "no-open": { type: "boolean", default: false },
+      ref: { type: "string" },
+      "ref-grid": { type: "string" },
+    },
   });
-  const file = positionals[0];
-  if (file === undefined || positionals.length > 1) {
-    throw new CliError("E_ARGS", "", "グラフファイルを 1 つ指定してください。", "例: fxgraph editor examples/shockwave.fx.json");
+  const target = positionals[0];
+  if (target === undefined || positionals.length > 1) {
+    throw new CliError("E_ARGS", "", "グラフファイルまたはフォルダを 1 つ指定してください。", "例: fxgraph editor examples/shockwave.fx.json または fxgraph editor examples/");
   }
-  const path = resolve(file);
-  if (!existsSync(path) || !statSync(path).isFile()) {
-    throw new CliError("E_FILE", file, `${file} がありません。`, "パスを確かめる。新しく作るなら `fxgraph new <file>`。");
+  let path = resolve(target);
+  if (!existsSync(path)) {
+    throw new CliError("E_FILE", target, `${target} がありません。`, "パスを確かめる。新しく作るなら `fxgraph new <file>`。");
+  }
+  const stat = statSync(path);
+  if (stat.isDirectory()) {
+    const graphs = readdirSync(path)
+      .filter((entry) => entry.endsWith(".fx.json") && statSync(join(path, entry)).isFile())
+      .sort();
+    if (graphs.length === 0) {
+      throw new CliError("E_FILE", target, `${target} に .fx.json ファイルがありません。`, "`fxgraph new <file>` でグラフファイルを作る。");
+    }
+    path = join(path, graphs[0]!);
+  } else if (!stat.isFile()) {
+    throw new CliError("E_FILE", target, `${target} はファイルでもフォルダでもありません。`, "グラフファイルまたはフォルダのパスを確かめる。");
+  }
+  let ref = values.ref;
+  const refGrid = parseRefGrid(values["ref-grid"]);
+  if (ref !== undefined && ref !== "silhouette") {
+    const refPath = resolve(ref);
+    loadRefSpec(refPath, refGrid);
+    ref = refPath;
   }
   let port: number | null = null;
   if (values.port !== undefined) {
@@ -69,7 +95,7 @@ export async function runEditor(argv: string[]): Promise<number> {
     }
   }
 
-  const server = await start(path, port);
+  const server = await start(path, port, ref, refGrid);
   console.log(`エディタ: ${server.url}`);
   console.log(`ファイル: ${path}`);
   console.log("終了するには Ctrl+C。");

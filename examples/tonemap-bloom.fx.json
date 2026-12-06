@@ -1,0 +1,100 @@
+{
+  "version": 1,
+  "description": "多段ブルームと HDR トーンマップによる結晶バースト（filter.bloom・color.tonemap・variants・events・frameDurations の例）",
+  "canvas": {
+    "size": [128, 128],
+    "frames": 16,
+    "fps": 24,
+    "loop": false,
+    "frameDurations": [1, 1, 1, 1.5, 2.2, 1.5, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+  },
+  "params": {
+    "color": { "type": "color", "value": "#ff6a14", "label": "主色" },
+    "bloomStrength": { "type": "number", "value": 1.3, "min": 0.2, "max": 2.5, "label": "ブルーム強さ" },
+    "exposure": { "type": "number", "value": 1.35, "min": 0.4, "max": 2.4, "label": "露出" }
+  },
+  "variants": {
+    "ice": { "color": "#26c6ff", "bloomStrength": 1.2, "exposure": 1.3 },
+    "holy": { "color": "#ffcc29", "bloomStrength": 1.4, "exposure": 1.35 },
+    "void": { "color": "#a838ff", "bloomStrength": 1.35, "exposure": 1.25 }
+  },
+  "events": [
+    { "frame": 2, "name": "charge", "comment": "収束開始" },
+    { "frame": 4, "name": "hit", "comment": "最大発光・ヒット判定" },
+    { "frame": 11, "name": "dissipate", "comment": "残光減衰" }
+  ],
+  "nodes": {
+    "star": {
+      "type": "shape.polygon",
+      "center": [0.5, 0.5],
+      "sides": 4,
+      "star": 0.3,
+      "radius": { "keys": [[0, 0], [0.26, 0.28, "outBack"], [0.55, 0.23, "inOutQuad"], [1, 0, "inCubic"]] },
+      "rotate": { "from": -15, "to": 55, "ease": "outCubic" },
+      "softness": 0.09
+    },
+    "core": {
+      "type": "shape.circle",
+      "center": [0.5, 0.5],
+      "radius": { "keys": [[0, 0], [0.24, 0.16, "outQuad"], [0.75, 0.08, "inQuad"], [1, 0, "inQuad"]] },
+      "softness": 0.12
+    },
+    "ring": {
+      "type": "shape.ring",
+      "center": [0.5, 0.5],
+      "radius": { "from": 0.06, "to": 0.31, "start": 0.12, "end": 0.85, "ease": "outCubic" },
+      "width": { "from": 0.045, "to": 0.008, "start": 0.12, "end": 0.85, "ease": "outQuad" },
+      "softness": 0.015
+    },
+    "ringFade": {
+      "type": "color.opacity",
+      "in": "ring",
+      "opacity": { "keys": [[0, 0], [0.12, 0, "step"], [0.25, 0.85, "outQuad"], [0.85, 0, "inQuad"], [1, 0]] }
+    },
+    "shapeMix": {
+      "type": "composite.layers",
+      "in1": "ringFade",
+      "in2": "star",
+      "in3": "core",
+      "mode": "add"
+    },
+    "colored": {
+      "type": "color.ramp",
+      "in": "shapeMix",
+      "stops": [
+        [0, "#00000000"],
+        [0.12, "darken($color, 0.55)"],
+        [0.42, "$color"],
+        [0.72, "lighten($color, 0.35)"],
+        [1, "#fff6dc"]
+      ]
+    },
+    "bloom": {
+      "type": "filter.bloom",
+      "in": "colored",
+      "threshold": 0.25,
+      "knee": 0.3,
+      "radiusPx": 16,
+      "levels": 4,
+      "strength": "$bloomStrength",
+      "tint": "$color",
+      "mode": "add"
+    },
+    "mapped": {
+      "type": "color.tonemap",
+      "in": "bloom",
+      "mode": "agx",
+      "exposure": "$exposure",
+      "saturation": 1.25
+    },
+    "envelope": {
+      "type": "color.opacity",
+      "in": "mapped",
+      "opacity": { "keys": [[0, 0], [0.08, 1, "outQuad"], [0.78, 0.9, "linear"], [1, 0, "inQuad"]] }
+    },
+    "out": {
+      "type": "output.spritesheet",
+      "in": "envelope"
+    }
+  }
+}

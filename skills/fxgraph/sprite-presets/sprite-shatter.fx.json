@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "description": "スプライト粉砕消滅加工。キャラが光学フレアを放ちながらボロノイ破片へ砕け散る撃破演出",
+  "canvas": { "size": [24, 24], "frames": 12, "fps": 18, "loop": false },
+  "params": {
+    "cells": { "type": "number", "value": 5, "min": 3, "max": 10, "label": "破片の細かさ" },
+    "flareColor": { "type": "color", "value": "#9ae8ff", "label": "閃光の色" }
+  },
+  "events": [
+    { "frame": 2, "name": "break", "comment": "粉砕開始" }
+  ],
+  "nodes": {
+    "sprite": { "type": "image.load", "path": "assets/slime.png" },
+    "shattered": {
+      "type": "distort.shatter",
+      "in": "sprite",
+      "cells": "$cells",
+      "progress": { "keys": [[0, 0], [0.18, 0, "outQuad"], [0.95, 0.92, "outCubic"], [1, 1]] },
+      "spread": 0.025,
+      "gravity": 0.0,
+      "spin": 75,
+      "edgeGap": { "keys": [[0, 0], [0.18, 0.04], [1, 0.12]] },
+      "fade": 0.98,
+      "seed": 3
+    },
+    "flared": {
+      "type": "filter.lensFlare",
+      "in": "shattered",
+      "threshold": 0.58,
+      "intensity": { "keys": [[0, 0], [0.2, 0.65, "outExpo"], [0.55, 0.08, "outQuad"], [1, 0]] },
+      "streakLength": 0.12,
+      "rays": 4,
+      "ghosts": 1,
+      "tint": "$flareColor"
+    },
+    "fadeOut": {
+      "type": "color.opacity",
+      "in": "flared",
+      "opacity": { "keys": [[0, 1], [0.76, 1], [1, 0, "inQuad"]] }
+    },
+    "out": { "type": "output.spritesheet", "in": "fadeOut" }
+  }
+}

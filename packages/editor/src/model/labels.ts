@@ -42,6 +42,7 @@ const CATEGORY_LABELS: Record<string, string> = {
   shape: "図形",
   gradient: "グラデーション",
   noise: "ノイズ",
+  pattern: "模様",
   image: "画像",
   transform: "変形",
   distort: "ゆがみ",

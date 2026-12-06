@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "description": "星光の高速閃光。コマ残像エコーと多段ブルーム・トーンマップで描く光の突進軌跡。光属性のダッシュ・突き攻撃に使う。サンプル集の「線 × 光」",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 24, "loop": false },
+  "params": {
+    "color": { "type": "color", "value": "#ffd966", "label": "閃光の色" },
+    "hueStep": { "type": "number", "value": 28, "min": -90, "max": 90, "label": "残像の色相ずれ" },
+    "bloom": { "type": "number", "value": 1.1, "min": 0.2, "max": 2, "label": "ブルーム強さ" }
+  },
+  "events": [
+    { "frame": 6, "name": "impact", "comment": "通過ピーク" }
+  ],
+  "nodes": {
+    "head": {
+      "type": "shape.polygon",
+      "center": ["0.18 + 0.64 * t", "0.5"],
+      "sides": 4,
+      "star": 0.32,
+      "radius": { "keys": [[0, 0], [0.15, 0.13, "outQuad"], [0.7, 0.11, "linear"], [0.9, 0, "inQuad"], [1, 0]] },
+      "rotate": { "from": 0, "to": 135, "ease": "outCubic" },
+      "softness": 0.04
+    },
+    "colored": { "type": "color.ramp", "in": "head", "stops": [[0, "#00000000"], [0.25, "darken($color, 0.35)"], [0.65, "$color"], [1, "#fff8e0"]] },
+    "echo": { "type": "filter.echo", "in": "colored", "copies": 4, "delay": 1, "decay": 0.66, "hueStep": "$hueStep", "mode": "normal" },
+    "glow": { "type": "filter.bloom", "in": "echo", "threshold": 0.3, "knee": 0.25, "radiusPx": 10, "levels": 4, "strength": "$bloom", "tint": "$color", "mode": "add" },
+    "mapped": { "type": "color.tonemap", "in": "glow", "mode": "aces", "exposure": 1.2, "saturation": 1.2 },
+    "envelope": { "type": "color.opacity", "in": "mapped", "opacity": { "keys": [[0, 0], [0.06, 1], [0.85, 0.85], [1, 0, "inQuad"]] } },
+    "out": { "type": "output.spritesheet", "in": "envelope" }
+  }
+}

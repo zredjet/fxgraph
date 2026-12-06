@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "description": "足元基準の光の柱ときらめき（anchor・trim・additive の見本）",
+  "canvas": { "size": [128, 128], "frames": 12, "fps": 24, "loop": false, "anchor": [0.5, 0.83] },
+  "params": {
+    "color": { "type": "color", "value": "#ffd24d", "label": "光の色" },
+    "size": { "type": "number", "value": 0.27, "min": 0.18, "max": 0.3, "label": "大きさ" },
+    "glow": { "type": "number", "value": 1.1, "min": 0, "max": 2.5, "label": "光の強さ" },
+    "seed": { "type": "int", "value": 7, "min": 0, "max": 99, "label": "模様" }
+  },
+  "nodes": {
+    "groundRing": { "type": "shape.ring", "radius": { "from": "$size * 0.22", "to": "$size * 1.1", "ease": "outExpo" }, "width": { "from": "$size * 0.28", "to": "$size * 0.09", "ease": "outQuad" }, "softness": 0.018 },
+    "groundFlat": { "type": "transform.affine", "in": "groundRing", "stretch": [1, 0.34], "translate": [0, 0.33] },
+    "groundFade": { "type": "color.opacity", "in": "groundFlat", "opacity": { "keys": [[0, 1, "outQuad"], [0.7, 0.35, "inQuad"], [1, 0]] } },
+    "pillar": { "type": "shape.rect", "center": [0.5, "0.82 - $size * 0.9 * sin(min(1, t * 1.15) * PI)"], "width": "$size * (0.48 * (1 - t * 0.6))", "height": "$size * (1.8 * sin(min(1, t * 1.15) * PI))", "cornerRadius": 0.04, "softness": 0.035 },
+    "pillarFade": { "type": "color.opacity", "in": "pillar", "opacity": { "keys": [[0, 0, "outExpo"], [0.16, 1, "inQuad"], [0.88, 0]] } },
+    "star": { "type": "shape.polygon", "sides": 4, "star": 0.72, "radius": "$size * 0.2", "softness": 0.01 },
+    "sparkles": { "type": "particle.emit", "in": "star", "count": 14, "origin": [0.5, 0.8], "area": ["$size * 1.25", 0.08], "direction": -90, "spread": 20, "distance": "$size * 1.75", "distanceJitter": 0.35, "life": 0.68, "stagger": 0.65, "scaleStart": 0.55, "scaleEnd": 0.15, "scalePeak": 1.35, "twinkle": 0.45, "fadeIn": 0.1, "fadeOut": 0.28, "edgeFade": 0.12, "mode": "max", "seed": "$seed" },
+    "merged": { "type": "composite.layers", "in1": "groundFade", "in2": "pillarFade", "in3": "sparkles", "mode": "add" },
+    "tint": { "type": "color.ramp", "in": "merged", "stops": [[0, "#00000000"], [0.22, "darken($color, 0.35)"], [0.65, "$color"], [0.95, "#ffffff"]] },
+    "aura": { "type": "filter.glow", "in": "tint", "radiusPx": 5, "strength": "$glow", "color": "$color", "mode": "behind" },
+    "endFade": { "type": "color.opacity", "in": "aura", "opacity": { "from": 1, "to": 0, "start": 0.78, "end": 1, "ease": "inQuad" } },
+    "out": { "type": "output.spritesheet", "in": "endFade", "trim": true, "additive": true, "paddingPx": 2 }
+  }
+}

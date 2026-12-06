@@ -118,6 +118,16 @@ export interface Tex {
   readonly __brand: "fxgraph.Tex";
 }
 
+/** 外部フォース場テクスチャから抽出した CPU サンプリング用グリッド（particle.simulate の forceMap 用）。 */
+export interface ForceFieldData {
+  readonly width: number;
+  readonly height: number;
+  /** キャンバスの短辺基準サイズ（[width/short, height/short]）。 */
+  readonly unitSize: Vec2;
+  /** 各セルの RGBA8 ストレートアルファ値（幅×高さ×4 バイト）。 */
+  readonly data: Uint8Array;
+}
+
 export interface PassInput {
   tex: Tex;
   wrap?: Wrap;
@@ -141,6 +151,21 @@ type ResolvedOf<D> = D extends NumberParam | IntParam | EnumParam
             : never;
 
 type InputTex<I> = I extends { optional: true } ? Tex | null : Tex;
+
+/** プレビュー上で直接ドラッグ操作できる空間ギズモの宣言（設計の柱 4：ノード定義から UI を生成する）。 */
+export type GizmoDef =
+  | { readonly kind: "point"; readonly param: string; readonly label?: string }
+  | { readonly kind: "radius"; readonly param: string; readonly center?: string; readonly label?: string }
+  | { readonly kind: "line"; readonly start: string; readonly end: string; readonly label?: string }
+  | {
+      readonly kind: "bezier";
+      readonly start: string;
+      readonly control1: string;
+      readonly control2: string;
+      readonly end: string;
+      readonly label?: string;
+    }
+  | { readonly kind: "hline"; readonly param: string; readonly label?: string };
 
 /** 複数パスのノードが `render(ctx)` で受け取るもの。S は、状態を持つノードの状態の型（SPEC 14.2）。 */
 export interface RenderContext<
@@ -166,6 +191,21 @@ export interface RenderContext<
    */
   readonly previous: Tex | null;
   /**
+   * historyFrames を宣言した stateful ノードだけが使う。過去フレームの主入力 `in` の履歴。
+   * index 0 が 1 フレーム前、index 1 が 2 フレーム前…。存在しないフレームは null。
+   */
+  readonly history: readonly (Tex | null)[];
+  /**
+   * maskInput を宣言したノードで、その入力が接続されているときにレンダラが抽出した有効画素の UV 点群（決定的走査順）。
+   * 未接続のときは null。
+   */
+  readonly maskPoints: readonly Vec2[] | null;
+  /**
+   * forceInput を宣言したノードで、その入力が接続されているときにレンダラが抽出したフォース場データ。
+   * 未接続のときは null。
+   */
+  readonly forceField?: ForceFieldData | null;
+  /**
    * 状態を持つノードだけが使う。定義に `advance` があれば、このフレームの状態（`advance` の結果）。
    * なければ、前のフレームの終わりに `setState` で渡した値（最初のフレームでは、定義の `state()` の値）。
    */
@@ -188,6 +228,8 @@ export interface RenderContext<
    * JavaScript で計算した値（粒の位置など）を、シェーダーへ渡すのに使う。補間はしない。このノードの実行が終わると消える。返り値にはできない。
    */
   data(values: Float32Array, width: number, height: number): Tex;
+  /** グラデーションを 256×1 の LUT テクスチャ（RGBA16F、線形補間）として取得する。 */
+  gradient(value: Gradient): Tex;
 }
 
 /**
@@ -204,6 +246,10 @@ export interface StepContext<P extends Record<string, ParamDef> = Record<string,
   readonly dt: number;
   readonly frames: number;
   readonly loop: boolean;
+  /** maskInput が接続されているときにレンダラが抽出した有効画素の UV 点群。絵を描かない補助線計算では null。 */
+  readonly maskPoints?: readonly Vec2[] | null;
+  /** forceInput が接続されているときにレンダラが抽出したフォース場データ。絵を描かない補助線計算では null。 */
+  readonly forceField?: ForceFieldData | null;
 }
 
 /** 補助線に使う点 1 つ（SPEC 14.4）。粒 1 つの、今の位置と向き。 */
@@ -234,6 +280,12 @@ export type NodeImpl =
       state: (() => unknown) | null;
       /** 1 フレームを、いくつに区切って計算してほしいか。受け取るのは、そのフレームでの具体的な値。 */
       substeps: ((params: Record<string, ResolvedValue>) => number) | null;
+      /** 過去フレームの主入力 `in` を何フレームぶん保持してほしいか（filter.echo 用）。 */
+      historyFrames: ((params: Record<string, ResolvedValue>) => number) | null;
+      /** 有効画素の UV 点群を抽出して ctx.maskPoints へ渡す任意入力の名前（particle.* の emitMask 用）。 */
+      maskInput: string | null;
+      /** 外部フォース場を抽出して step.forceField へ渡す任意入力の名前（particle.simulate の forceMap 用）。 */
+      forceInput: string | null;
       /** 状態を 1 回ぶん進める、純粋な計算。あれば、レンダラは render の前に呼び、結果を ctx.state として渡す。 */
       advance: ((state: unknown, step: StepContext) => unknown) | null;
       /** 今の状態から、補助線に使う点を作る。 */
@@ -267,6 +319,8 @@ interface NodeSpecBase<I, P> {
    * `fxgraph nodes <type>` に出る。テストで検証を通している。
    */
   example?: Record<string, JsonValue>;
+  /** プレビュー上で直接ドラッグ操作できる空間ギズモの宣言。 */
+  gizmos?: readonly GizmoDef[];
   check?: (args: NodeCheckArgs) => NodeCheckIssue[];
 }
 
@@ -285,6 +339,15 @@ export type NodeSpec<I extends Record<string, InputSpec>, P extends Record<strin
          * 2 以上を返すと、レンダラは、前のフレームとの間の時刻でも、このノードとその上流を実行する。
          */
         substeps?: (params: RenderContext<I, P, S>["params"]) => number;
+        /**
+         * 過去フレームの主入力 `in` を何フレームぶん保持するか（`stateful` のノードだけが書ける）。
+         * レンダラが安全にテクスチャを保持・解放し、`ctx.history` で渡す。
+         */
+        historyFrames?: (params: RenderContext<I, P, S>["params"]) => number;
+        /** 有効画素の UV 点群を抽出して `ctx.maskPoints` / `step.maskPoints` へ渡す任意入力の名前。 */
+        maskInput?: keyof I & string;
+        /** 外部フォース場を抽出して `step.forceField` へ渡す任意入力の名前。 */
+        forceInput?: keyof I & string;
         /**
          * 状態を、1 回ぶん進める（SPEC 14.2）。WebGL を使わない、純粋な計算として書く。`stateful` のノードだけが書ける。
          * 書いてあれば、レンダラは、`render` の前にこれを呼び、結果を `ctx.state` として渡す（`render` で `setState` を呼ばない）。
@@ -308,6 +371,8 @@ export interface NodeDef {
   stateful: boolean;
   /** 粒の位置を、絵を描かずに求められるか（SPEC 14.4）。エディタが、補助線を出せるノードを見分けるのに使う。 */
   guides: boolean;
+  /** プレビュー上で直接ドラッグ操作できる空間ギズモの宣言。 */
+  gizmos?: readonly GizmoDef[];
   example?: Record<string, JsonValue>;
   check?: (args: NodeCheckArgs) => NodeCheckIssue[];
 }
@@ -315,7 +380,7 @@ export interface NodeDef {
 const NAME = /^[a-z][a-zA-Z0-9_]*$/;
 const TYPE = /^[a-z][a-zA-Z0-9]*\.[a-z][a-zA-Z0-9]*$/;
 /** ノードのキーとして使えない名前。ノード共通のキーと、組み込みの uniform（u_t など）にぶつかるもの。 */
-const RESERVED = new Set(["type", "comment", "t", "frame", "frames", "size", "loop"]);
+const RESERVED = new Set(["type", "comment", "disabled", "t", "frame", "frames", "size", "loop"]);
 
 function fail(type: string, message: string): never {
   throw new Error(`ノード定義 "${type}": ${message}`);
@@ -353,10 +418,16 @@ export function defineNode<const I extends Record<string, InputSpec>, const P ex
   } else if ("render" in spec) {
     // 個々のノードは自分の入力とパラメータの型で render を書く。レジストリでは型を消して持つ。
     // レンダラは定義どおりの値を渡すので、この変換は安全。
-    if ((spec.state || spec.substeps || spec.advance || spec.guides) && !spec.stateful) {
-      fail(type, "state、substeps、advance、guides は、stateful: true のノードだけが書ける。");
+    if ((spec.state || spec.substeps || spec.historyFrames || spec.advance || spec.guides) && !spec.stateful) {
+      fail(type, "state、substeps、historyFrames、advance、guides は、stateful: true のノードだけが書ける。");
     }
     if (spec.guides && !spec.advance) fail(type, "guides は、advance と一緒に書く。");
+    if (spec.maskInput !== undefined && !(spec.maskInput in inputs)) {
+      fail(type, `maskInput "${spec.maskInput}" が inputs にありません。`);
+    }
+    if (spec.forceInput !== undefined && !(spec.forceInput in inputs)) {
+      fail(type, `forceInput "${spec.forceInput}" が inputs にありません。`);
+    }
     impl = {
       kind: "render",
       render: spec.render as unknown as (ctx: RenderContext) => Tex,
@@ -364,6 +435,9 @@ export function defineNode<const I extends Record<string, InputSpec>, const P ex
       state: spec.state ?? null,
       // レンダラは定義どおりの値を渡すので、render と同じく、この変換は安全。
       substeps: (spec.substeps as unknown as ((params: Record<string, ResolvedValue>) => number) | undefined) ?? null,
+      historyFrames: (spec.historyFrames as unknown as ((params: Record<string, ResolvedValue>) => number) | undefined) ?? null,
+      maskInput: spec.maskInput ?? null,
+      forceInput: spec.forceInput ?? null,
       advance: (spec.advance as unknown as ((state: unknown, step: StepContext) => unknown) | undefined) ?? null,
       guides: (spec.guides as unknown as ((state: unknown, step: StepContext) => GuidePoint[]) | undefined) ?? null,
     };
@@ -382,6 +456,7 @@ export function defineNode<const I extends Record<string, InputSpec>, const P ex
     impl,
     stateful: impl.kind === "render" && impl.stateful,
     guides: impl.kind === "render" && impl.guides !== null,
+    ...(spec.gizmos ? { gizmos: spec.gizmos } : {}),
     ...(spec.example ? { example: spec.example } : {}),
     ...(spec.check ? { check: spec.check } : {}),
   };

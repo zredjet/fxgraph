@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "description": "サイバー扇形スラッシュ。扇形斬撃にアニメ調の内部線画と走査線・色ずれを重ねる近未来演出。攻撃・スキル。サンプル集の「線 × 無」",
+  "canvas": { "size": [128, 128], "frames": 12, "fps": 22, "loop": false },
+  "params": {
+    "mainColor": { "type": "color", "value": "#00d8ff", "label": "メイン色" },
+    "accentColor": { "type": "color", "value": "#ff2e97", "label": "アクセント色" },
+    "inkColor": { "type": "color", "value": "#0e1526", "label": "輪郭インク色" }
+  },
+  "variants": {
+    "neonLime": { "mainColor": "#36f598", "accentColor": "#ffee38", "inkColor": "#0c2218" }
+  },
+  "events": [
+    { "frame": 3, "name": "slash_peak", "comment": "扇形スラッシュ最大展開" }
+  ],
+  "nodes": {
+    "arc": {
+      "type": "shape.arc",
+      "center": [0.5, 0.5],
+      "innerRadius": { "keys": [[0, 0.1], [0.35, 0.13, "outQuad"], [0.85, 0.25, "inQuad"], [1, 0.3]] },
+      "outerRadius": { "keys": [[0, 0.14], [0.32, 0.36, "outExpo"], [0.85, 0.38], [1, 0.34]] },
+      "startAngle": { "from": -145, "to": -55, "ease": "outCubic" },
+      "sweepAngle": { "keys": [[0, 18], [0.3, 155, "outExpo"], [0.82, 115, "inQuad"], [1, 12]] },
+      "cornerRadius": 0.015,
+      "softness": 0.006
+    },
+    "grad": { "type": "gradient.radial", "center": [0.5, 0.5], "radius": 0.42 },
+    "ramp": {
+      "type": "color.ramp",
+      "in": "grad",
+      "stops": [[0, "#101a36"], [0.42, "$accentColor"], [0.76, "$mainColor"], [1, "#e8fbff"]]
+    },
+    "masked": { "type": "composite.mask", "in": "ramp", "mask": "arc" },
+    "edged": {
+      "type": "filter.edge",
+      "in": "masked",
+      "mode": "all",
+      "threshold": 0.18,
+      "softness": 0.08,
+      "thicknessPx": 1.3,
+      "color": "$inkColor",
+      "opacity": 0.92
+    },
+    "crt": {
+      "type": "filter.crt",
+      "in": "edged",
+      "scanlines": 0.38,
+      "lineDensity": 0.75,
+      "curvature": 0.08,
+      "chromatic": 1.4,
+      "vignette": 0.15,
+      "flicker": 0.08,
+      "phase": "t"
+    },
+    "fadeOut": {
+      "type": "color.opacity",
+      "in": "crt",
+      "opacity": { "keys": [[0, 0], [0.1, 1, "outQuad"], [0.74, 1], [1, 0, "inQuad"]] }
+    },
+    "sheet": { "type": "output.spritesheet", "in": "fadeOut" },
+    "gif": { "type": "output.gif", "in": "fadeOut" }
+  }
+}

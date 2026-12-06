@@ -1,0 +1,704 @@
+// 複数ノードのタイミング一覧パネル（TuneScreen の折りたたみパネル）。
+// 全ノードの tween / keys / particle 区間を横棒で一覧表示し、プレイヘッド連動・スクラブ・
+// ノードへジャンプ・tween の start/end、keys のひし形、particle の start ドラッグ編集を行う。
+
+import { useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { Button } from "../aizome/components";
+import { nodeValueOp, setClipsOp, setEventsOp, setFrameDurationsOp } from "../model/ops";
+import {
+  applyTweenTiming,
+  extractTimelineTracks,
+  frameToNormTime,
+  moveTimelineKey,
+  normTimeToFrame,
+  shiftParticleStart,
+  shiftTimelineSpan,
+  type TimelineDragMode,
+  type TimelineTrack,
+} from "../model/timeline";
+import { useEditor, useSession, useUi } from "./state";
+
+const RULER_TICKS = [0, 0.25, 0.5, 0.75, 1] as const;
+const DURATION_PRESETS = [0.5, 1, 1.5, 2, 3] as const;
+const CLIP_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
+
+type ActiveDrag =
+  | { kind: "span"; trackId: string; start: number; end: number }
+  | { kind: "key"; trackId: string; keyIndex: number; keyTimes: number[] }
+  | { kind: "event"; eventIndex: number; frame: number };
+
+export function TimelinePanel(): ReactNode {
+  const { ui } = useEditor();
+  const { frame, activeClip } = useUi();
+  const { model, editable, edit, preview } = useSession();
+  const tracks = useMemo(() => extractTimelineTracks(model), [model]);
+  const [drag, setDrag] = useState<ActiveDrag | null>(null);
+  const [editingEvent, setEditingEvent] = useState<{ index: number | null; name: string; comment: string; frame: number } | null>(null);
+  const [editingClip, setEditingClip] = useState<{ index: number | null; name: string; from: string; to: string; loop: boolean } | null>(null);
+  const rulerRef = useRef<HTMLDivElement>(null);
+
+  const activeClipObj = activeClip !== null ? model.clips.find((c) => c.name === activeClip) ?? null : null;
+  const currentDuration = model.canvas.frameDurations?.[frame] ?? 1;
+  const hasCustomDurations = model.canvas.frameDurations !== undefined && model.canvas.frameDurations.some((d) => Math.abs(d - 1) > 1e-6);
+
+  const setCurrentFrameDuration = (nextVal: number): void => {
+    if (!editable || !Number.isFinite(nextVal) || nextVal < 0.05 || nextVal > 100) return;
+    const base = Array.from({ length: model.canvas.frames }, (_, i) => model.canvas.frameDurations?.[i] ?? 1);
+    if (frame >= 0 && frame < base.length) base[frame] = Number(nextVal.toFixed(2));
+    edit(setFrameDurationsOp(base, `フレーム ${frame + 1} のコマ尺を ${base[frame]}× に変更`));
+  };
+
+  const maxFrame = Math.max(0, model.canvas.frames - 1);
+  const clipValidation = useMemo(() => {
+    if (!editingClip) return { ok: false as const, error: null as string | null };
+    const name = editingClip.name.trim();
+    if (name === "") return { ok: false as const, error: null as string | null };
+    if (!CLIP_NAME_RE.test(name)) {
+      return { ok: false as const, error: "クリップ名は英数字で始め、英数字・.・_・- だけ使えます。" };
+    }
+    if (model.clips.some((item, i) => i !== editingClip.index && item.name === name)) {
+      return { ok: false as const, error: `クリップ名 "${name}" はすでに使われています。` };
+    }
+    const rawFrom = editingClip.from.trim();
+    const rawTo = editingClip.to.trim();
+    const from = rawFrom === "" ? Number.NaN : Number(rawFrom);
+    const to = rawTo === "" ? Number.NaN : Number(rawTo);
+    if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || from > maxFrame || to < 0 || to > maxFrame) {
+      return { ok: false as const, error: `開始・終了フレームは 0〜${maxFrame} の整数にしてください。` };
+    }
+    if (from > to) {
+      return { ok: false as const, error: "開始フレームは終了フレーム以下にしてください。" };
+    }
+    return { ok: true as const, name, from, to, error: null as string | null };
+  }, [editingClip, model.clips, maxFrame]);
+
+  const submitClipEdit = (): void => {
+    if (!editingClip || !clipValidation.ok) return;
+    const { name, from, to } = clipValidation;
+    const entry = { name, from, to, loop: editingClip.loop };
+    const next =
+      editingClip.index === null
+        ? [...model.clips, entry]
+        : model.clips.map((item, i) => (i === editingClip.index ? entry : item));
+    edit(setClipsOp(next, editingClip.index === null ? `クリップ ${name} の追加` : `クリップ ${name} の編集`));
+    setEditingClip(null);
+  };
+
+  const deleteEditingClip = (): void => {
+    if (!editingClip || editingClip.index === null) return;
+    const target = model.clips[editingClip.index];
+    const next = model.clips.filter((_, i) => i !== editingClip.index);
+    if (target && activeClip === target.name) ui.set({ activeClip: null });
+    edit(setClipsOp(next, `クリップ ${target?.name ?? ""} の削除`));
+    setEditingClip(null);
+  };
+
+  const playheadT = frameToNormTime(frame, model.canvas);
+  const playheadPct = `${(playheadT * 100).toFixed(2)}%`;
+
+  const timeFromClientX = (element: HTMLElement, clientX: number): number => {
+    const rect = element.getBoundingClientRect();
+    if (rect.width <= 0) return 0;
+    return Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+  };
+
+  const scrubAt = (element: HTMLElement, clientX: number): void => {
+    const t = timeFromClientX(element, clientX);
+    ui.setPlaying(false);
+    ui.setFrame(normTimeToFrame(t, model.canvas));
+  };
+
+  const onRulerPointerDown = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    const target = rulerRef.current;
+    if (!target || event.button !== 0) return;
+    target.setPointerCapture(event.pointerId);
+    scrubAt(target, event.clientX);
+  };
+
+  const onRulerPointerMove = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    const target = rulerRef.current;
+    if (!target || !target.hasPointerCapture(event.pointerId)) return;
+    scrubAt(target, event.clientX);
+  };
+
+  const onRulerPointerUp = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    const target = rulerRef.current;
+    if (target?.hasPointerCapture(event.pointerId)) target.releasePointerCapture(event.pointerId);
+  };
+
+  const startBarDrag = (event: ReactPointerEvent<HTMLElement>, track: TimelineTrack, mode: TimelineDragMode, lane: HTMLDivElement | null): void => {
+    if (!editable || !track.editable || !lane || event.button !== 0) return;
+    if (track.kind === "tween" && !track.rawTween) return;
+    if (track.kind === "keys") return;
+    event.preventDefault();
+    event.stopPropagation();
+
+    const origStart = track.start;
+    const origEnd = track.end;
+    const initialT = timeFromClientX(lane, event.clientX);
+    const anchorOffset = mode === "move" ? initialT - origStart : 0;
+    let latest: [number, number] = [origStart, origEnd];
+
+    const buildOp = (nextStart: number, nextEnd: number) => {
+      if (track.kind === "particle") {
+        const val = nextStart === 0 && !track.hasExplicitStart ? undefined : nextStart;
+        return nodeValueOp(track.nodeId, "start", `${track.nodeId} 開始時刻`, val, false);
+      }
+      return nodeValueOp(track.nodeId, track.paramName, track.label, applyTweenTiming(track.rawTween!, nextStart, nextEnd), false);
+    };
+
+    setDrag({ kind: "span", trackId: track.id, start: origStart, end: origEnd });
+
+    const onMove = (moveEvent: PointerEvent): void => {
+      const targetT = timeFromClientX(lane, moveEvent.clientX);
+      const next: [number, number] =
+        track.kind === "particle"
+          ? shiftParticleStart(track.particleSpan ?? 0, targetT, anchorOffset, model.canvas, moveEvent.shiftKey)
+          : shiftTimelineSpan(origStart, origEnd, mode, targetT, anchorOffset, model.canvas, moveEvent.shiftKey);
+      if (next[0] === latest[0] && next[1] === latest[1]) return;
+      latest = next;
+      setDrag({ kind: "span", trackId: track.id, start: next[0], end: next[1] });
+      preview(buildOp(next[0], next[1]));
+    };
+
+    const finish = (commit: boolean): void => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      setDrag(null);
+      if (commit && (latest[0] !== origStart || latest[1] !== origEnd)) {
+        edit(buildOp(latest[0], latest[1]));
+      } else {
+        preview(null);
+      }
+    };
+
+    const onUp = (): void => finish(true);
+    const onCancel = (): void => finish(false);
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+  };
+
+  const startKeyDrag = (event: ReactPointerEvent<HTMLElement>, track: TimelineTrack, keyIndex: number, lane: HTMLDivElement | null): void => {
+    if (!editable || !track.editable || !track.rawKeys || !lane || event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+
+    const origTimes = [...track.keyTimes];
+    let latestRaw = track.rawKeys;
+    let latestTimes = origTimes;
+
+    setDrag({ kind: "key", trackId: track.id, keyIndex, keyTimes: origTimes });
+
+    const onMove = (moveEvent: PointerEvent): void => {
+      const targetT = timeFromClientX(lane, moveEvent.clientX);
+      const { nextRaw, nextTimes } = moveTimelineKey(track.rawKeys!, origTimes, keyIndex, targetT, model.canvas, moveEvent.shiftKey);
+      if (nextTimes[keyIndex] === latestTimes[keyIndex]) return;
+      latestRaw = nextRaw;
+      latestTimes = nextTimes;
+      setDrag({ kind: "key", trackId: track.id, keyIndex, keyTimes: nextTimes });
+      preview(nodeValueOp(track.nodeId, track.paramName, track.label, nextRaw, false));
+    };
+
+    const finish = (commit: boolean): void => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      setDrag(null);
+      if (commit && latestTimes[keyIndex] !== origTimes[keyIndex]) {
+        edit(nodeValueOp(track.nodeId, track.paramName, track.label, latestRaw, false));
+      } else {
+        preview(null);
+      }
+    };
+
+    const onUp = (): void => finish(true);
+    const onCancel = (): void => finish(false);
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+  };
+
+  const startEventDrag = (event: ReactPointerEvent<HTMLElement>, index: number): void => {
+    const ruler = rulerRef.current;
+    const ev = model.events[index];
+    if (!ev || !ruler || event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+
+    const startX = event.clientX;
+    const origFrame = ev.frame;
+    let latestFrame = origFrame;
+    let dragged = false;
+
+    const replaceFrame = (nextFrame: number) =>
+      model.events.map((item, i) => (i === index ? { ...item, frame: nextFrame } : item));
+
+    const onMove = (moveEvent: PointerEvent): void => {
+      if (!editable) return;
+      if (!dragged && Math.abs(moveEvent.clientX - startX) < 4) return;
+      dragged = true;
+      const targetT = timeFromClientX(ruler, moveEvent.clientX);
+      const nextFrame = normTimeToFrame(targetT, model.canvas);
+      if (nextFrame === latestFrame) return;
+      latestFrame = nextFrame;
+      setDrag({ kind: "event", eventIndex: index, frame: nextFrame });
+      preview(setEventsOp(replaceFrame(nextFrame), `イベント ${ev.name} の移動`));
+    };
+
+    const finish = (commit: boolean): void => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      setDrag(null);
+      if (!dragged) {
+        ui.setPlaying(false);
+        ui.setFrame(origFrame);
+        if (editable) {
+          setEditingEvent({ index, name: ev.name, comment: ev.comment ?? "", frame: origFrame });
+        }
+        return;
+      }
+      if (commit && latestFrame !== origFrame) {
+        edit(setEventsOp(replaceFrame(latestFrame), `イベント ${ev.name} の移動`));
+      } else {
+        preview(null);
+      }
+    };
+
+    const onUp = (): void => finish(true);
+    const onCancel = (): void => finish(false);
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+  };
+
+  const submitEventEdit = (): void => {
+    if (!editingEvent) return;
+    const name = editingEvent.name.trim();
+    if (name === "") return;
+    const comment = editingEvent.comment.trim();
+    const entry = { frame: editingEvent.frame, name, ...(comment ? { comment } : {}) };
+    const next =
+      editingEvent.index === null
+        ? [...model.events, entry]
+        : model.events.map((item, i) => (i === editingEvent.index ? entry : item));
+    edit(setEventsOp(next, editingEvent.index === null ? `イベント ${name} の追加` : `イベント ${name} の編集`));
+    setEditingEvent(null);
+  };
+
+  const deleteEditingEvent = (): void => {
+    if (!editingEvent || editingEvent.index === null) return;
+    const target = model.events[editingEvent.index];
+    const next = model.events.filter((_, i) => i !== editingEvent.index);
+    edit(setEventsOp(next, `イベント ${target?.name ?? ""} の削除`));
+    setEditingEvent(null);
+  };
+
+  const hasEditable = tracks.some((track) => track.editable);
+
+  return (
+    <div className="fx-tl" data-testid="timeline-panel" role="region" aria-label="タイミング一覧">
+      <div className="fx-tl__head">
+        <div className="fx-tl__meta" title={hasEditable ? "バー端・キーひし形・粒バー・イベント旗をドラッグして時刻を調整" : undefined}>
+          <span className="fx-tl__title">タイミング（{tracks.length}）</span>
+          {editable && (
+            <button
+              type="button"
+              className="fx-tl__add-event"
+              data-testid="tl-add-event"
+              title={`現在のフレーム（f${frame}）にイベントを追加`}
+              onClick={() => setEditingEvent({ index: null, name: "hit", comment: "", frame })}
+            >
+              + イベント
+            </button>
+          )}
+        </div>
+        <div
+          ref={rulerRef}
+          className="fx-tl__ruler"
+          data-testid="tl-ruler"
+          role="slider"
+          aria-label="再生位置"
+          aria-valuemin={0}
+          aria-valuemax={Math.max(0, model.canvas.frames - 1)}
+          aria-valuenow={frame}
+          tabIndex={0}
+          onPointerDown={onRulerPointerDown}
+          onPointerMove={onRulerPointerMove}
+          onPointerUp={onRulerPointerUp}
+          onPointerCancel={onRulerPointerUp}
+          onKeyDown={(event) => {
+            if (event.key === "ArrowLeft") {
+              event.preventDefault();
+              ui.step(-1);
+            } else if (event.key === "ArrowRight") {
+              event.preventDefault();
+              ui.step(1);
+            }
+          }}
+        >
+          {RULER_TICKS.map((tick) => (
+            <span key={tick} className={`fx-tl__tick${tick === 1 ? " fx-tl__tick--end" : ""}`} style={{ left: `${tick * 100}%` }}>
+              <span>{tick}</span>
+            </span>
+          ))}
+          {activeClipObj && (
+            <span
+              className="fx-tl__clip-span"
+              data-testid="tl-active-clip-span"
+              style={{
+                left: `${(frameToNormTime(activeClipObj.from, model.canvas) * 100).toFixed(2)}%`,
+                width: `${Math.max(2, (frameToNormTime(activeClipObj.to, model.canvas) - frameToNormTime(activeClipObj.from, model.canvas)) * 100).toFixed(2)}%`,
+              }}
+              aria-hidden="true"
+            />
+          )}
+          {model.events.map((ev, index) => {
+            const evFrame = drag?.kind === "event" && drag.eventIndex === index ? drag.frame : ev.frame;
+            const leftPct = `${(frameToNormTime(evFrame, model.canvas) * 100).toFixed(2)}%`;
+            return (
+              <span
+                key={`${ev.name}-${index}`}
+                className={`fx-tl__event${drag?.kind === "event" && drag.eventIndex === index ? " fx-tl__event--dragging" : ""}`}
+                data-testid={`tl-event-${index}`}
+                style={{ left: leftPct }}
+                title={`f${evFrame}: ${ev.name}${ev.comment ? ` — ${ev.comment}` : ""}（クリックで編集・ドラッグで移動）`}
+                onPointerDown={(e) => startEventDrag(e, index)}
+              >
+                <span className="fx-tl__event-label">{ev.name}</span>
+              </span>
+            );
+          })}
+          <span className="fx-tl__playhead" style={{ left: playheadPct }} aria-hidden="true" />
+        </div>
+      </div>
+
+      <div className="fx-tl__subbar" data-testid="tl-clips-durations">
+        <div className="fx-tl__subgroup" role="group" aria-label="クリップ区間">
+          <span className="fx-tl__sublabel">クリップ</span>
+          <button
+            type="button"
+            className="fx-tl__pill"
+            data-testid="tl-clip-all"
+            aria-pressed={activeClip === null}
+            onClick={() => ui.set({ activeClip: null })}
+          >
+            全体
+          </button>
+          {model.clips.map((clip, index) => (
+            <span key={clip.name} className="fx-tl__clip-chip">
+              <button
+                type="button"
+                className="fx-tl__pill"
+                data-testid={`tl-clip-${clip.name}`}
+                aria-pressed={activeClip === clip.name}
+                title={`f${clip.from}〜f${clip.to}${clip.loop ? "（ループ）" : ""} を区間再生（もう一度押すと全体へ戻る）`}
+                onClick={() => {
+                  const next = activeClip === clip.name ? null : clip.name;
+                  ui.set({ activeClip: next });
+                  if (next !== null) ui.setFrame(clip.from);
+                }}
+              >
+                {clip.name}
+                <span className="fx-tl__pill-range">
+                  {clip.from}–{clip.to}
+                </span>
+              </button>
+              {editable && (
+                <button
+                  type="button"
+                  className="fx-tl__pill-edit"
+                  aria-label={`クリップ ${clip.name} を編集`}
+                  onClick={() => setEditingClip({ index, name: clip.name, from: String(clip.from), to: String(clip.to), loop: clip.loop })}
+                >
+                  ✎
+                </button>
+              )}
+            </span>
+          ))}
+          {editable && (
+            <button
+              type="button"
+              className="fx-tl__add-event"
+              data-testid="tl-add-clip"
+              onClick={() => {
+                const used = new Set(model.clips.map((c) => c.name));
+                const defaults = ["intro", "loop", "outro"];
+                let fresh = defaults.find((d) => !used.has(d)) ?? "";
+                if (!fresh) {
+                  for (let n = 1; ; n++) {
+                    if (!used.has(`clip${n}`)) {
+                      fresh = `clip${n}`;
+                      break;
+                    }
+                  }
+                }
+                setEditingClip({
+                  index: null,
+                  name: fresh,
+                  from: String(frame),
+                  to: String(Math.min(model.canvas.frames - 1, frame + Math.max(1, Math.floor(model.canvas.frames / 4)))),
+                  loop: fresh === "loop",
+                });
+              }}
+            >
+              + クリップ
+            </button>
+          )}
+        </div>
+
+        <div className="fx-tl__subgroup fx-tl__subgroup--right" role="group" aria-label="現在フレームのコマ尺">
+          <span className="fx-tl__sublabel fx-mono">f{frame} コマ尺</span>
+          {DURATION_PRESETS.map((mult) => (
+            <button
+              key={mult}
+              type="button"
+              className="fx-tl__pill fx-mono"
+              data-testid={`tl-dur-${mult}`}
+              aria-pressed={Math.abs(currentDuration - mult) < 0.01}
+              disabled={!editable}
+              onClick={() => setCurrentFrameDuration(mult)}
+            >
+              {mult}×
+            </button>
+          ))}
+          {editable && hasCustomDurations && (
+            <button
+              type="button"
+              className="fx-tl__add-event"
+              data-testid="tl-dur-reset"
+              title="全フレームのコマ尺を 1× に戻す"
+              onClick={() => edit(setFrameDurationsOp(undefined, "コマ尺を均等に戻す"))}
+            >
+              均等に戻す
+            </button>
+          )}
+        </div>
+      </div>
+
+      {editingClip && (
+        <form
+          className="fx-tl__event-form"
+          data-testid="tl-clip-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            submitClipEdit();
+          }}
+        >
+          <input
+            type="text"
+            className="fx-inline-input fx-mono"
+            data-testid="tl-clip-name-input"
+            placeholder="クリップ名（例: intro, loop, outro）"
+            value={editingClip.name}
+            autoFocus
+            onChange={(e) => setEditingClip({ ...editingClip, name: e.target.value })}
+          />
+          <label className="fx-tl__num-label">
+            開始 f
+            <input
+              type="number"
+              className="fx-inline-input fx-mono fx-tl__num-input"
+              data-testid="tl-clip-from-input"
+              min={0}
+              max={maxFrame}
+              value={editingClip.from}
+              onChange={(e) => setEditingClip({ ...editingClip, from: e.target.value })}
+            />
+          </label>
+          <label className="fx-tl__num-label">
+            終了 f
+            <input
+              type="number"
+              className="fx-inline-input fx-mono fx-tl__num-input"
+              data-testid="tl-clip-to-input"
+              min={0}
+              max={maxFrame}
+              value={editingClip.to}
+              onChange={(e) => setEditingClip({ ...editingClip, to: e.target.value })}
+            />
+          </label>
+          <label className="fx-tl__num-label">
+            <input
+              type="checkbox"
+              checked={editingClip.loop}
+              onChange={(e) => setEditingClip({ ...editingClip, loop: e.target.checked })}
+            />
+            ループ
+          </label>
+          <Button variant="primary" size="sm" type="submit" data-testid="tl-clip-save" disabled={!clipValidation.ok}>
+            {editingClip.index === null ? "追加" : "更新"}
+          </Button>
+          {editingClip.index !== null && (
+            <Button variant="ghost" size="sm" data-testid="tl-clip-delete" onClick={deleteEditingClip}>
+              削除
+            </Button>
+          )}
+          <Button variant="ghost" size="sm" onClick={() => setEditingClip(null)}>
+            閉じる
+          </Button>
+          {clipValidation.error && (
+            <span className="fx-expr-err" role="status" data-testid="tl-clip-error">
+              {clipValidation.error}
+            </span>
+          )}
+        </form>
+      )}
+
+      {editingEvent && (
+        <form
+          className="fx-tl__event-form"
+          data-testid="tl-event-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            submitEventEdit();
+          }}
+        >
+          <span className="fx-caption fx-mono">f{editingEvent.frame}</span>
+          <input
+            type="text"
+            className="fx-inline-input fx-mono"
+            data-testid="tl-event-name-input"
+            placeholder="イベント名（例: hit, se_slash）"
+            value={editingEvent.name}
+            autoFocus
+            onChange={(e) => setEditingEvent({ ...editingEvent, name: e.target.value })}
+          />
+          <input
+            type="text"
+            className="fx-inline-input"
+            placeholder="メモ（任意）"
+            value={editingEvent.comment}
+            onChange={(e) => setEditingEvent({ ...editingEvent, comment: e.target.value })}
+          />
+          <Button variant="primary" size="sm" type="submit" data-testid="tl-event-save" disabled={editingEvent.name.trim() === ""}>
+            {editingEvent.index === null ? "追加" : "更新"}
+          </Button>
+          {editingEvent.index !== null && (
+            <Button variant="ghost" size="sm" data-testid="tl-event-delete" onClick={deleteEditingEvent}>
+              削除
+            </Button>
+          )}
+          <Button variant="ghost" size="sm" onClick={() => setEditingEvent(null)}>
+            閉じる
+          </Button>
+        </form>
+      )}
+
+      {tracks.length === 0 ? (
+        <p className="fx-tl__empty">このグラフには時間変化するパラメータ（tween・keys・粒）がありません。</p>
+      ) : (
+        <div className="fx-tl__rows">
+          {tracks.map((track) => (
+            <TimelineRow
+              key={track.id}
+              track={track}
+              playheadPct={playheadPct}
+              activeDrag={drag && drag.kind !== "event" && drag.trackId === track.id ? drag : null}
+              editable={editable}
+              onJump={() => ui.set({ screen: "graph", selection: [track.nodeId], openPart: null })}
+              onBarDragStart={startBarDrag}
+              onKeyDragStart={startKeyDrag}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function TimelineRow({
+  track,
+  playheadPct,
+  activeDrag,
+  editable,
+  onJump,
+  onBarDragStart,
+  onKeyDragStart,
+}: {
+  track: TimelineTrack;
+  playheadPct: string;
+  activeDrag: Exclude<ActiveDrag, { kind: "event" }> | null;
+  editable: boolean;
+  onJump: () => void;
+  onBarDragStart: (event: ReactPointerEvent<HTMLElement>, track: TimelineTrack, mode: TimelineDragMode, lane: HTMLDivElement | null) => void;
+  onKeyDragStart: (event: ReactPointerEvent<HTMLElement>, track: TimelineTrack, keyIndex: number, lane: HTMLDivElement | null) => void;
+}): ReactNode {
+  const laneRef = useRef<HTMLDivElement>(null);
+  const keyTimes = activeDrag?.kind === "key" ? activeDrag.keyTimes : track.keyTimes;
+  const start = activeDrag?.kind === "span" ? activeDrag.start : keyTimes.length > 0 ? Math.min(...keyTimes) : track.start;
+  const end = activeDrag?.kind === "span" ? activeDrag.end : keyTimes.length > 0 ? Math.max(...keyTimes) : track.end;
+  const widthPct = Math.max(0.8, (end - start) * 100);
+  const canDragTween = editable && track.editable && track.kind === "tween";
+  const canDragParticle = editable && track.editable && track.kind === "particle";
+  const canDragKeys = editable && track.editable && track.kind === "keys";
+  const rangeText = `${start.toFixed(2)}–${end.toFixed(2)}`;
+  const tooltip = `${track.label}（${track.nodeType}） ${rangeText}${track.ease ? ` / ${track.ease}` : ""}`;
+
+  return (
+    <div className="fx-tl__row" data-testid={`tl-track-${track.nodeId}-${track.paramName}`}>
+      <button type="button" className="fx-tl__label" title={`${track.nodeId} をグラフ画面で開く`} onClick={onJump}>
+        <span className={`fx-tl__dot fx-tl__dot--${track.kind}`} aria-hidden="true" />
+        <span className="fx-tl__name">{track.label}</span>
+      </button>
+      <div ref={laneRef} className="fx-tl__lane">
+        {RULER_TICKS.slice(1, -1).map((tick) => (
+          <span key={tick} className="fx-tl__grid" style={{ left: `${tick * 100}%` }} aria-hidden="true" />
+        ))}
+        <span className="fx-tl__playhead" style={{ left: playheadPct }} aria-hidden="true" />
+        <div
+          className={`fx-tl__bar fx-tl__bar--${track.kind}${canDragTween || canDragParticle ? " fx-tl__bar--editable" : ""}${activeDrag?.kind === "span" ? " fx-tl__bar--dragging" : ""}`}
+          style={{ left: `${start * 100}%`, width: `${widthPct}%` }}
+          title={tooltip}
+          onPointerDown={canDragTween || canDragParticle ? (event) => onBarDragStart(event, track, "move", laneRef.current) : undefined}
+        >
+          {canDragTween && (
+            <>
+              <span
+                className="fx-tl__handle fx-tl__handle--start"
+                data-testid={`tl-handle-start-${track.nodeId}-${track.paramName}`}
+                title="開始時刻をドラッグ"
+                onPointerDown={(event) => onBarDragStart(event, track, "start", laneRef.current)}
+              />
+              <span
+                className="fx-tl__handle fx-tl__handle--end"
+                data-testid={`tl-handle-end-${track.nodeId}-${track.paramName}`}
+                title="終了時刻をドラッグ"
+                onPointerDown={(event) => onBarDragStart(event, track, "end", laneRef.current)}
+              />
+            </>
+          )}
+          {canDragParticle && (
+            <span
+              className="fx-tl__handle fx-tl__handle--start fx-tl__handle--particle"
+              data-testid={`tl-handle-start-${track.nodeId}-start`}
+              title="パーティクル開始時刻をドラッグ"
+              onPointerDown={(event) => onBarDragStart(event, track, "start", laneRef.current)}
+            />
+          )}
+          {activeDrag?.kind === "span" && <span className="fx-tl__badge">{rangeText}</span>}
+        </div>
+        {keyTimes.map((kt, index) => (
+          <span
+            key={index}
+            className={`fx-tl__key${canDragKeys ? " fx-tl__key--editable" : ""}${activeDrag?.kind === "key" && activeDrag.keyIndex === index ? " fx-tl__key--dragging" : ""}`}
+            data-testid={canDragKeys ? `tl-key-${track.nodeId}-${track.paramName}-${index}` : undefined}
+            style={{ left: `${kt * 100}%` }}
+            title={`キー ${index + 1}（t=${kt.toFixed(2)}）${canDragKeys ? " — ドラッグで時刻移動" : ""}`}
+            onPointerDown={canDragKeys ? (event) => onKeyDragStart(event, track, index, laneRef.current) : undefined}
+          />
+        ))}
+        {activeDrag?.kind === "key" && (
+          <span className="fx-tl__badge fx-tl__badge--key" style={{ left: `${(keyTimes[activeDrag.keyIndex] ?? 0) * 100}%` }}>
+            t={(keyTimes[activeDrag.keyIndex] ?? 0).toFixed(2)}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,86 @@
+{
+  "version": 1,
+  "description": "炎のリボン斬撃。3 次ベジェ曲線に沿って炎の帯がうねりながら斬り払い、速度ストレッチした火の粉が散る。用途は、剣技や鞭の属性斬撃。サンプル集の「線 × 火」",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 24, "loop": false },
+  "params": {
+    "fireColor": { "type": "color", "value": "#ff6a1a", "label": "炎の色" },
+    "width": { "type": "number", "value": 0.16, "min": 0.08, "max": 0.28, "label": "帯の太さ" },
+    "seed": { "type": "int", "value": 12, "min": 0, "max": 99, "label": "炎の模様" }
+  },
+  "events": [
+    { "frame": 4, "name": "hit", "comment": "斬撃のヒット判定" }
+  ],
+  "clips": [
+    { "name": "windup", "from": 0, "to": 3 },
+    { "name": "slash", "from": 4, "to": 10 },
+    { "name": "fade", "from": 11, "to": 15 }
+  ],
+  "nodes": {
+    "flameNoise": { "type": "noise.fbm", "scale": 5, "octaves": 3, "evolve": "t * 1.4", "seed": "$seed", "comment": "リボンの中を流れる炎の揺らぎ" },
+    "bandGrad": { "type": "gradient.linear", "start": [0.5, 0], "end": [0.5, 0.5], "wrap": "mirror", "comment": "幅方向の中心が明るい炎の帯" },
+    "flameBand": { "type": "composite.layers", "in1": "bandGrad", "in2": "flameNoise", "mode": "screen" },
+    "flameTex": {
+      "type": "color.ramp",
+      "in": "flameBand",
+      "stops": [
+        [0, "#00000000"],
+        [0.18, "darken(hue($fireColor, -14), 0.32)"],
+        [0.48, "$fireColor"],
+        [0.78, "lighten(hue($fireColor, 22), 0.42)"],
+        [1, "#fff6cc"]
+      ]
+    },
+    "ribbon": {
+      "type": "distort.ribbon",
+      "in": "flameTex",
+      "start": [0.16, 0.78],
+      "control1": [0.26, 0.16],
+      "control2": [0.74, 0.84],
+      "end": [0.84, 0.22],
+      "width": { "keys": [[0, "$width * 0.45", "spring"], [0.3, "$width", "outCubic"], [0.88, "$width * 0.25"]] },
+      "softness": 0.012,
+      "trimStart": { "from": 0, "to": 0.98, "start": 0.26, "end": 0.92, "ease": "inQuad" },
+      "trimEnd": { "from": 0.14, "to": 1, "start": 0, "end": 0.42, "ease": "outCubic" },
+      "taper": 0.92,
+      "taperSide": "both",
+      "scroll": "t * 1.8",
+      "repeat": 1.6,
+      "vMirror": true
+    },
+    "ribbonFade": { "type": "color.opacity", "in": "ribbon", "opacity": { "keys": [[0, 0.92], [0.62, 1], [0.92, 0]] } },
+    "ribbonRim": { "type": "filter.outline", "in": "ribbonFade", "widthPx": 2, "color": "darken(hue($fireColor, -18), 0.78)" },
+    "emberDot": { "type": "shape.circle", "radius": 0.02, "softness": 0.005 },
+    "embers": {
+      "type": "particle.emit",
+      "in": "emberDot",
+      "count": 14,
+      "origin": [0.5, 0.5],
+      "area": [0.32, 0.32],
+      "direction": -35,
+      "spread": 180,
+      "distance": 0.24,
+      "distanceJitter": 0.4,
+      "start": 0.1,
+      "life": 0.54,
+      "stagger": 0.26,
+      "ease": "outExpo",
+      "scaleStart": 1.0,
+      "scaleEnd": 0.2,
+      "fadeIn": 0.05,
+      "fadeOut": 0.4,
+      "edgeFade": 0.12,
+      "align": true,
+      "velocityStretch": 2.0,
+      "mode": "max",
+      "seed": "$seed"
+    },
+    "emberColor": {
+      "type": "color.ramp",
+      "in": "embers",
+      "stops": [[0, "#00000000"], [0.3, "$fireColor"], [0.85, "#ffe484"]]
+    },
+    "merged": { "type": "composite.layers", "in1": "ribbonRim", "in2": "emberColor", "mode": "normal" },
+    "out": { "type": "output.spritesheet", "in": "merged" },
+    "preview": { "type": "output.gif", "in": "merged", "scale": 3 }
+  }
+}

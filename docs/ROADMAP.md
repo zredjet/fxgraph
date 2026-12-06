@@ -197,18 +197,18 @@
    → 2026-11-14 に作った（`render --image`。SPEC 14.6「画像ごとに描く」）。1 つのグラフを、フォルダの PNG ごとに描く。キャンバスは、画像の大きさに合わせて変える。
 6. プリセット集。中身（サンプル集、レシピとの関係）は、そのときに人間が決める。
    → 人間が、2026-11-14 に決めた。サンプル集を、スキルと一緒に持ち出せるようにする。同じ日に作った（`skills/fxgraph/presets/` と、一覧の `presets.md`。SPEC 14.6「プリセット集」）。
-     今ある 16 個を、全部入れた。人間は、サンプル集の絵の判定を、まだ言っていない。判定で外すものが出たら、`samples/` から外して、`pnpm skill:sync` で作り直す。
+     十字の 16 個を全部入れた。2026-12-05 に、人間が 16 個すべて OK と判定した。
 7. MCP サーバーが要るかを決める。
    → 作らない（人間が、2026-11-14 に決めた）。
 
-作る物は、2026-11-14 に出そろった。残りは、下の完了条件の、人間の確認。
+作る物は、2026-11-14 に出そろった。完了条件の 2 つは、人間が 2026-12-05 に OK と判定し、Phase 4 を終えた。
 
-完了条件:
+完了条件（2026-12-05 に、人間が OK と判定）:
 
-- [ ] ゲームのリポジトリで、Claude にエフェクトを頼んでから、ゲーム内で再生されるまでが一続きで動く。
-  → Claude が、確認用のゲームで確かめた（2026-11-14。SPEC 14.6「確認用のゲーム」）。この会話の中の、別の Claude（サブエージェント）に、1 題頼んだ。できた絵と、ゲームでの動きを、人間は、まだ見ていない。
-- [ ] 人間が GUI で直した内容が、再書き出しでゲームに反映される。
-  → Claude が、確認用のゲームで確かめた（2026-11-14。SPEC 14.6「確認用のゲーム」）。エディタの画面を、スクリプトで操作した。人間は、まだ、自分の手では確かめていない。
+- [x] ゲームのリポジトリで、Claude にエフェクトを頼んでから、ゲーム内で再生されるまでが一続きで動く。
+  → Claude が、確認用のゲームで確かめた（2026-11-14。SPEC 14.6「確認用のゲーム」）。この会話の中の、別の Claude（サブエージェント）に、1 題頼んだ。人間が 2026-12-05 に OK と判定した。
+- [x] 人間が GUI で直した内容が、再書き出しでゲームに反映される。
+  → Claude が、確認用のゲームで確かめた（2026-11-14。SPEC 14.6「確認用のゲーム」）。エディタの画面を、スクリプトで操作した。人間が 2026-12-05 に OK と判定した。
 
 ## サンプル集
 
@@ -290,7 +290,7 @@
 
 その後に足す升は、16 個を見てから決める。
 
-型「放射」の 10 個は、2026-11-14 に作った（`samples/burst-*.fx.json`）。どれも、既定値で、検証と描画が警告なしに通る。人間は、絵の判定をまだ言っていない。
+型「放射」の 10 個は、2026-11-14 に作った（`samples/burst-*.fx.json`）。どれも、既定値で、検証と描画が警告なしに通る。2026-12-05 に、人間が 10 個とも OK と判定した。
 
 | 見本 | 題材 | 層ごとの作り方（閃光、本体、輪、粒、余韻） | 動きの癖の出し方 | 重ね方 |
 |---|---|---|---|---|
@@ -314,7 +314,7 @@
 - 色を `color.ramp` でまとめて付ける見本では、ぼかした図形の薄い所が、色の帯の暗い色の、平らな面になる（無の見本で、ぼかした円の閃光が、灰色の円盤になった）。硬い縁の絵柄には、ぼかした図形を混ぜない。
 - ノードが足りずに作れなかった見本は、なかった。回り道を使った所は、下の「ノードと機能の追加の候補」の「確かめ」に書いた。
 
-属性「火」の残りの 6 個も、2026-11-14 に作った（`samples/*-fire.fx.json`）。これで、十字の 16 個がそろった。どれも、既定値で、検証と描画が警告なしに通る。人間は、絵の判定をまだ言っていない。
+属性「火」の残りの 6 個も、2026-11-14 に作った（`samples/*-fire.fx.json`）。これで、十字の 16 個がそろった。どれも、既定値で、検証と描画が警告なしに通る。2026-12-05 に、人間が 6 個とも OK と判定した（十字の 16 個すべて OK）。
 
 | 見本 | 題材 | 骨組み（層） | 時間 |
 |---|---|---|---|
@@ -338,14 +338,29 @@
 決めていないこと: 16 個の次に足す升。
 スキルには、レシピではなく、プリセットとして入れる（人間が決定。2026-11-14。上の Phase 4 の「作る順」の 6）。`samples/` を直したら、`pnpm skill:sync` で、スキルの写しと一覧を作り直す。
 
-## ノードと機能の追加の候補（フェーズは未定）
+## ノードと機能の追加の候補（Wave 計画）
 
-サンプル集（上の「サンプル集」）を作るときに、足りないと見込むノードと機能。人間の指示（2026-11-14）で、将来の作業項目として、ここに置く。
+サンプル集（上の「サンプル集」）を作るときに挙がったノードと機能の候補。2026-12-05 に、人間が優先度と進め方（Wave 1〜3）を決めた。
 
-- 見本を作っていて、ノードが足りないと分かったら、その場では作らない。回り道で作れる所まで作り、ここに足す。
-- いつ作るかは、人間が決める。作るときは、ノードの追加の手順（定義、`examples/`、テスト、スキル）に従う。
-- 下の一覧は、ノードの説明と、過去の検証（`docs/PHASE1_REPORT.md` 6 章「直していないもの」）を読んで挙げた。見本を作って確かめたものではない。確かめたら、「確かめ」の行を書き換える。
-- 順は、止まる見本の数が多い順。
+| Wave | 項目 | 方針 |
+|---|---|---|
+| Wave 1（実装済み・2026-12-05） | 1（引力・回転力）、10（山なりサイズ・またたき）、9（端切れ対策）、7a（地面バウンド）、4a（色・明度のばらつき） | パーティクル系（`particle.simulate`、`particle.emit`）をまとめて強化。見本は `examples/vortex.fx.json`、`examples/bounce.fx.json` |
+| Wave 2（実装済み・2026-12-05） | 2（折れ線の図形：`shape.bolt`）、3（ねじるゆがみ：`distort.swirl`）、5（不規則な多角形：`shape.polygon` の `jitter`・`seed`） | 単一パス GLSL の図形・ゆがみノードを追加・強化。見本は `examples/bolt.fx.json`、`examples/swirl.fx.json` |
+| Wave 3（実装済み・2026-12-05） | 7b（粒が消えた所・着弾した所から次の粒を出す：サブエミッタ） | `particle.simulate` に任意入力 `subIn` と `subTrigger`（`death` / `floor` / `bounce`）等の子粒設定を追加。見本は `examples/rain-splash.fx.json`、`examples/firework.fx.json` |
+| Wave 4（実装済み・2026-12-05） | 表現力拡張 1〜7：寿命色（`colorOverLife` / `subColorOverLife`）、円周・円内エミッタ（`emitShape`・`radial`）、親速度継承（`subInheritVel`）、自由曲線（`shape.curve`）と片側テーパー（`shape.ring` / `shape.line` の `taperSide`）、色収差（`filter.chromatic`）、疑似ライティング・セル陰影（`filter.shade`）、遠近パース（`distort.perspective`）、レンズ膨張収縮・規則波（`distort.pinch`・`distort.wave`） | 新規 6 ノード追加（計 45 ノード）＋既存ノード強化。見本は `examples/color-sparks.fx.json`、`examples/curve-slash.fx.json`、`examples/cel-smoke.fx.json`、`examples/portal-distort.fx.json` |
+| Wave 5（実装済み・2026-12-05） | 表現力拡張 8・9：キャラ重ね確認（`render --ref` / `editor --ref`・UI メニュー）、前景／背景の 2 層同時出力（`output.*.back`・`-front`/`-back` 書き出し・エディタ層切り替え） | 確認専用の参照キャラ重ねと、キャラを挟み込む 2 層エフェクトの同時出力。見本は `examples/wrap-aura.fx.json` |
+| Wave 6（実装済み・2026-12-05） | 実戦ワークフロー強化 Top 3：① エディタ再生・デバッグ強化（0.25×/0.5× スロー再生、キーボード操作、オニオンスキン、選択ノードのソロプレビュー、リアルタイム描画警告＋端切れ印）② 基準点（`canvas.anchor`）・余白トリミング（`output.spritesheet` の `trim`）・加算合成用書き出し（`output.spritesheet` / `output.sequence` の `additive`）と各エンジン形式反映 ③ パラメータ／シード一括スイープ検証（`render --sweep`） | 日々の調整・品質検証・ゲーム組み込みの摩擦をまとめて解消。見本は `examples/trim-additive.fx.json` |
+| Wave 7（実装済み・2026-12-05） | 表現力・スプライト加工・AI 協業・量産ワークフロー強化 Top 3：① イージング 4 種追加（`inBack` / `outBack` / `outElastic` / `outBounce`）・式関数 4 種追加（`hash` / `remap` / `pingpong` / `atan2`）・`image.load.cell` コマ制御・`color.paletteSwap` 色置換 ② グラフ画面でのノード複製（単一／複数）＆線の間へのノード挿入・`fxgraph editor <dir>` フォルダ起動＆TopBar ファイル切り替え・外部変更ビフォーアフター比較トグル ③ `fxgraph presets` ＆ `new --from`（`--set` 対応）・別ファイル `parts` 取り込み（`fxgraph part list/import`）・フルアルファ APNG 出力（`output.apng`） | 新規 2 ノード追加（計 47 ノード）＋エディタ＆CLI 強化。見本は `examples/palette-swap.fx.json`、`examples/elastic-pop.fx.json` |
+| Wave 8（実装済み・2026-12-06） | タイミング編集・ピクセル検査・視覚差分＆CI・2D ゲーム素材ノード＆書き出し拡張 Top 3：① エディタ「調整」画面の複数ノード・タイミング一覧パネル（`tween` / `keys` / `particle` 区間の横棒表示、ルーラー連動＆スクラブ、ノードへジャンプ、`tween` の `start`/`end` ドラッグ編集）＆プレビューのピクセル・UV スポイト（RGBA・HEX・アルファ%・px・UV 表示、クリック固定、色/UV コピー、UI 専用状態） ② `fxgraph diff`（2 ファイル比較＆`--set` 比較、BEFORE/AFTER/DIFF ヒートマップ比較シート＋`diff.json`）、`render --strict`（警告で終了コード 1、単体・`--sweep` 両対応）、`fxgraph set`（`params`・`canvas.*` の CST 安全書き換え） ③ 新規 3 ノード（`transform.mirror`、`filter.normalMap`、`filter.morphology`。計 50 ノード）＋`--format aseprite`（Aseprite JSON、`duration`・`frameTags`・`slices` 付き）＋`--manifest <file>`（一括書き出しマニフェスト JSON） | 計 50 ノード達成＋視覚差分・CI ゲート・エディタ精密検査を実装。見本は `examples/mirror-crest.fx.json`、`examples/normal-morph.fx.json` |
+| Wave 9（実装済み・2026-12-06） | 表現語彙・エディタ高速 UX＆2D ライト試照・量産メガアトラス＆ギャラリー拡張（項目 1〜3・4〜5・7〜9）：① 新規 5 ノード（`color.dither`、`pattern.grid`、`filter.dropShadow`、`distort.glitch`、`filter.motionBlur`。計 55 ノード）＋色の式 `rgb()`/`hsl()`＋`composite.blend` 4 モード追加（`subtract`/`overlay`/`darken`/`lighten`） ② TimelinePanel v2（`keys` ひし形＆`particle` の `start` 直接ドラッグ）・グラフ画面高速 UX（`Ctrl/Cmd+K` ノード検索ジャンプ、`Ctrl/Cmd+D` 複製、`F` 全体表示、`?` ショートカット一覧）・プレビュー 2D ライト試照（法線マップへの仮想ポイントライト確認、UI 専用） ③ `fxgraph pack`（複数グラフ統合メガアトラス、4 形式＋`--manifest`）、`fxgraph info`（構造/コスト解析・`--json`・`--mermaid`）、`render --show-anchor`（コンタクトシート基準点十字）、`fxgraph preview`（外部 URL ゼロの自己完結 HTML アニメーションギャラリー） | 計 55 ノード達成＋量産パッキング・構造可視化・エディタ高速化＆法線検証を一括実装。見本は `examples/hex-glitch.fx.json`、`examples/dither-flame.fx.json`、`examples/motion-dash.fx.json` |
+| Wave 10（実装済み・2026-12-06） | マルチセル粒・新 3 ノード＆選択的ブルーム・次世代プリセット 8 種・エディタ比較/解析/ギャラリー・量産＆監査＆診断（項目 1〜9）：① `particle.emit`/`particle.simulate` マルチセル／フリップブック粒（`cellCols`/`cellRows`/`cellMode`、旧候補 4b 解消） ② 新規 3 ノード（`pattern.rays`、`filter.innerGlow`、`color.channel`。計 58 ノード）＋`filter.glow.threshold` 選択的 HDR ブルーム ③ 次世代フラッグシッププリセット 8 種追加（`samples/` 計 24 プリセット、`pnpm skill:sync` 同期済み） ④ プレビュー A/B スナップショット比較（A 表示・ワイプ比較）＋補助グリッド（ガイド／格子） ⑤ 式のライブ評価＆`$params`/関数クイック挿入チップ＋グラフ上流/下流データフローハイライト ⑥ フォルダギャラリーオーバーレイ（`GET /api/gallery`、WebGL2 サムネイル一覧） ⑦ `--variant` バリアント量産（`render`・`pack` 両対応） ⑧ `--codegen ts\|gd` 型付きカタログ自動生成（`render --export`・`pack` 両対応） ⑨ `fxgraph audit` 一括品質監査＆`fxgraph doctor` 環境診断 | 計 58 ノード・24 プリセット達成。見本は `examples/sunburst-rim.fx.json`、`examples/flipbook-debris.fx.json` |
+| Wave 11（実装済み・2026-12-06） | 4 軸フル拡張：① ゲームパイプライン＆量産（`events` フレームイベント＋`--show-events`＋4 形式/コード生成反映、`variants` グラフ内バリアント＋`--all-variants`＋`audit` 自動検証、`fxgraph.config.json`＋`fxgraph build` 決定的フレームキャッシュ、`output.spritesheet.dedupe`・`pack --dedupe` 重複フレーム排除、`pack --max-size` 自動マルチページ分割、`output.spritesheet.webp`・`--webp` WebP 出力、`output.*.normal` 同期法線ペア書き出し＋Godot 4 `CanvasTexture` 自動紐づけ） ② エディタ UX 飛躍（`NodeDef.gizmos` 駆動のプレビュー直接操作ギズモ、ノード無効化/バイパス `disabled`＆`M` キー、視覚ノードグループフレーム `groups`＋`info --mermaid` subgraph、クイック書き出し PNG/GIF/APNG/シート＆ギャラリーからの新規作成/複製） ③ 表現力ブレイクスルー（新 5 ノード `color.tonemap`・`distort.flow`・`filter.bloom`・`filter.metaball`・`filter.echo` で計 63 ノード、マスクベースパーティクル放出 `emitMask`、可変フレーム長 `canvas.frameDurations`） ④ AI × 人間協業（`render --diagnose` 警告原因ノード自動特定＆`*.diagnose.json`、スプライト加工プリセット 6 種 `skills/fxgraph/sprite-presets/`＆`new --from ... --image`、再利用共通部品ライブラリ `skills/fxgraph/parts/common.fx.json`、新サンプル 3 種で計 27 プリセット） | 計 63 ノード・27 プリセット＋6 スプライト加工プリセット＋共通部品 5 種達成。見本は `examples/tonemap-bloom.fx.json`、`examples/flow-metaball.fx.json`、`examples/echo-mask.fx.json` |
+| Wave 12（実装済み・2026-12-06） | 4 軸フル拡張：① 表現力ブレイクスルー（新 6 ノード `distort.ribbon`・`distort.refract`・`pattern.caustics`・`filter.halftone`・`filter.bevel`・`output.webp` で計 69 ノード、カスタムイージング `spring`＆4 点 cubic-bezier `[x1, y1, x2, y2]`、パーティクル `velocityStretch`） ② ゲームパイプライン＆エンジン連携（マルチクリップ定義 `clips` と Godot 4 複数アニメ `SpriteFrames`・Aseprite `frameTags`・TexturePacker `animations`・`--codegen ts\|gd` 全反映、フルアルファアニメーション WebP エンコーダ、アセット予算ガード `audit --budget`/`build`/`verify --budget`、`preview --interactive` ゲーム内試し撃ちプレイグラウンド） ③ エディタ UX＆スピード（動く参照キャラ同期 `--ref <gif\|sheet.png>`＋`--ref-grid`、Timeline v3 `clips` 編集＆区間ループ再生＋`frameDurations` コマ尺、GraphScreen Pro ミニマップ・`Ctrl/Cmd+C/V` 貼付・ノード負荷ヒートマップ・共通部品ライブラリ GUI ワンクリック取込、式オートコンプリート＆ライブ構文診断、カスタム cubic-bezier 編集、WebP クイック書き出し） ④ AI × 人間協業＆自動化（`fxgraph fix` 警告自動修復、`fxgraph snapshot`/`verify` 視覚回帰テスト＆差分 HTML レポート、`fxgraph analyze` 参照 GIF/PNG 定量解析、`fxgraph clean` 未使用ノード/params 整理、新サンプル 3 種で計 30 プリセット） | 計 69 ノード・30 プリセット達成。見本は `examples/ribbon-slash.fx.json`、`examples/refract-crystal.fx.json`、`examples/halftone-pop.fx.json` |
+| Wave 13（実装済み・2026-12-06） | 4 軸厳選拡張：① 表現力ブレイクスルー（新 6 ノード `distort.shatter`・`filter.lensFlare`・`shape.arc`・`shape.star`・`filter.edge`・`filter.crt` で計 75 ノード、`particle.simulate` 外部フォースフィールド入力 `forceMap`/`forceStrength`/`forceMode`） ② パイプライン最適化＆LOD（`fxgraph optimize` トリム／重複排除削減解析＆連続同一フレーム `frameDurations` 圧縮、`fxgraph.config.json` マルチ解像度 `scales` LOD 一括ビルド・`@2x` 書き出し・統合マニフェスト `scale`・予算検査） ③ エディタ比較・配色・レイアウト UX（`TuneScreen` バリアント・マトリクス同時比較ビュー、色覚多様性シミュレーション 5 種＋グラフ抽出パレットバー、`GraphScreen` 複数選択整列バー 8 種・Drag-on-Edge ドラッグ自動挿入・ワンクリック整理ボタン） ④ AI × 人間協業＆自動化（`fxgraph score` 5 軸 100 点定量品質採点＋S〜D グレード＋改善提案、`fxgraph recolor` 10 テーマ／任意パレット／参照画像からの一括カラーリマッピング＆バリアント追記、`fxgraph diff --structure` ブラウザレス構造差分、新サンプル 3 種で計 33 プリセット＋スプライト加工プリセット 3 種追加で計 9 種） | 計 75 ノード・33 プリセット・9 スプライト加工プリセット達成。見本は `examples/shatter-flare.fx.json`、`examples/cyber-arc.fx.json`、`examples/vortex-force.fx.json` |
+| 保留・見送り | 8（文字・記号の図形） | 既存の構成や `image.load` で代替できるため対応しない |
+
+- 作るときは、ノードの追加・変更の手順（定義、`examples/`、テスト、`docs/NODES.md`、スキル）に従う。
+- 下の一覧は、元の候補 10 件と確かめの記録。
 
 1. **粒に掛ける力（1 点へ引く、1 点のまわりを回す）**。`particle.simulate` に足す。
    - 要る見本: 型「収束」の全属性（チャージ、吸い込み）。型「回転」の、まわりを回る粒。

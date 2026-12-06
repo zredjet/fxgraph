@@ -70,6 +70,27 @@ describe("式の評価", () => {
     expect(value("step(0.5, 0.4) + step(0.5, 0.5)")).toBe(1);
     expect(value("smoothstep(0, 1, 0.5)")).toBe(0.5);
     expect(value("smoothstep(0.2, 0.4, 0.1)")).toBe(0);
+    // Wave 7 追加関数: hash / remap / pingpong / atan2
+    expect(value("remap(0.5, 0, 1, 10, 20)")).toBeCloseTo(15);
+    expect(value("remap(0.25, 0.2, 0.7, 0, 100)")).toBeCloseTo(10);
+    expect(value("pingpong(0)")).toBeCloseTo(0);
+    expect(value("pingpong(0.5)")).toBeCloseTo(0.5);
+    expect(value("pingpong(1)")).toBeCloseTo(1);
+    expect(value("pingpong(1.5)")).toBeCloseTo(0.5);
+    expect(value("pingpong(2)")).toBeCloseTo(0);
+    expect(value("pingpong(-0.25)")).toBeCloseTo(0.25);
+    expect(value("atan2(0, 1)")).toBeCloseTo(0);
+    expect(value("atan2(1, 0)")).toBeCloseTo(Math.PI / 2);
+    expect(value("atan2(0, -1)")).toBeCloseTo(Math.PI);
+    // hash は 0 以上 1 未満の決定的な疑似乱数。同じ入力は常に同じ値、異なる整数は分散する。
+    const h0 = value("hash(0)");
+    const h1 = value("hash(1)");
+    const h2 = value("hash(2)");
+    expect(h0).toBe(value("hash(0.9)"));
+    expect(h0).toBeGreaterThanOrEqual(0);
+    expect(h0).toBeLessThan(1);
+    expect(h1).not.toBe(h0);
+    expect(h2).not.toBe(h1);
   });
 });
 

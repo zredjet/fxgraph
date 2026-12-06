@@ -14,6 +14,10 @@ export default defineNode({
     }),
   },
   example: { radius: 0.12, wrap: "repeat" },
+  gizmos: [
+    { kind: "point", param: "center", label: "中心" },
+    { kind: "radius", param: "radius", center: "center", label: "半径" },
+  ],
   fragment: /* glsl */ `
 vec4 node(vec2 uv) {
   float v = length(fx_unit(uv) - fx_unit(u_center)) / u_radius;

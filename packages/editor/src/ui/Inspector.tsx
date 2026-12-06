@@ -154,7 +154,7 @@ function InputField({ view, name, label, optional }: { view: NodeView; name: str
   };
 
   return (
-    <div className="fx-field">
+    <div className="fx-field" data-field={name}>
       <FieldHead label={label} name={name} />
       <div className="fx-row">
         <span ref={layer.setAnchor}>

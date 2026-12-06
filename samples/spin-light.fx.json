@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "description": "遠近魔法陣。六角格子と対称紋様が回転し、遠近パースで床に寝かせたループ魔法陣。用途は、召喚と結界。サンプル集の「回転 × 光」",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 16, "loop": true, "anchor": [0.5, 0.62] },
+  "params": {
+    "color": { "type": "color", "value": "#6ce2ff", "label": "魔法陣の色" },
+    "tilt": { "type": "number", "value": 52, "min": 20, "max": 68, "label": "床の傾き" }
+  },
+  "nodes": {
+    "outerRing": { "type": "shape.ring", "radius": 0.36, "width": 0.028, "softness": 0.008 },
+    "innerRing": { "type": "shape.ring", "radius": 0.25, "width": 0.02, "softness": 0.008 },
+    "hex": { "type": "pattern.grid", "mode": "hex", "scale": 8, "thickness": 0.16, "rotate": "60 * t", "softness": 0.04 },
+    "discMask": { "type": "shape.circle", "radius": 0.25, "softness": 0.015 },
+    "hexCore": { "type": "composite.mask", "in": "hex", "mask": "discMask" },
+    "hexDim": { "type": "color.opacity", "in": "hexCore", "opacity": 0.55 },
+    "star": { "type": "shape.polygon", "sides": 6, "star": 0.5, "radius": 0.34, "rotate": "-60 * t", "softness": 0.008 },
+    "starEdge": { "type": "filter.innerGlow", "in": "star", "radiusPx": 4, "strength": 1.6, "choke": 0.25, "color": "#ffffff", "mode": "only" },
+    "flat": { "type": "composite.layers", "in1": "hexDim", "in2": "starEdge", "in3": "innerRing", "in4": "outerRing", "mode": "max" },
+    "tilted": { "type": "distort.perspective", "in": "flat", "tiltX": "$tilt", "fov": 1.4, "scale": 0.92 },
+    "tint": {
+      "type": "color.ramp",
+      "in": "tilted",
+      "stops": [[0, "#00000000"], [0.28, "darken(saturate(hue($color, 18), 1.25), 0.45)"], [0.68, "$color"], [1, "#ffffff"]]
+    },
+    "glow": { "type": "filter.glow", "in": "tint", "radiusPx": 4, "strength": 0.9, "threshold": 0.4, "color": "$color", "mode": "behind" },
+    "out": { "type": "output.spritesheet", "in": "glow" },
+    "preview": { "type": "output.gif", "in": "glow", "scale": 2 }
+  }
+}

@@ -1,7 +1,8 @@
 // 画面の全体（SPEC 14.1「画面の設計」）。上部のバーで、「調整」と「グラフ」の 2 画面を切り替える。
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { ImageEntry, Issue } from "@fxgraph/core";
+import { setGraphParamValue } from "@fxgraph/core/edit";
 import type { SourceImage } from "@fxgraph/core/render";
 import { Alert, Badge, Button, Icon } from "../aizome/components";
 import { buildModel, issueInner, issueNode, issuePart, type GraphModel, type ShadowGraph } from "../model/graph";
@@ -10,6 +11,7 @@ import { decodeBase64 } from "../preview/engine";
 import type { DocState, EditOp, Notice } from "../sync/document";
 import type { Transport } from "../sync/transport";
 import { Layer, useLayer } from "./common";
+import { GalleryModal } from "./GalleryModal";
 import { GraphScreen } from "./GraphScreen";
 import { EditorContext, SessionContext, useEditor, useUi, type Editor, type Session } from "./state";
 import { TuneScreen } from "./TuneScreen";
@@ -66,6 +68,63 @@ export function App({ editor, transport }: { editor: Editor; transport: Transpor
   }, [draft, doc.text, doc.editable]);
   const model = useMemo(() => (text === "" ? null : buildModel(text, doc.images)), [text, doc.images]);
   const images = useImages(transport, doc.images);
+  const compareBefore = useSyncExternalStore(editor.ui.subscribe, () => editor.ui.getState().compareBefore);
+  const activeVariant = useSyncExternalStore(editor.ui.subscribe, () => editor.ui.getState().activeVariant);
+  const activeClip = useSyncExternalStore(editor.ui.subscribe, () => editor.ui.getState().activeClip);
+  const beforeEntries = useMemo(() => doc.beforeExternalImages ?? {}, [doc.beforeExternalImages]);
+  const beforeImages = useImages(transport, beforeEntries);
+  const beforeModel = useMemo(
+    () => (compareBefore && doc.beforeExternalText !== null ? buildModel(doc.beforeExternalText, doc.beforeExternalImages ?? doc.images) : null),
+    [compareBefore, doc.beforeExternalText, doc.beforeExternalImages, doc.images],
+  );
+
+  // 比較対象（外部変更前のスナップショット）がなくなったら、比較表示を外す。
+  useEffect(() => {
+    if (doc.beforeExternalText === null && editor.ui.getState().compareBefore) {
+      editor.ui.set({ compareBefore: false });
+    }
+  }, [doc.beforeExternalText, editor.ui]);
+
+  // 選択中バリアントがファイルから消えたら、既定表示へ戻す。
+  useEffect(() => {
+    if (activeVariant !== null && model && !model.variants.some((v) => v.name === activeVariant)) {
+      editor.ui.set({ activeVariant: null });
+    }
+    if (model && model.variants.length === 0 && editor.ui.getState().variantMatrix) {
+      editor.ui.set({ variantMatrix: false });
+    }
+  }, [activeVariant, model, editor.ui]);
+
+  // 選択中クリップの区間を再生ループへ反映する（ファイルから消えたら全体再生へ戻す）。
+  useEffect(() => {
+    if (activeClip === null || !model) {
+      editor.ui.setClipRange(null);
+      return;
+    }
+    const found = model.clips.find((c) => c.name === activeClip);
+    if (!found) {
+      editor.ui.set({ activeClip: null });
+      editor.ui.setClipRange(null);
+      return;
+    }
+    editor.ui.setClipRange([found.from, found.to]);
+  }, [activeClip, model, editor.ui]);
+
+  // バリアントプレビュー中（ファイルは書き換えず、メモリ上だけ上書きしてコンパイルする）。
+  const variantCompiled = useMemo(() => {
+    if (activeVariant === null || !model) return null;
+    const variant = model.variants.find((v) => v.name === activeVariant);
+    if (!variant) return null;
+    let patched = text;
+    for (const [paramName, value] of Object.entries(variant.overrides)) {
+      try {
+        patched = setGraphParamValue(patched, paramName, value);
+      } catch {
+        // 削除済みパラメータ等は無視して残りを適用する。
+      }
+    }
+    return buildModel(patched, doc.images)?.compiled ?? null;
+  }, [activeVariant, model, text, doc.images]);
 
   // どこでも使っていない部品を開いている間は、絵を出すために、部品を使うノードを仮に足したグラフを描く（SPEC 14.5）。
   // 足したノードは、出力につながらないので、最終の絵は変わらない。ファイルには書かない。
@@ -78,12 +137,43 @@ export function App({ editor, transport }: { editor: Editor; transport: Transpor
   }, [opened, model, text, doc.images]);
 
   // 検証を通ったグラフだけを、プレビューへ渡す。通らない間は、直前に描けた絵のまま。
+  // 外部変更前との比較がオンの間は、外部変更前のコンパイル済みグラフを描く（ファイルは変えない）。
   useLayoutEffect(() => {
-    const graph = shadow?.compiled ?? model?.compiled;
+    if (compareBefore && beforeModel?.compiled) {
+      const useImgs = doc.beforeExternalImages ? beforeImages : images;
+      if (!useImgs) return;
+      editor.engine.setGraph(beforeModel.compiled, useImgs);
+      editor.ui.setTiming(beforeModel.compiled.canvas.frames, beforeModel.compiled.canvas.fps, beforeModel.compiled.canvas.frameDurations);
+      return;
+    }
+    const graph = variantCompiled ?? shadow?.compiled ?? model?.compiled;
     if (!graph || !images) return;
     editor.engine.setGraph(graph, images);
-    editor.ui.setTiming(graph.canvas.frames, graph.canvas.fps);
-  }, [editor, model, shadow, images]);
+    editor.ui.setTiming(graph.canvas.frames, graph.canvas.fps, graph.canvas.frameDurations);
+  }, [editor, model, shadow, variantCompiled, images, compareBefore, beforeModel, beforeImages, doc.beforeExternalImages]);
+
+  // --ref で渡された参照キャラを、起動時に 1 回だけプレビューへ反映する。
+  const refApplied = useRef(false);
+  useEffect(() => {
+    if (refApplied.current || !doc.ref) return;
+    refApplied.current = true;
+    if (doc.ref.kind === "silhouette") {
+      editor.ui.set({ refMode: "silhouette" });
+    } else {
+      editor.ui.set({
+        refMode: "custom",
+        refCustom: {
+          name: doc.ref.name,
+          url: `/api/ref/${doc.ref.key}`,
+          width: doc.ref.width,
+          height: doc.ref.height,
+          ...(doc.ref.frameKeys && doc.ref.frameKeys.length > 1
+            ? { frameUrls: doc.ref.frameKeys.map((k) => `/api/ref/${k}`) }
+            : {}),
+        },
+      });
+    }
+  }, [doc.ref, editor.ui]);
 
   const edit = useCallback(
     (op: EditOp): string | null => {
@@ -97,21 +187,24 @@ export function App({ editor, transport }: { editor: Editor; transport: Transpor
     },
     [editor],
   );
-  const session = useMemo<Session | null>(() => (model ? { model, images, editable: doc.editable, edit, preview: setDraft, shadow } : null), [model, images, doc.editable, edit, shadow]);
+  const session = useMemo<Session | null>(
+    () => (model ? { model, images, editable: doc.editable, edit, preview: setDraft, shadow, transport } : null),
+    [model, images, doc.editable, edit, shadow, transport],
+  );
 
   return (
     <EditorContext.Provider value={editor}>
       <div className="fx-app" data-phase={doc.phase} data-sync={doc.sync}>
-        <TopBar doc={doc} model={model} />
+        <TopBar doc={doc} model={model} transport={transport} />
         <Banners doc={doc} hasContent={model !== null} />
         {session ? (
           <SessionContext.Provider value={session}>
-            <Screens />
+            <Screens key={doc.path} />
           </SessionContext.Provider>
         ) : (
           <main className="fx-main">{doc.phase === "loading" && <p className="fx-empty">読み込んでいます。</p>}</main>
         )}
-        <Notices notices={doc.notices} />
+        <Notices notices={doc.notices} canCompare={doc.beforeExternalText !== null} />
       </div>
     </EditorContext.Provider>
   );
@@ -124,26 +217,66 @@ function Screens(): ReactNode {
 
 // ---- 上部のバー ----
 
-function TopBar({ doc, model }: { doc: DocState; model: GraphModel | null }): ReactNode {
+function TopBar({ doc, model, transport }: { doc: DocState; model: GraphModel | null; transport: Transport }): ReactNode {
   const { ui, doc: store } = useEditor();
   const { screen, theme } = useUi();
   const warnings = model ? model.issues.length - model.errors.length : 0;
   const errors = model?.errors.length ?? 0;
   const problems = useLayer();
+  const fileMenu = useLayer();
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [galleryOpen, setGalleryOpen] = useState(false);
 
   // 元に戻す、やり直すのキー。入力欄の中では、欄の中の文字を戻す（ブラウザの動き）。
+  // あわせてプレビュー再生のショートカット（Space で再生/停止、←/→ または ,/. でコマ送り、Home/End で先頭/末尾）。
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "z") return;
+      if (event.defaultPrevented) return;
       const target = event.target as HTMLElement | null;
-      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
-      event.preventDefault();
-      if (event.shiftKey) store.redo();
-      else store.undo();
+      const inText = target !== null && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable);
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z") {
+        if (inText) return;
+        event.preventDefault();
+        if (event.shiftKey) store.redo();
+        else store.undo();
+        return;
+      }
+      if (event.metaKey || event.ctrlKey || event.altKey || inText) return;
+      if (target?.closest('[role="slider"], [role="menu"], [role="dialog"], .fx-plot, .fx-band')) return;
+
+      const key = event.key;
+      if (key === " " || event.code === "Space") {
+        if (target?.closest('button:not(.fx-frame), a, [role="button"], [role="switch"], [role="menuitem"], [role="menuitemradio"]')) return;
+        event.preventDefault();
+        ui.setPlaying(!ui.getState().playing);
+        return;
+      }
+      if (key === "," || key === ".") {
+        event.preventDefault();
+        ui.step(key === "," ? -1 : 1);
+        return;
+      }
+      if (key === "ArrowLeft" || key === "ArrowRight") {
+        if (target?.closest(".react-flow__node")) return;
+        event.preventDefault();
+        ui.step(key === "ArrowLeft" ? -1 : 1);
+        return;
+      }
+      if (key === "Home" || key === "End") {
+        const frames = model?.compiled?.canvas.frames ?? model?.canvas.frames ?? 1;
+        event.preventDefault();
+        ui.setPlaying(false);
+        ui.setFrame(key === "Home" ? 0 : Math.max(0, frames - 1));
+        return;
+      }
+      if (key === "?") {
+        event.preventDefault();
+        setShortcutsOpen((open) => !open);
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [store]);
+  }, [store, ui, model]);
 
   const syncText = !doc.editable ? "編集できません" : doc.sync === "synced" ? "ファイルと同期済み" : doc.sync === "saving" ? "書き込んでいます" : "サーバーに接続できません";
 
@@ -159,7 +292,71 @@ function TopBar({ doc, model }: { doc: DocState; model: GraphModel | null }): Re
         </button>
       </div>
       <span className="fx-bar__rule" />
-      <span className="fx-bar__file">{doc.name}</span>
+      {doc.files.length > 1 ? (
+        <>
+          <button
+            type="button"
+            ref={fileMenu.setAnchor}
+            className="fx-bar__file fx-bar__file-btn"
+            aria-label="ファイルを切り替え"
+            aria-haspopup="menu"
+            aria-expanded={fileMenu.open}
+            onClick={() => fileMenu.setOpen(!fileMenu.open)}
+          >
+            <span>{doc.name}</span>
+            <Icon name="chevron-down" size={14} />
+          </button>
+          <button
+            type="button"
+            className="fx-bar__file-btn"
+            aria-label="フォルダ一覧"
+            data-testid="open-gallery"
+            title="同じフォルダのエフェクト一覧・新規作成"
+            onClick={() => setGalleryOpen(true)}
+          >
+            一覧
+          </button>
+          {fileMenu.open && (
+            <Layer anchor={fileMenu.anchor} align="start" onClose={() => fileMenu.setOpen(false)}>
+              <div className="fx-menu fx-file-menu" role="menu" aria-label="ファイルを切り替え">
+                {doc.files.map((name) => (
+                  <button
+                    key={name}
+                    type="button"
+                    className="fx-menu__item fx-mono"
+                    role="menuitemradio"
+                    aria-checked={name === doc.name}
+                    onClick={() => {
+                      fileMenu.setOpen(false);
+                      if (name === doc.name) return;
+                      ui.set({ selection: [], openPart: null, graphView: null, frame: 0, compareBefore: false, activeVariant: null, activeClip: null, variantMatrix: false });
+                      void store.switchFile(name);
+                    }}
+                  >
+                    {name}
+                  </button>
+                ))}
+              </div>
+            </Layer>
+          )}
+        </>
+      ) : (
+        <>
+          <span className="fx-bar__file">{doc.name}</span>
+          {transport.gallery && (
+            <button
+              type="button"
+              className="fx-bar__file-btn"
+              aria-label="フォルダ一覧"
+              data-testid="open-gallery"
+              title="同じフォルダのエフェクト一覧・新規作成"
+              onClick={() => setGalleryOpen(true)}
+            >
+              一覧
+            </button>
+          )}
+        </>
+      )}
       {model?.description && <span className="fx-bar__desc">{model.description}</span>}
       <span className="fx-grow" />
       <div className="fx-bar__group">
@@ -200,13 +397,116 @@ function TopBar({ doc, model }: { doc: DocState; model: GraphModel | null }): Re
       </span>
       <button
         type="button"
+        className="fx-bar__icon fx-bar__help"
+        aria-label="ショートカット一覧"
+        title="ショートカット一覧（?）"
+        onClick={() => setShortcutsOpen((open) => !open)}
+      >
+        ?
+      </button>
+      <button
+        type="button"
         className="fx-bar__icon"
         aria-label={theme === "dark" ? "明るい表示に切り替える" : "暗い表示に切り替える"}
         onClick={() => ui.set({ theme: theme === "dark" ? "light" : "dark" })}
       >
         <Icon name={theme === "dark" ? "sun" : "moon"} size={18} />
       </button>
+      {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
+      {galleryOpen && (
+        <GalleryModal
+          currentFile={doc.name}
+          transport={transport}
+          onPick={(name) => {
+            if (name === doc.name) return;
+            ui.set({ selection: [], openPart: null, graphView: null, frame: 0, compareBefore: false, activeVariant: null, activeClip: null, variantMatrix: false });
+            void store.switchFile(name);
+          }}
+          onCreate={async (req) => {
+            const error = await store.createFile(req);
+            if (error === null) {
+              ui.set({ selection: [], openPart: null, graphView: null, frame: 0, compareBefore: false, activeVariant: null, activeClip: null, variantMatrix: false });
+            }
+            return error;
+          }}
+          onClose={() => setGalleryOpen(false)}
+        />
+      )}
     </header>
+  );
+}
+
+const SHORTCUT_GROUPS = [
+  {
+    title: "再生・確認",
+    items: [
+      ["Space", "再生 / 停止"],
+      ["← / → または , / .", "1 フレーム戻る / 進む"],
+      ["Home / End", "先頭 / 末尾フレームへ移動"],
+    ],
+  },
+  {
+    title: "編集共通",
+    items: [
+      ["Ctrl / Cmd + Z", "元に戻す"],
+      ["Ctrl / Cmd + Shift + Z", "やり直す"],
+      ["?", "このショートカット一覧を開閉"],
+    ],
+  },
+  {
+    title: "グラフ画面",
+    items: [
+      ["Ctrl / Cmd + K", "ノードを検索してジャンプ"],
+      ["Ctrl / Cmd + C / V", "選択中のノードをコピー / 貼り付け"],
+      ["Ctrl / Cmd + D", "選択中のノードを複製"],
+      ["M", "選択中のノードを無効化 / 有効化（バイパス）"],
+      ["F", "グラフ全体を表示"],
+      ["Delete / Backspace", "選択中のノード・線を削除"],
+      ["Shift + ドラッグ", "複数ノードを囲んで選択"],
+    ],
+  },
+  {
+    title: "曲線・タイミング一覧",
+    items: [
+      ["Shift + ドラッグ", "フレーム吸着を外して細かく調整"],
+    ],
+  },
+] as const;
+
+function ShortcutsDialog({ onClose }: { onClose: () => void }): ReactNode {
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  return (
+    <div className="fx-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <div className="fx-modal fx-shortcuts-modal" role="dialog" aria-label="ショートカット一覧" data-testid="shortcuts-dialog">
+        <div className="fx-shortcuts-modal__head">
+          <h2>キーボードショートカット</h2>
+          <Button variant="ghost" size="sm" iconStart="x" aria-label="閉じる" onClick={onClose} />
+        </div>
+        <div className="fx-shortcuts-modal__body">
+          {SHORTCUT_GROUPS.map((group) => (
+            <section key={group.title} className="fx-shortcuts-group">
+              <h3>{group.title}</h3>
+              {group.items.map(([keys, desc]) => (
+                <div key={keys} className="fx-shortcuts-row">
+                  <span className="fx-kbd">{keys}</span>
+                  <span>{desc}</span>
+                </div>
+              ))}
+            </section>
+          ))}
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -321,8 +621,9 @@ function Banners({ doc, hasContent }: { doc: DocState; hasContent: boolean }): R
 
 // ---- 知らせ ----
 
-function Notices({ notices }: { notices: Notice[] }): ReactNode {
-  const { doc } = useEditor();
+function Notices({ notices, canCompare }: { notices: Notice[]; canCompare: boolean }): ReactNode {
+  const { doc, ui } = useEditor();
+  const { compareBefore } = useUi();
   if (notices.length === 0) return null;
   return (
     <div className="fx-notices">
@@ -353,6 +654,13 @@ function Notices({ notices }: { notices: Notice[] }): ReactNode {
                   {line}
                 </span>
               ))}
+              {canCompare && (
+                <div className="fx-notice__actions">
+                  <Button variant="secondary" size="sm" onClick={() => ui.set({ compareBefore: !compareBefore })}>
+                    {compareBefore ? "変更後を見る" : "変更前と比較"}
+                  </Button>
+                </div>
+              )}
             </div>
             <Button variant="ghost" size="sm" iconStart="x" aria-label="閉じる" onClick={() => doc.dismissNotice(notice.id)} />
           </div>

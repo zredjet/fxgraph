@@ -1,0 +1,70 @@
+{
+  "version": 1,
+  "description": "ドット絵ディザリングとドロップシャドウを掛けたループ炎（color.dither と filter.dropShadow の例）",
+  "canvas": {
+    "size": [128, 128],
+    "frames": 12,
+    "fps": 12,
+    "loop": true,
+    "anchor": [0.5, 0.78]
+  },
+  "params": {
+    "color": { "type": "color", "value": "#ff7828", "label": "炎の色" },
+    "levels": { "type": "int", "value": 4, "min": 2, "max": 8, "label": "階調数" }
+  },
+  "nodes": {
+    "body": {
+      "type": "shape.circle",
+      "center": [0.5, 0.54],
+      "radius": "0.24 + 0.02 * sin(t * TAU)",
+      "softness": 0.14
+    },
+    "noise": {
+      "type": "noise.fbm",
+      "scale": 4,
+      "octaves": 3,
+      "offset": [0, "t * 4"],
+      "tile": true,
+      "evolve": "t * 2",
+      "evolveLoop": 2,
+      "seed": 11
+    },
+    "warp": {
+      "type": "distort.displace",
+      "in": "body",
+      "map": "noise",
+      "amount": 0.09
+    },
+    "colored": {
+      "type": "color.ramp",
+      "in": "warp",
+      "stops": [[0, "#00000000"], [0.18, "darken(hue($color, -14), 0.45)"], [0.52, "$color"], [0.85, "lighten(hue($color, 20), 0.45)"], [1, "#fff6c8"]]
+    },
+    "pixel": {
+      "type": "filter.pixelate",
+      "in": "colored",
+      "sizePx": 3
+    },
+    "dithered": {
+      "type": "color.dither",
+      "in": "pixel",
+      "matrix": "4x4",
+      "levels": "$levels",
+      "spread": 1,
+      "pixelSize": 3,
+      "alphaDither": true
+    },
+    "shadow": {
+      "type": "filter.dropShadow",
+      "in": "dithered",
+      "offsetPx": [4, 5],
+      "radiusPx": 0,
+      "color": "#1a1026",
+      "opacity": 0.75
+    },
+    "out": {
+      "type": "output.spritesheet",
+      "in": "shadow"
+    }
+  }
+}

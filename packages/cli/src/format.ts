@@ -77,14 +77,4 @@ export function formatTable(rows: readonly (readonly string[])[], indent = "  ")
     .join("\n");
 }
 
-/** 連続する番号をまとめる。[9, 10, 11, 12, 15] → "9〜12、15"。 */
-export function formatFrameRanges(frames: readonly number[]): string {
-  const parts: string[] = [];
-  let start = 0;
-  for (let i = 0; i < frames.length; i++) {
-    if (i + 1 < frames.length && frames[i + 1] === frames[i]! + 1) continue;
-    parts.push(start === i ? `${frames[i]}` : `${frames[start]}〜${frames[i]}`);
-    start = i + 1;
-  }
-  return parts.join("、");
-}
+export { formatFrameRanges } from "@fxgraph/core";

@@ -13,6 +13,7 @@ export default defineNode({
     rotate: p.number({ default: 0, unit: "deg", doc: "回転。時計回りが正" }),
   },
   example: { width: 0.7, height: { from: 0.02, to: 0.2, ease: "outCubic" }, cornerRadius: 0.01, rotate: 30 },
+  gizmos: [{ kind: "point", param: "center", label: "中心" }],
   fragment: /* glsl */ `
 vec4 node(vec2 uv) {
   vec2 p = fx_rotate(fx_unit(uv) - fx_unit(u_center), -u_rotate);

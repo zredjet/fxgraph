@@ -263,6 +263,30 @@ describe("開いているファイルと、その編集", () => {
     await doc.settled();
     expect(server.text).toBe(shockwave);
   });
+
+  it("外部の変更が届くと変更前スナップショットを保持し、編集または知らせを閉じると消える（Wave 7）", async () => {
+    const { server, doc } = await open();
+    expect(doc.getState().beforeExternalText).toBeNull();
+    const modified = setNodeValue(shockwave, registry, "glow", "radiusPx", 12);
+    server.external(modified);
+    await doc.settled();
+    expect(doc.getState().text).toBe(modified);
+    expect(doc.getState().beforeExternalText).toBe(shockwave);
+
+    // 外部変更の知らせを閉じるとスナップショットも消える。
+    const noticeId = doc.getState().notices.find((n) => n.kind === "external")!.id;
+    doc.dismissNotice(noticeId);
+    expect(doc.getState().beforeExternalText).toBeNull();
+
+    // もう一度外部変更 → 自分で編集しても消える。
+    const modified2 = setNodeValue(modified, registry, "glow", "radiusPx", 16);
+    server.external(modified2);
+    await doc.settled();
+    expect(doc.getState().beforeExternalText).toBe(modified);
+    doc.edit(radius(18));
+    expect(doc.getState().beforeExternalText).toBeNull();
+    await doc.settled();
+  });
 });
 
 describe("まとめて行う操作", () => {

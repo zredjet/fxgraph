@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "description": "スプライト・ホログラム加工。シアン発光・走査線グリッチ・半透明オーラを重ねる SF 演出",
+  "canvas": { "size": [24, 24], "frames": 12, "fps": 16, "loop": true },
+  "params": {
+    "holoColor": { "type": "color", "value": "#38e8ff", "label": "ホログラム色" },
+    "glitch": { "type": "number", "value": 0.035, "min": 0, "max": 0.12, "label": "グリッチ強さ" }
+  },
+  "nodes": {
+    "sprite": { "type": "image.load", "path": "assets/slime.png" },
+    "tinted": { "type": "color.fill", "in": "sprite", "color": "$holoColor", "amount": 0.72 },
+    "glitched": {
+      "type": "distort.glitch",
+      "in": "tinted",
+      "amount": "$glitch * (0.4 + 0.6 * abs(sin(TAU * t * 2)))",
+      "slices": 8,
+      "density": 0.4,
+      "rgbSplitPx": 1,
+      "scanlines": 0.35,
+      "seed": 14
+    },
+    "fade": { "type": "color.opacity", "in": "glitched", "opacity": "0.78 + 0.14 * sin(TAU * t * 3)" },
+    "glow": { "type": "filter.glow", "in": "fade", "radiusPx": 1.5, "strength": 0.6, "color": "$holoColor", "mode": "behind" },
+    "out": { "type": "output.spritesheet", "in": "glow" }
+  }
+}

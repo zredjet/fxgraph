@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "description": "スプライト・アニメ線画＆コミック網点加工。Sobel 内部線画とハーフトーン網点でマンガ調へ変換する",
+  "canvas": { "size": [24, 24], "frames": 8, "fps": 12, "loop": true },
+  "params": {
+    "inkColor": { "type": "color", "value": "#121624", "label": "インク線色" },
+    "dotSize": { "type": "number", "value": 3, "min": 2, "max": 8, "label": "網点サイズ" }
+  },
+  "nodes": {
+    "sprite": { "type": "image.load", "path": "assets/slime.png" },
+    "toned": {
+      "type": "filter.halftone",
+      "in": "sprite",
+      "sizePx": "$dotSize",
+      "angle": "30 + 8 * sin(TAU * t)",
+      "shape": "dot",
+      "mode": "mono",
+      "softness": 0.1,
+      "contrast": 1.25
+    },
+    "mixed": { "type": "composite.blend", "a": "sprite", "b": "toned", "mode": "normal", "opacity": 0.55 },
+    "inked": {
+      "type": "filter.edge",
+      "in": "mixed",
+      "mode": "all",
+      "threshold": 0.2,
+      "softness": 0.08,
+      "thicknessPx": 1.0,
+      "color": "$inkColor",
+      "opacity": 0.92
+    },
+    "out": { "type": "output.spritesheet", "in": "inked" }
+  }
+}

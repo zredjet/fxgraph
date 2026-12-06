@@ -1,0 +1,147 @@
+{
+  "version": 1,
+  "description": "疑似ライティングと 3 段階のセル陰影で立体的にふくらみ消えるアニメ調の煙（filter.shade の見本）",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 20, "loop": false },
+  "params": {
+    "lightAngle": { "type": "number", "value": -135, "min": -180, "max": 180, "label": "光の向き" },
+    "baseColor": { "type": "color", "value": "#e2dfd7", "label": "煙の色" },
+    "steps": { "type": "int", "value": 3, "min": 0, "max": 5, "label": "陰影の段数" }
+  },
+  "nodes": {
+    "puffDot": {
+      "type": "shape.circle",
+      "center": [0.5, 0.5],
+      "radius": 0.16,
+      "softness": 0.045
+    },
+    "backPuffs": {
+      "type": "particle.emit",
+      "in": "puffDot",
+      "count": 11,
+      "origin": [0.5, 0.54],
+      "area": [0.18, 0.14],
+      "emitShape": "circle",
+      "radial": true,
+      "direction": 0,
+      "spread": 36,
+      "distance": 0.2,
+      "distanceJitter": 0.3,
+      "start": 0,
+      "life": 0.88,
+      "stagger": 0.12,
+      "ease": "outCubic",
+      "scaleStart": 0.32,
+      "scaleEnd": 0.05,
+      "scalePeak": 0.85,
+      "scaleJitter": 0.25,
+      "fadeIn": 0,
+      "fadeOut": 0.25,
+      "mode": "max",
+      "seed": 3
+    },
+    "frontPuffs": {
+      "type": "particle.emit",
+      "in": "puffDot",
+      "count": 7,
+      "origin": [0.49, 0.5],
+      "area": [0.1, 0.09],
+      "emitShape": "circle",
+      "radial": true,
+      "direction": -15,
+      "spread": 40,
+      "distance": 0.14,
+      "distanceJitter": 0.35,
+      "start": 0,
+      "life": 0.82,
+      "stagger": 0.1,
+      "ease": "outCubic",
+      "scaleStart": 0.3,
+      "scaleEnd": 0.04,
+      "scalePeak": 0.76,
+      "scaleJitter": 0.25,
+      "fadeIn": 0,
+      "fadeOut": 0.28,
+      "mode": "max",
+      "seed": 19
+    },
+    "centerCore": {
+      "type": "shape.circle",
+      "center": [0.49, 0.5],
+      "radius": { "keys": [[0, 0.08], [0.25, 0.12, "outCubic"], [0.48, 0]] },
+      "softness": 0.03
+    },
+    "frontUnion": {
+      "type": "composite.layers",
+      "in1": "frontPuffs",
+      "in2": "centerCore",
+      "mode": "max"
+    },
+    "backCrisp": {
+      "type": "filter.threshold",
+      "in": "backPuffs",
+      "level": 0.42,
+      "softness": 0.03
+    },
+    "frontCrisp": {
+      "type": "filter.threshold",
+      "in": "frontUnion",
+      "level": 0.44,
+      "softness": 0.03
+    },
+    "backFill": {
+      "type": "color.fill",
+      "in": "backCrisp",
+      "color": "darken(hue($baseColor, 200), 0.16)"
+    },
+    "frontFill": {
+      "type": "color.fill",
+      "in": "frontCrisp",
+      "color": "$baseColor"
+    },
+    "backShaded": {
+      "type": "filter.shade",
+      "in": "backFill",
+      "lightAngle": "$lightAngle",
+      "bevelPx": 9,
+      "strength": 2.4,
+      "highlight": 0.75,
+      "highlightColor": "#f7f5ee",
+      "shadow": 0.85,
+      "shadowColor": "darken(hue($baseColor, 210), 0.68)",
+      "steps": "$steps",
+      "channel": "alpha"
+    },
+    "frontShaded": {
+      "type": "filter.shade",
+      "in": "frontFill",
+      "lightAngle": "$lightAngle",
+      "bevelPx": 8,
+      "strength": 2.3,
+      "highlight": 0.9,
+      "highlightColor": "#fffef8",
+      "shadow": 0.78,
+      "shadowColor": "darken(hue($baseColor, 205), 0.58)",
+      "steps": "$steps",
+      "channel": "alpha"
+    },
+    "backOut": {
+      "type": "filter.outline",
+      "in": "backShaded",
+      "widthPx": 2,
+      "color": "#20273b"
+    },
+    "frontOut": {
+      "type": "filter.outline",
+      "in": "frontShaded",
+      "widthPx": 1.5,
+      "color": "#2c3650"
+    },
+    "merged": {
+      "type": "composite.blend",
+      "a": "backOut",
+      "b": "frontOut",
+      "mode": "normal"
+    },
+    "out": { "type": "output.spritesheet", "in": "merged", "columns": 4 }
+  }
+}

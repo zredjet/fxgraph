@@ -7,12 +7,35 @@
 // Host と Origin を確かめる（DNS リバインディングと、別サイトからのリクエストへの対策）。
 
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, readFileSync, renameSync, rmSync, statSync, watch, writeFileSync, type FSWatcher } from "node:fs";
+import { existsSync, readFileSync, readdirSync, renameSync, rmSync, statSync, watch, writeFileSync, type FSWatcher } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { compileGraph, parseJson, registry, type ChangeEvent, type EncodedImage, type GraphResponse, type ImageEntry } from "@fxgraph/core";
+import {
+  compileGraph,
+  parseJson,
+  registry,
+  sheetLayout,
+  type ChangeEvent,
+  type EditorPartLibraryEntry,
+  type EditorPartsLibraryResponse,
+  type EditorPresetsResponse,
+  type EncodedImage,
+  type GalleryFileEntry,
+  type GalleryResponse,
+  type GraphResponse,
+  type ImageEntry,
+  type JsonObject,
+  type RefInfo,
+} from "@fxgraph/core";
+import { encodeApng } from "../apng";
+import { findSkillDir, loadPresets } from "../commands/presets";
+import { composeSheet } from "../contact";
+import { encodeGif } from "../gif";
 import { ImageStore } from "../images";
+import { encodePng } from "../png";
+import { loadRefSpec } from "../ref";
+import { encodeAnimatedWebp } from "../webp";
 import { EDITOR_HTML } from "./page";
 
 /** グラフファイルの大きさの上限（バイト）。 */
@@ -42,6 +65,10 @@ export interface EditorServerOptions {
   port: number;
   /** 画面のバンドル（editor.js と editor.css）のあるフォルダ。省略すると、CLI のバンドルの隣を探す。 */
   bundleDir?: string;
+  /** 初期のキャラ重ね参照（"silhouette" または PNG / GIF ファイルのパス）。 */
+  ref?: string;
+  /** スプライトシート参照キャラのグリッド分割 [cols, rows]。 */
+  refGrid?: readonly [number, number];
 }
 
 export interface EditorServer {
@@ -125,6 +152,48 @@ function load(file: string): Snapshot | null {
   return { text, revision: hash(text), images, imagesRevision, imageData, watched };
 }
 
+/** ギャラリー一覧用の 1 ファイル分の情報を読む（読み取り専用）。 */
+function loadGalleryEntry(filePath: string): GalleryFileEntry {
+  const name = basename(filePath);
+  let rawText = "";
+  try {
+    if (statSync(filePath).size > MAX_GRAPH_BYTES) {
+      return { name, description: "", width: 0, height: 0, frames: 0, fps: 0, loop: false, nodeCount: 0, errors: 1, warnings: 0, text: "", images: {} };
+    }
+    rawText = readFileSync(filePath, "utf8");
+  } catch {
+    return { name, description: "", width: 0, height: 0, frames: 0, fps: 0, loop: false, nodeCount: 0, errors: 1, warnings: 0, text: "", images: {} };
+  }
+  const parsed = parseJson(rawText);
+  if (parsed.value === undefined) {
+    return { name, description: "", width: 0, height: 0, frames: 0, fps: 0, loop: false, nodeCount: 0, errors: Math.max(1, parsed.issues.length), warnings: 0, text: rawText, images: {} };
+  }
+  const obj = typeof parsed.value === "object" && parsed.value !== null && !Array.isArray(parsed.value) ? parsed.value : null;
+  const description = typeof obj?.description === "string" ? obj.description : "";
+  const nodesObj = obj?.nodes && typeof obj.nodes === "object" && !Array.isArray(obj.nodes) ? obj.nodes : null;
+  const rawNodeCount = nodesObj ? Object.keys(nodesObj).length : 0;
+  const store = new ImageStore(filePath);
+  const compiled = compileGraph(parsed.value, registry, { image: (path) => store.info(path) });
+  const errors = compiled.issues.filter((i) => i.severity === "error").length;
+  const warnings = compiled.issues.length - errors;
+  const canvas = compiled.graph?.canvas;
+  const rawCanvas = obj?.canvas && typeof obj.canvas === "object" && !Array.isArray(obj.canvas) ? obj.canvas : null;
+  return {
+    name,
+    description,
+    width: canvas?.width ?? (typeof rawCanvas?.width === "number" ? rawCanvas.width : 0),
+    height: canvas?.height ?? (typeof rawCanvas?.height === "number" ? rawCanvas.height : 0),
+    frames: canvas?.frames ?? (typeof rawCanvas?.frames === "number" ? rawCanvas.frames : 0),
+    fps: canvas?.fps ?? (typeof rawCanvas?.fps === "number" ? rawCanvas.fps : 0),
+    loop: canvas?.loop ?? rawCanvas?.loop === true,
+    nodeCount: rawNodeCount,
+    errors,
+    warnings,
+    text: rawText,
+    images: store.encoded(),
+  };
+}
+
 /** 途中で切れた中身を残さないように、別名で書いてから置き換える。 */
 function writeAtomic(file: string, text: string): void {
   const temporary = join(dirname(file), `.${basename(file)}.${randomBytes(4).toString("hex")}.tmp`);
@@ -160,23 +229,39 @@ function readBody(request: IncomingMessage, limit: number): Promise<string | nul
 
 /** サーバーを起動する。ポートが使われていれば、例外（code が EADDRINUSE）。 */
 export async function startEditorServer(options: EditorServerOptions): Promise<EditorServer> {
-  const file = resolve(options.file);
+  let file = resolve(options.file);
+  const dir = dirname(file);
   const bundleDir = options.bundleDir ?? findBundleDir();
   let snapshot = load(file);
   const clients = new Set<ServerResponse>();
   let port = options.port;
 
-  const changeEvent = (): ChangeEvent => ({ revision: snapshot?.revision ?? null, imagesRevision: snapshot?.imagesRevision ?? "" });
+  /** 同じフォルダにある *.fx.json の一覧（昇順）。 */
+  const siblingFiles = (): string[] => {
+    try {
+      return readdirSync(dir)
+        .filter((entry) => entry.endsWith(".fx.json") && statSync(join(dir, entry)).isFile())
+        .sort();
+    } catch {
+      return [basename(file)];
+    }
+  };
+
+  const changeEvent = (): ChangeEvent => ({
+    revision: snapshot?.revision ?? null,
+    imagesRevision: snapshot?.imagesRevision ?? "",
+    file: basename(file),
+  });
   const send = (client: ServerResponse): void => {
     client.write(`event: change\ndata: ${JSON.stringify(changeEvent())}\n\n`);
   };
 
   /** ファイルを読み直す。中身が変わっていれば、つないでいるページに知らせる。 */
-  const refresh = (): void => {
+  const refresh = (forceNotify = false): void => {
     const before = changeEvent();
     snapshot = load(file);
     const after = changeEvent();
-    if (before.revision !== after.revision || before.imagesRevision !== after.imagesRevision) {
+    if (forceNotify || before.revision !== after.revision || before.imagesRevision !== after.imagesRevision || before.file !== after.file) {
       for (const client of clients) send(client);
     }
   };
@@ -184,11 +269,11 @@ export async function startEditorServer(options: EditorServerOptions): Promise<E
   let debounce: NodeJS.Timeout | undefined;
   const schedule = (): void => {
     clearTimeout(debounce);
-    debounce = setTimeout(refresh, DEBOUNCE_MS);
+    debounce = setTimeout(() => refresh(), DEBOUNCE_MS);
   };
   let watcher: FSWatcher | undefined;
   try {
-    watcher = watch(dirname(file), (_event, name) => {
+    watcher = watch(dir, (_event, name) => {
       if (name === null || name === basename(file)) schedule();
     });
     watcher.on("error", () => undefined);
@@ -220,12 +305,53 @@ export async function startEditorServer(options: EditorServerOptions): Promise<E
     response.end(body);
   };
 
+  let refInfo: RefInfo | undefined;
+  const refBytesMap = new Map<string, Buffer>();
+  if (options.ref === "silhouette") {
+    refInfo = { kind: "silhouette" };
+  } else if (options.ref !== undefined) {
+    const refPath = resolve(options.ref);
+    try {
+      const spec = loadRefSpec(refPath, options.refGrid ?? null);
+      if (spec && spec.kind === "frames" && spec.frames.length > 0) {
+        const first = spec.frames[0]!;
+        if (spec.frames.length === 1) {
+          const png = encodePng(first.width, first.height, first.data);
+          const key = createHash("sha256").update(png).digest("hex").slice(0, 16);
+          refBytesMap.set(key, png);
+          refInfo = { kind: "image", name: basename(refPath), key, width: first.width, height: first.height };
+        } else {
+          const frameKeys: string[] = [];
+          const baseKey = createHash("sha256").update(readFileSync(refPath)).digest("hex").slice(0, 12);
+          spec.frames.forEach((frame, idx) => {
+            const k = `${baseKey}-f${idx}`;
+            refBytesMap.set(k, encodePng(frame.width, frame.height, frame.data));
+            frameKeys.push(k);
+          });
+          refInfo = {
+            kind: "image",
+            name: basename(refPath),
+            key: frameKeys[0]!,
+            width: first.width,
+            height: first.height,
+            frames: frameKeys.length,
+            frameKeys,
+          };
+        }
+      }
+    } catch {
+      refInfo = undefined;
+    }
+  }
+
   const graphResponse = (current: Snapshot): GraphResponse => ({
     name: basename(file),
     path: file,
     text: current.text,
     revision: current.revision,
     images: current.images,
+    files: siblingFiles(),
+    ...(refInfo !== undefined ? { ref: refInfo } : {}),
   });
 
   const handle = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
@@ -257,9 +383,201 @@ export async function startEditorServer(options: EditorServerOptions): Promise<E
       return json(response, 200, graphResponse(snapshot));
     }
 
+    if (method === "GET" && url.pathname === "/api/gallery") {
+      const files = siblingFiles().map((name) => loadGalleryEntry(join(dir, name)));
+      return json(response, 200, { files } satisfies GalleryResponse);
+    }
+
+    if (method === "GET" && url.pathname === "/api/presets") {
+      const presets = loadPresets().map((p) => ({ name: p.name, kind: p.kind, description: p.description }));
+      return json(response, 200, { presets } satisfies EditorPresetsResponse);
+    }
+
+    if (method === "GET" && url.pathname === "/api/parts-library") {
+      const entries: EditorPartLibraryEntry[] = [];
+      const skillDir = findSkillDir();
+      const commonPath = skillDir ? join(skillDir, "parts", "common.fx.json") : null;
+      if (commonPath && existsSync(commonPath)) {
+        try {
+          const sourceText = readFileSync(commonPath, "utf8");
+          const parsed = parseJson(sourceText);
+          if (parsed.value && typeof parsed.value === "object" && !Array.isArray(parsed.value)) {
+            const partsObj = (parsed.value as JsonObject).parts;
+            if (partsObj && typeof partsObj === "object" && !Array.isArray(partsObj)) {
+              for (const [name, raw] of Object.entries(partsObj)) {
+                if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+                const obj = raw as JsonObject;
+                const label = typeof obj.label === "string" && obj.label !== "" ? obj.label : name;
+                const comment = typeof obj.comment === "string" ? obj.comment : "";
+                const inputs = Array.isArray(obj.inputs) ? obj.inputs.filter((x): x is string => typeof x === "string") : [];
+                const params =
+                  obj.params && typeof obj.params === "object" && !Array.isArray(obj.params) ? Object.keys(obj.params) : [];
+                entries.push({ name, label, comment, source: "common.fx.json", inputs, params, sourceText });
+              }
+            }
+          }
+        } catch {
+          // 読めない場合は空で返す。
+        }
+      }
+      return json(response, 200, { parts: entries } satisfies EditorPartsLibraryResponse);
+    }
+
+    if (method === "POST" && url.pathname === "/api/files") {
+      const origin = request.headers.origin;
+      if (origin !== undefined && !origins.includes(origin)) return json(response, 403, { error: "このページからは作成できません。" });
+      if (!(request.headers["content-type"] ?? "").startsWith("application/json")) {
+        return json(response, 415, { error: "Content-Type は application/json にしてください。" });
+      }
+      const body = await readBody(request, 8192);
+      let payload: { name?: unknown; source?: unknown; preset?: unknown } | null = null;
+      try {
+        payload = body === null ? null : (JSON.parse(body) as { name?: unknown; source?: unknown; preset?: unknown });
+      } catch {
+        payload = null;
+      }
+      const rawName = typeof payload?.name === "string" ? payload.name.trim() : "";
+      const nextName = rawName.endsWith(".fx.json") ? rawName : `${rawName}.fx.json`;
+      if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*\.fx\.json$/.test(nextName) || basename(nextName) !== nextName) {
+        return json(response, 400, { error: "ファイル名は英数字・ドット・ハイフン・アンダースコアで指定してください。" });
+      }
+      const targetPath = join(dir, nextName);
+      if (existsSync(targetPath)) {
+        return json(response, 409, { error: `${nextName} はすでに存在します。` });
+      }
+      let content: string | null = null;
+      if (payload?.source === "current") {
+        content = snapshot?.text ?? null;
+      } else if (payload?.source === "preset" && typeof payload.preset === "string") {
+        const hit = loadPresets().find((p) => p.name === payload!.preset || `${p.kind}:${p.name}` === payload!.preset);
+        if (hit) content = readFileSync(hit.path, "utf8");
+      }
+      if (content === null) {
+        return json(response, 400, { error: "複製元またはプリセットが見つかりません。" });
+      }
+      try {
+        writeAtomic(targetPath, content);
+      } catch (error) {
+        return json(response, 500, { error: `作成できませんでした。${error instanceof Error ? error.message : String(error)}` });
+      }
+      file = targetPath;
+      refresh(true);
+      if (!snapshot) return json(response, 500, { error: `${nextName} を読めませんでした。` });
+      return json(response, 200, graphResponse(snapshot));
+    }
+
+    if (method === "POST" && url.pathname === "/api/export") {
+      const origin = request.headers.origin;
+      if (origin !== undefined && !origins.includes(origin)) return json(response, 403, { error: "このページからは書き出せません。" });
+      if (!(request.headers["content-type"] ?? "").startsWith("application/json")) {
+        return json(response, 415, { error: "Content-Type は application/json にしてください。" });
+      }
+      const body = await readBody(request, 64 * 1024 * 1024);
+      interface ExportPayload {
+        kind?: unknown;
+        width?: unknown;
+        height?: unknown;
+        fps?: unknown;
+        loop?: unknown;
+        frameDurations?: unknown;
+        frames?: unknown;
+        frameWebps?: unknown;
+      }
+      let payload: ExportPayload | null = null;
+      try {
+        payload = body === null ? null : (JSON.parse(body) as ExportPayload);
+      } catch {
+        payload = null;
+      }
+      const kind = payload?.kind;
+      const width = typeof payload?.width === "number" && Number.isInteger(payload.width) && payload.width >= 1 && payload.width <= 2048 ? payload.width : 0;
+      const height = typeof payload?.height === "number" && Number.isInteger(payload.height) && payload.height >= 1 && payload.height <= 2048 ? payload.height : 0;
+      const fps = typeof payload?.fps === "number" && Number.isFinite(payload.fps) && payload.fps >= 1 && payload.fps <= 60 ? payload.fps : 24;
+      const loop = payload?.loop !== false;
+
+      if (kind === "webp") {
+        const rawWebps: unknown[] = Array.isArray(payload?.frameWebps) ? payload.frameWebps : [];
+        if (width === 0 || height === 0 || rawWebps.length === 0 || !rawWebps.every((f): f is string => typeof f === "string")) {
+          return json(response, 400, { error: "WebP 書き出しパラメータが不正です。" });
+        }
+        const webpFrames = rawWebps.map((b64) => new Uint8Array(Buffer.from(b64, "base64")));
+        const rawDurations = payload?.frameDurations;
+        const baseMs = Math.max(10, Math.round(1000 / fps));
+        const durationsMs = webpFrames.map((_, i) => {
+          const mult =
+            Array.isArray(rawDurations) && typeof rawDurations[i] === "number" && Number.isFinite(rawDurations[i]) && (rawDurations[i] as number) > 0
+              ? (rawDurations[i] as number)
+              : 1;
+          return Math.max(10, Math.round(baseMs * mult));
+        });
+        try {
+          const animated = encodeAnimatedWebp(webpFrames, width, height, durationsMs, loop);
+          response.writeHead(200, { "Content-Type": "image/webp", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+          response.end(Buffer.from(animated));
+        } catch (error) {
+          return json(response, 400, { error: `WebP 組み立てに失敗しました: ${error instanceof Error ? error.message : String(error)}` });
+        }
+        return;
+      }
+
+      const rawFrames: unknown[] = Array.isArray(payload?.frames) ? payload.frames : [];
+      if (
+        (kind !== "gif" && kind !== "apng" && kind !== "sheet") ||
+        width === 0 ||
+        height === 0 ||
+        rawFrames.length === 0 ||
+        !rawFrames.every((f): f is string => typeof f === "string")
+      ) {
+        return json(response, 400, { error: "書き出しパラメータが不正です。" });
+      }
+      const frameBuffers = rawFrames.map((b64) => new Uint8Array(Buffer.from(b64, "base64")));
+      const expectedLen = width * height * 4;
+      if (frameBuffers.some((buf) => buf.length !== expectedLen)) {
+        return json(response, 400, { error: "フレームデータの大きさが一致しません。" });
+      }
+      const rawDurations = payload?.frameDurations;
+      const frameDurations =
+        Array.isArray(rawDurations) &&
+        rawDurations.length === frameBuffers.length &&
+        rawDurations.every((v): v is number => typeof v === "number" && Number.isFinite(v) && v > 0)
+          ? rawDurations
+          : undefined;
+
+      let binary: Buffer;
+      let contentType: string;
+      if (kind === "gif") {
+        const delayCs = Math.max(2, Math.round(100 / fps));
+        const frameDelaysCs = frameDurations?.map((m) => Math.max(2, Math.round((100 * m) / fps)));
+        binary = encodeGif({ width, height, frames: frameBuffers, delayCs, ...(frameDelaysCs ? { frameDelaysCs } : {}), repeat: loop, background: null });
+        contentType = "image/gif";
+      } else if (kind === "apng") {
+        binary = encodeApng({ width, height, frames: frameBuffers, fps, ...(frameDurations ? { frameDurations } : {}), repeat: loop });
+        contentType = "image/png";
+      } else {
+        const layout = sheetLayout(frameBuffers.length, width, height, { columns: 0, padding: 0, margin: 0, scale: 1, powerOfTwo: false });
+        const img = composeSheet(frameBuffers, width, height, layout, false, false);
+        binary = encodePng(img.width, img.height, img.data);
+        contentType = "image/png";
+      }
+      response.writeHead(200, { "Content-Type": contentType, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+      response.end(binary);
+      return;
+    }
+
     if (method === "GET" && url.pathname.startsWith("/api/image/")) {
       const image = snapshot?.imageData.get(url.pathname.slice("/api/image/".length));
       return image ? json(response, 200, image) : json(response, 404, { error: "その画像は、今のグラフでは使われていません。" });
+    }
+
+    if (method === "GET" && url.pathname.startsWith("/api/ref/")) {
+      const key = url.pathname.slice("/api/ref/".length);
+      const data = refBytesMap.get(key);
+      if (data) {
+        response.writeHead(200, { "Content-Type": "image/png", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+        response.end(data);
+        return;
+      }
+      return json(response, 404, { error: "参照画像はありません。" });
     }
 
     if (method === "GET" && url.pathname === "/api/events") {
@@ -268,6 +586,39 @@ export async function startEditorServer(options: EditorServerOptions): Promise<E
       send(response);
       request.on("close", () => clients.delete(response));
       return;
+    }
+
+    if (method === "POST" && url.pathname === "/api/switch") {
+      const origin = request.headers.origin;
+      if (origin !== undefined && !origins.includes(origin)) return json(response, 403, { error: "このページからは切り替えられません。" });
+      if (!(request.headers["content-type"] ?? "").startsWith("application/json")) {
+        return json(response, 415, { error: "Content-Type は application/json にしてください。" });
+      }
+      const body = await readBody(request, 4096);
+      let payload: { file?: unknown } | null = null;
+      try {
+        payload = body === null ? null : (JSON.parse(body) as { file?: unknown });
+      } catch {
+        payload = null;
+      }
+      const nextName = payload?.file;
+      if (
+        typeof nextName !== "string" ||
+        !nextName.endsWith(".fx.json") ||
+        nextName.includes("/") ||
+        nextName.includes("\\") ||
+        basename(nextName) !== nextName
+      ) {
+        return json(response, 400, { error: "同じフォルダの .fx.json ファイル名を指定してください。" });
+      }
+      const nextPath = join(dir, nextName);
+      if (!existsSync(nextPath) || !statSync(nextPath).isFile()) {
+        return json(response, 404, { error: `${nextName} が見つかりません。` });
+      }
+      file = nextPath;
+      refresh(true);
+      if (!snapshot) return json(response, 404, { error: `${nextName} を読めませんでした。` });
+      return json(response, 200, graphResponse(snapshot));
     }
 
     if (method === "PUT" && url.pathname === "/api/graph") {

@@ -1,0 +1,59 @@
+{
+  "version": 1,
+  "description": "氷柱の落下と飛散。鋭い氷塊が上空から降り注ぎ、地面へ着弾した瞬間に破片が弾け飛ぶ。用途は、範囲攻撃と落下魔法。サンプル集の「落下 × 氷」",
+  "canvas": { "size": [128, 128], "frames": 18, "fps": 24, "loop": false, "anchor": [0.5, 0.82] },
+  "params": {
+    "color": { "type": "color", "value": "#6be0ff", "label": "氷の色" },
+    "count": { "type": "int", "value": 8, "min": 4, "max": 16, "label": "氷柱の数" },
+    "seed": { "type": "int", "value": 6, "min": 0, "max": 99, "label": "散り方" }
+  },
+  "nodes": {
+    "icicleShape": { "type": "shape.polygon", "sides": 4, "radius": 0.08, "jitter": 0.3, "softness": 0.004, "seed": "$seed" },
+    "icicle": { "type": "transform.affine", "in": "icicleShape", "stretch": [2.2, 0.7] },
+    "shard": { "type": "shape.polygon", "sides": 3, "radius": 0.045, "jitter": 0.35, "softness": 0.004, "seed": "$seed" },
+    "fall": {
+      "type": "particle.simulate",
+      "in": "icicle",
+      "subIn": "shard",
+      "count": "$count",
+      "origin": [0.5, 0.16],
+      "area": [0.45, 0.05],
+      "direction": 90,
+      "spread": 8,
+      "speed": 1.4,
+      "speedJitter": 0.25,
+      "life": 0.55,
+      "stagger": 0.35,
+      "gravity": [0, 3.2],
+      "floorY": 0.8,
+      "scaleStart": 0.85,
+      "scaleEnd": 0.85,
+      "fadeIn": 0.08,
+      "fadeOut": 0.1,
+      "edgeFade": 0.08,
+      "align": true,
+      "subCount": 5,
+      "subTrigger": "floor",
+      "subDirection": -90,
+      "subSpread": 130,
+      "subSpeed": 0.75,
+      "subLife": 0.38,
+      "subGravity": [0, 3.4],
+      "subDrag": 2.2,
+      "subScaleStart": 0.9,
+      "subScaleEnd": 0.15,
+      "subAlign": true,
+      "mode": "max",
+      "seed": "$seed"
+    },
+    "tint": {
+      "type": "color.ramp",
+      "in": "fall",
+      "stops": [[0, "#00000000"], [0.22, "darken(saturate(hue($color, 20), 1.25), 0.48)"], [0.6, "$color"], [1, "#ffffff"]]
+    },
+    "edged": { "type": "filter.outline", "in": "tint", "widthPx": 1, "color": "darken(saturate(hue($color, 20), 1.25), 0.58)" },
+    "glow": { "type": "filter.glow", "in": "edged", "radiusPx": 4, "strength": 0.85, "threshold": 0.4, "color": "$color", "mode": "behind" },
+    "out": { "type": "output.spritesheet", "in": "glow" },
+    "preview": { "type": "output.gif", "in": "glow", "scale": 2 }
+  }
+}

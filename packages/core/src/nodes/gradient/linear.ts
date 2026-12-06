@@ -14,6 +14,7 @@ export default defineNode({
     }),
   },
   example: { start: [0.5, 0.9], end: [0.5, 0.3] },
+  gizmos: [{ kind: "line", start: "start", end: "end", label: "方向" }],
   fragment: /* glsl */ `
 vec4 node(vec2 uv) {
   vec2 a = fx_unit(u_start);

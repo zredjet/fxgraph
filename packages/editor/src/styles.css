@@ -1,6 +1,6 @@
 /*
  * エディタの画面のスタイル（SPEC 14.1「画面の設計」）。
- * 配置と大きさは、設計キャンバス（https://claude.ai/artifact/8PGKuu2ZaiszZpC8jswf82）の絵のとおり。
+ * 配置と大きさは、SPEC 14.1 の設計のとおり。
  * 色、余白、角丸、影は、Aizome のトークン（var(--…)）だけを使う。絵の地の色（黒、白、市松）だけは、
  * エフェクトを見るための背景なので、トークンではなく値を直接書いている。
  */
@@ -68,14 +68,18 @@ body {
 .fx-bar {
   flex: none;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 8px 16px;
+  gap: 12px;
   min-height: 48px;
   padding: 8px 16px;
   background: var(--nav-bg);
   color: var(--nav-text);
   border-bottom: 1px solid var(--nav-border);
+}
+
+.fx-bar > :not(.fx-bar__desc):not(.fx-grow) {
+  flex-shrink: 0;
 }
 
 .fx-bar__name {
@@ -124,6 +128,35 @@ body {
   font-family: var(--font-mono);
   font-size: 13px;
   line-height: 20px;
+}
+
+.fx-bar__file-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 8px;
+  margin: 0 -8px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--nav-text);
+  cursor: pointer;
+}
+
+.fx-bar__file-btn:hover {
+  background: var(--nav-hover);
+}
+
+.fx-bar__file-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.fx-file-menu {
+  max-height: 320px;
+  overflow-y: auto;
+  min-width: 180px;
 }
 
 .fx-bar__desc {
@@ -411,9 +444,44 @@ button.fx-bar__status:hover {
 }
 
 .fx-view__canvas {
+  position: relative;
+  z-index: 2;
   display: block;
   width: 100%;
   height: 100%;
+  image-rendering: pixelated;
+}
+
+.fx-view__back {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+}
+
+/* 参照キャラ。奥の層（z-index: 0）と手前の層（z-index: 2）の間に挟む。 */
+.fx-ref {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+svg.fx-ref {
+  display: block;
+}
+
+.fx-ref__img {
+  display: block;
   image-rendering: pixelated;
 }
 
@@ -466,6 +534,7 @@ button.fx-bar__status:hover {
 }
 
 .fx-frame {
+  position: relative;
   display: block;
   width: 56px;
   height: 56px;
@@ -481,6 +550,17 @@ button.fx-bar__status:hover {
   height: 100%;
   object-fit: contain;
   border-radius: inherit;
+}
+
+.fx-frame__back {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+}
+
+.fx-frame__front {
+  position: relative;
+  z-index: 1;
 }
 
 .fx-frame[aria-current="true"] {
@@ -1622,7 +1702,7 @@ button.fx-bar__status:hover {
   align-items: center;
   gap: 8px;
   height: 36px;
-  padding: 0 12px;
+  padding: 0 8px 0 12px;
 }
 
 .fx-mini__head h2 {
@@ -1653,13 +1733,38 @@ button.fx-bar__status:hover {
   image-rendering: pixelated;
 }
 
-/* 左に、フレームを送るボタン。右端に、「補助線」（設計キャンバスの 5 段目）。 */
+.fx-mini__back {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+}
+
+.fx-mini__front {
+  position: relative;
+  z-index: 2;
+}
+
+/* 左に、フレームを送るボタン。右端に、「ギズモ」「補助線」（設計キャンバスの 5 段目）。 */
 .fx-mini__buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-height: 40px;
+  padding: 6px 8px;
+}
+
+.fx-mini__toggles {
   display: flex;
   align-items: center;
   gap: 4px;
-  height: 40px;
-  padding: 0 8px;
+  margin-left: auto;
+}
+
+.fx-mini__layers {
+  display: flex;
+  justify-content: center;
+  padding: 0 8px 8px;
 }
 
 .fx-mini__note {
@@ -1863,12 +1968,12 @@ button.fx-bar__status:hover {
   color: var(--text-muted);
 }
 
-/* 動きのメニュー。10 種類の曲線の形と名前を、2 列に並べる。 */
+/* 動きのメニュー。14 種類の曲線の形と名前を、2 列に並べる。 */
 .fx-ease-menu {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 2px;
-  width: 272px;
+  width: 288px;
 }
 
 .fx-ease-menu__item {
@@ -2019,13 +2124,21 @@ button.fx-bar__status:hover {
 .fx-guides {
   position: absolute;
   inset: 0;
+  z-index: 3;
   display: block;
   overflow: hidden;
   pointer-events: none;
 }
 
-/* 押した状態が分かるボタン（「補助線」）。 */
-.fx-toggle[aria-pressed="true"] {
+/* 押した状態が分かるボタン（「補助線」「キャラ」「前後」「変更前」）。 */
+.fx-toggle[aria-pressed="true"],
+.az-btn.fx-ref-active,
+.fx-ref-active[aria-pressed="true"] {
+  --_bg: var(--primary-soft);
+  --_bg-h: var(--primary-soft);
+  --_bg-a: var(--primary-soft);
+  --_bd: var(--primary);
+  --_fg: var(--primary-text);
   background: var(--primary-soft);
   border-color: var(--primary);
   color: var(--primary-text);
@@ -2071,4 +2184,1966 @@ button.fx-bar__status:hover {
 
 .fx-guide-note__body {
   color: var(--text-muted);
+}
+
+/* ---------- 再生速度・オニオンスキン・基準点・描画警告・ソロプレビュー ---------- */
+
+.fx-speed-btn {
+  min-width: 40px;
+  padding-inline: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* オニオンスキン。現在フレーム（z-index: 2）の下、奥の層（z-index: 0）の上に重ねる。 */
+.fx-onion {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: block;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+
+/* 基準点（canvas.anchor）の十字マーカー。絵の上に重ね、操作は下へ通す。 */
+.fx-anchor {
+  position: absolute;
+  z-index: 4;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  line-height: 0;
+}
+
+.fx-anchor__outline {
+  stroke: rgba(0, 0, 0, 0.72);
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+
+.fx-anchor__line {
+  stroke: #ffffff;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+.fx-anchor__dot {
+  fill: var(--primary);
+  stroke: #ffffff;
+  stroke-width: 1;
+}
+
+/* フィルムストリップ上の端切れインジケータ。 */
+.fx-frame__clip {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  z-index: 3;
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-full);
+  background: var(--warning);
+  box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.7);
+  pointer-events: none;
+}
+
+/* プレビュー下のリアルタイム描画警告ボタン。 */
+.fx-warn-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--warning);
+  border-radius: var(--radius-md);
+  background: var(--warning-soft);
+  color: var(--warning);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.fx-warn-btn:hover {
+  filter: brightness(1.06);
+}
+
+.fx-warn-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.fx-problem__frames {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+/* 「グラフ」画面の小プレビュー：最終出力／選択ノード（ソロ）切り替え。 */
+.fx-mini__solo {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px 10px;
+}
+
+.fx-segment--compact {
+  height: 24px;
+  flex: none;
+}
+
+.fx-segment--compact button {
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+.fx-mini__solo-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+/* 外部変更前の比較表示。 */
+.fx-view__note--compare {
+  background: var(--primary-soft);
+  color: var(--primary-text);
+  border-top-color: var(--primary);
+}
+
+.fx-notice__actions {
+  margin-top: 6px;
+}
+
+.fx-mini__compare {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 10px 8px;
+  color: var(--primary-text);
+}
+
+/* ---------- プレビュー スポイト（PixelProbe） ---------- */
+
+.fx-view__frame--probe {
+  cursor: crosshair;
+}
+
+.fx-probe-marker {
+  position: absolute;
+  z-index: 5;
+  width: 12px;
+  height: 12px;
+  margin-left: -6px;
+  margin-top: -6px;
+  border: 1.5px solid #ffffff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.78);
+  pointer-events: none;
+}
+
+.fx-probe-marker--pinned {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.9), 0 0 0 3.5px rgba(0, 0, 0, 0.65);
+}
+
+.fx-probe-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-height: 36px;
+  padding: 4px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.fx-probe-swatch {
+  position: relative;
+  flex: none;
+  display: block;
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.fx-probe-swatch > span {
+  position: absolute;
+  inset: 0;
+}
+
+.fx-probe-val {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.fx-probe-meta {
+  font-family: var(--font-mono);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.fx-probe-pin {
+  padding: 1px 6px;
+  border: 1px solid var(--primary);
+  border-radius: var(--radius-sm);
+  background: var(--primary-soft);
+  color: var(--primary-text);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.fx-probe-pin:hover {
+  filter: brightness(1.06);
+}
+
+/* ---------- 複数ノード・タイミング一覧（TimelinePanel） ---------- */
+
+.fx-tl {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  user-select: none;
+}
+
+.fx-tl__head {
+  display: flex;
+  align-items: stretch;
+  height: 28px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-subtle);
+}
+
+.fx-tl__meta {
+  flex: none;
+  width: 184px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 0 8px;
+  border-right: 1px solid var(--border);
+}
+
+.fx-tl__title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.fx-tl__hint {
+  font-size: 10px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fx-tl__ruler {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  margin: 0 12px;
+  cursor: ew-resize;
+}
+
+.fx-tl__ruler:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.fx-tl__tick {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--border);
+  pointer-events: none;
+}
+
+.fx-tl__tick > span {
+  position: absolute;
+  top: 5px;
+  left: 4px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 14px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.fx-tl__tick--end > span {
+  left: auto;
+  right: 4px;
+}
+
+.fx-tl__playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 3;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--primary);
+  pointer-events: none;
+}
+
+.fx-tl__rows {
+  max-height: 152px;
+  overflow-y: auto;
+}
+
+.fx-tl__empty {
+  margin: 0;
+  padding: 10px 12px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.fx-tl__row {
+  display: flex;
+  align-items: center;
+  height: 26px;
+  border-bottom: 1px solid var(--border);
+}
+
+.fx-tl__row:last-child {
+  border-bottom: 0;
+}
+
+.fx-tl__label {
+  flex: none;
+  width: 184px;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border: 0;
+  border-right: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.fx-tl__label:hover {
+  background: var(--surface-hover);
+  color: var(--primary-text);
+}
+
+.fx-tl__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fx-tl__dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.fx-tl__dot--tween {
+  background: var(--primary);
+}
+
+.fx-tl__dot--keys {
+  background: var(--warning);
+}
+
+.fx-tl__dot--particle {
+  background: var(--success, #22c55e);
+}
+
+.fx-tl__lane {
+  position: relative;
+  flex: 1;
+  height: 100%;
+  min-width: 0;
+  margin: 0 12px;
+}
+
+.fx-tl__grid {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--border);
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.fx-tl__bar {
+  position: absolute;
+  top: 5px;
+  bottom: 5px;
+  z-index: 1;
+  border-radius: 3px;
+  box-sizing: border-box;
+}
+
+.fx-tl__bar--tween {
+  background: var(--primary-soft);
+  border: 1.5px solid var(--primary);
+}
+
+.fx-tl__bar--keys {
+  background: var(--warning-soft);
+  border: 1px solid var(--warning);
+}
+
+.fx-tl__bar--particle {
+  background: color-mix(in srgb, var(--success, #22c55e) 22%, transparent);
+  border: 1.5px solid var(--success, #22c55e);
+}
+
+.fx-tl__bar--editable {
+  cursor: grab;
+}
+
+.fx-tl__bar--dragging {
+  cursor: grabbing;
+  filter: brightness(1.12);
+}
+
+.fx-tl__handle {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 8px;
+  cursor: ew-resize;
+}
+
+.fx-tl__handle--start {
+  left: -4px;
+}
+
+.fx-tl__handle--end {
+  right: -4px;
+}
+
+.fx-tl__handle::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--primary);
+}
+
+.fx-tl__badge {
+  position: absolute;
+  top: -20px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 1px 5px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated, var(--surface));
+  border: 1px solid var(--border-strong);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 14px;
+  color: var(--text);
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 6;
+}
+
+.fx-tl__key {
+  position: absolute;
+  top: 50%;
+  z-index: 2;
+  width: 8px;
+  height: 8px;
+  margin-left: -4px;
+  margin-top: -4px;
+  background: var(--warning);
+  border: 1px solid var(--surface);
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+
+.fx-tl__key--editable {
+  pointer-events: auto;
+  cursor: ew-resize;
+}
+
+.fx-tl__key--editable:hover,
+.fx-tl__key--dragging {
+  transform: rotate(45deg) scale(1.25);
+  box-shadow: 0 0 0 2px var(--warning-soft);
+}
+
+.fx-tl__handle--particle::after {
+  background: var(--success, #22c55e);
+}
+
+.fx-tl__badge--key {
+  top: -18px;
+}
+
+/* ---------- 2D ライト試照プレビュー（法線マップ検証） ---------- */
+
+.fx-light-handle {
+  position: absolute;
+  z-index: 5;
+  width: 16px;
+  height: 16px;
+  margin-left: -8px;
+  margin-top: -8px;
+  border: 2px solid #ffffff;
+  border-radius: 50%;
+  box-shadow: 0 0 12px 3px rgba(255, 232, 180, 0.85), 0 0 0 1.5px rgba(0, 0, 0, 0.7);
+  pointer-events: none;
+}
+
+.fx-light-handle--pinned {
+  box-shadow: 0 0 0 2px var(--primary), 0 0 14px 4px rgba(255, 232, 180, 0.9);
+}
+
+.fx-light-ctrl {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.fx-light-ctrl input[type="range"] {
+  width: 84px;
+  accent-color: var(--primary);
+}
+
+.fx-light-color {
+  width: 24px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  cursor: pointer;
+}
+
+/* ---------- クイックノード検索 & ショートカット一覧モーダル ---------- */
+
+.fx-bar__help {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.fx-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 84px;
+  background: rgba(0, 0, 0, 0.55);
+}
+
+.fx-modal {
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg, 10px);
+  box-shadow: var(--shadow-md);
+  color: var(--text);
+  overflow: hidden;
+}
+
+.fx-search-modal {
+  width: min(460px, calc(100vw - 32px));
+}
+
+.fx-search-modal__input {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-muted);
+}
+
+.fx-search-modal__input input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+}
+
+.fx-search-modal__list {
+  max-height: 320px;
+  overflow-y: auto;
+  padding: 6px;
+}
+
+.fx-search-modal__empty {
+  margin: 0;
+  padding: 12px;
+  text-align: center;
+}
+
+.fx-search-modal__item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.fx-search-modal__item--active {
+  background: var(--primary-soft);
+  color: var(--primary-text);
+}
+
+.fx-search-modal__id {
+  font-weight: 600;
+}
+
+.fx-search-modal__type {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.fx-search-modal__comment {
+  margin-left: auto;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.fx-shortcuts-modal {
+  width: min(500px, calc(100vw - 32px));
+}
+
+.fx-shortcuts-modal__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px 10px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.fx-shortcuts-modal__head h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.fx-shortcuts-modal__body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 16px 16px;
+  max-height: 68vh;
+  overflow-y: auto;
+}
+
+.fx-shortcuts-group h3 {
+  margin: 0 0 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.fx-shortcuts-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 0;
+  font-size: 13px;
+}
+
+.fx-kbd {
+  flex: none;
+  padding: 2px 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 16px;
+}
+
+/* ---------- プレビュー補助グリッド & A/B スナップショット比較 ---------- */
+
+.fx-head--preview {
+  gap: 2px;
+  padding: 0 8px 0 12px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.fx-head--preview .az-btn--sm {
+  padding: 0 var(--space-2);
+  font-size: 12px;
+}
+
+.fx-head--preview::-webkit-scrollbar {
+  display: none;
+}
+
+.fx-head--preview > * {
+  flex-shrink: 0;
+}
+
+.fx-grid-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.fx-grid-overlay__center {
+  stroke: rgba(125, 211, 252, 0.7);
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+}
+
+.fx-grid-overlay__safe {
+  fill: none;
+  stroke: rgba(251, 191, 36, 0.72);
+  stroke-width: 1;
+  stroke-dasharray: 5 3;
+}
+
+.fx-grid-overlay__cell {
+  stroke: rgba(148, 163, 184, 0.34);
+  stroke-width: 1;
+}
+
+.fx-ab-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+}
+
+.fx-ab-layer[data-background="dark"] {
+  background-color: #000000;
+}
+
+.fx-ab-layer[data-background="light"] {
+  background-color: #ffffff;
+}
+
+.fx-ab-layer[data-background="checker"] {
+  background-color: #3a3a3a;
+  background-image:
+    linear-gradient(45deg, #555555 25%, transparent 25%, transparent 75%, #555555 75%),
+    linear-gradient(45deg, #555555 25%, transparent 25%, transparent 75%, #555555 75%);
+  background-size: 12px 12px;
+  background-position: 0 0, 6px 6px;
+}
+
+.fx-ab-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+}
+
+.fx-ab-badge {
+  position: absolute;
+  top: 8px;
+  z-index: 5;
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  background: rgba(15, 23, 42, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  color: #ffffff;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  pointer-events: none;
+}
+
+.fx-ab-badge--a {
+  left: 8px;
+}
+
+.fx-ab-badge--b {
+  right: 8px;
+}
+
+.fx-ab-wipe {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 6;
+  width: 22px;
+  margin-left: -11px;
+  cursor: ew-resize;
+  touch-action: none;
+  outline: none;
+}
+
+.fx-ab-wipe::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 2px;
+  margin-left: -1px;
+  background: #ffffff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55);
+}
+
+.fx-ab-wipe__knob {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 18px;
+  height: 18px;
+  margin-left: -9px;
+  margin-top: -9px;
+  border-radius: 50%;
+  background: var(--primary);
+  border: 2px solid #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
+}
+
+.fx-ab-wipe:focus-visible .fx-ab-wipe__knob {
+  box-shadow: var(--focus-ring), 0 1px 4px rgba(0, 0, 0, 0.55);
+}
+
+.fx-ab-bar {
+  flex-wrap: wrap;
+}
+
+/* ---------- グラフデータフローハイライト & 式クイック挿入 ---------- */
+
+.fx-node {
+  transition: opacity 120ms ease, border-color 120ms ease;
+}
+
+.fx-node--dimmed {
+  opacity: 0.36;
+}
+
+.fx-node--flow {
+  border-color: color-mix(in srgb, var(--primary) 65%, var(--border-strong));
+}
+
+.fx-graph .react-flow__edge.fx-edge--dimmed .react-flow__edge-path {
+  opacity: 0.22;
+}
+
+.fx-graph .react-flow__edge.fx-edge--active .react-flow__edge-path {
+  stroke: var(--primary);
+  stroke-width: 2;
+}
+
+.fx-expr-eval {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-muted);
+}
+
+.fx-expr-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.fx-expr-chip {
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 20px;
+  cursor: pointer;
+}
+
+.fx-expr-chip:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-hover);
+}
+
+.fx-expr-chip:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: var(--focus-ring);
+}
+
+.fx-expr-chip--param {
+  background: var(--primary-soft);
+  border-color: color-mix(in srgb, var(--primary) 40%, var(--border));
+  color: var(--primary-text);
+}
+
+/* ---------- フォルダギャラリーモーダル ---------- */
+
+.fx-gallery-modal {
+  width: min(860px, calc(100vw - 48px));
+  max-height: calc(100vh - 112px);
+  display: flex;
+  flex-direction: column;
+}
+
+.fx-gallery-modal__head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px 10px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.fx-gallery-modal__head h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.fx-gallery-modal__search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 220px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+}
+
+.fx-gallery-modal__search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+}
+
+.fx-gallery-modal__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 16px 16px;
+}
+
+.fx-gallery-modal__empty {
+  margin: 0;
+  padding: 28px 0;
+  text-align: center;
+}
+
+.fx-gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(188px, 1fr));
+  gap: 12px;
+}
+
+.fx-gallery-card {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.fx-gallery-card:hover {
+  border-color: var(--primary);
+}
+
+.fx-gallery-card:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: var(--focus-ring);
+}
+
+.fx-gallery-card--active {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 1px var(--primary);
+}
+
+.fx-gallery-card__thumb {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 120px;
+  border-bottom: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.fx-gallery-card__thumb[data-background="dark"] {
+  background-color: #000000;
+}
+
+.fx-gallery-card__thumb[data-background="light"] {
+  background-color: #ffffff;
+}
+
+.fx-gallery-card__thumb[data-background="checker"] {
+  background-color: #3a3a3a;
+  background-image:
+    linear-gradient(45deg, #555555 25%, transparent 25%, transparent 75%, #555555 75%),
+    linear-gradient(45deg, #555555 25%, transparent 25%, transparent 75%, #555555 75%);
+  background-size: 12px 12px;
+  background-position: 0 0, 6px 6px;
+}
+
+.fx-gallery-card__canvas {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  width: 112px;
+  height: 112px;
+  object-fit: contain;
+  image-rendering: pixelated;
+}
+
+.fx-gallery-card__current {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--primary);
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 16px;
+}
+
+.fx-gallery-card__meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px 10px;
+  min-width: 0;
+}
+
+.fx-gallery-card__title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.fx-gallery-card__name {
+  flex: 1 1 0;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fx-gallery-card__desc {
+  margin: 0;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--text-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.fx-gallery-card__spec {
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--text-subtle, var(--text-muted));
+}
+
+/* ---------- Wave 11: 空間ギズモ ---------- */
+
+.fx-gizmos {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.fx-gizmo-handle {
+  pointer-events: all;
+  cursor: move;
+  transition: transform 80ms ease;
+}
+
+.fx-gizmo-handle--ns {
+  cursor: ns-resize;
+}
+
+.fx-gizmo-handle--readonly {
+  pointer-events: all;
+  cursor: default;
+}
+
+.fx-gizmo-readout {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  z-index: 5;
+  padding: 2px 7px;
+  border-radius: var(--radius-sm);
+  background: rgba(14, 19, 30, 0.88);
+  border: 1px solid rgba(56, 224, 255, 0.45);
+  color: #e6f4ff;
+  font-size: 11px;
+  line-height: 16px;
+  pointer-events: none;
+}
+
+/* ---------- Wave 11: バリアントバー & 共通インライン入力 ---------- */
+
+.fx-variants {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+}
+
+.fx-variants__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.fx-variants__pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.fx-variant-pill {
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 99px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 22px;
+  cursor: pointer;
+}
+
+.fx-variant-pill:hover {
+  border-color: var(--primary);
+}
+
+.fx-variant-pill[aria-pressed="true"] {
+  background: var(--primary-soft);
+  border-color: var(--primary);
+  color: var(--primary-text);
+  font-weight: 600;
+}
+
+.fx-variants__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.fx-inline-input,
+.fx-inline-select {
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  min-width: 0;
+}
+
+.fx-inline-input:focus-visible,
+.fx-inline-select:focus-visible {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: var(--focus-ring);
+}
+
+.fx-text-danger {
+  color: var(--danger);
+}
+
+/* ---------- Wave 11: フィルムストリップ & タイムラインイベント ---------- */
+
+.fx-frame__event {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #f5b942;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.7);
+  pointer-events: none;
+}
+
+.fx-tl__add-event {
+  flex-shrink: 0;
+  margin-left: auto;
+  height: 20px;
+  padding: 0 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 11px;
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.fx-tl__add-event:hover {
+  border-color: var(--primary);
+  color: var(--primary-text);
+}
+
+.fx-tl__event {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: #f5b942;
+  transform: translateX(-1px);
+  z-index: 3;
+  cursor: ew-resize;
+}
+
+.fx-tl__event--dragging {
+  background: #ffd978;
+}
+
+.fx-tl__event-label {
+  position: absolute;
+  top: 1px;
+  left: 3px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: #f5b942;
+  color: #141820;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 14px;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.fx-tl__event-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-subtle);
+}
+
+.fx-tl__event-form .fx-inline-input {
+  height: 24px;
+  flex: 1 1 120px;
+}
+
+/* ---------- Wave 11: ノード無効化（バイパス） & グループフレーム ---------- */
+
+.fx-node__title-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.fx-node__title-row > .fx-node__id {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.fx-node__mute {
+  flex: none;
+  height: 16px;
+  padding: 0 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 14px;
+  cursor: pointer;
+  opacity: 0.45;
+  transition: opacity 100ms ease, background-color 100ms ease, border-color 100ms ease;
+}
+
+.fx-node:hover .fx-node__mute,
+.fx-node__mute:focus-visible,
+.fx-node__mute--on {
+  opacity: 1;
+}
+
+.fx-node__mute--on {
+  background: color-mix(in srgb, var(--warning, #f5b942) 24%, transparent);
+  border-color: var(--warning, #f5b942);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.fx-node--disabled {
+  opacity: 0.56;
+  border-style: dashed;
+}
+
+.fx-group-frame {
+  position: absolute;
+  z-index: -1;
+  border: 1.5px solid var(--primary);
+  border-radius: var(--radius-lg);
+  pointer-events: none;
+  box-sizing: border-box;
+}
+
+.fx-group-frame__head {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px 0 10px;
+  font-size: 12px;
+  font-weight: 600;
+  pointer-events: auto;
+  cursor: grab;
+  user-select: none;
+}
+
+.fx-group-frame__head:active {
+  cursor: grabbing;
+}
+
+.fx-group-frame__label {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fx-group-frame__input {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 20px;
+  padding: 0 4px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
+
+.fx-group-frame__remove {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font-size: 14px;
+  line-height: 18px;
+  cursor: pointer;
+  opacity: 0.65;
+}
+
+.fx-group-frame__remove:hover {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.fx-group-colors {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.fx-group-color {
+  width: 22px;
+  height: 22px;
+  border: 2px solid transparent;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.fx-group-color[aria-checked="true"] {
+  border-color: var(--text);
+  box-shadow: 0 0 0 2px var(--surface) inset;
+}
+
+/* ---------- Wave 11: ギャラリー新規・複製バー ---------- */
+
+.fx-gallery-create {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-subtle);
+}
+
+.fx-gallery-create .fx-inline-select {
+  flex: 1 1 220px;
+  max-width: 340px;
+}
+
+.fx-gallery-create .fx-inline-input {
+  flex: 1 1 180px;
+}
+
+/* ---------- Wave 12: Timeline v3（clips・コマ尺・フィルムストリップ） ---------- */
+
+.fx-tl__clip-span {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  background: color-mix(in srgb, var(--primary) 18%, transparent);
+  border-top: 2px solid var(--primary);
+  border-radius: 3px;
+  pointer-events: none;
+}
+
+.fx-tl__subbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-subtle);
+}
+
+.fx-tl__subgroup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.fx-tl__subgroup--right {
+  margin-left: auto;
+}
+
+.fx-tl__sublabel {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin-right: 4px;
+  white-space: nowrap;
+}
+
+.fx-tl__clip-chip {
+  display: inline-flex;
+  align-items: center;
+}
+
+.fx-tl__pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 11px;
+  line-height: 20px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.fx-tl__pill:hover:not(:disabled) {
+  border-color: var(--primary);
+}
+
+.fx-tl__pill[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--primary) 18%, var(--surface));
+  border-color: var(--primary);
+  color: var(--primary-text);
+  font-weight: 600;
+}
+
+.fx-tl__pill:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.fx-tl__pill-range {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.fx-tl__pill-edit {
+  margin-left: 2px;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.fx-tl__pill-edit:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.fx-tl__num-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.fx-tl__num-input {
+  width: 56px;
+}
+
+.fx-frame--outside {
+  opacity: 0.35;
+}
+
+.fx-frame__dur {
+  position: absolute;
+  left: 3px;
+  top: 3px;
+  z-index: 3;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  border: 1px solid var(--border-strong);
+  color: var(--primary-text);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  line-height: 14px;
+  pointer-events: none;
+}
+
+/* ---------- Wave 12: カスタム cubic-bezier イージング ---------- */
+
+.fx-ease-popover {
+  width: 304px;
+  padding: 6px;
+}
+
+.fx-ease-custom {
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fx-ease-custom__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.fx-ease-custom__head svg {
+  flex: none;
+  fill: none;
+  stroke: var(--primary);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.fx-ease-custom__inputs {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+.fx-ease-custom__cell {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.fx-ease-custom__cell input {
+  width: 100%;
+  height: 24px;
+  padding: 0 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  box-sizing: border-box;
+}
+
+/* ---------- Wave 12: 式オートコンプリート＆ライブ診断 ---------- */
+
+.fx-expr-box {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.fx-expr-ac {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: var(--z-popover, 40);
+  margin-top: 2px;
+  padding: 4px;
+  background: var(--surface-raised);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+  display: flex;
+  flex-direction: column;
+  max-height: 210px;
+  overflow-y: auto;
+}
+
+.fx-expr-ac__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.fx-expr-ac__item--active,
+.fx-expr-ac__item:hover {
+  background: color-mix(in srgb, var(--primary) 16%, transparent);
+}
+
+.fx-expr-ac__label {
+  font-weight: 600;
+  color: var(--primary-text);
+  white-space: nowrap;
+}
+
+.fx-expr-ac__hint {
+  font-size: 11px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fx-expr-err {
+  margin: 0;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+
+/* ---------- Wave 12: ミニマップ＆ノード負荷プロファイラ ---------- */
+
+.fx-graph .react-flow__minimap.fx-minimap {
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+  margin: 12px;
+}
+
+.fx-graph .react-flow__minimap.fx-minimap .react-flow__minimap-node {
+  fill: var(--border-strong);
+  stroke: none;
+}
+
+.fx-graph .react-flow__minimap.fx-minimap .react-flow__minimap-mask {
+  fill: color-mix(in srgb, var(--bg) 65%, transparent);
+}
+
+.fx-node__prof {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 18px;
+  padding: 0 8px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-subtle);
+  border-bottom-left-radius: calc(var(--radius-md) - 1px);
+  border-bottom-right-radius: calc(var(--radius-md) - 1px);
+  overflow: hidden;
+}
+
+.fx-node__prof-bar {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  opacity: 0.25;
+  pointer-events: none;
+}
+
+.fx-node__prof--cool .fx-node__prof-bar {
+  background: #3ec99a;
+}
+
+.fx-node__prof--warm .fx-node__prof-bar {
+  background: #f5a638;
+}
+
+.fx-node__prof--hot .fx-node__prof-bar {
+  background: #ef4444;
+  opacity: 0.35;
+}
+
+.fx-node__prof-ms {
+  position: relative;
+  z-index: 1;
+  font-size: 10px;
+  line-height: 16px;
+  color: var(--text);
+}
+
+.fx-node__prof--hot .fx-node__prof-ms {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+/* ---------- Wave 13: 色覚シミュレート・パレットバー・バリアントマトリクス・ノード整列 ---------- */
+
+.fx-cvd-defs {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.fx-matrix {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  width: 100%;
+  height: 100%;
+  padding: 12px;
+  overflow: auto;
+  box-sizing: border-box;
+  align-content: center;
+}
+
+.fx-matrix__cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  transition: border-color 0.12s ease;
+}
+
+.fx-matrix__cell:hover {
+  border-color: var(--primary);
+}
+
+.fx-matrix__cell--active {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 1px var(--primary);
+}
+
+.fx-matrix__stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  max-height: 240px;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: #0d111a;
+}
+
+.fx-matrix__cell[data-background="light"] .fx-matrix__stage {
+  background: #eff2f7;
+}
+
+.fx-matrix__cell[data-background="checker"] .fx-matrix__stage {
+  background-image:
+    linear-gradient(45deg, #2a303c 25%, transparent 25%),
+    linear-gradient(-45deg, #2a303c 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #2a303c 75%),
+    linear-gradient(-45deg, transparent 75%, #2a303c 75%);
+  background-size: 14px 14px;
+  background-position: 0 0, 0 7px, 7px -7px, -7px 0;
+  background-color: #3a4152;
+}
+
+.fx-matrix__canvas {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  image-rendering: pixelated;
+}
+
+.fx-matrix__label {
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.fx-palette-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-subtle);
+  overflow-x: auto;
+}
+
+.fx-palette-bar__title {
+  flex: none;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.fx-palette-bar__list {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+
+.fx-palette-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 7px 0 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.fx-palette-chip:hover {
+  border-color: var(--primary);
+}
+
+.fx-palette-chip__dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1px solid rgba(128, 128, 128, 0.4);
+  flex: none;
+}
+
+.fx-align-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-subtle);
+}
+
+.fx-align-bar__label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin-right: 4px;
 }

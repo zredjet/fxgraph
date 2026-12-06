@@ -5,7 +5,7 @@
 // つまんでいる間は、画面とプレビューだけを変え（preview）、指を離した時に、ファイルへ 1 回で書く（commit）。
 
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import type { CompiledCanvas, EaseName, FrameTime, JsonObject, JsonValue, ParamDef } from "@fxgraph/core";
+import { formatEaseSpec, isCubicBezierEase, type CompiledCanvas, type CubicBezierEase, type EaseSpec, type FrameTime, type JsonObject, type JsonValue, type ParamDef } from "@fxgraph/core";
 import { Icon } from "../aizome/components";
 import {
   EASE_MENU,
@@ -823,12 +823,73 @@ export function EaseField({
   /** 読み上げる名前。 */
   name: string;
   /** 今の動き。選べないとき（最後のキー）は null。 */
-  value: string | null;
+  value: EaseSpec | null;
   disabled?: boolean;
   fieldClassName?: string;
-  onChange: (ease: EaseName) => void;
+  onChange: (ease: EaseSpec) => void;
 }): ReactNode {
   const layer = useLayer();
+  const isCustom = value !== null && isCubicBezierEase(value);
+  const initialBezier: [number, number, number, number] = isCustom ? [value[0], value[1], value[2], value[3]] : [0.22, 1, 0.36, 1];
+  const [bezier, setBezier] = useState<[number, number, number, number]>(initialBezier);
+  const [bezierDraft, setBezierDraft] = useState<[string, string, string, string]>([
+    String(initialBezier[0]),
+    String(initialBezier[1]),
+    String(initialBezier[2]),
+    String(initialBezier[3]),
+  ]);
+  const display = value === null ? "—" : formatEaseSpec(value);
+
+  useEffect(() => {
+    if (value !== null && isCubicBezierEase(value)) {
+      setBezier([value[0], value[1], value[2], value[3]]);
+      setBezierDraft([String(value[0]), String(value[1]), String(value[2]), String(value[3])]);
+    }
+  }, [value]);
+
+  const openMenu = (): void => {
+    if (!layer.open && value !== null && isCubicBezierEase(value)) {
+      setBezier([value[0], value[1], value[2], value[3]]);
+      setBezierDraft([String(value[0]), String(value[1]), String(value[2]), String(value[3])]);
+    }
+    layer.setOpen(!layer.open);
+  };
+
+  const clampBezierAxis = (idx: number, rawNum: number): number => {
+    const clamped = idx === 0 || idx === 2 ? Math.max(0, Math.min(1, rawNum)) : Math.max(-3, Math.min(4, rawNum));
+    return Number(clamped.toFixed(2));
+  };
+
+  const onBezierDraftChange = (idx: number, text: string): void => {
+    setBezierDraft((prev) => {
+      const next: [string, string, string, string] = [...prev];
+      next[idx] = text;
+      return next;
+    });
+    const trimmed = text.trim();
+    if (trimmed === "" || trimmed === "-" || trimmed === "." || trimmed === "-.") return;
+    const rawNum = Number(trimmed);
+    if (!Number.isFinite(rawNum)) return;
+    setBezier((prev) => {
+      const next: [number, number, number, number] = [...prev];
+      next[idx] = clampBezierAxis(idx, rawNum);
+      return next;
+    });
+  };
+
+  const applyBezier = (): void => {
+    const resolved: [number, number, number, number] = [bezier[0], bezier[1], bezier[2], bezier[3]];
+    for (let i = 0; i < 4; i++) {
+      const trimmed = bezierDraft[i]!.trim();
+      const parsed = trimmed === "" ? Number.NaN : Number(trimmed);
+      if (Number.isFinite(parsed)) resolved[i] = clampBezierAxis(i, parsed);
+    }
+    setBezier(resolved);
+    setBezierDraft([String(resolved[0]), String(resolved[1]), String(resolved[2]), String(resolved[3])]);
+    onChange(resolved);
+    layer.setOpen(false);
+  };
+
   return (
     <div className={fieldClassName ? `az-field ${fieldClassName}` : "az-field"}>
       {label && <span className="az-field__label">{label}</span>}
@@ -836,36 +897,70 @@ export function EaseField({
         ref={layer.setAnchor}
         type="button"
         className="fx-ease"
-        aria-label={value === null ? name : `${name}（${value}）`}
+        aria-label={value === null ? name : `${name}（${display}）`}
         aria-haspopup="menu"
         aria-expanded={layer.open}
         disabled={disabled || value === null}
-        onClick={() => layer.setOpen(!layer.open)}
+        onClick={openMenu}
       >
-        <span className="fx-ease__name">{value ?? "—"}</span>
+        <span className="fx-ease__name">{display}</span>
         <Icon name="chevron-down" size={16} />
       </button>
       {layer.open && (
         <Layer anchor={layer.anchor} align="end" onClose={() => layer.setOpen(false)}>
-          <div className="fx-menu fx-ease-menu" role="menu" aria-label={name}>
-            {EASE_MENU.map((item) => (
-              <button
-                key={item}
-                type="button"
-                className="fx-menu__item fx-ease-menu__item"
-                role="menuitemradio"
-                aria-checked={item === value}
-                onClick={() => {
-                  if (item !== value) onChange(item);
-                  layer.setOpen(false);
-                }}
-              >
-                <svg width={40} height={24} viewBox="0 0 40 24" aria-hidden="true">
-                  <path d={easeIconPath(item)} />
+          <div className="fx-menu fx-ease-popover" role="menu" aria-label={name}>
+            <div className="fx-ease-menu">
+              {EASE_MENU.map((item) => (
+                <button
+                  key={item}
+                  type="button"
+                  className="fx-menu__item fx-ease-menu__item"
+                  role="menuitemradio"
+                  aria-checked={item === value}
+                  onClick={() => {
+                    if (item !== value) onChange(item);
+                    layer.setOpen(false);
+                  }}
+                >
+                  <svg width={40} height={24} viewBox="0 -5 40 30" aria-hidden="true">
+                    <path d={easeIconPath(item)} />
+                  </svg>
+                  {item}
+                </button>
+              ))}
+            </div>
+            <div className="fx-ease-custom">
+              <div className="fx-ease-custom__head">
+                <svg width={40} height={24} viewBox="0 -5 40 30" aria-hidden="true">
+                  <path d={easeIconPath(bezier as CubicBezierEase)} />
                 </svg>
-                {item}
-              </button>
-            ))}
+                <span className="fx-caption">カスタム曲線 (cubic-bezier)</span>
+              </div>
+              <div className="fx-ease-custom__inputs">
+                {(["x1", "y1", "x2", "y2"] as const).map((axis, idx) => (
+                  <label key={axis} className="fx-ease-custom__cell">
+                    <span>{axis}</span>
+                    <input
+                      type="number"
+                      step={0.05}
+                      min={idx === 0 || idx === 2 ? 0 : -3}
+                      max={idx === 0 || idx === 2 ? 1 : 4}
+                      value={bezierDraft[idx]}
+                      aria-label={`カスタム曲線 ${axis}`}
+                      onChange={(e) => onBezierDraftChange(idx, e.target.value)}
+                    />
+                  </label>
+                ))}
+                <button
+                  type="button"
+                  className="fx-tl__add-event"
+                  data-testid="ease-bezier-apply"
+                  onClick={applyBezier}
+                >
+                  適用
+                </button>
+              </div>
+            </div>
           </div>
         </Layer>
       )}

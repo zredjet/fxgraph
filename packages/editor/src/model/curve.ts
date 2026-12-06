@@ -1,7 +1,7 @@
 // トゥイーン、キー、式の動きを、曲線として描くための計算（SPEC 14.1「曲線の表示」）と、
 // 曲線の点をつまんで直すための計算（SPEC 14.3）。
 
-import { EASE_NAMES, ease, resolveParams, type CompiledCanvas, type CompiledNode, type EaseName, type FrameTime, type JsonObject, type JsonValue, type ResolvedValue } from "@fxgraph/core";
+import { EASE_NAMES, ease, isEaseSpec, resolveParams, type CompiledCanvas, type CompiledNode, type EaseName, type EaseSpec, type FrameTime, type JsonObject, type JsonValue, type ResolvedValue } from "@fxgraph/core";
 import { colorToHex } from "./values";
 
 /** 正規化時間 t での、式が使える時間。t からフレーム番号を逆算する（フレームの間の時刻も描くので、小数になる）。 */
@@ -243,21 +243,41 @@ export function plotPath(points: readonly (readonly [number, number])[], range: 
   return points.map(([t, value], index) => `${index === 0 ? "M" : "L"} ${round1(plotX(t, box))} ${round1(plotY(value, range, box))}`).join(" ");
 }
 
-/** 動きを選ぶメニューの並び。左の列が入り（in）、右の列が出（out）になる（設計キャンバスの絵と同じ）。 */
-export const EASE_MENU: readonly EaseName[] = ["linear", "step", "inQuad", "outQuad", "inCubic", "outCubic", "inExpo", "outExpo", "inOutQuad", "inOutCubic"];
+/** 動きを選ぶメニューの並び。左の列が入り（in）、右の列が出（out）になる（15 種類）。 */
+export const EASE_MENU: readonly EaseName[] = [
+  "linear",
+  "step",
+  "inQuad",
+  "outQuad",
+  "inCubic",
+  "outCubic",
+  "inExpo",
+  "outExpo",
+  "inOutQuad",
+  "inOutCubic",
+  "inBack",
+  "outBack",
+  "outElastic",
+  "outBounce",
+  "spring",
+];
 
 /** 動きの形を、40×24 の絵にする（メニューに出す）。 */
-export function easeIconPath(name: EaseName): string {
-  if (name === "step") return "M 3 21 L 37 21 L 37 3";
-  const steps = name === "linear" ? 1 : 24;
+export function easeIconPath(spec: EaseSpec): string {
+  if (spec === "step") return "M 3 21 L 37 21 L 37 3";
+  const steps = spec === "linear" ? 1 : 36;
   return Array.from({ length: steps + 1 }, (_, index) => {
     const u = index / steps;
-    return `${index === 0 ? "M" : "L"} ${round1(3 + 34 * u)} ${round1(21 - 18 * ease(name, u))}`;
+    return `${index === 0 ? "M" : "L"} ${round1(3 + 34 * u)} ${round1(21 - 18 * ease(spec, u))}`;
   }).join(" ");
 }
 
 export function isEaseName(value: unknown): value is EaseName {
   return typeof value === "string" && (EASE_NAMES as readonly string[]).includes(value);
+}
+
+export function isEaseValue(value: unknown): value is EaseSpec {
+  return isEaseSpec(value as JsonValue | undefined);
 }
 
 // ---- キーの並びを書き換える ----
@@ -289,7 +309,7 @@ export function insertKey(keys: readonly RawKey[], times: readonly number[], tim
   let index = 0;
   while (index < times.length && times[index]! < time) index++;
   const before = keys[index - 1];
-  const inherited = before && index < keys.length && typeof before[2] === "string" ? [before[2]] : [];
+  const inherited = before && index < keys.length && before[2] !== undefined && isEaseValue(before[2]) ? [before[2]] : [];
   const next = keys.map((key) => [...key]);
   next.splice(index, 0, [time, value, ...inherited]);
   return { keys: next, index, added: true };

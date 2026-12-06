@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "description": "スプライト・CRT ブラウン管加工。走査線・色ずれ・微細な明滅を重ねるレトロ／サイバー演出",
+  "canvas": { "size": [24, 24], "frames": 10, "fps": 16, "loop": true },
+  "params": {
+    "scanlines": { "type": "number", "value": 0.45, "min": 0, "max": 1, "label": "走査線の強さ" },
+    "chromatic": { "type": "number", "value": 1.2, "min": 0, "max": 4, "label": "RGB ずれ（px）" }
+  },
+  "nodes": {
+    "sprite": { "type": "image.load", "path": "assets/slime.png" },
+    "crt": {
+      "type": "filter.crt",
+      "in": "sprite",
+      "scanlines": "$scanlines",
+      "lineDensity": 1.0,
+      "curvature": 0.06,
+      "chromatic": "$chromatic",
+      "vignette": 0.12,
+      "flicker": 0.1,
+      "phase": "t"
+    },
+    "out": { "type": "output.spritesheet", "in": "crt" }
+  }
+}

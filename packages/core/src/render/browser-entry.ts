@@ -43,6 +43,7 @@ const api: BrowserApi = {
       // 画像はここでは読めないので、Node 側が読んで渡したものだけを使う。
       const { graph, issues } = compileGraph(json, registry, {
         ...(options.node !== undefined ? { target: options.node } : {}),
+        ...(options.disabledNodes && options.disabledNodes.length > 0 ? { disabledNodes: new Set(options.disabledNodes) } : {}),
         image: (path) => images.get(path) ?? { error: `画像 "${path}" が、レンダラに渡されていません。` },
       });
       if (!graph) {
@@ -55,6 +56,8 @@ const api: BrowserApi = {
         width: graph.canvas.width,
         height: graph.canvas.height,
         frames: graph.canvas.frames,
+        hasBack: graph.backSource !== null,
+        hasNormal: graph.normalSource !== null,
         renderer: renderer.rendererName,
         floatTargets: renderer.floatTargets,
       };
@@ -64,6 +67,42 @@ const api: BrowserApi = {
     return guard(() => {
       if (!renderer) throw new RenderError("E_RENDER", "グラフを開く前に描画しようとしました。");
       return toBase64(renderer.renderFrame(frame));
+    });
+  },
+  renderLayers(frame) {
+    return guard(() => {
+      if (!renderer) throw new RenderError("E_RENDER", "グラフを開く前に描画しようとしました。");
+      const layers = renderer.renderLayers(frame);
+      return {
+        front: toBase64(layers.front),
+        back: layers.back ? toBase64(layers.back) : null,
+        normal: layers.normal ? toBase64(layers.normal) : null,
+      };
+    });
+  },
+  renderNode(frame, nodeId) {
+    return guard(() => {
+      if (!renderer) throw new RenderError("E_RENDER", "グラフを開く前に描画しようとしました。");
+      const pixels = renderer.renderNode(frame, nodeId);
+      return pixels ? toBase64(pixels) : null;
+    });
+  },
+  encodeWebp(rgbaBase64, width, height, quality = 0.95) {
+    return guard(() => {
+      const rgba = fromBase64(rgbaBase64);
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new RenderError("E_RENDER", "WebP エンコード用の 2D コンテキストを作れませんでした。");
+      const copy = new Uint8ClampedArray(rgba.length);
+      copy.set(rgba);
+      ctx.putImageData(new ImageData(copy, width, height), 0, 0);
+      const url = canvas.toDataURL("image/webp", quality);
+      if (!url.startsWith("data:image/webp;base64,")) {
+        throw new RenderError("E_RENDER", "この環境では WebP エンコードに対応していません。");
+      }
+      return url.slice("data:image/webp;base64,".length);
     });
   },
   close() {

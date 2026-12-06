@@ -1,0 +1,118 @@
+{
+  "version": 1,
+  "description": "再利用できる共通部品ライブラリ。`fxgraph part list` / `fxgraph part import` で別グラフへ取り込んで使う",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 24, "loop": false },
+  "params": {
+    "color": { "type": "color", "value": "#ff9e3d", "label": "主色" }
+  },
+  "parts": {
+    "glowCore": {
+      "label": "発光コア",
+      "comment": "中心から膨らんで消える柔らかい光の芯。ヒット・爆発・詠唱の核にそのまま使える",
+      "params": {
+        "radius": { "type": "number", "value": 0.2, "min": 0.05, "max": 0.4, "label": "最大半径" },
+        "softness": { "type": "number", "value": 0.12, "min": 0.01, "max": 0.3, "label": "ぼかし幅" }
+      },
+      "nodes": {
+        "ball": {
+          "type": "shape.circle",
+          "center": [0.5, 0.5],
+          "radius": { "keys": [[0, 0], [0.22, "$radius", "outBack"], [1, 0, "inCubic"]] },
+          "softness": "$softness"
+        },
+        "ramp": {
+          "type": "color.ramp",
+          "in": "ball",
+          "stops": [[0, "#00000000"], [0.35, "$color"], [0.85, "lighten($color, 0.55)"], [1, "#ffffff"]]
+        }
+      },
+      "out": "ramp"
+    },
+    "shockRing": {
+      "label": "衝撃波リング",
+      "comment": "細くなりながら外へ広がって消える衝撃波の輪",
+      "params": {
+        "maxRadius": { "type": "number", "value": 0.34, "min": 0.12, "max": 0.44, "label": "最終半径" },
+        "thickness": { "type": "number", "value": 0.05, "min": 0.01, "max": 0.15, "label": "初期の太さ" }
+      },
+      "nodes": {
+        "ring": {
+          "type": "shape.ring",
+          "center": [0.5, 0.5],
+          "radius": { "from": 0.05, "to": "$maxRadius", "ease": "outCubic" },
+          "width": { "from": "$thickness", "to": 0.006, "ease": "outQuad" },
+          "softness": 0.012
+        },
+        "fade": { "type": "color.opacity", "in": "ring", "opacity": { "keys": [[0, 0], [0.12, 1, "outQuad"], [0.85, 0.3, "linear"], [1, 0, "inQuad"]] } },
+        "tint": { "type": "color.fill", "in": "fade", "color": "$color" }
+      },
+      "out": "tint"
+    },
+    "bloomFinish": {
+      "label": "ブルーム＋トーンマップ仕上げ",
+      "comment": "入力へ多段ブルームと ACES トーンマップを掛けて、白飛びしない鮮やかな発光に仕上げる",
+      "inputs": ["in"],
+      "params": {
+        "strength": { "type": "number", "value": 1.0, "min": 0.2, "max": 2.5, "label": "ブルーム強さ" },
+        "exposure": { "type": "number", "value": 1.15, "min": 0.5, "max": 2.5, "label": "露出" }
+      },
+      "nodes": {
+        "bloom": {
+          "type": "filter.bloom",
+          "in": "in",
+          "threshold": 0.35,
+          "knee": 0.25,
+          "radiusPx": 12,
+          "levels": 4,
+          "strength": "$strength",
+          "tint": "$color",
+          "mode": "add"
+        },
+        "mapped": {
+          "type": "color.tonemap",
+          "in": "bloom",
+          "mode": "aces",
+          "exposure": "$exposure",
+          "saturation": 1.15
+        }
+      },
+      "out": "mapped"
+    },
+    "celShade": {
+      "label": "アニメ調ポスタライズ＋輪郭",
+      "comment": "入力を段階調（ポスタライズ）にして濃い輪郭線を付けるセル調仕上げ",
+      "inputs": ["in"],
+      "params": {
+        "steps": { "type": "int", "value": 4, "min": 2, "max": 8, "label": "階調数" },
+        "outlinePx": { "type": "int", "value": 2, "min": 1, "max": 4, "label": "輪郭幅" }
+      },
+      "nodes": {
+        "post": { "type": "color.quantize", "in": "in", "levels": "$steps" },
+        "edged": { "type": "filter.outline", "in": "post", "widthPx": "$outlinePx", "color": "darken($color, 0.72)", "shape": "round" }
+      },
+      "out": "edged"
+    },
+    "silhouetteRim": {
+      "label": "シルエット発光リム",
+      "comment": "入力画像の輪郭を抽出し、主色で柔らかく発光させるオーラ部品",
+      "inputs": ["in"],
+      "params": {
+        "glowPx": { "type": "number", "value": 5, "min": 1, "max": 16, "label": "にじみ半径" }
+      },
+      "nodes": {
+        "rim": { "type": "filter.outline", "in": "in", "widthPx": 1, "color": "$color", "shape": "round" },
+        "glow": { "type": "filter.glow", "in": "rim", "radiusPx": "$glowPx", "strength": 0.9, "color": "$color", "mode": "behind" }
+      },
+      "out": "glow"
+    }
+  },
+  "nodes": {
+    "core": { "type": "part.glowCore" },
+    "cel": { "type": "part.celShade", "in": "core", "steps": 4, "outlinePx": 1 },
+    "rim": { "type": "part.silhouetteRim", "in": "cel", "glowPx": 4 },
+    "ring": { "type": "part.shockRing" },
+    "mix": { "type": "composite.layers", "in1": "ring", "in2": "rim", "mode": "add" },
+    "finish": { "type": "part.bloomFinish", "in": "mix" },
+    "out": { "type": "output.spritesheet", "in": "finish" }
+  }
+}

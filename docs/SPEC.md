@@ -66,6 +66,7 @@
 | `frames` | 必須 | フレーム数。1〜256 |
 | `fps` | `24` | 1〜60 の数値。再生速度のメタデータで、描画結果には影響しない |
 | `loop` | `false` | ループ素材なら `true`。時間の進み方が変わる（4 章） |
+| `anchor` | `[0.5, 0.5]` | 置く位置の基準点（UV、各 0〜1 の数値）。`[0.5, 0.5]` が中央、`[0.5, 0.85]` が足元など。書き出し時のアンカー・オフセットに反映する |
 
 `size` と `frames` が範囲内でも、スプライトシートの長辺が 8192px を超える組み合わせはエラーにする（`E_CANVAS`）。
 上限いっぱいの 2048×2048、256 フレームでは、シートが 32768px 四方、非圧縮で 4GiB になるため。
@@ -262,8 +263,8 @@ keys はキーフレーム。`[時刻, 値]` を時刻の昇順に並べる。`e
 { "keys": [[0, 0.05, "outExpo"], [0.3, 0.3, "linear"], [1, 0.35]] }
 ```
 
-時刻はどれも正規化時間 t（4 章）。`ease` の既定は `linear`。使える名前:
-`linear`、`inQuad`、`outQuad`、`inOutQuad`、`inCubic`、`outCubic`、`inOutCubic`、`inExpo`、`outExpo`、`step`（区間の終わりで切り替わる）。
+時刻はどれも正規化時間 t（4 章）。`ease` の既定は `linear`。使える名前（14 種類）:
+`linear`、`inQuad`、`outQuad`、`inOutQuad`、`inCubic`、`outCubic`、`inOutCubic`、`inExpo`、`outExpo`、`inBack`、`outBack`、`outElastic`、`outBounce`、`step`（区間の終わりで切り替わる）。
 
 細かい規則:
 
@@ -273,8 +274,8 @@ keys はキーフレーム。`[時刻, 値]` を時刻の昇順に並べる。`e
 - 最後のキーの 3 つ目に書いた ease は使わない（次のキーがないため）。
 - vec2 のキーは `[時刻, [x, y]]` と書く。
 - `from`、`to` と `keys` は同時に書けない。
-- color の補間は、gradient と同じくプリマルチプライドで行う。
-- どのイージングも 0〜1 の外へ出ない。そのため、範囲（`hardMin` など）の検査は `from`、`to`、各キーの値だけで足りる。
+- color の補間は、gradient と同じくプリマルチプライドで行う。`inBack`、`outBack`、`outElastic` のように 0〜1 の外へはみ出すイージングでは、数値・vec2 はそのままはみ出し、color の補間係数だけは 0〜1 に丸めてプリマルチプライドの不変条件（0 ≤ RGB ≤ A ≤ 1）を保つ。
+- 範囲（`hardMin` など）の静的検査は `from`、`to`、各キーの値で行う。
 
 ### 3.4 式
 
@@ -301,7 +302,7 @@ keys はキーフレーム。`[時刻, 値]` を時刻の昇順に並べる。`e
 | `$名前` | `number` か `int` の params |
 | 演算子 | `+`、`-`、`*`、`/`、かっこ、単項の `-` と `+`。`*` と `/` が先。同じ優先順位は左から |
 | 定数 | `PI`、`TAU`（2π） |
-| 関数 | `min`、`max`（引数は 2 個以上）、`clamp(x, 下限, 上限)`、`mix(a, b, 割合)`、`abs`、`sign`、`floor`、`ceil`、`round`、`fract`、`mod(x, 周期)`、`sqrt`、`pow(x, 指数)`、`sin`、`cos`（ラジアン）、`step(境界, x)`、`smoothstep(下端, 上端, x)` |
+| 関数 | `min`、`max`（引数は 2 個以上）、`clamp(x, 下限, 上限)`、`mix(a, b, 割合)`、`remap(x, 元下限, 元上限, 先下限, 先上限)`、`abs`、`sign`、`floor`、`ceil`、`round`、`fract`、`mod(x, 周期)`、`pingpong(x)`、`sqrt`、`pow(x, 指数)`、`sin`、`cos`、`atan2(y, x)`（ラジアン）、`step(境界, x)`、`smoothstep(下端, 上端, x)`、`hash(x)`（`floor(x)` からの決定的 0〜1 未満ハッシュ） |
 
 式には 2 種類ある。
 
@@ -589,7 +590,7 @@ export default defineNode({
 
 ## 8. ノードカタログ
 
-ノードは 34 個と、出力ノード 3 個。パラメータの一覧（型、既定、範囲、説明）は、ノード定義から生成する `docs/NODES.md` が正。
+ノードは 42 個と、出力ノード 3 個（計 45 個）。パラメータの一覧（型、既定、範囲、説明）は、ノード定義から生成する `docs/NODES.md` が正。
 この章には、8.1 に Phase 0 の 8 個のパラメータと式を、8.2 に Phase 1 で足したノードの式と決めた細部を、8.3 に出力ノードを、8.4 に Phase 1 の後で足した `particle.emit` を、8.5 に Phase 3 で足した、状態を持つノード 2 個を書く。
 
 ### 8.1 Phase 0（8 個）
@@ -611,7 +612,7 @@ Phase 1 で足したパラメータは、表の後に書いた。
 
 - `softness` は、リングの両縁と弧の端から内側へのぼかし幅。`width` の半分を超えると、中心線でも被覆率が 1 に届かず、全体が薄くなる。
 - 弧は `arcStart` から時計回りに `arcLength` 度。弧の端は、中心線に沿った長さで測ってぼかす。
-- `taper` は、弧に沿った位置 s（開始が 0、終わりが 1）に対して、太さを `width × (1 − taper × (1 − sin(πs)))` にする。1 で両端がとがり、中央が最も太い三日月形になる。全周（360）でも効き、開始角の位置が細くなる。
+- `taper` は、弧に沿った位置 s（開始が 0、終わりが 1）に対して太さを変える。`taperSide` が `both`（既定）なら `width × (1 − taper × (1 − sin(πs)))`（中央が最も太い三日月形）、`end` なら `width × (1 − taper × s)`、`start` なら `width × (1 − taper × (1 − s))`（頭が太く尾がとがる斬撃）。全周（360）でも効き、開始角の位置が細くなる。
 
 **noise.fbm** フラクタルノイズ。出力は不透明なグレースケール（0〜1）。
 
@@ -718,8 +719,10 @@ Phase 1 で足した `keepAlpha`（bool、既定 `false`）を `true` にする�
 | ノード | 出力 | 決めた細部 |
 |---|---|---|
 | `shape.rect` | 白い被覆率 | 角丸つきの長方形の符号つき距離を、`fx_edge` でぼかす。`cornerRadius` は、幅と高さの短いほうの半分で切り詰める。大きさは `width` と `height`（`size` は組み込みの uniform と重なるので使えない） |
-| `shape.polygon` | 白い被覆率 | 頂点の向きを基準に、角度を「頂点から辺の中央まで」のくさび形に折りたたみ、頂点と内側の点を結ぶ線分までの距離を求める。内側の点の半径は `radius × cos(π / sides) × (1 − star)`。`star` が 0 で正多角形、1 で中心まで細る。`rotate` が 0 のとき、頂点の 1 つが真上 |
-| `shape.line` | 白い被覆率 | 線分までの距離で描くので、両端は丸い。`taper` は `shape.ring` と同じ式（線分に沿った位置 s で、太さを `width × (1 − taper × (1 − sin(πs)))`） |
+| `shape.polygon` | 白い被覆率 | `jitter` が 0 のときは、頂点の向きを基準に角度を「頂点から辺の中央まで」のくさび形に折りたたみ、頂点と内側の点を結ぶ線分までの距離を求める。内側の点の半径は `radius × cos(π / sides) × (1 − star)`。`star` が 0 で正多角形、1 で中心まで細る。`rotate` が 0 のとき、頂点の 1 つが真上。`jitter > 0`（Wave 2）のときは、`seed` と頂点番号の整数ハッシュで頂点ごとの角度（半区間の 7 割以内、自己交差しない）と半径（最大 55% 縮小）をばらつかせ、全辺の距離と内外判定から厳密な符号つき距離を求める |
+| `shape.line` | 白い被覆率 | 線分までの距離で描くので、両端は丸い。`taper` と `taperSide`（`both` / `end` / `start`）は `shape.ring` と同じ式 |
+| `shape.bolt` | 白い被覆率 | Wave 2 で追加。`start` と `end` を結ぶ `segments` 区間（2〜32）の折れ線。始点と終点は固定し、途中の頂点を `seed` と `evolve`（整数部分と小数部分で補間）の整数ハッシュで垂直方向に `jag` までずらす。区間ごとのカプセル距離と `taper`（`taperSide` は `both` / `end` / `start`）から最大内側距離を採る |
+| `shape.curve` | 白い被覆率 | Wave 4 で追加。`start`・`control1`・`control2`・`end` の 3 次ベジェ曲線を、`trimStart`〜`trimEnd` の区間で 32 分割した線分列との距離から描く。`taper` と `taperSide`（`both` / `end` / `start`）は描画区間に沿った位置に対して効く |
 | `gradient.linear` | グレースケール | `start` で 0、`end` で 1。値は、短辺を 1.0 とする座標での射影。`wrap` は外側の扱い（`clamp`、`repeat`、`mirror`） |
 | `gradient.radial` | グレースケール | 中心で 0、`radius` で 1。直線的に変わる |
 | `gradient.angular` | グレースケール | `rotate` の向きで 0、時計回りに 1 周して 1。`repeat` で繰り返す。`mirror` は 0→1→0 と折り返して、段差をなくす |
@@ -734,6 +737,10 @@ Phase 1 で足した `keepAlpha`（bool、既定 `false`）を `true` にする�
 | `transform.radial` | 複製 i を、`rotate + spread ÷ count × (i + angleJitter × (乱数 − 0.5))` だけ回し、中心から見て `1 − scaleJitter × 乱数` 倍にして重ねる。乱数は `seed` と i の整数ハッシュ。`mode` は複製どうしの重ね方（`normal`、`add`、`max`）。複製は 64 個まで |
 | `transform.tile` | `UV × (columns, rows) − offset` の小数部分で、元の画像を読む。`mirror` は、奇数番目のコマを反転する |
 | `distort.polar` | 出力の位置を極座標にして、元の画像を読む。横は `(角度 − rotate) ÷ 360 × repeat`（繰り返しで読む）、縦は `(radius − 距離) ÷ (radius − innerRadius)`（上端が外周）。縦が 0〜1 の外なら透明 |
+| `distort.swirl` | Wave 2 で追加。`center` からの距離 r が `radius` 未満の画素を、`angle × (1 − r ÷ radius)^falloff` 度だけ時計回りへねじる（元の画像を逆向きに回して読む）。`radius` 以上はそのまま、元の位置がキャンバスの外なら透明 |
+| `distort.pinch` | Wave 4 で追加。`center` からの正規化半径 `rn = r ÷ radius` に対し、膨張（`strength > 0`）は単調増加写像 `rn × exp(−1.5 × |strength| × (1 − rn)^falloff)` で内側を読み、収縮（`strength < 0`）はその厳密な逆写像を二分探索で求めて外側を読む。`radius` 以上はそのまま |
+| `distort.wave` | Wave 4 で追加。`linear` は `angle` 方向へ進む正弦波で垂直方向に `amplitude × sin(2π(位置·向き × frequency − phase))` ずらす。`ripple` は `center` からの同心円波で放射方向にずらす。`phase` が 1 進むと波 1 周期分で元に戻る |
+| `distort.perspective` | Wave 4 で追加。`pivot` を中心に平面を上下（`tiltX`）・左右（`tiltY`）に傾け、カメラ距離 `fov` からの透視投影の逆写像（レイと傾けた平面の交点）で元の画像を読む。地平線の奥や範囲外は透明 |
 
 **フィルタ**
 
@@ -744,6 +751,8 @@ Phase 1 で足した `keepAlpha`（bool、既定 `false`）を `true` にする�
 | `filter.threshold` | 出力は白い被覆率。スカラー値が `level` 以上で 1。`softness` が正なら、`level ± softness ÷ 2` の間を `smoothstep` でつなぐ |
 | `filter.dissolve` | 模様の値 m（`map` のスカラー値。つないでいなければ、内蔵のノイズ `fx_fbm(位置 × scale, 4, seed)`）と、しきい値 `mix(−softness, 1, amount)` を比べ、残す割合を `smoothstep(しきい値, しきい値 + softness, m)` にする。`amount` が 0 で全部残り、1 で全部消える。`edgeWidth` が正なら、しきい値のすぐ上の `edgeWidth` の幅を `edgeColor` に染める |
 | `filter.pixelate` | `sizePx` 四方のます目の中央に最も近い画素 1 つの色で、ます目を塗る（`texelFetch`） |
+| `filter.chromatic` | Wave 4 で追加。R を `−shift`、G をそのまま、B を `+shift` の位置から読み、アルファは `max(r.a, g.a, b.a)` にする。`linear` は `angle` 方向に `amount`、`radial` は `center` から外向きに `(位置 − center) × 2 × amount` ずらす |
+| `filter.shade` | Wave 4 で追加。2 パス。1 パス目で `in` を半径 `bevelPx` でガウスぼかしして高さ場（`alpha` または `luminance`）を作り、2 パス目で中心差分勾配から法線 `normalize(−dx × gain, −dy × gain, 1)`（`gain = bevelPx × 2.5 × strength`）を求め、`lightAngle` との内積で `highlightColor` / `shadowColor` を混ぜる。`steps >= 2` なら滑らかな帯境界付きの段階セル塗りに丸める。元のアルファを保つ |
 
 **色**
 
@@ -778,19 +787,22 @@ Phase 1 で足した `keepAlpha`（bool、既定 `false`）を `true` にする�
 
 ### 8.3 出力ノード
 
-出力ノードは描画をしない。`in` の画像を、どの形式で書き出すかを決める。パラメータはどれも定数（アニメーション不可）。
+出力ノードは描画をしない。`in` の画像を、どの形式で書き出すかを決める。任意入力 `back` をつなぐと、キャラクターの後ろに敷く「奥の層（`back`）」と手前に重ねる「手前の層（`in`）」の 2 層を同時に書き出せる（11 章）。複数の出力ノードがあるときは、`in` と `back` のどちらもすべての出力ノードで一致していなければならない（`E_OUTPUT`）。共通の上流ノードはフレームごとに 1 回だけ評価される。パラメータはどれも定数（アニメーション不可）。
 複数のエンジンで使えるように、並べ方とアルファの形式を、ここで選べるようにしてある。エンジンごとの取り込み形式（Godot 4、Phaser、PixiJS）は、出力ノードではなく、`render --export` の引数で選ぶ（14.6）。
 
 **output.spritesheet** 全フレームを 1 枚に並べた PNG と、メタデータの JSON（11 章）。
 
 | 名前 | 型 | 既定 | 内容 |
 |---|---|---|---|
-| `in` | image | 必須 | 出力する画像 |
+| `in` | image | 必須 | 出力する画像（2 層出力のときは手前の絵） |
+| `back` | image | 任意 | 奥の絵（任意）。キャラクターの後ろに敷く層を同時に書き出すときにつなぐ |
 | `columns` | int | `0` | 列数。0 は自動（フレーム数の平方根の切り上げ）。フレーム数以上で横 1 列、1 で縦 1 列。厳密 0 以上 |
 | `paddingPx` | int | `0` | フレーム間の余白（px）。厳密 0 以上 |
 | `marginPx` | int | `0` | 外周の余白（px）。厳密 0 以上 |
 | `scale` | int | `1` | フレームを整数倍に拡大する（最近傍）。厳密 1〜16 |
 | `premultiplied` | bool | `false` | 乗算済みアルファ（プリマルチプライド）で書き出す。色に、その画素のアルファを掛ける |
+| `additive` | bool | `false` | 加算合成用（黒背景、アルファなし）。透明な背景を黒に焼き込んだ不透明な PNG として書き出す |
+| `trim` | bool | `false` | 余白の切り詰め（トリミング）。フレームごとの透明（加算合成用では黒）な余白を削って棚詰めし、元の位置をメタデータへ記録する |
 | `powerOfTwo` | bool | `false` | シートの幅と高さを、それぞれ 2 のべき乗に切り上げる |
 
 - フレーム数より多い `columns` は、フレーム数に切り詰める。
@@ -807,16 +819,19 @@ Phase 1 で足した `keepAlpha`（bool、既定 `false`）を `true` にする�
 | 名前 | 型 | 既定 | 内容 |
 |---|---|---|---|
 | `in` | image | 必須 | 出力する画像 |
+| `back` | image | 任意 | 奥の絵（任意）。つなぐと `-front` / `-back` に分けて書き出す |
 | `digits` | int | `0` | 番号の桁数。0 は自動（2 桁。最後の番号が 100 以上なら 3 桁）。厳密 0〜6 |
 | `startIndex` | int | `0` | 最初のフレームの番号。厳密 0 以上 |
 | `scale` | int | `1` | 整数倍に拡大する。厳密 1〜16 |
 | `premultiplied` | bool | `false` | 乗算済みアルファ（プリマルチプライド）で書き出す。`output.spritesheet` と同じ |
+| `additive` | bool | `false` | 加算合成用（黒背景、アルファなし）で書き出す。`output.spritesheet` と同じ |
 
 **output.gif** 確認用のアニメーション GIF（11 章）。
 
 | 名前 | 型 | 既定 | 内容 |
 |---|---|---|---|
 | `in` | image | 必須 | 出力する画像 |
+| `back` | image | 任意 | 奥の絵（任意）。つなぐと `back` の上に `in` を重ねた 1 本の GIF にする |
 | `scale` | int | `2` | 整数倍に拡大する。厳密 1〜8 |
 | `background` | color | `"#202228"` | 背景色。この色に重ねて、不透明な GIF にする。アルファが 0.5 未満の色（`#00000000` など）なら、透明な GIF |
 | `repeat` | bool | `true` | 繰り返し再生する |
@@ -840,8 +855,8 @@ Phase 1 の検証の後で足した。パラメータの一覧は `docs/NODES.md
 | 項目 | 式 |
 |---|---|
 | 出る時刻 b | `start + 幅 × (i + r − r0) ÷ count`。r0 は粒 0 の r。粒 0 は t = `start` ちょうどに出る。`start` 以上、`start + 幅` 未満。幅は、下の「時間の規則」 |
-| 出る位置 | `origin + ((横, r) − 0.5) × area`。短辺を 1.0 とする座標 |
-| 飛ぶ向き | `direction + spread × (回 − 0.5)`。度。0 が右、時計回りが正（5 章） |
+| 出る位置 | `emitShape` が `rect`（既定）なら `origin + ((横, r) − 0.5) × area`、`ring` なら楕円周 `origin + (cos(2π×横), sin(2π×横)) × area × 0.5`、`circle` なら楕円内側 `origin + (cos(2π×横), sin(2π×横)) × √r × area × 0.5`。短辺を 1.0 とする座標 |
+| 飛ぶ向き | `radial` が `true` なら中心から出る位置への角度を基準に足し、`direction + spread × (回 − 0.5)`。度。0 が右、時計回りが正（5 章） |
 | 飛ぶ距離 | `distance × (1 − distanceJitter × r)` |
 | 大きさの倍率 | `1 − scaleJitter × r` |
 
@@ -854,8 +869,10 @@ v(i) は、i の桁を逆順にして小数にした値（van der Corput 列。�
 | 項目 | 式 |
 |---|---|
 | 位置 | `出る位置 + 向きの単位ベクトル × 飛ぶ距離 × ease(a)`。`ease` は、3.3 のイージングと同じ式（`step` を除く 9 つ） |
-| 大きさ | `mix(scaleStart, scaleEnd, a) × 大きさの倍率`。0 以下なら描かない |
-| 不透明度 | `min(a ÷ fadeIn, (1 − a) ÷ fadeOut, 1)`。`fadeIn`、`fadeOut` が 0 なら、その側は 1 |
+| 大きさ | `(mix(scaleStart, scaleEnd, a) + scalePeak × sin(π × a)) × 大きさの倍率`。0 以下なら描かない |
+| 不透明度 | `min(a ÷ fadeIn, (1 − a) ÷ fadeOut, 1) × またたき`。`fadeIn`、`fadeOut` が 0 なら、その側は 1。またたきは `1 − twinkle × 0.5 × (1 − cos(2π × (2a + 位相)))`（位相は粒ごとの乱数） |
+| 寿命色・色相・明度 | まず `colorOverLife` のグラデーションの位置 a の色（プリマルチプライド）を乗算する（既定は白のまま）。次に `hueJitter > 0` なら粒ごとに `−hueJitter〜＋hueJitter` 度だけ色相をずらし、`valueJitter > 0` なら明度（RGB）を `1 − valueJitter × r` 倍にする（アルファは変えない） |
+| 端フェード | `edgeFade > 0` なら、キャンバスの最外周 1px の中心からの距離 d に対し、`smoothstep(0, edgeFade, d)` を出力に掛けて端切れを防ぐ |
 
 時間の規則（決定）:
 
@@ -892,16 +909,29 @@ Phase 3 で足した。前のフレームの自分の結果から、今のフレ
   乱流の流れは、1 回の実行（ふつうは 1 フレーム）を 4 つに区切り、区切りごとに、その始まりの位置での流れ × δ を足す（δ は、区切り 1 つの時間）。
 - 乱流は、渦を巻く流れ。3 次元の勾配ノイズ n（位置 × `turbulenceScale`、時刻 × 2）を高さと見て、等高線に沿って流す（流れ = `turbulence` × (∂n/∂y, −∂n/∂x)）。
   湧き出しも吸い込みもない流れなので、粒が 1 か所に集まり続けない。流れの模様は、t が 1 進む間に、2 つ分変わる。ループ素材では、ノイズの時間の軸を周期 2 にして、1 周で元に戻す。
+- 引力、回転力、地面バウンド（Wave 1、2026-12-05）。
+  - `vortex`（度）は、`attractor` を中心に粒の位置と速さを厳密に回転させる（半径がずれない）。正で時計回り。進む向き（`heading`）には接線速度も含める。
+  - `attract`（加速度）は、`attractor` へ向かう向きに `attract × (中心 − 位置) ÷ hypot(中心 − 位置, 0.02)` を中点法で加速度へ足す（中心付近で発散しない）。正で引き寄せ、負で外へ弾く。
+  - `bounce`（0〜1）が正のとき、粒が `floorY`（UV の y）より下へ落ちると上へ跳ね返す（縦の速さを `−bounce` 倍、横の速さを `0.5 + 0.5 × bounce` 倍。微小な跳ね返りは床に落ち着かせる）。
+- 大きさ・またたき・色相と明度のばらつき・端フェード（Wave 1、2026-12-05）。`scalePeak`、`twinkle`、`hueJitter`、`valueJitter`、`edgeFade` の式は `particle.emit`（8.4）と同じ。粒ごとの色相のずれと明度は、数値の表の 2 行目の 3・4 成分に入れてシェーダーへ渡す。
+- サブエミッタ（Wave 3、2026-12-05）。`subCount > 0` のとき、親粒の発火イベントから子粒（親とは別に最大 256 個）を出す。
+  - 発火のきっかけ（`subTrigger`）: `death`（親粒の寿命が尽きた正確な時刻・位置）、`floor`（親粒が `floorY` に当たった補間時刻・位置。親粒はそこで消える）、`bounce`（`bounce > 0` で十分な速さで床へ跳ね返った時刻・位置。1 親あたり最大 3 回、親粒は跳ね続ける）。
+  - 子粒の絵は任意入力 `subIn`（未接続なら `in`）。親粒と子粒はそれぞれ最大 256 個の別パスで描き、`mode` で重ねる（子粒がないときは 1 パス）。
+  - 子粒の乱数は親粒の番号・発火回数・子番号・`seed` から作り、ループ素材の周番号に依らないため、ループ素材でも継ぎ目がつながる。非ループ素材では子粒の寿命を `min(subLife, 1 − 発火時刻)` に縮め、`t = 1` に残らないようにする。補助線（`guides`）は親粒と子粒の両方を返す。
 - フレームの間に出た粒は、出た時刻から、そのフレームの時刻まで動かす（出る時刻が、フレームの刻みにそろわない）。
   出る位置は、前のフレームの `origin` と、今の `origin` を、出た時刻で補間する。`origin` を動かすと、通った道筋に沿って、粒が等間隔に残る。
 - すでに出ている粒は、`origin` を動かしても動かない。`gravity`、`drag`、`turbulence` を動かすと、その時点から効く。
 - 絵の向きは、`align` が `true` なら進む向き（乱流の流れを含む、速さの向き）。それに、`angleJitter`（粒ごとの向きのばらつき）と、`spin`（粒ごとに −spin〜spin の間でばらつく回る速さ × 出てからの時間）を足す。
+- 寿命色・円周エミッタ・親速度継承（Wave 4、2026-12-05）。
+  - `emitShape`（`rect` / `ring` / `circle`）と `radial`（中心から外向き基準）の式は `particle.emit`（8.4）と同じ。
+  - `colorOverLife`（親粒）と `subColorOverLife`（子粒）は、粒の年齢 a でのグラデーション色（プリマルチプライド RGBA）を数値の表の 3 行目に入れてシェーダーへ渡し、`hueJitter` / `valueJitter` の前に乗算する。既定は白のまま。
+  - `subInheritVel`（0〜1）は、発火時の親粒の速度（`death` は消滅時の速度、`floor` は水平速度のみ、`bounce` は跳ね返り後の速度）にこの割合を掛けて子粒の初速へ足す。
 - 描き方は `particle.emit` と同じ（粒の位置、向き、大きさの分だけ戻して `in` を読み、`mode` で、番号の順に重ねる）。
-  粒の位置、大きさ、不透明度、向き（cos と sin）を、256×2 の数値の表（7 章の `ctx.data`）にして、シェーダーへ渡す。粒は最大 256 個。
+  粒の位置、大きさ、不透明度、向き（cos と sin）、色相のずれ、明度、寿命色を、256×3 の数値の表（7 章の `ctx.data`）にして、シェーダーへ渡す。粒は最大 256 個。
 - 状態は、計算した時刻、直前の `origin`、見えている粒（番号、出た時刻、寿命、位置、速さ、進む向き）。実装は `packages/core/src/nodes/particle/physics.ts`。
 - 状態の進め方（`advance`）と、絵の描き方（`render`）を分けて書いてある（7 章）。絵を描かずに、粒の位置だけを求められる（粒の補助線。14.4）。
 
-例は 3 つ。`examples/sparks.fx.json`（火花。重力と抵抗、`align`）、`examples/smoke.fx.json`（煙。浮き上がる力と乱流。ループ素材）、`examples/trail.fx.json`（軌跡。`origin` を動かして、粒をこぼす）。
+例は 8 つ。`examples/sparks.fx.json`、`examples/smoke.fx.json`、`examples/trail.fx.json`、`examples/vortex.fx.json`、`examples/bounce.fx.json`、`examples/rain-splash.fx.json`、`examples/firework.fx.json`、`examples/color-sparks.fx.json`（円周エミッタ・`colorOverLife`・`subInheritVel`・`subColorOverLife`）。
 
 **filter.trail** 残像。前のフレームの自分の出力（残像）を、流し、広げ、ぼかし、薄くしてから、今のフレームの `in` と重ねる。
 
@@ -1005,7 +1035,7 @@ Claude が `validate` の出力だけで直せるように、次の規則で出�
 ### 10.2 render
 
 ```sh
-fxgraph render <file または フォルダ>... [--out <dir>] [--scale <n>] [--bg <color>] [--node <id>]... [--set <名前>=<値>]... [--export <dir> [--format <形式>]] [--watch] [--image <PNG または フォルダ>]... [--image-node <id>]
+fxgraph render <file または フォルダ>... [--out <dir>] [--scale <n>] [--bg <color>] [--ref <silhouette | PNG>] [--node <id>]... [--set <名前>=<値>]... [--sweep <bounds | 名前=値…>]... [--export <dir> [--format <形式>]] [--watch] [--image <PNG または フォルダ>]... [--image-node <id>]
 ```
 
 検証してから描画する。出力先の既定は `out/<ファイル名から .fx.json を除いた名前>/`。出力するファイルは 11 章。
@@ -1021,7 +1051,8 @@ fxgraph render <file または フォルダ>... [--out <dir>] [--scale <n>] [--b
 
 - `--scale`: コンタクトシートの拡大率（1〜64 の整数、最近傍）。既定は、シートの長辺が 1568px 以下に収まる最大の整数（収まらなければ 1）。128×128、16 フレームなら 3 倍で 1556px になる。
 - `--bg`: 暗い背景のコンタクトシートの背景色（`#rrggbb` など。`#` は省ける）。既定は暗い市松模様。シェルでは `#` 以降がコメントになるので、`--bg '#ffffff'` のように引用符で囲む。
-- どちらもコンタクトシートだけを変える。成果物は変わらない。
+- `--ref <silhouette | PNG>`: 確認用のコンタクトシートに、参照用のキャラクターを重ねる。`silhouette` を指定すると中央に人型シルエット（足元 `y = 0.775`）を合成し、PNG ファイルのパスを指定するとその画像を中央に合成する（キャンバスより大きい場合は収まるよう縮小）。2 層出力（`output.*.back`）では `背景 → back → 参照キャラ → in` の順に挟み込んで合成する。
+- `--scale`、`--bg`、`--ref` はいずれも確認用コンタクトシートだけを変え、成果物（`.sheet.png` 等）と `stats.json` には一切入らない。
 - `--node <id>`: 出力ノードの `in` の代わりに、そのノードの出力を描く。何度でも書ける（`--node fire --node smoke`）。ノードごとにコンタクトシート 2 枚を出し、統計を標準出力に出す。成果物と `stats.json` は書き出さない。
   原因の切り分けに使う。上流から順に見れば、絵が壊れるノードが分かる。ないノードには近い候補を示す。出力ノードは指定できない（`E_ARGS`）。
   `--node` の出力には、`W_ENDS_VISIBLE` を出さない。途中のノードは、消す前の絵なので、最終フレームまで見えているのが普通（雑音になった）。ほかの警告（`W_CLIPPED` など）は出す。
@@ -1030,6 +1061,10 @@ fxgraph render <file または フォルダ>... [--out <dir>] [--scale <n>] [--b
   - 値は、数値、`true` / `false`、`#rrggbb` などの色、`x,y`（vec2）。置き換えた後のグラフを検証するので、型が合わない値や、範囲を外れる値はエラーになる。
   - コンタクトシート 2 枚（`<name>.set.contact.png`、`<name>.set.contact.light.png`）を出し、統計を標準出力に出す。成果物と `stats.json` は書き出さない。グラフファイルと食い違う成果物を残さないため（設計の柱 1）。
   - ない params には、ある名前の一覧と、近い候補を示す（`E_ARGS`）。`--node` と一緒に使える。
+- `--sweep <bounds | 名前=値…>`: `params` の境界値や範囲（`bounds`、`seed=0..9`、`size=0.2..0.4:0.05`、`color=#ff6030,#3aa0ff` など）を 1 つのブラウザセッションで一括検証する（最大 100 通り。複数指定時は直積）。グラフファイルは変えず、成果物も書き出さない。
+  - `bounds` を指定すると、既定値・各数値パラメータの `min`/`max`・`bool` 反転・`color` の色相 +120 度シフトを自動展開する。
+  - 出力は `<name>.sweep.json` と比較コンタクトシート 2 枚（`<name>.sweep.contact.png`、`<name>.sweep.contact.light.png`。各行＝1 パターン、各列＝代表フレーム最大 5 コマ、端切れフレームは橙枠、16 パターン超は警告のある行を優先）。
+  - `--node`、`--export`、`--watch`、`--image` とは併用できない（`E_ARGS`）。`--set`、`--ref`、`--scale`、`--bg`、`--out` とは併用できる。
 - `--export <dir>`、`--format <形式>`: 成果物を、ゲームの素材のフォルダへ、取り込み形式で書き出す（14.6「ゲームへの書き出し」）。`--out` の出力は、今までどおり全部出す。
 - `--watch`: グラフと、グラフが読み込む画像を見張って、変わったグラフを描き直す（14.6「見張って、書き出し直す」）。Ctrl+C で終わる。
 - `--image <PNG または フォルダ>`、`--image-node <id>`: 1 つのグラフを、画像ごとに描く（14.6「画像ごとに描く」）。グラフの `image.load` が読む画像を、差し替える。グラフファイルは書き換えない。
@@ -1084,13 +1119,16 @@ Claude はこの出力（とスキル）だけを見てグラフを書く。足�
 - 使用例は 2 つ。最小の例（`type` と必須の入力だけ。定義から生成する）と、よく使う形の例（定義の `example`。動かし方や典型的な値を見せる）。
 - 未知の `type` は `E_UNKNOWN_TYPE` で、近い候補を示す。
 
-### 10.4 new
+### 10.4 new / presets / part
 
 ```sh
-fxgraph new <file> [--template effect|loop|sprite] [--size <幅>x<高さ>] [--frames <n>] [--image <png>] [--force]
+fxgraph new <file> [--template effect|loop|sprite | --from <プリセット|レシピ|パス>] [--size <幅>x<高さ>] [--frames <n>] [--set <名前>=<値>]... [--image <png>] [--force]
+fxgraph presets [<検索語>] [--json]
+fxgraph part list <file> [--json]
+fxgraph part import <target> <source> <partName> [--as <別名>] [--force]
 ```
 
-ひな形からグラフファイルを作る。作ったファイルは、そのまま検証を通り、描画できる。
+ひな形、または組み込みプリセット・レシピ（`skills/fxgraph/presets/`・`recipes/`）や既存ファイルから新しいグラフファイルを作る。作ったファイルは、そのまま検証を通り、描画できる。
 
 | ひな形 | 内容 |
 |---|---|
@@ -1098,11 +1136,14 @@ fxgraph new <file> [--template effect|loop|sprite] [--size <幅>x<高さ>] [--fr
 | `loop` | ループ素材。ゆらめく光の玉。`tile`、`evolveLoop`、`sin(t * TAU)` の使い方が入っている |
 | `sprite` | 既存のスプライトの加工。縁取りとヒットフラッシュ。`--image` が要る |
 
+- `--from <名前|パス>` を指定すると、組み込みプリセット（`burst-fire` 等）・レシピ（`slash` 等）・またはローカルの `.fx.json` を元に新しいファイルを作る（`--template`・`--image` とは併用不可）。`--size`、`--frames`、`--set <名前>=<値>` を組み合わせて即座にカスタマイズでき、書き込む前に検証する。
+- `fxgraph presets [<検索語>] [--json]` は、`skills/fxgraph/presets/` と `recipes/` から一覧と調整値を表示・検索する。
+- `fxgraph part list <file> [--json]` はファイル内の `parts` を一覧表示し、`fxgraph part import <target> <source> <partName> [--as <別名>] [--force]` は別ファイルの部品定義を書式を保ったまま取り込む（部品が参照していて取り込み先にないグラフ `params` も自動で取り込み、検証を通してから書き込む）。
 - `--image <png>` を付けると、ひな形は `sprite` になる。グラフには、グラフファイルのあるフォルダからの相対パスを書く。キャンバスは、画像より上下左右に 2px ずつ大きくする（縁取りの分）。
 - `--size` の既定は `128x128`。`--frames` の既定は、`effect` と `loop` が 16、`sprite` が 8。
 - 拡張子は `.fx.json`。同じ名前のファイルがあれば上書きしない（`E_FILE`）。`--force` で上書きする。
 - ファイルは、params とノードを 1 行に 1 つずつ書く（`examples/` と同じ書き方）。
-- 書く前に、ひな形そのものを検証する。
+- 書く前に検証する。
 
 ### 10.5 終了コード
 
@@ -1115,10 +1156,15 @@ fxgraph new <file> [--template effect|loop|sprite] [--size <幅>x<高さ>] [--fr
 ### 10.6 editor
 
 ```sh
-fxgraph editor <file> [--port <n>] [--no-open]
+fxgraph editor <file または フォルダ> [--port <n>] [--ref <silhouette | PNG>] [--no-open]
 ```
 
-グラフファイルを 1 つ開いて、エディタのローカルサーバーを起動する（14.1）。Ctrl+C で終わる。終了コードは 0。
+グラフファイル（または直下に `*.fx.json` を含むフォルダ）を開いて、エディタのローカルサーバーを起動する（14.1）。Ctrl+C で終わる。終了コードは 0。
+
+- フォルダを指定すると直下の `*.fx.json` を名前順で見つけ、先頭のファイルを開く。同じフォルダに `*.fx.json` が 2 つ以上あるときは、上部バーのファイル名からドロップダウンで別ファイルへ切り替えられる（`POST /api/switch`、同一フォルダ内に厳密限定）。
+- ファイルが外部（Claude 等）で変更されたとき、変更前の内容をメモリ上に一時保持し、プレビューの「変更前」トグルや通知の「変更前と比較」ボタンで変更前／変更後の絵を切り替え比較できる（ファイル自体は変更しない）。
+- グラフ画面では、ノード右クリックから単一・複数ノードの複製（`duplicateNodes`）、線の右クリックから線の間へのノード挿入（`insertNodeOnEdge`）と配線解除を行える。
+- `--ref <silhouette | PNG>`: プレビューに最初から参照用のキャラクター（人型シルエット、または指定した PNG。`/api/ref/<key>` から配信）を重ねて開く。画面上の「キャラ」メニューからも `なし / シルエット / 画像を選ぶ…` をいつでも切り替えられる。2 層出力のグラフでは、プレビューに「全体／手前／奥」の層切り替えが現れ、参照キャラは奥の層（`back`）と手前の層（`in`）の間に挟まって表示される。参照キャラは確認専用で、グラフファイルには書き込まない（設計の柱 1）。
 
 - 待ち受けるのは `127.0.0.1` だけ。ポートは 5179。使われていれば、5198 まで順に試す。
   `--port` で指定したポートが使われていれば、ほかを試さずにエラーにする（`E_PORT`）。
@@ -1138,13 +1184,16 @@ fxgraph editor <file> [--port <n>] [--no-open]
 | `<name>.contact.png` | 確認用。暗い背景。Claude と人間が見る | 常に |
 | `<name>.contact.light.png` | 確認用。明るい背景 | 常に |
 | `<name>.stats.json` | フレームごとの統計と警告 | 常に |
-| `<name>.sheet.png`、`<name>.sheet.json` | スプライトシートと、そのメタデータ | `output.spritesheet` があるとき |
-| `<name>.frames/<name>_<番号>.png`、`<name>.frames.json` | 連番の PNG と、その一覧 | `output.sequence` があるとき |
-| `<name>.gif` | アニメーション GIF | `output.gif` があるとき |
+| `<name>.sheet.png`、`<name>.sheet.json` | スプライトシートと、そのメタデータ | `output.spritesheet` があるとき（2 層出力では `<name>-front` と `<name>-back` の組） |
+| `<name>.frames/<name>_<番号>.png`、`<name>.frames.json` | 連番の PNG と、その一覧 | `output.sequence` があるとき（2 層出力では `<name>-front` と `<name>-back` の組） |
+| `<name>.gif` | アニメーション GIF | `output.gif` があるとき（2 層出力では `back` の上に `in` を合成した 1 本） |
+| `<name>.apng` | フルアルファのアニメーション PNG（APNG） | `output.apng` があるとき（2 層出力では `back` の上に `in` を合成した 1 本） |
+| `<name>-front.contact.png`、`<name>-back.contact.png` | 確認用（手前／奥の各層単体、暗い背景） | 2 層出力（`output.*.back` がつながっているとき） |
 
-`--export <dir>` を付けたときは、上に加えて、成果物だけを `<dir>` へ、取り込み形式で書き出す（14.6「ゲームへの書き出し」）。
+`--export <dir>` を付けたときは、上に加えて、成果物だけを `<dir>` へ、取り込み形式で書き出す（14.6「ゲームへの書き出し」）。2 層出力のときは `sheet` / `texturepacker` / `godot` のどの形式でも `<name>-front` と `<name>-back` の 2 組を書き出す。
 `--node <id>` を付けたときは、`<name>.node.<id>.contact.png` と `<name>.node.<id>.contact.light.png` だけを出す。
 `--set` を付けたときは、`<name>.set.contact.png` と `<name>.set.contact.light.png` だけを出す（両方なら `<name>.node.<id>.set.contact.png`）。
+`--sweep` を付けたときは、`<name>.sweep.json`、`<name>.sweep.contact.png`、`<name>.sweep.contact.light.png` だけを出す。
 
 **コンタクトシート**: 全フレームを格子状に並べ、背景を敷き、各コマにフレーム番号を入れる。拡大は最近傍。
 
@@ -1165,6 +1214,7 @@ fxgraph editor <file> [--port <n>] [--no-open]
   "source": "shockwave.fx.json",
   "size": [512, 512],
   "frameSize": [128, 128],
+  "anchor": [0.5, 0.5],
   "frames": 16,
   "columns": 4,
   "rows": 4,
@@ -1172,6 +1222,8 @@ fxgraph editor <file> [--port <n>] [--no-open]
   "margin": 0,
   "scale": 1,
   "premultiplied": false,
+  "additive": false,
+  "trimmed": false,
   "fps": 24,
   "loop": false,
   "rects": [
@@ -1181,7 +1233,8 @@ fxgraph editor <file> [--port <n>] [--no-open]
 }
 ```
 
-- `size` はシート全体の大きさ。`frameSize` は、シートの中での 1 フレームの大きさ（`scale` を掛けた後）。
+- `size` はシート全体の大きさ。`frameSize` は、シートの中での 1 フレームの大きさ（`scale` を掛けた後）。`anchor` は `canvas.anchor`（既定 `[0.5, 0.5]`）。
+- `trimmed` が `true` のときは、各フレームの元キャンバス内での切り出し位置 `[srcX, srcY, 幅, 高さ]` を並べた `sourceRects` を出力する。`additive` が `true` のときは、不透明な黒背景へ焼き込んだ PNG として書き出す。
 - `rects` は、フレームごとの `[x, y, 幅, 高さ]`。フレームの順に、フレーム数ぶん並ぶ。取り込む側は、並べ方を計算しなくても、これを読めば切り出せる。どのエンジンのスクリプトからでも読める形にした。エンジンごとの取り込み形式は、`render --export` で書き出す（14.6）。
 - ファイルは、`rects` の 1 フレームを 1 行に書く。
 
@@ -1191,9 +1244,11 @@ fxgraph editor <file> [--port <n>] [--no-open]
 {
   "source": "pixel-fire.fx.json",
   "frameSize": [48, 64],
+  "anchor": [0.5, 0.5],
   "frames": 8,
   "scale": 1,
   "premultiplied": false,
+  "additive": false,
   "fps": 10,
   "loop": true,
   "files": [
@@ -1211,6 +1266,11 @@ fxgraph editor <file> [--port <n>] [--no-open]
 - 透明な GIF なら、アルファが 128 以上の画素を不透明、それ以外を透明にする。disposal は 2（背景に戻す）。
 - フレームは毎回、全体を書く（差分にしない）。LZW は、辞書が 4096 に達したら作り直す。
 - 繰り返しは NETSCAPE2.0 拡張（回数 0）。`repeat` が `false` なら書かない。
+
+**APNG**: アニメーション PNG（8 ビット RGBA ストレートアルファ）。自前のエンコーダ（`node:zlib` の `deflateSync` と `crc32`）で書き、同じ入力ならバイト単位で完全に一致する。
+
+- 先頭フレームを `fcTL` + `IDAT`、2 フレーム目以降を `fcTL` + `fdAT` で書き出し、APNG 非対応のビューワでも先頭フレームの静止 PNG として読める。
+- 各フレームは `dispose_op = 1`（次フレーム前に透明クリア）、`blend_op = 0`（上書き）とし、半透明の残像やにじみが出ないようにする。遅延は整数 fps なら `1 / fps` 秒、小数 fps なら `round(1000 / fps) / 1000` 秒。`repeat: true` は `num_plays = 0`（無限）、`false` は `1`。
 
 **PNG の読み込み**（`image.load`、基準画像の比較）: 自前のデコーダで読み、8 ビット RGBA（ストレートアルファ）にする。
 
@@ -1556,9 +1616,6 @@ Claude が書いたファイルは、書き方がそろっていない（コロ�
 
 画面の設計は、人間と一緒に、Design キャンバスで決めた。見た目は、デザインシステム「Aizome」に従う。
 
-- 設計の原本（人間向け）: https://claude.ai/artifact/8PGKuu2ZaiszZpC8jswf82
-- Aizome: https://claude.ai/artifact/TfnRLCnw9rWYijm2vxJkE6
-
 次の表は、2026-11-13 に人間が決めた内容。表にない細部は、キャンバスの絵を見る。
 
 | 項目 | 決定 |
@@ -1791,7 +1848,7 @@ Claude が書いたファイルは、書き方がそろっていない（コロ�
 ### 14.3 曲線と色の帯を、つまんで直す（Phase 3）
 
 Phase 2 の画面では、トゥイーン、キー、式の曲線と、グラデーションの帯は、表示だけだった（14.1「画面の設計」）。Phase 3 で、つまんで直せるようにする。
-画面は、設計キャンバス（14.1 に URL）の 4 段目「Phase 3：曲線と色の帯を、つまんで直す」に、人間と一緒に決めた。
+画面は、設計キャンバスの 4 段目「Phase 3：曲線と色の帯を、つまんで直す」に、人間と一緒に決めた。
 
 #### 画面の設計
 
@@ -2141,7 +2198,7 @@ Claude が決めた。上から順に作る。
 6. プリセット集。中身（サンプル集、レシピとの関係）は、そのときに人間が決める。
 7. MCP サーバーが要るかを決める。
 
-1〜6 は、2026-11-14 に作った。7 は、同じ日に、作らないと決まった。残りは、人間の確認（完了条件の 2 つ。下の「確認用のゲーム」）。
+1〜6 は、2026-11-14 に作った。7 は、同じ日に、作らないと決まった。完了条件の 2 つは、人間が 2026-12-05 に OK と判定した。
 
 #### ゲームへの書き出し（`render --export`）
 
@@ -2193,11 +2250,11 @@ fxgraph render <file> --export <dir> [--format sheet|texturepacker|godot]
 ```
 
 - フレームの名前は `<name>_<番号>`。番号は 0 から。2 桁（フレームが 100 枚を超えるなら 3 桁）。フレームの順に並べる。
-- フレームは、回さず（`rotated: false`）、切り詰めない（`trimmed: false`）。`frame` は、`sheet.json` の `rects` と同じ値。
-- `anchor` は、置く位置の基準。どのフレームも、絵の中央（`0.5, 0.5`）。書かないと、Phaser は中央、PixiJS は左上を基準にするので、同じ JSON で、置かれる場所が変わる。Godot の `AnimatedSprite2D` も、既定で中央が基準。
+- フレームは、回さない（`rotated: false`）。`output.spritesheet` の `trim` が `true` のときは `trimmed: true` とし、`spriteSourceSize` に元のフレーム内での切り出し位置、`sourceSize` に元のフレームサイズを入れる。`frame` は、`sheet.json` の `rects` と同じ値。
+- `anchor` は、置く位置の基準（`canvas.anchor`。既定は絵の中央 `0.5, 0.5`）。書かないと、Phaser は中央、PixiJS は左上を基準にするので、同じ JSON で、置かれる場所が変わる。
 - `animations` に、名前 `<name>` で、全フレームを順に並べる。
 - `meta.scale` は、常に `"1"`。`output.spritesheet` の `scale` で拡大していても、変えない（読む側が、この値で絵を縮めるため。拡大は、絵の大きさそのものを変える指定）。
-- `meta` の `fps`、`loop`、`premultiplied` は、fxgraph が足したもの。TexturePacker の形式には、再生の速さを書く所がない。
+- `meta` の `fps`、`loop`、`premultiplied`、`additive` は、fxgraph が足したもの。TexturePacker の形式には、再生の速さや加算合成フラグを書く所がない。
 - ファイルは、フレーム 1 つを 1 行に書く。
 - 読む側のソース（Phaser 4.2.1、PixiJS 8.23.0）で確かめたこと:
   - Phaser の `load.atlas` は、`frames` がオブジェクトなら、この形として読む。`frames` 以外のキー（`meta`、`animations`）は、テクスチャの `customData` に入る。ゲームの側は、そこから `fps`、`loop`、フレームの名前の並びを読める。
@@ -2230,7 +2287,8 @@ animations = [{
 }]
 ```
 
-- フレームは、シートの PNG を、`AtlasTexture` で切り出す。`region` は、`sheet.json` の `rects` と同じ値。
+- フレームは、シートの PNG を、`AtlasTexture` で切り出す。`region` は、`sheet.json` の `rects` と同じ値。`trim: true` のときは `margin = Rect2(srcX, srcY, sourceW - trimW, sourceH - trimH)` を出力し、元のフレームの位置と大きさを復元する。
+- `[resource]` には、`canvas.anchor` が中央 `[0.5, 0.5]` 以外のとき `metadata/fxgraph_anchor`（UV）と `metadata/fxgraph_offset`（`AnimatedSprite2D.offset` 用の px 値）を、`additive: true` のとき `metadata/fxgraph_additive = true` を出力する。
 - アニメーションは 1 つ。名前は `default`（`AnimatedSprite2D` が、最初に選ぶ名前）。`speed` は `canvas.fps`。
 - `loop` は、繰り返しの種類の番号。`canvas.loop` が `false` なら `0`（1 回きり）、`true` なら `1`（繰り返す）。
   Godot 4.7 は、番号で保存する。4.6 までは `true` / `false` で保存していたが、番号でも読める（読むときに、型を変換する）。
@@ -2296,7 +2354,7 @@ fxgraph render fx/outline.fx.json --image sprites --export assets/sprites --form
 - 一覧は、グラフの中身から作る。型と属性はファイルの名前から、題材、絵の説明、用途は `description` から、大きさと時間は `canvas` から、調整値は `params` の名前と `label` から。手で書かない。
 - スキルの手順は、「まず、プリセットの一覧を読む。合うものがあれば、写して、直す。なければ、レシピ。それもなければ、一から組む」の順にした。
 - CLI は、変えていない（プリセットを写すコマンドは、作っていない。ファイルを写すだけで足りる）。
-- 入れたのは、今ある 16 個の全部（放射の 10 属性と、火の 7 つの型）。人間は、サンプル集の絵の判定を、まだ言っていない。判定で外すものが出たら、`samples/` から外して、作り直す。
+- 入れたのは、十字の 16 個の全部（放射の 10 属性と、火の 7 つの型）。2026-12-05 に、人間が 16 個すべて OK と判定した。
 
 確かめたこと（2026-11-14）:
 
@@ -2438,14 +2496,14 @@ Godot の、PNG の取り込みの既定（`process/fix_alpha_border`。Fix Alph
 
 ## 15. 未決事項
 
-- 加算合成用の書き出し（黒背景、アルファなし）。Phase 4 で検討する。まだ、検討していない。
 - Unity の取り込み形式。Phase 4 では作らない（人間が、エンジンを選ぶときに、選ばなかった）。`--format sheet` の `rects` を、ゲームの側のスクリプトで読む形になる。
-- 透明な余白の切り詰め（トリミング）。フレームごとに大きさが変わり、メタデータが複雑になる。必要になったら検討する。
 - `shape.ring` の、弧の終了角、非対称の `taper`、内側と外側で別の `softness`（Phase 0 の報告で挙がった）。式と `gradient.angular`、`composite.mask` で代用できるので、足していない。
 - インターレースの PNG の読み込み。
 - 部品（2.6）の、別のファイルからの読み込み、部品の中の部品、調整値のアニメーション。作っていない。要るようになったら、考える。
 
 決着したもの:
+
+- 加算合成用の書き出し（黒背景、アルファなし）と、透明余白のトリミング、基準点（`canvas.anchor`） → Wave 6（2026-12-05）で実装した。`output.spritesheet` に `trim`・`additive`、`output.sequence` に `additive`、`canvas` に `anchor` を足し、`sheet.json`・TexturePacker・Godot 4 の全書き出し形式へ反映した。
 
 - MCP サーバーが要るか → 作らない（人間が決定。2026-11-14。14.6「決まったこと」）。CLI とスキルで、足りている。
 - プリセット集の中身 → 14.6「プリセット集」。サンプル集（`samples/`）を、スキルと一緒に持ち出せるようにする（人間が決定。2026-11-14）。
@@ -2626,3 +2684,18 @@ Godot の、PNG の取り込みの既定（`process/fix_alpha_border`。Fix Alph
 - 2026-11-14 プリセット集は、サンプル集を、スキルのフォルダの中へ写したもの（人間が決定。14.6「プリセット集」）。スキルは、フォルダごと、ゲームのリポジトリへ持ち出す。その中に置けば、配り方を別に作らずに済む。原本を `samples/` のままにしたのは、検証のテストが、そこを見ているため。
 - 2026-11-14 プリセットの一覧（`presets.md`）は、グラフの中身から作る（14.6）。手で書くと、見本を直したときに、一覧が古くなる。
 - 2026-11-14 MCP サーバーは、作らない（人間が決定。14.6）。確認用のゲームで、別の Claude が、CLI とスキルだけで、頼まれてから、ゲームの中で再生されるまでを、一続きでやれた（Claude が「要らない」と見立てた理由。人間は、その見立てを受けて決めた）。
+- 2026-12-05 Phase 4 の完了条件 2 つ（頼んでからゲーム内で再生されるまで、GUI で直した内容の再書き出しによるゲーム反映）を、人間が OK と判定した（ROADMAP の Phase 4）。
+- 2026-12-05 サンプル集の十字 16 個（`samples/`、`skills/fxgraph/presets/`）を、人間がすべて OK と判定した（ROADMAP の「サンプル集」）。
+- 2026-12-05 Wave 1（パーティクル強化）を実装した（8.4、8.5）。`particle.simulate` に引力・回転力（`attractor`、`attract`、`vortex`）と地面バウンド（`bounce`、`floorY`）、両パーティクルノードに山なりサイズ（`scalePeak`）、またたき（`twinkle`）、端フェード（`edgeFade`）、色相・明度のばらつき（`hueJitter`、`valueJitter`）を足した。既定値はすべて 0 で既存の出力と 1 バイトも変わらない。`vortex` は半径の膨張を防ぐため中心まわりの厳密回転、`edgeFade` は粒の大きさによらず `W_CLIPPED` を防ぐため出力画素での端フェードとした。
+- 2026-12-05 Wave 2（図形・ゆがみ）を実装した（8.2）。`shape.bolt`（折れ線・稲妻、`taperSide` とアニメ可能な `evolve` 付き）、`distort.swirl`（中心まわりの半径依存ねじり）、`shape.polygon` の `jitter` と `seed`（不規則な多角形、既定値 0 で既存出力と一致）を足した。見本は `examples/bolt.fx.json`、`examples/swirl.fx.json`。
+- 2026-12-05 Wave 3（サブエミッタ）を実装した（8.5）。`particle.simulate` に任意入力 `subIn` と `subCount`・`subTrigger`（`death` / `floor` / `bounce`）等の子粒パラメータを足した。発火時刻・位置を厳密に補間し、親粒とは別の 256 枠・別パスで描画する。乱数に周番号を含めずループ素材の継ぎ目を保ち、非ループでは子粒の寿命も `1 − 発火時刻` で縮める。見本は `examples/rain-splash.fx.json`、`examples/firework.fx.json`。
+- 2026-12-05 表現力拡張（Wave 4、項目 1〜7）を実装した（8.1、8.2、8.4、8.5）。`particle.simulate` / `particle.emit` に `colorOverLife`（および `subColorOverLife`）・`emitShape`（`rect` / `ring` / `circle`）・`radial`・`subInheritVel` を足し、`shape.ring` / `shape.line` に `taperSide` を足し、新規 6 ノード（`shape.curve`、`distort.perspective`、`distort.pinch`、`distort.wave`、`filter.chromatic`、`filter.shade`）を追加して計 45 ノードとした。`filter.shade` は `bevelPx` 半径のガウスぼかし高さ場から法線を求める 2 パス構成とし、硬い輪郭の煙や岩でも立体的な 3 段階セル陰影が出るようにした。`distort.pinch` の収縮は膨張写像の厳密な逆写像を二分探索で解き、折り返しと境界段差を防いだ。見本は `examples/color-sparks.fx.json`、`curve-slash.fx.json`、`cel-smoke.fx.json`、`portal-distort.fx.json`。
+- 2026-12-05 表現力拡張（Wave 5、項目 8・9：キャラ重ね確認と 2 層同時出力）を実装した（8.3、10.2、10.6、11 章）。全出力ノード（`output.spritesheet` / `output.gif` / `output.sequence`）に任意入力 `back` を足し、共通の上流を 1 回だけ評価して手前（`in`）と奥（`back`）を同時出力できるようにした（成果物・`--export` は `-front` / `-back` の組、確認用コンタクトシートは合成 2 枚＋層別 2 枚）。あわせて `render --ref <silhouette | PNG>` と `editor --ref <silhouette | PNG>` およびエディタ上の「キャラ」メニュー・2 層「全体／手前／奥」切り替えを実装した。参照キャラは確認専用とし、グラフファイル（設計の柱 1）・成果物・`stats.json` には一切混ぜない。見本は `examples/wrap-aura.fx.json`。
+- 2026-12-05 Wave 6（実戦ワークフロー強化 Top 3）を実装した（2.2、8.3、10.2、11、14.1、14.6）。① エディタの再生・デバッグ強化：スロー再生（0.25×/0.5×/1×）、キーボード操作（Space・←→・,/.・Home/End）、オニオンスキン（「前後」）、グラフ画面での選択ノードのソロプレビュー（`Renderer.renderNode`）、`@fxgraph/core` へ移した統計計算によるリアルタイム描画警告（フィルムストリップの端切れ印＋警告ポップオーバー）。いずれも UI 状態のみでグラフファイルを汚さない。② 基準点（`canvas.anchor`、既定 `[0.5, 0.5]`）・余白トリミング（`output.spritesheet` の `trim`、決定的な棚詰め＋空フレームは 1×1）・加算合成用書き出し（`output.spritesheet` / `output.sequence` の `additive`、不透明黒背景へ焼き込み）を実装し、`sheet.json`・TexturePacker JSON（`anchor`、`trimmed`、`spriteSourceSize`、`meta.additive`）・Godot 4 `.tres`（`AtlasTexture.margin`、`metadata/fxgraph_anchor`、`metadata/fxgraph_offset`、`metadata/fxgraph_additive`）に反映した。見本は `examples/trim-additive.fx.json`。③ パラメータ／シード一括スイープ検証（`render --sweep bounds` / 範囲 / 列挙、最大 100 通り）と、5×7 ASCII ビットマップフォントによる決定的な比較コンタクトシート（`<name>.sweep.contact.png` 等）および `<name>.sweep.json` を実装した。
+- 2026-12-05 Wave 7（表現力・スプライト加工・AI 協業・量産ワークフロー強化 Top 3）を実装した（3.3、3.4、10.4、10.6、11、14.1）。① イージング 4 種（`inBack` / `outBack` / `outElastic` / `outBounce`、計 14 種。色補間は 0〜1 に丸めプリマルチプライドを保つ）と式関数 4 種（`hash` / `remap` / `pingpong` / `atan2`）を追加し、`image.load` にアニメ可能な `cell` パラメータ（組み込み `u_frame` との衝突を避けた名前）を足し、指定色のみを置換する `color.paletteSwap`（`from`/`to` グラデーション最大 32 色、色の式対応）を追加した。② `@fxgraph/core/edit` に `duplicateNodes`（複数選択時は内部配線を複製先どうしに張り替え）と `insertNodeOnEdge`（線の間にノードを 1 クリックで挟む）を追加してグラフ画面右クリックメニューへ組み込み、`fxgraph editor <file|dir>` のフォルダ起動・同一フォルダ内ファイル切り替え（`POST /api/switch`）・外部変更前のメモリ上スナップショット比較トグル（「変更前」）を実装した。③ `fxgraph presets` と `fxgraph new --from <preset|recipe|path> [--set ...]`、`importPart` と `fxgraph part list/import`（依存する未定義グラフ `params` も自動で取り込む）、フルアルファの自前 APNG エンコーダと `output.apng`（計 47 ノード）を実装した。見本は `examples/palette-swap.fx.json`、`examples/elastic-pop.fx.json`。
+- 2026-12-06 Wave 8（タイミング編集・ピクセル検査・視覚差分＆CI・2D ゲーム素材ノード＆書き出し拡張 Top 3）を実装した（8.2、10.2、10.6、11、14.1、14.6）。① エディタ「調整」画面に、折りたたみ式の複数ノード・タイミング一覧パネル（全ノードの `tween`・`keys`・`particle.emit`/`particle.simulate` 区間を横棒で表示、ルーラーのプレイヘッド連動＆クリック/ドラッグスクラブ、トラック名クリックでグラフ画面の該当ノードへジャンプ、`tween` バー端・本体ドラッグで既存スキーマの `start`/`end` を 1 回の CST 書き込み＆1 回の Undo で更新）と、プレビューのピクセル・UV スポイト（「スポイト」トグル。ホバー/クリック固定で RGBA・HEX・アルファ%・px 座標・UV 中心座標を読み取り、色/UV コピーが可能。2 層表示時は手前・奥を合成して読む）を実装した。いずれも開閉・固定状態は UI 専用で `.fx.json` を汚さない（設計の柱 1）。② `fxgraph diff`（2 ファイル比較および `<file> --set ...` 比較。単一の Chromium セッションで両側を描画し、プリマルチプライド差分統計 `diff.json` と `[BEFORE | AFTER | DIFF]` 3 列組のヒートマップ付き比較シート `diff.contact.png` / `diff.contact.light.png` を決定的に出力）、`render --strict`（単体描画・複数描画・`--sweep` で描画警告が 1 件でもあれば終了コード 1 で終了し CI 品質ゲートに使える）、`fxgraph set <file> <名前>=<値>...`（`params` と `canvas.size`/`frames`/`fps`/`loop`/`anchor` を `@fxgraph/core/edit` の CST パッチで書き換え、未編集行を 1 バイトも変えず、検証通過時のみ保存）を実装した。③ 新規 3 ノードを追加して計 50 ノードとした：`transform.mirror`（`horizontal`/`vertical`/`quad`/`kaleidoscope` 対称コピー）、`filter.normalMap`（ガウスぼかし高さ場から OpenGL / Godot 4 標準の +Y 上向き接線空間法線マップを生成。`invertY` で DirectX 系の +Y 下へ反転、`keepAlpha: false` で背景を `#8080ff` で埋める）、`filter.morphology`（`dilate` / `erode`、形状 `circle`/`square`/`diamond`、内部色を保持）。あわせて `--export` に `--format aseprite`（Aseprite JSON Hash、`duration` ms・`meta.frameTags`・`meta.slices` にアンカー `pivot`・`meta.fxgraph` 付き）と `--manifest <file>`（全書き出しシートを名前順でまとめる決定的なバッチマニフェスト JSON）を追加した。見本は `examples/mirror-crest.fx.json`、`examples/normal-morph.fx.json`。
+- 2026-12-06 Wave 9（新 5 ノード・色の式拡張・blend 4 モード・エディタ高速 UX＆2D ライト試照・メガアトラス統合・構造解析＆ギャラリー）を実装した（3.6、8.2、10.2、11、14.1、14.6）。① 新規 5 ノードを追加して計 55 ノードとした：`color.dither`（2×2/4×4/8×8 Bayer 組織的ディザリング＋`alphaDither` 網点抜き）、`pattern.grid`（`grid`/`lines`/`dots`/`checker`/`hex` 幾何学パターン、`pattern` カテゴリ追加）、`filter.dropShadow`（ガウスぼかし＋オフセットドロップシャドウ、`only` 影のみ出力）、`distort.glitch`（決定的な整数ハッシュによる水平スライスずれ・RGB 分離・走査線）、`filter.motionBlur`（`directional` 一方向残像・`radial` 放射ブラー）。色の式（3.6）に `rgb(赤, 緑, 青)` と `hsl(度, 彩度, 明度)` を追加し、`composite.blend` に `subtract` / `overlay` / `darken` / `lighten` を追加した（既存の `0..3` インデックスは不変）。見本は `examples/hex-glitch.fx.json`、`examples/dither-flame.fx.json`、`examples/motion-dash.fx.json`。② エディタを強化した：TimelinePanel v2（`keys` のひし形時刻ドラッグと `particle.emit`/`particle.simulate` の `start` ドラッグを 1 回の CST 書き込み＆1 回の Undo で編集可能に）、グラフ画面高速 UX（`Ctrl/Cmd+K` クイックノード検索＆フォーカスジャンプ、`Ctrl/Cmd+D` 複製、`F` 全体表示、`?` ショートカット一覧ダイアログ）、プレビューの 2D ライト試照（「ライト」トグル。法線マップへ仮想ポイントライトを当ててホバー/クリック固定・高さ Z・色・`Y 反転` をリアルタイム確認。UI 専用で `.fx.json` に書かない）。③ CLI を強化した：`fxgraph pack`（複数グラフを `packAtlasRects` により 1 枚の統合メガアトラス PNG へ決定的に棚詰めし、`sheet` / `texturepacker` / `aseprite` / `godot` 4 形式＋`--manifest` を出力）、`fxgraph info <file> [--json] [--mermaid]`（ブラウザなしで構造・深さ・推定パス数・生 RGBA 容量・`params`/`parts` 使用箇所・Mermaid 図を出力）、`render --show-anchor`（コンタクトシートのみに基準点十字を重ねて表示、成果物と統計は不変）、`fxgraph preview`（外部 URL ゼロ・CSP 付き・全アニメーションを base64 埋め込みした自己完結 HTML ギャラリーを決定的に生成）。
+- 2026-12-06 Wave 10（マルチセル粒・新 3 ノード＆選択的ブルーム・次世代プリセット 8 種・エディタ A/B 比較＆データフローハイライト＆ギャラリー・バリアント量産＆型付きコード生成＆品質監査＆環境診断）を実装した（8.2、8.4、8.5、10.2、10.6、14.1、14.6）。① `particle.emit` と `particle.simulate` の両方にマルチセル／フリップブックスプライトシート対応（`cellCols`・`cellRows`・`cellMode: "random" | "life" | "index"`、既定 `1, 1` で既存出力とバイト一致。UV は半テクセルクランプで隣セル滲みを防止、`particle.simulate` はデータテクスチャを 4 行に拡張し別接続の `subIn` は分割しない）を追加した。② 新規 3 ノードを追加して計 58 ノードとした：`pattern.rays`（放射状光条・サンバースト）、`filter.innerGlow`（図形内部のリム発光・内側シャドウ、`choke`/`only` 対応）、`color.channel`（`lumaToAlpha`/`alphaMask`/`red`/`green`/`blue`/`luma`/`invertColor`/`invertAlpha` チャンネル抽出・輝度アルファ化）。あわせて `filter.glow` に選択的 HDR ブルーム用の `threshold`（既定 0 でパス省略・既存と完全互換）を追加した。見本は `examples/sunburst-rim.fx.json`、`examples/flipbook-debris.fx.json`。さらに Wave 1〜10 の機能を活用した次世代フラッグシッププリセット 8 種を `samples/` へ追加して計 24 プリセットとし、`pnpm skill:sync` で同期した。③ エディタに A/B スナップショット比較（メモリ上にフレームを記憶し `A 表示` / ドラッグ可能 `ワイプ比較`、背景色付きレイヤーで透過の滲みを防止）、補助グリッドオーバーレイ（中央線＋10% セーフマージンガイド / ピクセル格子）、グラフ画面の選択ノードからの推移的上流・下流データフローハイライト（無関係な枝をディム表示）、数値／色式のライブ評価値とクリック可能な `$params`・関数クイック挿入チップ、フォルダ内全グラフのライブ WebGL2 サムネイル付きギャラリーモーダル（`GET /api/gallery`、TopBar「一覧」ボタン）を追加した（いずれも UI 専用または読み取り専用で `.fx.json` に書かない）。④ CLI に `--variant <名前>:<k>=<v>,...`（`render` と `pack` の両方で 1 グラフから複数バリエーションを量産）、`--codegen ts|gd [--codegen-out <file>]`（`render --export` と `pack` の両方で TypeScript / Godot 4 GDScript の決定的な型付きカタログを生成）、`fxgraph audit <file|dir>... [--bounds] [--strict] [--json]`（単一ブラウザセッションでのプロジェクト全体一括監査と `--trim` 削減率集計）、`fxgraph doctor [--json]`（Node・58 ノード登録・バンドル・同梱フォント・ヘッドレス Chromium WebGL2 / `RGBA16F` の環境診断）を追加した。
+- 2026-12-06 Wave 11（4 軸一括機能改善：ゲームパイプライン＆量産・エディタ UX 飛躍・表現力ブレイクスルー・AI × 人間協業）を実装した。① 形式拡張：トップレベルに `events`（`[{ frame, name, comment? }]` フレームイベント。`render --show-events` でコンタクトシートへバッジ表示、全 4 形式の書き出しと `--codegen ts|gd` に反映）、`variants`（`{ <名前>: { <param>: <値> } }` グラフ内バリアント。`render`/`pack` の `--all-variants` および `audit` で自動展開）、`groups`（`{ <id>: { label, color?, nodes } }` 非描画のノードグループ。エディタの視覚フレームおよび `info --mermaid` の `subgraph` に反映、`parts` 内でも使用可）を追加した。`canvas.frameDurations`（`frames` 個の正の数値配列、1/fps の倍率）を追加し、GIF・APNG・Aseprite・Godot `SpriteFrames`・`sheet.json`・`preview` HTML・エディタ再生タイマーへ反映した。非出力ノードに `disabled: true`（バイパス／ミュート。最初の入力を素通しし、入力がないノードは透明出力。`render --disable <id>` で一時適用も可能）を追加した。`output.spritesheet` に `normal`（同期ペア法線マップ入力、`-normal.sheet.png` 同時出力＆Godot 4 `CanvasTexture` 自動紐づけ、`output.sequence.normal` も対応）・`dedupe`（SHA-256 による同一フレーム重複排除）・`webp`（Chromium ネイティブ Canvas 経由の追加依存ゼロ WebP 出力）を追加した。② 量産ビルド＆パッキング：`fxgraph build [fxgraph.config.json]`（`export`/`pack` 複数ターゲット一括ビルド、入力グラフ＋参照画像の決定的 SHA-256 フレームキャッシュ `.fxgraph-cache/` により未変更グラフは Chromium を起動せずスキップ、`--target`/`--no-cache`/`--clean-cache`/`--strict`/`--watch` 対応）と `pack --max-size <n>`（アニメーション単位の決定的マルチページ分割）・`--dedupe`・`--webp`・`--all-variants` を追加した。③ 表現力：新規 5 ノードを追加して計 63 ノードとした：`color.tonemap`（sRGB↔リニア変換付き ACES / Reinhard / Filmic / AgX HDR トーンマップ）、`distort.flow`（余弦 2 位相クロスフェードの継ぎ目なしフローマップ歪み）、`filter.bloom`（多段ガウスピラミッドによる芯＋広ハローブルーム）、`filter.metaball`（ガウス融合＋しきい値再構成による液状融合）、`filter.echo`（`stateful: true`、レンダラ管理のフレーム履歴による鮮明な分身・色相シフト残像、`moment.last` 記録で `filter.trail` との混在でも決定性を維持）。あわせて `particle.emit` と `particle.simulate` に任意入力 `emitMask`（非透明画素から決定的に放出座標を抽出するマスクベース放出）を追加した。④ エディタ＆協業：`NodeDef.gizmos` 宣言から直接操作 SVG ギズモ（点・半径・線分・3 次ベジェ・床ライン・基準点）を自動生成する `GizmoOverlay`（設計の柱 4 を維持、ドラッグ中は `preview()`、離した瞬間に 1 回の CST 書き込み・1 Undo）、ノードカードのバイパス切替＆`M` キー、グループフレーム作成/移動/名前変更/解除、タイムラインのイベント旗ドラッグ/追加/編集、バリアント切替・保存・適用バー、クイック書き出し（現在フレーム PNG・`/api/export` 経由 GIF/APNG/シート）、ギャラリーからの複製・プリセット新規作成（`GET /api/presets`・`POST /api/files`）を追加した。さらに `render --diagnose`（各警告フレームの全ノード中間出力を解析して原因ノード・変化量・修正ヒントを特定し `*.diagnose.json` を出力）、スプライト加工プリセット 6 種（`skills/fxgraph/sprite-presets/`、`fxgraph new --from <sprite-preset> --image <png>` 対応）、再利用可能共通部品ライブラリ（`skills/fxgraph/parts/common.fx.json`）、新サンプル 3 種（計 27 プリセット）を追加した。見本は `examples/tonemap-bloom.fx.json`、`examples/flow-metaball.fx.json`、`examples/echo-mask.fx.json`。
+- 2026-12-06 Wave 12（4 軸一括機能改善：表現力ブレイクスルー・ゲームパイプライン＆エンジン連携・エディタ UX＆スピード・AI × 人間協業＆自動化）を実装した。① 表現力：新規 6 ノードを追加して計 69 ノードとした：`distort.ribbon`（3 次ベジェ UV リボン変形、スクロール・繰り返し・対称折り返し・ベジェギズモ付き）、`distort.refract`（法線マップ連動の屈折＋RGB 色収差＋フレネル光沢）、`pattern.caustics`（周期セル内円軌道によるシームレスループ多層コースティクス）、`filter.halftone`（`dot`/`line`/`diamond`×`mono`/`color`/`cmyk` コミック調網点フィルタ）、`filter.bevel`（アルファ高さ場 3D ベベル＋Blinn-Phong スペキュラ）、`output.webp`（追加依存ゼロの純 TS RIFF `VP8X`/`ANIM`/`ANMF` フルアルファアニメーション WebP 出力）。あわせてイージングを `EaseSpec` へ拡張し、減衰ばね `"spring"`（計 15 命名）と CSS 互換 4 点 cubic-bezier `[x1, y1, x2, y2]`（Newton-Raphson＋二分法）を追加、`particle.emit` / `particle.simulate` に速度方向伸縮 `velocityStretch`（既定 0 で既存出力と完全一致）を追加した。② ゲームパイプライン：トップレベルに `clips`（`[{ name, from, to, loop? }]`、`intro`/`loop`/`outro` 等の多段区間）を追加し、`sheet.json`・TexturePacker `animations`・Aseprite `frameTags`・Godot 4 複数アニメーション `SpriteFrames`・`pack`・`manifest.json`・`--codegen ts|gd` の全経路へ反映した。アセット予算ガード（`audit --budget` / `--max-texture|vram|kb|frames|fill`、`fxgraph.config.json` `budget`、`verify --budget`）と、`preview --interactive`（クリック／ドラッグ発射・基準点合わせ・クリップ切替・加算合成・イベント発火ポップアップ付き、外部 URL ゼロの HTML プレイグラウンド）を追加した。③ エディタ：動く参照キャラ同期（純 TS GIF87a/89a デコーダ＋PNG スプライトシート分割による `render`/`editor` `--ref <gif|sheet.png>`＋`--ref-grid <cols>x<rows>`・`/api/ref/<frameKey>`）、Timeline v3（`clips` ピル一覧・追加/編集/削除・クリックで区間ループ再生＋現在フレーム `frameDurations` コマ尺プリセット・フィルムストリップ倍率バッジ＆区間外ディム）、GraphScreen Pro（React Flow `<MiniMap />` トグル・`Ctrl/Cmd+C/V` クロスファイル対応ノードクリップボード・`Renderer.profileFrame` による GPU 同期ノード負荷ヒートマップ・`GET /api/parts-library` 経由の共通部品ライブラリ GUI ワンクリック取込）、式オートコンプリート＆`parseExpr`/`parseColorExpr` ライブ構文診断、`EaseField` の `spring`＆カスタム cubic-bezier 編集、WebP クイック書き出しを追加した（UI 専用状態は `.fx.json` に書かない）。④ AI 協業＆自動化：`fxgraph fix <file> [--apply]`（`render --diagnose` の結果から安全に自動修復できる CST パッチを提案・適用し前後比較シートを出力）、`fxgraph snapshot` / `fxgraph verify`（プロジェクト全体のピクセル回帰テスト＋予算検査＋外部 URL ゼロ HTML 差分レポート）、`fxgraph analyze <file.png|gif>`（参照素材のフレーム・FPS・有効領域・重心移動・決定的 k-means 代表色パレット＋`color.ramp` 候補・ピークイベント候補・ループ連続性を定量抽出）、`fxgraph clean <file...>`（未接続ノード・未使用 params・孤立 `layout`/`groups` の安全な CST 整理）を追加した。見本は `examples/ribbon-slash.fx.json`、`examples/refract-crystal.fx.json`、`examples/halftone-pop.fx.json`、新サンプル 3 種で計 30 プリセット。
+- 2026-12-06 Wave 13（4 軸厳選機能改善：表現力ブレイクスルー・パイプライン最適化＆LOD・エディタ比較/配色/レイアウト UX・AI × 人間協業＆自動化）を実装した。① 表現力：新規 6 ノードを追加して計 75 ノードとした：`distort.shatter`（Voronoi 破片飛散・回転・重力・破片別ランダム・破片内 UV 保持）、`filter.lensFlare`（水平アナモルフィックストリーク＋多条スターバースト＋虹色レンズゴースト、輝度しきい値連動）、`shape.arc`（塗りつぶし扇形・円弧帯・ゲージ・AoE 範囲、開始角／掃引角／内径／端丸み）、`shape.star`（N 頂点星形・鋭利な閃光スター、内外半径・角丸み）、`filter.edge`（Sobel 勾配による内部エッジ＋外部輪郭のアニメ／コミック調インク線画、`only` 線のみ出力）、`filter.crt`（走査線・ブラウン管曲面・RGB 色ズレ・ビネット・微細フリッカー）。あわせて `particle.simulate` に任意入力 `forceMap`・`forceStrength`（既定 0 で既存出力とバイト一致）・`forceMode`（`direction` RG 方向ベクトル場 / `gradient` 輝度勾配場）を追加し、`Renderer.extractForceField` による最大 64×64 決定ダウンサンプルと双線形補間で流体・渦・画像形状に沿うパーティクル制御を実現した。② パイプライン最適化＆LOD：`fxgraph optimize <file|dir>... [--threshold <%>] [--collapse-holds] [--write] [--json]`（`trim`/`dedupe` の面積削減見積もりに加え、アニメーション式や出力が変わらない安全な範囲で連続同一フレームを `canvas.frameDurations` へ統合・圧縮する CST 書き換え）と、`fxgraph.config.json` のマルチ解像度 `scales?: number[]`（`export`/`pack` 両対応。フレームキャッシュを共有しつつ `@2x` 等の複数倍率を 1 回のビルドで書き出し、統合マニフェストへ `scale` を記録し予算検査も各解像度に適用）を追加した。③ エディタ UX：`TuneScreen` にバリアント・マトリクス同時比較ビュー（単一の補助 `PreviewEngine` とフレームキャッシュで全バリアントを同期グリッド表示、`variantMatrix` は UI 専用で `.fx.json` を汚さない）、色覚多様性シミュレーション（オフラインインライン SVG `<feColorMatrix>` による `normal`/`protanopia`/`deuteranopia`/`tritanopia`/`grayscale` 切替、UI 専用）、グラフ抽出カラーパレットバー（クリックで該当 `params`/ノードへジャンプ）を追加した。`GraphScreen` には複数ノード選択時の整列バー（左・中央・右・上・中央・下・横均等・縦均等の 8 種、`alignNodePositions` 経由で 1 回の CST 書き込み＆1 Undo）、浮遊ノードを接続線上へドロップして自動スプライス挿入する Drag-on-Edge（`findDroppedEdgeTarget` / `spliceExistingNodeOnEdgeOp`）、ツールバーのワンクリック整理ボタン（`cleanGraphOp`）を追加した。④ AI × 人間協業＆自動化：`fxgraph score <file|dir>... [--min-score <0-100>] [--json]`（明暗対比・時間リズム・輪郭明瞭度・構図収まり・連続性の 5 軸 100 点定量評価＋S/A/B/C/D グレード＋日本語改善提案・CI ゲート対応）、`fxgraph recolor <file> (--theme <10種> | --palette <#hex,...> | --from-image <png|gif>) [--variant <name>] [--out <file>] [--write] [--json]`（色パラメータ・色式・グラデーションの明度・彩度比を保った一括カラーリマッピングまたは `variants` 追記）、`fxgraph diff --structure`（Chromium 不要の決定的な構造意味差分：canvas・params・ノード追加/削除/パラメータ差分・配線差分・events/variants/clips/groups 差分）を追加した。見本は `examples/shatter-flare.fx.json`、`examples/cyber-arc.fx.json`、`examples/vortex-force.fx.json`、新サンプル 3 種で計 33 プリセット、スプライト加工プリセット 3 種追加（`sprite-shatter`・`sprite-comic-edge`・`sprite-crt-glitch`）で計 9 種。

@@ -20,10 +20,19 @@ export default defineNode({
       default: 0,
       hardMin: 0,
       hardMax: 1,
-      doc: "弧の両端を細くする割合。弧の中央は width のままで、両端の太さが width × (1 − taper) になる。その間は、山なりに変わる。1 で両端がとがった三日月形（弧の 4 分の 1 の所で、中央の 7 割ほどの太さ）、0.7 で両端が 3 割の太さ。全周でも開始角の位置が細くなる。細くなった先が 1px を切ると、点線のように途切れる",
+      doc: "弧の端を細くする割合。taperSide が both なら中央が width で両端が width × (1 − taper)、start は開始側が細く（斬撃の尾）、end は終端側が細い。細くなった先が 1px を切ると点線のように途切れる",
+    }),
+    taperSide: p.enum({
+      default: "both",
+      options: ["both", "end", "start"],
+      doc: "細くする端。both は両端（三日月形）、start は弧の開始側ほど細い（頭が太い斬撃）、end は弧の終端側ほど細い",
     }),
   },
   example: { radius: 0.35, width: 0.12, arcStart: -120, arcLength: { from: 20, to: 160, ease: "outCubic" }, taper: 1 },
+  gizmos: [
+    { kind: "point", param: "center", label: "中心" },
+    { kind: "radius", param: "radius", center: "center", label: "半径" },
+  ],
   fragment: /* glsl */ `
 vec4 node(vec2 uv) {
   vec2 p = fx_unit(uv) - fx_unit(u_center);
@@ -34,7 +43,11 @@ vec4 node(vec2 uv) {
   // 弧に沿った位置。0 が開始、1 が終わり。
   float along = u_arcLength > 0.0 ? clamp(angle / u_arcLength, 0.0, 1.0) : 0.0;
 
-  float halfWidth = u_width * 0.5 * (1.0 - u_taper * (1.0 - sin(FX_PI * along)));
+  float taperScale = 1.0;
+  if (u_taperSide == TAPER_SIDE_END) taperScale = 1.0 - u_taper * along;
+  else if (u_taperSide == TAPER_SIDE_START) taperScale = 1.0 - u_taper * (1.0 - along);
+  else taperScale = 1.0 - u_taper * (1.0 - sin(FX_PI * along));
+  float halfWidth = u_width * 0.5 * taperScale;
   float alpha = fx_edge(halfWidth - abs(d - u_radius), u_softness);
 
   if (u_arcLength < 360.0) {

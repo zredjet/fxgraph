@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "description": "ドット絵の炎爆発。Bayer 組織的ディザリングと粗いピクセル化・ドロップシャドウでレトロゲーム風に仕上げた爆発。用途は、攻撃とドット絵演出。サンプル集の「放射 × 火」",
+  "canvas": { "size": [96, 96], "frames": 12, "fps": 14, "loop": false },
+  "params": {
+    "size": { "type": "number", "value": 0.26, "min": 0.18, "max": 0.3, "label": "大きさ" },
+    "fireColor": { "type": "color", "value": "#ff731a", "label": "炎の色" },
+    "seed": { "type": "int", "value": 3, "min": 0, "max": 99, "label": "模様" }
+  },
+  "nodes": {
+    "noise": { "type": "noise.fbm", "scale": 4.2, "evolve": { "from": 0, "to": 1.6 }, "seed": "$seed" },
+    "ball": {
+      "type": "shape.circle",
+      "radius": { "keys": [[0, "$size * 0.3", "outExpo"], [0.35, "$size * 1.1"], [0.85, "$size * 1.2"]] },
+      "softness": "radius * 0.65"
+    },
+    "warped": { "type": "distort.displace", "in": "ball", "map": "noise", "amount": "$size * 0.35" },
+    "ring": {
+      "type": "shape.ring",
+      "radius": { "from": "$size * 0.4", "to": "$size * 1.4", "end": 0.55, "ease": "outCubic" },
+      "width": { "from": "$size * 0.18", "to": "$size * 0.04", "end": 0.55 },
+      "softness": 0.02
+    },
+    "ringFade": { "type": "color.opacity", "in": "ring", "opacity": { "keys": [[0, 0.85], [0.45, 0.5], [0.58, 0]] } },
+    "shapeAll": { "type": "composite.blend", "a": "warped", "b": "ringFade", "mode": "lighten" },
+    "ramp": {
+      "type": "color.ramp",
+      "in": "shapeAll",
+      "stops": [[0, "#00000000"], [0.22, "darken(saturate(hue($fireColor, -18), 1.25), 0.55)"], [0.52, "$fireColor"], [0.82, "lighten(hue($fireColor, 20), 0.6)"], [1, "#ffffff"]]
+    },
+    "dissolve": { "type": "filter.dissolve", "in": "ramp", "amount": { "from": 0, "to": 1, "start": 0.35, "end": 0.95 }, "softness": 0.08, "scale": 5, "seed": "$seed" },
+    "pix": { "type": "filter.pixelate", "in": "dissolve", "sizePx": 2 },
+    "dither": { "type": "color.dither", "in": "pix", "matrix": "4x4", "levels": 4, "spread": 1, "pixelSize": 2, "alphaDither": true },
+    "shadow": { "type": "filter.dropShadow", "in": "dither", "offsetPx": [2, 2], "radiusPx": 0, "color": "#1a0b12", "opacity": 0.6 },
+    "out": { "type": "output.spritesheet", "in": "shadow" },
+    "preview": { "type": "output.gif", "in": "shadow", "scale": 3 }
+  }
+}

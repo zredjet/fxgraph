@@ -18,6 +18,7 @@ import {
   type ExprProblem,
   type ExprScope,
 } from "./expr";
+import { isCubicBezierEase, isEaseSpec } from "./easing";
 import { parseJson } from "./json";
 import { resolveParams, timeAt } from "./resolve";
 import { suggest } from "./suggest";
@@ -25,10 +26,13 @@ import {
   EASE_NAMES,
   PARAM_TYPES,
   type CompiledCanvas,
+  type CompiledClip,
+  type CompiledEvent,
   type CompiledGraph,
+  type CompiledGroup,
   type CompiledInstance,
   type CompiledNode,
-  type EaseName,
+  type EaseSpec,
   type GradientStop,
   type Issue,
   type JsonObject,
@@ -50,6 +54,8 @@ export interface ImageInfo {
 export interface CompileOptions {
   /** 描画結果として読み出すノード。省略すると、出力ノードの in（`render --node` が使う）。 */
   target?: string;
+  /** 一時的にバイパス（無効化）するノード ID の集合（`render --disable` が使う）。 */
+  disabledNodes?: ReadonlySet<string>;
   /**
    * file 型のパラメータが指す画像を調べる。読めなければ、理由を返す。
    * 省略すると、ファイルがあるかどうかを調べない（パスの形だけを調べる）。
@@ -70,12 +76,18 @@ export interface CompileResult {
 }
 
 const NAME = /^[a-z][a-zA-Z0-9_]*$/;
-const TOP_KEYS = ["version", "description", "canvas", "params", "parts", "nodes", "layout"];
-const PART_KEYS = ["label", "comment", "inputs", "params", "nodes", "out", "layout"];
+const EVENT_NAME = /^[a-zA-Z][a-zA-Z0-9_.-]*$/;
+const CLIP_NAME = /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/;
+const VARIANT_NAME = /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/;
+const TOP_KEYS = ["version", "description", "canvas", "params", "variants", "events", "clips", "parts", "nodes", "groups", "layout"];
+const PART_KEYS = ["label", "comment", "inputs", "params", "nodes", "out", "groups", "layout"];
 /** 部品を使うノードの種類の、先頭。`part.<部品の名前>`。 */
 const PART_PREFIX = "part.";
-const CANVAS_KEYS = ["size", "frames", "fps", "loop"];
+const CANVAS_KEYS = ["size", "frames", "fps", "loop", "anchor", "frameDurations"];
 const PARAM_KEYS = ["type", "value", "min", "max", "label"];
+const EVENT_KEYS = ["frame", "name", "comment"];
+const CLIP_KEYS = ["name", "from", "to", "loop"];
+const GROUP_KEYS = ["label", "color", "nodes"];
 
 type ConstValue = number | boolean | readonly number[];
 
@@ -195,8 +207,8 @@ function isIntIn(value: JsonValue | undefined, min: number, max: number): value 
   return typeof value === "number" && Number.isInteger(value) && value >= min && value <= max;
 }
 
-function isEase(value: JsonValue | undefined): value is EaseName {
-  return typeof value === "string" && (EASE_NAMES as readonly string[]).includes(value);
+function isEase(value: JsonValue | EaseSpec | undefined): value is EaseSpec {
+  return isEaseSpec(value);
 }
 
 /** メッセージに入れるための、値の短い表記。 */
@@ -293,9 +305,13 @@ class Compiler {
 
     const canvas = this.canvas(json.canvas);
     this.readParams(json.params);
+    const variants = this.readVariants(json.variants);
+    const events = this.readEvents(json.events, canvas);
+    const clips = this.readClips(json.clips, canvas);
     const parts = this.readParts(json.parts, canvas);
     const top = this.readNodes(json.nodes, "nodes", parts);
     if (!top) return null;
+    const groups = this.readGroups(json.groups, "groups", new Set(top.map((entry) => entry.id)));
 
     // 部品を使っているノードを、中のノードに展開する（SPEC 2.6）。展開した後の ID は「<ノード ID>.<中のノード ID>」。
     const entries: NodeEntry[] = [];
@@ -341,6 +357,8 @@ class Compiler {
 
     const outputs = entries.filter((entry) => entry.def?.impl.kind === "output").map((entry) => compiled[entry.id]!);
     let source: string | null = null;
+    let backSource: string | null = null;
+    let normalSource: string | null = null;
     if (outputs.length === 0) {
       this.error("E_OUTPUT", "nodes", "出力ノードがありません。", '"out": { "type": "output.spritesheet", "in": "<最後のノードの ID>" } を足す。');
     } else {
@@ -354,9 +372,9 @@ class Compiler {
         this.error("E_OUTPUT", `nodes.${ids[1]}`, `${type} が ${ids.length} 個あります（${list}）。出力ノードは、種類ごとに 1 個までです。`);
         consistent = false;
       }
-      // どの出力ノードも、同じノードを in にする。描画は 1 回で、同じ絵を別の形式で書き出す。
+      // どの出力ノードも、同じノードを in（と back・normal）にする。描画は 1 回で、同じ絵を別の形式で書き出す。
       const wired = outputs.flatMap((output) => {
-        const input = Object.values(output.inputs).find((id) => id !== null);
+        const input = output.inputs.in ?? null;
         return input ? [{ id: output.id, input }] : [];
       });
       const first = wired[0];
@@ -366,10 +384,33 @@ class Compiler {
         this.error("E_OUTPUT", `nodes.${other.id}.in`, `出力ノードの in がそろっていません（${list}）。どの出力ノードも、同じノードを in にします。`);
         consistent = false;
       }
-      if (consistent && first) source = first.input;
+      const backs = outputs.map((output) => ({ id: output.id, back: output.inputs.back ?? null }));
+      const firstBack = backs[0];
+      const otherBack = backs.find(({ back }) => back !== firstBack?.back);
+      if (otherBack) {
+        const list = backs.map(({ id, back }) => `"${id}" は ${back ? `"${back}"` : "なし"}`).join("、");
+        this.error("E_OUTPUT", `nodes.${otherBack.id}.back`, `出力ノードの back がそろっていません（${list}）。どの出力ノードも、同じノードを back にします。`);
+        consistent = false;
+      }
+      const normalOutputs = outputs.filter((output) => Object.hasOwn(this.registry.get(output.type)?.inputs ?? {}, "normal"));
+      const normals = normalOutputs.map((output) => ({ id: output.id, normal: output.inputs.normal ?? null }));
+      const firstNormal = normals[0];
+      const otherNormal = normals.find(({ normal }) => normal !== firstNormal?.normal);
+      if (otherNormal) {
+        const list = normals.map(({ id, normal }) => `"${id}" は ${normal ? `"${normal}"` : "なし"}`).join("、");
+        this.error("E_OUTPUT", `nodes.${otherNormal.id}.normal`, `出力ノードの normal がそろっていません（${list}）。normal を持つ出力ノードは、同じノードを normal にします。`);
+        consistent = false;
+      }
+      if (consistent && first) {
+        source = first.input;
+        backSource = firstBack?.back ?? null;
+        normalSource = firstNormal?.normal ?? null;
+      }
     }
-    /** 出力ノードの in。途中のノードを描くとき（target）も、ここは変えない。 */
+    /** 出力ノードの in、back、normal。途中のノードを描くとき（target）も、ここは変えない。 */
     const outputSource = source;
+    const outputBackSource = backSource;
+    const outputNormalSource = normalSource;
     const { target } = this.options;
     if (target !== undefined) {
       // 部品を使っているノードの ID なら、その部品の出力にするノード。
@@ -381,12 +422,14 @@ class Compiler {
       } else {
         source = real;
       }
+      backSource = null;
+      normalSource = null;
     }
 
     const hasCycle = this.cycles(compiled, (id) => byId.get(id)?.path ?? `nodes.${id}`);
 
-    /** start からたどれるノードの評価順。start 自身を最後に含む。 */
-    const orderFrom = (start: string): { order: string[]; visited: Set<string> } => {
+    /** roots からたどれるノードの評価順。共通の上流ノードは 1 回だけ評価する。 */
+    const orderFrom = (roots: readonly string[]): { order: string[]; visited: Set<string> } => {
       const order: string[] = [];
       const visited = new Set<string>();
       const visit = (id: string): void => {
@@ -396,18 +439,21 @@ class Compiler {
         for (const input of Object.values(node.inputs)) if (input) visit(input);
         order.push(id);
       };
-      visit(start);
+      for (const root of roots) visit(root);
       return { order, visited };
     };
 
     let order: string[] = [];
     let pacers: string[] = [];
     if (source !== null && !hasCycle) {
-      const reached = orderFrom(source);
+      const roots = [backSource, normalSource, source].filter((id): id is string => id !== null);
+      const reached = orderFrom(roots);
       order = reached.order;
       const { visited } = reached;
-      // 出力につながる、状態を持つノード。途中のノードを描くときも、出力からたどって決める。
-      const toOutput = outputSource === null ? [] : outputSource === source ? order : orderFrom(outputSource).order;
+      // 出力につながる、状態を持つノード。途中のノードを描くときも、出力（in・back・normal）からたどって決める。
+      const outputRoots = [outputBackSource, outputNormalSource, outputSource].filter((id): id is string => id !== null);
+      const sameRoots = outputSource === source && outputBackSource === backSource && outputNormalSource === normalSource;
+      const toOutput = outputRoots.length === 0 ? [] : sameRoots ? order : orderFrom(outputRoots).order;
       pacers = toOutput.filter((id) => this.registry.get(compiled[id]!.type)?.stateful === true);
       // エラーがあるときは調べない。接続先の打ち間違いなどで、つながるはずのノードまで警告になる。
       // 途中のノードを描くとき（target）も調べない。そのノードより後ろは、使われなくて当然なので。
@@ -441,7 +487,7 @@ class Compiler {
     }
 
     if (!canvas || source === null || this.hasErrors()) return null;
-    return { canvas, nodes: compiled, order, outputs, source, pacers, instances };
+    return { canvas, nodes: compiled, order, outputs, source, backSource, normalSource, pacers, instances, events, clips, variants, groups };
   }
 
   // ---- 部品（SPEC 2.6） ----
@@ -497,7 +543,7 @@ class Compiler {
             const inputPath = `${path}.inputs[${index}]`;
             if (typeof input !== "string") this.error("E_TYPE", inputPath, `入力の名前は、文字列で書きます（実際は ${show(input)}）。`);
             else if (!NAME.test(input)) this.nameError(inputPath, "部品の入力の名前", input);
-            else if (input === "type" || input === "comment") this.error("E_PART", inputPath, `部品の入力に、"${input}" という名前は使えません。`);
+            else if (input === "type" || input === "comment" || input === "disabled") this.error("E_PART", inputPath, `部品の入力に、"${input}" という名前は使えません。`);
             else if (inputs.includes(input)) this.error("E_PART", inputPath, `部品 "${name}" の入力に、"${input}" が 2 回あります。`);
             else inputs.push(input);
           });
@@ -514,7 +560,7 @@ class Compiler {
             const paramPath = `${path}.params.${paramName}`;
             if (!NAME.test(paramName)) {
               this.nameError(paramPath, "部品の調整値の名前", paramName);
-            } else if (paramName === "type" || paramName === "comment") {
+            } else if (paramName === "type" || paramName === "comment" || paramName === "disabled") {
               this.error("E_PART", paramPath, `部品の調整値に、"${paramName}" という名前は使えません。`);
             } else if (inputs.includes(paramName)) {
               this.error("E_PART", paramPath, `部品 "${name}" の "${paramName}" が、入力と調整値の両方にあります。`);
@@ -535,6 +581,7 @@ class Compiler {
       for (const entry of nodes) {
         if (inputs.includes(entry.id)) this.error("E_PART", entry.path, `部品 "${name}" の "${entry.id}" が、入力と、中のノードの両方にあります。`);
       }
+      this.readGroups(value.groups, `${path}.groups`, new Set(nodes.map((entry) => entry.id)));
 
       let out: string | null = null;
       if (typeof value.out !== "string") {
@@ -648,6 +695,11 @@ class Compiler {
       const message = `部品 "${part.name}" の中の "${where}" が、このノードに書いた値では、${issue.severity === "error" ? "エラー" : "警告"}になります: ${issue.message}`;
       this.issues.push({ severity: issue.severity, code: issue.code, path: owner.path, message, ...(issue.hint ? { hint: issue.hint } : {}) });
     }
+    const ownerDisabled = owner.raw.disabled === true || this.options.disabledNodes?.has(owner.id) === true;
+    if (ownerDisabled && part.out !== null && entry.id === `${owner.id}.${part.out}`) {
+      const primary = owner.wired?.in ?? Object.values(owner.wired ?? {}).find((v) => v !== null) ?? null;
+      return { ...node, inputs: primary ? { in: primary } : {}, disabled: true };
+    }
     return node;
   }
 
@@ -752,7 +804,248 @@ class Compiler {
       if (typeof raw.loop === "boolean") loop = raw.loop;
       else bad("loop", " true か false です");
     }
-    return ok ? { width, height, frames, fps, loop } : null;
+    let anchor: readonly [number, number] = [0.5, 0.5];
+    if (raw.anchor !== undefined) {
+      const a = raw.anchor;
+      if (
+        Array.isArray(a) &&
+        a.length === 2 &&
+        typeof a[0] === "number" &&
+        Number.isFinite(a[0]) &&
+        a[0] >= 0 &&
+        a[0] <= 1 &&
+        typeof a[1] === "number" &&
+        Number.isFinite(a[1]) &&
+        a[1] >= 0 &&
+        a[1] <= 1
+      ) {
+        anchor = [a[0], a[1]];
+      } else {
+        bad("anchor", " [x, y] で、各 0〜1 の数値です");
+      }
+    }
+    let frameDurations: number[] | undefined;
+    if (raw.frameDurations !== undefined) {
+      const fd = raw.frameDurations;
+      if (!Array.isArray(fd) || (frames > 0 && fd.length !== frames)) {
+        bad("frameDurations", ` frames（${frames || "整数"}）と同じ長さの数値配列です`);
+      } else {
+        const list: number[] = [];
+        let fdOk = true;
+        fd.forEach((item, index) => {
+          if (typeof item === "number" && Number.isFinite(item) && item >= 0.05 && item <= 100) {
+            list.push(item);
+          } else {
+            this.error("E_CANVAS", `canvas.frameDurations[${index}]`, `frameDurations の各値は 0.05〜100 の数値です（実際は ${show(item)}）。`);
+            fdOk = false;
+            ok = false;
+          }
+        });
+        if (fdOk && list.some((v) => v !== 1)) frameDurations = list;
+      }
+    }
+    return ok ? { width, height, frames, fps, loop, anchor, ...(frameDurations ? { frameDurations } : {}) } : null;
+  }
+
+  // ---- events / variants / groups ----
+
+  private readEvents(raw: JsonValue | undefined, canvas: CompiledCanvas | null): CompiledEvent[] {
+    if (raw === undefined) return [];
+    if (!Array.isArray(raw)) {
+      this.error("E_TYPE", "events", `events は [{ "frame": 0, "name": "hit" }] の配列で書きます（実際は ${show(raw)}）。`);
+      return [];
+    }
+    const list: CompiledEvent[] = [];
+    const seen = new Set<string>();
+    const maxFrame = canvas ? canvas.frames - 1 : 255;
+    raw.forEach((item, index) => {
+      const path = `events[${index}]`;
+      if (!isObject(item)) {
+        this.error("E_TYPE", path, `イベントは { "frame": 整数, "name": "名前" } の形で書きます（実際は ${show(item)}）。`);
+        return;
+      }
+      for (const key of Object.keys(item)) {
+        if (!EVENT_KEYS.includes(key)) {
+          this.unknownKey(`${path}.${key}`, key, `イベントに "${key}" というキーはありません。`, EVENT_KEYS);
+        }
+      }
+      let ok = true;
+      if (typeof item.frame !== "number" || !Number.isInteger(item.frame) || item.frame < 0 || item.frame > maxFrame) {
+        this.error("E_EVENT_FRAME", `${path}.frame`, `frame は 0〜${maxFrame} の整数です（実際は ${show(item.frame)}）。`);
+        ok = false;
+      }
+      if (typeof item.name !== "string" || !EVENT_NAME.test(item.name)) {
+        this.error("E_EVENT_NAME", `${path}.name`, `イベント名 ${show(item.name)} は使えません。英字で始め、英数字と _ . - だけを使います。`);
+        ok = false;
+      }
+      if (item.comment !== undefined && typeof item.comment !== "string") {
+        this.error("E_TYPE", `${path}.comment`, `comment には文字列が必要です（実際は ${show(item.comment)}）。`);
+        ok = false;
+      }
+      if (!ok) return;
+      const frame = item.frame as number;
+      const name = item.name as string;
+      const key = `${frame}:${name}`;
+      if (seen.has(key)) {
+        this.error("E_EVENT_DUPLICATE", path, `フレーム ${frame} にイベント "${name}" が重複しています。`);
+        return;
+      }
+      seen.add(key);
+      list.push({
+        frame,
+        name,
+        ...(typeof item.comment === "string" && item.comment !== "" ? { comment: item.comment } : {}),
+      });
+    });
+    list.sort((a, b) => a.frame - b.frame || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    return list;
+  }
+
+  private readClips(raw: JsonValue | undefined, canvas: CompiledCanvas | null): CompiledClip[] {
+    if (raw === undefined) return [];
+    if (!Array.isArray(raw)) {
+      this.error("E_TYPE", "clips", `clips は [{ "name": "intro", "from": 0, "to": 3 }] の配列で書きます（実際は ${show(raw)}）。`);
+      return [];
+    }
+    const list: CompiledClip[] = [];
+    const seen = new Set<string>();
+    const maxFrame = canvas ? canvas.frames - 1 : 255;
+    raw.forEach((item, index) => {
+      const path = `clips[${index}]`;
+      if (!isObject(item)) {
+        this.error("E_TYPE", path, `クリップは { "name": "名前", "from": 開始, "to": 終了 } の形で書きます（実際は ${show(item)}）。`);
+        return;
+      }
+      for (const key of Object.keys(item)) {
+        if (!CLIP_KEYS.includes(key)) {
+          this.unknownKey(`${path}.${key}`, key, `クリップに "${key}" というキーはありません。`, CLIP_KEYS);
+        }
+      }
+      let ok = true;
+      if (typeof item.name !== "string" || !CLIP_NAME.test(item.name)) {
+        this.error("E_CLIP_NAME", `${path}.name`, `クリップ名 ${show(item.name)} は使えません。英数字で始め、英数字と _ . - だけを使います。`);
+        ok = false;
+      }
+      if (typeof item.from !== "number" || !Number.isInteger(item.from) || item.from < 0 || item.from > maxFrame) {
+        this.error("E_CLIP_RANGE", `${path}.from`, `from は 0〜${maxFrame} の整数です（実際は ${show(item.from)}）。`);
+        ok = false;
+      }
+      if (typeof item.to !== "number" || !Number.isInteger(item.to) || item.to < 0 || item.to > maxFrame) {
+        this.error("E_CLIP_RANGE", `${path}.to`, `to は 0〜${maxFrame} の整数です（実際は ${show(item.to)}）。`);
+        ok = false;
+      }
+      if (ok && (item.from as number) > (item.to as number)) {
+        this.error("E_CLIP_RANGE", path, `from（${item.from}）は to（${item.to}）以下にします。`);
+        ok = false;
+      }
+      if (item.loop !== undefined && typeof item.loop !== "boolean") {
+        this.error("E_TYPE", `${path}.loop`, `loop は true か false です（実際は ${show(item.loop)}）。`);
+        ok = false;
+      }
+      if (!ok) return;
+      const name = item.name as string;
+      if (seen.has(name)) {
+        this.error("E_CLIP_DUPLICATE", path, `クリップ名 "${name}" が重複しています。`);
+        return;
+      }
+      seen.add(name);
+      list.push({
+        name,
+        from: item.from as number,
+        to: item.to as number,
+        loop: item.loop === true,
+      });
+    });
+    return list;
+  }
+
+  private readVariants(raw: JsonValue | undefined): Record<string, Record<string, JsonValue>> {
+    if (raw === undefined) return {};
+    if (!isObject(raw)) {
+      this.error("E_TYPE", "variants", `variants は { "バリアント名": { "params名": 値 } } の形で書きます（実際は ${show(raw)}）。`);
+      return {};
+    }
+    const result: Record<string, Record<string, JsonValue>> = {};
+    for (const [name, overrides] of Object.entries(raw)) {
+      const path = `variants.${name}`;
+      if (!VARIANT_NAME.test(name)) {
+        this.error("E_NAME", path, `バリアント名 "${name}" は使えません。英数字で始め、英数字・ハイフン・アンダースコアだけを使います。`);
+        continue;
+      }
+      if (!isObject(overrides)) {
+        this.error("E_TYPE", path, `バリアント "${name}" は { "params名": 値 } の形で書きます（実際は ${show(overrides)}）。`);
+        continue;
+      }
+      const checked: Record<string, JsonValue> = {};
+      for (const [paramName, paramVal] of Object.entries(overrides)) {
+        const paramPath = `${path}.${paramName}`;
+        const def = this.params.get(paramName);
+        if (!def) {
+          if (!this.brokenParams.has(paramName)) {
+            const near = suggest(paramName, this.params.keys());
+            this.error("E_VARIANT_PARAM", paramPath, `params に "${paramName}" はありません。`, near ? `"${near}" を使う。` : `params に "${paramName}" を足す。`);
+          }
+          continue;
+        }
+        const parsed = this.constant(def.type, paramVal, paramPath, false, paramName);
+        if (parsed !== null) checked[paramName] = paramVal;
+      }
+      result[name] = checked;
+    }
+    return result;
+  }
+
+  private readGroups(raw: JsonValue | undefined, basePath: string, nodeIds: ReadonlySet<string>): CompiledGroup[] {
+    if (raw === undefined) return [];
+    if (!isObject(raw)) {
+      this.error("E_TYPE", basePath, `groups は { "グループID": { "label": "名前", "nodes": ["id1"] } } の形で書きます（実際は ${show(raw)}）。`);
+      return [];
+    }
+    const groups: CompiledGroup[] = [];
+    for (const [id, entry] of Object.entries(raw)) {
+      const path = `${basePath}.${id}`;
+      if (!NAME.test(id)) {
+        this.nameError(path, "グループ ID", id);
+        continue;
+      }
+      if (!isObject(entry)) {
+        this.error("E_TYPE", path, `グループ "${id}" は { "label": ..., "nodes": [...] } の形で書きます（実際は ${show(entry)}）。`);
+        continue;
+      }
+      for (const key of Object.keys(entry)) {
+        if (!GROUP_KEYS.includes(key)) this.unknownKey(`${path}.${key}`, key, `グループ "${id}" に "${key}" というキーはありません。`, GROUP_KEYS);
+      }
+      const label = typeof entry.label === "string" ? entry.label : id;
+      if (entry.label !== undefined && typeof entry.label !== "string") {
+        this.error("E_TYPE", `${path}.label`, `label には文字列が必要です（実際は ${show(entry.label)}）。`);
+      }
+      let color: string | undefined;
+      if (entry.color !== undefined) {
+        if (typeof entry.color === "string" && parseColor(entry.color)) {
+          color = entry.color;
+        } else {
+          this.error("E_TYPE", `${path}.color`, `color には色（#rrggbb 等）が必要です（実際は ${show(entry.color)}）。`);
+        }
+      }
+      const members: string[] = [];
+      if (!Array.isArray(entry.nodes)) {
+        this.error("E_TYPE", `${path}.nodes`, `nodes にはノード ID の配列が必要です（実際は ${show(entry.nodes)}）。`);
+      } else {
+        entry.nodes.forEach((item, index) => {
+          if (typeof item !== "string") {
+            this.error("E_TYPE", `${path}.nodes[${index}]`, `ノード ID は文字列で書きます（実際は ${show(item)}）。`);
+            return;
+          }
+          if (!nodeIds.has(item)) {
+            this.warn("W_GROUP_NODE", `${path}.nodes[${index}]`, `グループ "${id}" が指すノード "${item}" はありません。`);
+            return;
+          }
+          if (!members.includes(item)) members.push(item);
+        });
+      }
+      groups.push({ id, label, ...(color ? { color } : {}), nodes: members });
+    }
+    return groups;
   }
 
   // ---- params ----
@@ -927,10 +1220,11 @@ class Compiler {
 
   private node(entry: NodeEntry, def: NodeDef, byId: Map<string, NodeEntry>, canvas: CompiledCanvas | null): CompiledNode {
     const { id, path, raw } = entry;
-    const allowed = [...Object.keys(def.inputs), ...Object.keys(def.params), "comment"];
+    const canDisable = def.impl.kind !== "output";
+    const allowed = [...Object.keys(def.inputs), ...Object.keys(def.params), "comment", ...(canDisable ? ["disabled"] : [])];
     const renamed = new Set<string>();
     for (const key of Object.keys(raw)) {
-      if (key === "type" || key === "comment") continue;
+      if (key === "type" || key === "comment" || (key === "disabled" && canDisable)) continue;
       if (!(key in def.inputs) && !(key in def.params)) {
         const near = this.unknownKey(`${path}.${key}`, key, `ノード "${id}"（${def.type}）に "${key}" というパラメータはありません。`, allowed);
         if (near) renamed.add(near);
@@ -942,6 +1236,10 @@ class Compiler {
     if (raw.comment !== undefined && typeof raw.comment !== "string") {
       this.error("E_TYPE", `${path}.comment`, `comment には文字列が必要です（実際は ${show(raw.comment)}）。`);
     }
+    if (canDisable && raw.disabled !== undefined && typeof raw.disabled !== "boolean") {
+      this.error("E_TYPE", `${path}.disabled`, `disabled には true か false が必要です（実際は ${show(raw.disabled)}）。`);
+    }
+    const disabled = canDisable && (raw.disabled === true || this.options.disabledNodes?.has(id) === true);
 
     const inputs: Record<string, string | null> = {};
     for (const [name, input] of Object.entries(def.inputs)) {
@@ -1003,7 +1301,7 @@ class Compiler {
         this.error(issue.code, issue.path, issue.message, issue.hint);
       }
     }
-    return { id, type: def.type, inputs, params };
+    return { id, type: def.type, inputs, params, ...(disabled ? { disabled: true } : {}) };
   }
 
   /**
@@ -1331,13 +1629,19 @@ class Compiler {
       this.error("E_ANIM", `${path}.${key}`, `${hasKeys ? "keys" : "tween"} に "${key}" というキーはありません。使えるのは ${allowed.join("、")} です。`, near ? `"${near}" を使う。` : undefined);
       ok = false;
     }
-    let easeName: EaseName = "linear";
+    let easeName: EaseSpec = "linear";
     if (raw.ease !== undefined) {
       if (isEase(raw.ease)) {
-        easeName = raw.ease;
+        easeName = isCubicBezierEase(raw.ease) ? ([raw.ease[0], raw.ease[1], raw.ease[2], raw.ease[3]] as const) : raw.ease;
       } else {
         const near = typeof raw.ease === "string" ? suggest(raw.ease, EASE_NAMES) : null;
-        this.error("E_ANIM", `${path}.ease`, `ease ${show(raw.ease)} は使えません。使える名前は ${EASE_NAMES.join("、")} です。`, near ? `"${near}" を使う。` : undefined);
+        const bezierHint = Array.isArray(raw.ease) ? "3 次ベジェは [x1, y1, x2, y2]（x1・x2 は 0〜1、y1・y2 は -3〜4 の数値 4 つ）で書く。" : undefined;
+        this.error(
+          "E_ANIM",
+          `${path}.ease`,
+          `ease ${show(raw.ease)} は使えません。使える名前は ${EASE_NAMES.join("、")}、または [x1, y1, x2, y2] です。`,
+          near ? `"${near}" を使う。` : bezierHint,
+        );
         ok = false;
       }
     }
@@ -1362,7 +1666,13 @@ class Compiler {
         const segment = entry[2];
         if (segment !== undefined && !isEase(segment)) {
           const near = typeof segment === "string" ? suggest(segment, EASE_NAMES) : null;
-          this.error("E_ANIM", `${keyPath}[2]`, `ease ${show(segment)} は使えません。使える名前は ${EASE_NAMES.join("、")} です。`, near ? `"${near}" を使う。` : undefined);
+          const bezierHint = Array.isArray(segment) ? "3 次ベジェは [x1, y1, x2, y2]（x1・x2 は 0〜1）で書く。" : undefined;
+          this.error(
+            "E_ANIM",
+            `${keyPath}[2]`,
+            `ease ${show(segment)} は使えません。使える名前は ${EASE_NAMES.join("、")}、または [x1, y1, x2, y2] です。`,
+            near ? `"${near}" を使う。` : bezierHint,
+          );
           ok = false;
         }
         const time = this.unit(entry[0], `${keyPath}[0]`, "時刻");
@@ -1376,7 +1686,12 @@ class Compiler {
           previous = time;
           const value = this.lerpable(def, entry[1]!, `${keyPath}[1]`, name);
           if (value === null) ok = false;
-          else keys.push(isEase(segment) ? [time, value, segment] : [time, value]);
+          else if (isEase(segment)) {
+            const segSpec: EaseSpec = isCubicBezierEase(segment) ? ([segment[0], segment[1], segment[2], segment[3]] as const) : segment;
+            keys.push([time, value, segSpec]);
+          } else {
+            keys.push([time, value]);
+          }
         }
       });
       return ok ? { kind: "keys", keys, ease: easeName } : null;

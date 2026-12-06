@@ -1,0 +1,140 @@
+{
+  "version": 1,
+  "description": "S 字ベジェ曲線と片側テーパー弧で斬り払い、頂点で色収差を掛けるエネルギー斬撃（shape.curve・taperSide・filter.chromatic の見本）",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 24, "loop": false },
+  "params": {
+    "color": { "type": "color", "value": "#2ee8ff", "label": "刃の色" },
+    "chromatic": { "type": "number", "value": 0.022, "min": 0, "max": 0.04, "label": "色収差" }
+  },
+  "nodes": {
+    "sRibbon": {
+      "type": "shape.curve",
+      "start": [0.14, 0.78],
+      "control1": [0.24, 0.14],
+      "control2": [0.76, 0.86],
+      "end": [0.86, 0.2],
+      "width": { "keys": [[0, 0.05], [0.28, 0.09, "outCubic"], [0.88, 0.025]] },
+      "softness": 0.008,
+      "trimStart": { "from": 0, "to": 1, "start": 0.22, "end": 0.92, "ease": "inQuad" },
+      "trimEnd": { "from": 0.12, "to": 1, "start": 0, "end": 0.45, "ease": "outCubic" },
+      "taper": 0.94,
+      "taperSide": "start"
+    },
+    "sCore": {
+      "type": "shape.curve",
+      "start": [0.14, 0.78],
+      "control1": [0.24, 0.14],
+      "control2": [0.76, 0.86],
+      "end": [0.86, 0.2],
+      "width": { "keys": [[0, 0.024], [0.28, 0.04, "outCubic"], [0.85, 0.012]] },
+      "softness": 0.004,
+      "trimStart": { "from": 0, "to": 1, "start": 0.26, "end": 0.88, "ease": "inQuad" },
+      "trimEnd": { "from": 0.12, "to": 1, "start": 0, "end": 0.44, "ease": "outCubic" },
+      "taper": 0.95,
+      "taperSide": "start"
+    },
+    "arcBlade": {
+      "type": "shape.ring",
+      "center": [0.5, 0.52],
+      "radius": 0.31,
+      "width": { "keys": [[0, 0.02], [0.28, 0.075, "outCubic"], [0.78, 0.02]] },
+      "softness": 0.008,
+      "arcStart": { "from": -145, "to": -20, "start": 0.08, "end": 0.78, "ease": "outCubic" },
+      "arcLength": { "keys": [[0, 0], [0.08, 45], [0.32, 140, "outQuad"], [0.78, 50]] },
+      "taper": 0.95,
+      "taperSide": "start"
+    },
+    "arcFade": {
+      "type": "color.opacity",
+      "in": "arcBlade",
+      "opacity": { "keys": [[0, 0], [0.06, 0], [0.14, 0.95], [0.55, 0.85], [0.78, 0]] }
+    },
+    "sparkLine": {
+      "type": "shape.line",
+      "start": [0.43, 0.5],
+      "end": [0.57, 0.5],
+      "width": 0.028,
+      "softness": 0.006,
+      "taper": 0.92,
+      "taperSide": "start"
+    },
+    "sparks": {
+      "type": "particle.emit",
+      "in": "sparkLine",
+      "count": 16,
+      "origin": [0.5, 0.5],
+      "area": [0.16, 0.16],
+      "direction": -35,
+      "spread": 180,
+      "distance": 0.28,
+      "distanceJitter": 0.4,
+      "start": 0.16,
+      "life": 0.5,
+      "stagger": 0.25,
+      "ease": "outExpo",
+      "scaleStart": 0.9,
+      "scaleEnd": 0.2,
+      "fadeIn": 0.05,
+      "fadeOut": 0.4,
+      "edgeFade": 0.08,
+      "align": true,
+      "mode": "max",
+      "seed": 11
+    },
+    "ribbonFade": {
+      "type": "color.opacity",
+      "in": "sRibbon",
+      "opacity": { "keys": [[0, 0.95], [0.58, 0.95], [0.94, 0]] }
+    },
+    "coreFade": {
+      "type": "color.opacity",
+      "in": "sCore",
+      "opacity": { "keys": [[0, 0.95], [0.55, 0.95], [0.9, 0]] }
+    },
+    "bodyGray": {
+      "type": "composite.layers",
+      "in1": "ribbonFade",
+      "in2": "arcFade",
+      "in3": "sparks",
+      "mode": "max"
+    },
+    "bodyColor": {
+      "type": "color.ramp",
+      "in": "bodyGray",
+      "stops": [[0, "#00000000"], [0.28, "darken(hue($color, 25), 0.55)"], [0.68, "$color"], [1, "#ffffff"]]
+    },
+    "coreColor": {
+      "type": "color.ramp",
+      "in": "coreFade",
+      "stops": [[0, "#00000000"], [0.4, "lighten($color, 0.5)"], [1, "#ffffff"]]
+    },
+    "rimDark": {
+      "type": "filter.outline",
+      "in": "bodyColor",
+      "widthPx": 2,
+      "color": "darken(hue($color, 30), 0.72)"
+    },
+    "combined": {
+      "type": "composite.blend",
+      "a": "rimDark",
+      "b": "coreColor",
+      "mode": "add"
+    },
+    "glow": {
+      "type": "filter.glow",
+      "in": "combined",
+      "radiusPx": 5,
+      "strength": 0.65,
+      "color": "$color",
+      "mode": "behind"
+    },
+    "aberration": {
+      "type": "filter.chromatic",
+      "in": "glow",
+      "mode": "radial",
+      "amount": { "keys": [[0, 0], [0.22, "$chromatic", "outCubic"], [0.55, "$chromatic * 0.45"], [0.9, 0]] },
+      "center": [0.5, 0.5]
+    },
+    "out": { "type": "output.spritesheet", "in": "aberration", "columns": 4 }
+  }
+}

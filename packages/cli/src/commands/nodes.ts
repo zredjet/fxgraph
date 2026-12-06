@@ -51,7 +51,7 @@ const VALUE_NOTES = [
   `式で使える関数: ${EXPR_FUNCTIONS.join("、")}。定数: PI、TAU。`,
   '色を書く場所（color のパラメータ、from、to、keys の値、gradient の色の 1 つずつ）には、色の値、"$名前"、色の式（"darken($color, 0.4)"）を書ける。',
   `色の式の関数: ${COLOR_EXPR_FUNCTIONS.map((name) => COLOR_SIGNATURES[name]).join("、")}。数値の引数には、数値の式を書ける。`,
-  "          mix、darken、lighten、alpha の割合、量、倍率は 0〜1（外は丸める）。hue の度は、色相を回す角度（負も書ける）。saturate の倍率は、彩度に掛ける値（0 で灰色、1 でそのまま、1 より大きくてもよい）。",
+  "          mix、darken、lighten、alpha の割合、量、倍率は 0〜1（外は丸める）。hue の度は、色相を回す角度（負も書ける）。saturate の倍率は、彩度に掛ける値（0 で灰色、1 でそのまま、1 より大きくてもよい）。rgb の各成分と hsl の彩度・明度は 0〜1、hsl の度は色相角。",
   'int、bool の場所には "$名前" だけを書ける。',
 ];
 
@@ -114,6 +114,7 @@ const CATEGORY_TITLES: Record<string, string> = {
   shape: "図形（shape）",
   gradient: "グラデーション（gradient）",
   noise: "ノイズ（noise）",
+  pattern: "模様（pattern）",
   image: "画像の読み込み（image）",
   transform: "変形（transform）",
   distort: "ゆがみ（distort）",

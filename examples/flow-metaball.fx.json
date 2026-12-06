@@ -1,0 +1,98 @@
+{
+  "version": 1,
+  "description": "メタボール液状融合と 2 位相フローマップ歪みによる流動エネルギー玉（filter.metaball・distort.flow・groups の例）",
+  "canvas": {
+    "size": [128, 128],
+    "frames": 16,
+    "fps": 24,
+    "loop": true
+  },
+  "params": {
+    "color": { "type": "color", "value": "#39d98a", "label": "液体の色" },
+    "rimColor": { "type": "color", "value": "#b6ffcf", "label": "ハイライト色" },
+    "flowStrength": { "type": "number", "value": 0.07, "min": 0, "max": 0.16, "label": "流れの強さ" }
+  },
+  "groups": {
+    "blobs": { "label": "融合する液滴", "color": "#3ec99a", "nodes": ["centerBlob", "orbitA", "orbitB", "orbitC", "blobMix", "merged"] },
+    "flow_layer": { "label": "流動マップ", "color": "#4f8cff", "nodes": ["flowField", "flowed"] },
+    "finish": { "label": "色付けと輪郭", "color": "#f5a638", "nodes": ["colored", "outlined"] }
+  },
+  "nodes": {
+    "centerBlob": {
+      "type": "shape.circle",
+      "center": [0.5, 0.5],
+      "radius": "0.145 + 0.015 * sin(TAU * t)",
+      "softness": 0.03
+    },
+    "orbitA": {
+      "type": "shape.circle",
+      "center": ["0.5 + (0.16 + 0.065 * sin(TAU * t)) * cos(TAU * t)", "0.5 + (0.16 + 0.065 * sin(TAU * t)) * sin(TAU * t)"],
+      "radius": 0.072,
+      "softness": 0.025
+    },
+    "orbitB": {
+      "type": "shape.circle",
+      "center": ["0.5 + (0.15 + 0.055 * cos(TAU * t)) * cos(TAU * (t + 0.333))", "0.5 + (0.15 + 0.055 * cos(TAU * t)) * sin(TAU * (t + 0.333))"],
+      "radius": 0.068,
+      "softness": 0.025
+    },
+    "orbitC": {
+      "type": "shape.circle",
+      "center": ["0.5 + (0.14 - 0.055 * sin(TAU * t)) * cos(TAU * (t + 0.667))", "0.5 + (0.14 - 0.055 * sin(TAU * t)) * sin(TAU * (t + 0.667))"],
+      "radius": 0.065,
+      "softness": 0.025
+    },
+    "blobMix": {
+      "type": "composite.layers",
+      "in1": "centerBlob",
+      "in2": "orbitA",
+      "in3": "orbitB",
+      "in4": "orbitC",
+      "mode": "add"
+    },
+    "merged": {
+      "type": "filter.metaball",
+      "in": "blobMix",
+      "blurPx": 7,
+      "threshold": 0.42,
+      "softness": 0.06,
+      "preserveColor": false
+    },
+    "flowField": {
+      "type": "noise.fbm",
+      "scale": 3.5,
+      "octaves": 3,
+      "seed": 11
+    },
+    "flowed": {
+      "type": "distort.flow",
+      "in": "merged",
+      "map": "flowField",
+      "strength": "$flowStrength",
+      "phase": "t",
+      "mapMode": "curl",
+      "speed": 1
+    },
+    "colored": {
+      "type": "color.ramp",
+      "in": "flowed",
+      "stops": [
+        [0, "#00000000"],
+        [0.2, "darken($color, 0.55)"],
+        [0.65, "$color"],
+        [0.95, "$rimColor"]
+      ]
+    },
+    "outlined": {
+      "type": "filter.outline",
+      "in": "colored",
+      "widthPx": 2,
+      "color": "darken($color, 0.72)",
+      "shape": "round"
+    },
+    "out": {
+      "type": "output.spritesheet",
+      "in": "outlined"
+    }
+  }
+}

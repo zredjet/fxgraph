@@ -5,8 +5,16 @@
 //
 // 検証を通らない間は、グラフを差し替えない。直前に描けた絵を出し続ける。
 
-import { registry, type CompiledGraph } from "@fxgraph/core";
-import { Renderer, type SourceImage } from "@fxgraph/core/render";
+import {
+  frameStats,
+  loopSeam,
+  registry,
+  renderWarnings,
+  type CompiledGraph,
+  type FrameStats,
+  type RenderWarning,
+} from "@fxgraph/core";
+import { Renderer, type NodeProfile, type SourceImage } from "@fxgraph/core/render";
 
 /** サムネイルの長辺（px）。ノードの上に 72px で出す。高精細の画面でも粗く見えないよう、2 倍で描く。 */
 const THUMBNAIL_SIZE = 144;
@@ -17,18 +25,60 @@ export interface PreviewInfo {
   frames: number;
   fps: number;
   loop: boolean;
+  anchor: readonly [number, number];
+  /** 奥の層（output.*.back）がつながっているか。 */
+  hasBack: boolean;
+}
+
+/** 2 層出力（back + front）を合成して統計用の画素配列を作る。 */
+function compositeOverRgba(bottom: Uint8Array, top: Uint8Array): Uint8Array {
+  const out = new Uint8Array(bottom.length);
+  for (let i = 0; i < bottom.length; i += 4) {
+    const ta = top[i + 3]! / 255;
+    if (ta <= 0) {
+      out[i] = bottom[i]!;
+      out[i + 1] = bottom[i + 1]!;
+      out[i + 2] = bottom[i + 2]!;
+      out[i + 3] = bottom[i + 3]!;
+      continue;
+    }
+    if (ta >= 1) {
+      out[i] = top[i]!;
+      out[i + 1] = top[i + 1]!;
+      out[i + 2] = top[i + 2]!;
+      out[i + 3] = 255;
+      continue;
+    }
+    const ba = bottom[i + 3]! / 255;
+    const oa = ta + ba * (1 - ta);
+    if (oa <= 0) continue;
+    const inv = 1 / oa;
+    out[i] = Math.round((top[i]! * ta + bottom[i]! * ba * (1 - ta)) * inv);
+    out[i + 1] = Math.round((top[i + 1]! * ta + bottom[i + 1]! * ba * (1 - ta)) * inv);
+    out[i + 2] = Math.round((top[i + 2]! * ta + bottom[i + 2]! * ba * (1 - ta)) * inv);
+    out[i + 3] = Math.round(oa * 255);
+  }
+  return out;
 }
 
 export class PreviewEngine {
   private readonly canvas = document.createElement("canvas");
   private readonly listeners = new Set<() => void>();
+  private readonly statsListeners = new Set<() => void>();
   private renderer: Renderer | null = null;
   private graph: CompiledGraph | null = null;
   private images: ReadonlyMap<string, SourceImage> | null = null;
   private frames: (ImageData | undefined)[] = [];
+  private backFrames: (ImageData | null | undefined)[] = [];
+  private combinedPixels: (Uint8Array | undefined)[] = [];
+  private statsCache: (FrameStats | undefined)[] = [];
+  private warningsCache: RenderWarning[] = [];
+  private nodeFrames = new Map<string, (ImageData | undefined)[]>();
   private thumbnailFrame = -1;
   private thumbnailImages = new Map<string, ImageData>();
   private currentVersion = 0;
+  private currentStatsVersion = 0;
+  private statsScheduled = false;
   private currentError: string | null = null;
 
   /** 描く内容が変わるたびに増える。画面は、これが変わったら描き直す。 */
@@ -39,6 +89,14 @@ export class PreviewEngine {
     return () => this.listeners.delete(listener);
   };
 
+  /** 描画統計・警告が更新されるたびに増える。 */
+  getStatsVersion = (): number => this.currentStatsVersion;
+
+  subscribeStats = (listener: () => void): (() => void) => {
+    this.statsListeners.add(listener);
+    return () => this.statsListeners.delete(listener);
+  };
+
   /** 描けなかった理由。描けていれば null。 */
   get error(): string | null {
     return this.currentError;
@@ -46,7 +104,12 @@ export class PreviewEngine {
 
   /** 今出している絵の、キャンバスの設定。まだ 1 度も描けていなければ null。 */
   get info(): PreviewInfo | null {
-    return this.graph ? { ...this.graph.canvas } : null;
+    return this.graph ? { ...this.graph.canvas, hasBack: this.graph.backSource !== null } : null;
+  }
+
+  /** 現在ロード済みのソース画像マップ（バリアントマトリクス等の補助描画用）。 */
+  get loadedImages(): ReadonlyMap<string, SourceImage> | null {
+    return this.images;
   }
 
   /** 検証を通ったグラフを渡す。images は、グラフが読み込む画像。 */
@@ -71,24 +134,80 @@ export class PreviewEngine {
     this.graph = graph;
     this.images = images;
     this.frames = [];
+    this.backFrames = [];
+    this.combinedPixels = [];
+    this.statsCache = [];
+    this.warningsCache = [];
+    this.nodeFrames = new Map();
     this.thumbnailFrame = -1;
     this.thumbnailImages = new Map();
     this.currentVersion++;
+    this.currentStatsVersion++;
     for (const listener of this.listeners) listener();
+    for (const listener of this.statsListeners) listener();
   }
 
-  /** 1 フレームの絵。描けなければ null。 */
+  /** 1 フレームの絵（手前の層）。描けなければ null。 */
   frame(index: number): ImageData | null {
     if (!this.renderer || !this.graph || index < 0 || index >= this.graph.canvas.frames) return null;
     const cached = this.frames[index];
     if (cached) return cached;
     try {
-      const pixels = this.renderer.renderFrame(index);
-      return this.store(index, pixels);
+      const layers = this.renderer.renderLayers(index);
+      return this.store(index, layers.front, layers.back);
     } catch (error) {
       this.fail(error);
       return null;
     }
+  }
+
+  /** 指定フレームの各ノード（出力ノードを除く）の WebGL 描画時間とパス数を実測する（プロファイラ用）。 */
+  profileFrame(index: number): Record<string, NodeProfile> | null {
+    if (!this.renderer || !this.graph || index < 0 || index >= this.graph.canvas.frames) return null;
+    try {
+      return this.renderer.profileFrame(index);
+    } catch {
+      return null;
+    }
+  }
+
+  /** 1 フレームの奥の層（output.*.back）。2 層出力でなければ null。 */
+  backFrame(index: number): ImageData | null {
+    if (!this.renderer || !this.graph || this.graph.backSource === null || index < 0 || index >= this.graph.canvas.frames) return null;
+    if (this.backFrames[index] === undefined) this.frame(index);
+    return this.backFrames[index] ?? null;
+  }
+
+  /** 指定した 1 ノードの出力（ソロプレビュー用）。キャッシュして返す。 */
+  nodeFrame(nodeId: string, index: number): ImageData | null {
+    if (!this.renderer || !this.graph || index < 0 || index >= this.graph.canvas.frames) return null;
+    let cache = this.nodeFrames.get(nodeId);
+    if (cache?.[index]) return cache[index]!;
+    try {
+      const pixels = this.renderer.renderNode(index, nodeId);
+      if (!pixels) return null;
+      const { width, height } = this.graph.canvas;
+      const image = new ImageData(new Uint8ClampedArray(pixels.buffer as ArrayBuffer), width, height);
+      if (!cache) {
+        cache = [];
+        this.nodeFrames.set(nodeId, cache);
+      }
+      cache[index] = image;
+      return image;
+    } catch (error) {
+      this.fail(error);
+      return null;
+    }
+  }
+
+  /** 描画済みフレームの統計。まだ描かれていなければ null。 */
+  frameStat(index: number): FrameStats | null {
+    return this.statsCache[index] ?? null;
+  }
+
+  /** 全フレームの統計がそろったときの描画警告（W_CLIPPED / W_BLOWN_OUT / W_ENDS_VISIBLE / W_LOOP_SEAM / W_EMPTY）。 */
+  warnings(): readonly RenderWarning[] {
+    return this.warningsCache;
   }
 
   /** 1 フレームでの、各ノードの出力の小さい絵。キーはノード ID。 */
@@ -97,14 +216,14 @@ export class PreviewEngine {
     if (this.thumbnailFrame === index) return this.thumbnailImages;
     try {
       const result = this.renderer.renderFrameWithThumbnails(index, THUMBNAIL_SIZE);
-      this.store(index, result.pixels);
+      this.store(index, result.pixels, result.backPixels);
       const images = new Map<string, ImageData>();
       for (const [id, data] of result.thumbnails) {
         images.set(id, new ImageData(new Uint8ClampedArray(data.buffer as ArrayBuffer), result.thumbnailWidth, result.thumbnailHeight));
       }
-      // 出力ノードは描画しない。つないでいるノードの絵を出す。
+      // 出力ノードは描画しない。つないでいるノード（in）の絵を出す。
       for (const output of this.graph.outputs) {
-        const source = Object.values(output.inputs).find((id) => id !== null);
+        const source = output.inputs.in ?? null;
         const image = source ? images.get(source) : undefined;
         if (image) images.set(output.id, image);
       }
@@ -117,11 +236,56 @@ export class PreviewEngine {
     }
   }
 
-  private store(index: number, pixels: Uint8Array): ImageData {
-    const { width, height } = this.graph!.canvas;
+  private store(index: number, pixels: Uint8Array, backPixels: Uint8Array | null): ImageData {
+    const { width, height, frames: totalFrames, loop } = this.graph!.canvas;
     const image = new ImageData(new Uint8ClampedArray(pixels.buffer as ArrayBuffer), width, height);
     this.frames[index] = image;
+    this.backFrames[index] = backPixels ? new ImageData(new Uint8ClampedArray(backPixels.buffer as ArrayBuffer), width, height) : null;
+    if (this.statsCache[index] === undefined) {
+      const combined = backPixels ? compositeOverRgba(backPixels, pixels) : pixels;
+      this.combinedPixels[index] = combined;
+      this.statsCache[index] = frameStats(index, combined, width, height);
+      let ready = true;
+      for (let i = 0; i < totalFrames; i++) {
+        if (this.statsCache[i] === undefined) {
+          ready = false;
+          break;
+        }
+      }
+      if (ready) {
+        const allStats = Array.from({ length: totalFrames }, (_, i) => this.statsCache[i]!);
+        const allPixels = Array.from({ length: totalFrames }, (_, i) => this.combinedPixels[i]!);
+        const seam = loop ? loopSeam(allPixels) : null;
+        this.warningsCache = renderWarnings(allStats, loop, seam);
+      }
+      this.notifyStats();
+    }
     return image;
+  }
+
+  private notifyStats(): void {
+    if (this.statsScheduled) return;
+    this.statsScheduled = true;
+    queueMicrotask(() => {
+      this.statsScheduled = false;
+      this.currentStatsVersion++;
+      for (const listener of this.statsListeners) listener();
+    });
+  }
+
+  /** WebGL リソースを解放する。 */
+  dispose(): void {
+    this.renderer?.dispose();
+    this.renderer = null;
+    this.graph = null;
+    this.images = null;
+    this.frames = [];
+    this.backFrames = [];
+    this.combinedPixels = [];
+    this.statsCache = [];
+    this.warningsCache = [];
+    this.nodeFrames.clear();
+    this.thumbnailImages.clear();
   }
 
   private fail(error: unknown): void {

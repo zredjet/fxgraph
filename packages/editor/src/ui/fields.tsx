@@ -1,8 +1,26 @@
 // インスペクタの、パラメータ 1 つぶんの編集欄（SPEC 14.1「値の種類の切り替え」。キャンバスの「インスペクタ：値の種類」
 // 「インスペクタ：色と vec2 の動き」）。どの欄を出すかは、ノード定義（ParamDef）と、ファイルに書かれた値から決める。
 
-import { useId, useState, type ReactNode } from "react";
-import { parseColor, type JsonObject, type JsonValue, type ParamDef, type ResolvedValue, type ValueExpr } from "@fxgraph/core";
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import {
+  COLOR_EXPR_FUNCTIONS,
+  COLOR_SIGNATURES,
+  EXPR_CONSTANTS,
+  EXPR_FUNCTIONS,
+  isEaseSpec,
+  parseColor,
+  parseColorExpr,
+  parseExpr,
+  type ColorExprScope,
+  type EaseSpec,
+  type ExprFunction,
+  type ExprScope,
+  type JsonObject,
+  type JsonValue,
+  type ParamDef,
+  type ResolvedValue,
+  type ValueExpr,
+} from "@fxgraph/core";
 import { Button, Icon, RadioGroup, Select, Switch } from "../aizome/components";
 import { CURVE_BOX, KEYS_ORDER, curvePath, curveX, curveY, sampleCurve, timeOf, valueAt, withKey, withTweenKey } from "../model/curve";
 import { colorKind, moveStop, readGradient, removeStop, toPairs } from "../model/gradient";
@@ -40,6 +58,10 @@ import { useEditor, useSession } from "./state";
 import { ColorSwatch, paramValueText } from "./TuneScreen";
 
 export { FieldContext, type FieldContextValue } from "./field-context";
+
+function easeToJson(spec: EaseSpec): JsonValue {
+  return typeof spec === "string" ? spec : [spec[0], spec[1], spec[2], spec[3]];
+}
 
 function isObject(value: JsonValue | undefined): value is JsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -511,18 +533,375 @@ function cssOf(color: readonly number[] | undefined): string | null {
 
 // ---- 式 ----
 
+interface ExprChip {
+  label: string;
+  kind: "param" | "token" | "wrap";
+  value: string;
+}
+
+/** 式のクイック挿入チップを現在の式に適用する。常に有効な式を返す。 */
+function applyExprChip(current: string, chip: ExprChip, isColor: boolean): string {
+  const trimmed = current.trim();
+  if (chip.kind === "wrap") {
+    const inner = trimmed || (isColor ? "#ffffff" : "t");
+    return chip.value.replace("$expr", inner);
+  }
+  if (isColor) return chip.value;
+  if (trimmed === "" || /^[+-]?\d+(\.\d+)?$/.test(trimmed) || trimmed === "t" || /^\$[a-zA-Z_][a-zA-Z0-9_]*$/.test(trimmed)) {
+    return chip.value;
+  }
+  if (/[+\-*/(,]\s*$/.test(trimmed)) return `${trimmed}${chip.value}`;
+  if (chip.kind === "param") return `(${trimmed}) * ${chip.value}`;
+  return chip.value;
+}
+
+const NUMBER_EXPR_CHIPS: readonly ExprChip[] = [
+  { label: "t", kind: "token", value: "t" },
+  { label: "sin(t * TAU)", kind: "token", value: "sin(t * TAU)" },
+  { label: "smoothstep", kind: "token", value: "smoothstep(0, 1, t)" },
+  { label: "clamp(…, 0, 1)", kind: "wrap", value: "clamp($expr, 0, 1)" },
+  { label: "1 - (…)", kind: "wrap", value: "1 - ($expr)" },
+];
+
+const COLOR_EXPR_CHIPS: readonly ExprChip[] = [
+  { label: "darken", kind: "wrap", value: "darken($expr, 0.4)" },
+  { label: "lighten", kind: "wrap", value: "lighten($expr, 0.4)" },
+  { label: "alpha", kind: "wrap", value: "alpha($expr, 0.5)" },
+  { label: "hue", kind: "wrap", value: "hue($expr, 20)" },
+  { label: "hsl(t)", kind: "token", value: "hsl(360 * t, 0.9, 0.6)" },
+];
+
+/** 式の中で参照できる調整値名の一覧（部品の中では部品の調整値を優先）。 */
+function scopedExprParams(model: ReturnType<typeof useSession>["model"], types: readonly string[]): string[] {
+  const part = model.scope ? model.parts.find((candidate) => candidate.name === model.scope?.part) : undefined;
+  const partNames = part ? part.params.filter((param) => types.includes(param.type)).map((param) => param.name) : [];
+  const shadowed = new Set(part?.params.map((param) => param.name) ?? []);
+  const graphNames = model.params.filter((param) => types.includes(param.type) && !shadowed.has(param.name)).map((param) => param.name);
+  return [...partNames, ...graphNames];
+}
+
+const EXPR_SIGNATURES: Record<ExprFunction, string> = {
+  min: "min(a, b, ...)",
+  max: "max(a, b, ...)",
+  clamp: "clamp(x, min, max)",
+  mix: "mix(a, b, t)",
+  remap: "remap(x, a0, a1, b0, b1)",
+  abs: "abs(x)",
+  sign: "sign(x)",
+  floor: "floor(x)",
+  ceil: "ceil(x)",
+  round: "round(x)",
+  fract: "fract(x)",
+  mod: "mod(x, period)",
+  pingpong: "pingpong(x)",
+  sqrt: "sqrt(x)",
+  pow: "pow(x, exp)",
+  sin: "sin(rad)",
+  cos: "cos(rad)",
+  atan2: "atan2(y, x)",
+  step: "step(edge, x)",
+  smoothstep: "smoothstep(e0, e1, x)",
+  hash: "hash(x)",
+};
+
+interface ExprCompletion {
+  label: string;
+  insert: string;
+  hint: string;
+  kind: "param" | "fn" | "const" | "local";
+}
+
+/** 入力欄のカーソル直前のトークン（`$foo` や `smo` など）を取り出す。 */
+function tokenBeforeCursor(text: string, cursor: number): { start: number; text: string } | null {
+  const before = text.slice(0, cursor);
+  const match = /(\$[A-Za-z0-9_]*|[A-Za-z_][A-Za-z0-9_]*)$/.exec(before);
+  if (!match) return null;
+  return { start: cursor - match[0].length, text: match[0] };
+}
+
+/** 式のオートコンプリート＋ライブ構文診断付き入力欄（Wave 12）。 */
+function ExprAutocompleteInput({
+  id,
+  name,
+  ariaLabel,
+  value,
+  disabled,
+  mode,
+  allowTime,
+  numericParams,
+  colorParams,
+  allParams,
+  localNumeric,
+  localOthers,
+  onCommit,
+}: {
+  id: string;
+  name: string;
+  ariaLabel: string;
+  value: string;
+  disabled: boolean;
+  mode: "number" | "color";
+  allowTime: boolean;
+  numericParams: readonly string[];
+  colorParams: readonly string[];
+  allParams: readonly string[];
+  localNumeric: readonly string[];
+  localOthers: readonly string[];
+  onCommit: (text: string) => boolean;
+}): ReactNode {
+  const [draft, setDraft] = useState(value);
+  const [focused, setFocused] = useState(false);
+  const [cursor, setCursor] = useState(value.length);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [dismissed, setDismissed] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const skipNextBlur = useRef(false);
+
+  useEffect(() => {
+    setDraft(value);
+  }, [value]);
+
+  const completions = useMemo<readonly ExprCompletion[]>(() => {
+    const list: ExprCompletion[] = [];
+    if (mode === "color") {
+      for (const param of colorParams) list.push({ label: `$${param}`, insert: `$${param}`, hint: "色パラメータ", kind: "param" });
+      for (const param of numericParams) list.push({ label: `$${param}`, insert: `$${param}`, hint: "数値パラメータ", kind: "param" });
+      for (const fn of COLOR_EXPR_FUNCTIONS) list.push({ label: fn, insert: `${fn}(`, hint: COLOR_SIGNATURES[fn], kind: "fn" });
+    } else {
+      for (const param of numericParams) list.push({ label: `$${param}`, insert: `$${param}`, hint: "調整値", kind: "param" });
+    }
+    if (allowTime) {
+      list.push({ label: "t", insert: "t", hint: "正規化時間 0〜1", kind: "const" });
+      list.push({ label: "frame", insert: "frame", hint: "現在のフレーム番号", kind: "const" });
+      list.push({ label: "frames", insert: "frames", hint: "総フレーム数", kind: "const" });
+    }
+    for (const c of EXPR_CONSTANTS) list.push({ label: c, insert: c, hint: c === "PI" ? "円周率 π" : "2π", kind: "const" });
+    for (const fn of EXPR_FUNCTIONS) {
+      if (mode === "color" && fn === "mix") continue;
+      list.push({ label: fn, insert: `${fn}(`, hint: EXPR_SIGNATURES[fn], kind: "fn" });
+    }
+    if (allowTime) {
+      for (const local of localNumeric) list.push({ label: local, insert: local, hint: "同ノードの値", kind: "local" });
+    }
+    return list;
+  }, [mode, allowTime, numericParams, colorParams, localNumeric]);
+
+  const token = focused && !dismissed ? tokenBeforeCursor(draft, cursor) : null;
+  const suggestions = useMemo(() => {
+    if (!token) return [];
+    const needle = token.text.toLowerCase();
+    return completions
+      .filter((item) => {
+        const lower = item.label.toLowerCase();
+        if (lower === needle) return false;
+        return lower.startsWith(needle) || (needle.startsWith("$") ? lower.startsWith(needle) : lower.includes(needle));
+      })
+      .slice(0, 8);
+  }, [token, completions]);
+
+  const clampedActive = Math.min(activeIndex, Math.max(0, suggestions.length - 1));
+
+  // ライブ構文診断（編集中・変更済みの式を core のパーサで即座にチェック）。
+  const diagnostic = useMemo<string | null>(() => {
+    const trimmed = draft.trim();
+    if (trimmed === "") return null;
+    const numSet = new Set(numericParams);
+    const colSet = new Set(colorParams);
+    const allSet = new Set(allParams);
+    const locals = allowTime ? { numeric: localNumeric, others: localOthers } : null;
+    const scope: ExprScope = {
+      ref: (paramName) => (numSet.has(paramName) ? 1 : { pos: -1, message: `$${paramName} は数値の調整値に見つかりません。` }),
+      isParam: (paramName) => allSet.has(paramName),
+      locals,
+    };
+    if (mode === "color") {
+      const colorScope: ColorExprScope = {
+        ...scope,
+        colorRef: (paramName) => (colSet.has(paramName) ? [1, 1, 1, 1] : { pos: -1, message: `$${paramName} は色の調整値に見つかりません。` }),
+      };
+      const result = parseColorExpr(trimmed, colorScope);
+      if (result.ok) return null;
+      const first = result.problems[0];
+      return first ? (first.hint ? `${first.message}（${first.hint}）` : first.message) : "色の式に誤りがあります。";
+    }
+    const result = parseExpr(trimmed, scope);
+    if (result.ok) return null;
+    const first = result.problems[0];
+    return first ? (first.hint ? `${first.message}（${first.hint}）` : first.message) : "式に誤りがあります。";
+  }, [draft, mode, allowTime, numericParams, colorParams, allParams, localNumeric, localOthers]);
+
+  const applySuggestion = (item: ExprCompletion): void => {
+    if (!token) return;
+    const next = draft.slice(0, token.start) + item.insert + draft.slice(cursor);
+    const nextCursor = token.start + item.insert.length;
+    setDraft(next);
+    setCursor(nextCursor);
+    setActiveIndex(0);
+    setDismissed(false);
+    requestAnimationFrame(() => {
+      const el = inputRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(nextCursor, nextCursor);
+      }
+    });
+  };
+
+  const finishCommit = (): void => {
+    if (draft === value) return;
+    if (!onCommit(draft)) setDraft(value);
+  };
+
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>): void => {
+    if (suggestions.length > 0) {
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        setActiveIndex((i) => (i + 1) % suggestions.length);
+        return;
+      }
+      if (event.key === "ArrowUp") {
+        event.preventDefault();
+        setActiveIndex((i) => (i - 1 + suggestions.length) % suggestions.length);
+        return;
+      }
+      if (event.key === "Tab" || (event.key === "Enter" && suggestions[clampedActive])) {
+        event.preventDefault();
+        applySuggestion(suggestions[clampedActive]!);
+        return;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setDismissed(true);
+        return;
+      }
+    }
+    if (event.key === "Enter") {
+      event.preventDefault();
+      skipNextBlur.current = true;
+      finishCommit();
+      inputRef.current?.blur();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      skipNextBlur.current = true;
+      setDraft(value);
+      setDismissed(true);
+      inputRef.current?.blur();
+    }
+  };
+
+  return (
+    <div className="fx-expr-box">
+      <div className={`az-input az-input--sm fx-mono${diagnostic ? " az-input--error" : ""}`}>
+        <input
+          ref={inputRef}
+          id={id}
+          type="text"
+          className="az-input__control"
+          aria-label={ariaLabel}
+          aria-invalid={diagnostic ? true : undefined}
+          aria-autocomplete="list"
+          value={draft}
+          disabled={disabled}
+          spellCheck={false}
+          autoComplete="off"
+          onFocus={(event) => {
+            setFocused(true);
+            setDismissed(false);
+            setCursor(event.currentTarget.selectionStart ?? draft.length);
+          }}
+          onBlur={() => {
+            setFocused(false);
+            if (skipNextBlur.current) {
+              skipNextBlur.current = false;
+              return;
+            }
+            finishCommit();
+          }}
+          onChange={(event) => {
+            setDraft(event.target.value);
+            setCursor(event.target.selectionStart ?? event.target.value.length);
+            setActiveIndex(0);
+            setDismissed(false);
+          }}
+          onClick={(event) => setCursor(event.currentTarget.selectionStart ?? draft.length)}
+          onKeyUp={(event) => {
+            if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+              setCursor(event.currentTarget.selectionStart ?? draft.length);
+            }
+          }}
+          onKeyDown={onKeyDown}
+        />
+      </div>
+      {suggestions.length > 0 && (
+        <div className="fx-expr-ac" role="listbox" aria-label="式の補完候補" data-testid={`expr-ac-${name}`}>
+          {suggestions.map((item, index) => (
+            <button
+              key={`${item.kind}:${item.label}`}
+              type="button"
+              role="option"
+              aria-selected={index === clampedActive}
+              className={`fx-expr-ac__item${index === clampedActive ? " fx-expr-ac__item--active" : ""}`}
+              onMouseDown={(event) => {
+                // blur より先に候補を挿入する。
+                event.preventDefault();
+                applySuggestion(item);
+              }}
+            >
+              <span className="fx-mono fx-expr-ac__label">{item.label}</span>
+              <span className="fx-expr-ac__hint">{item.hint}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {diagnostic && (
+        <p className="fx-expr-err" role="status" data-testid={`expr-diag-${name}`}>
+          {diagnostic}
+        </p>
+      )}
+    </div>
+  );
+}
+
 function ExpressionEditor({ name, raw, label, id, write }: BodyProps): ReactNode {
-  const { editable } = useSession();
-  const { view, resolved } = useField();
+  const { model, editable } = useSession();
+  const { view, compiled, canvas, resolved, time } = useField();
+  const rawText = numericText(raw);
+  const currentValue = compiled && canvas && view.part === null ? valueAt(compiled, name, time) : resolved?.[name];
+  const evalText = typeof currentValue === "number" && Number.isFinite(currentValue) ? String(round4(currentValue)) : "—";
+  const numericParams = useMemo(() => scopedExprParams(model, ["number", "int"]), [model]);
+  const allParams = useMemo(() => scopedExprParams(model, ["number", "int", "bool", "vec2", "color"]), [model]);
+  const { localNumeric, localOthers } = useMemo(() => {
+    const num: string[] = [];
+    const others: string[] = [];
+    for (const [paramName, def] of Object.entries(view.def?.params ?? {})) {
+      if (paramName === name) continue;
+      if (def.kind === "number" || def.kind === "int") num.push(paramName);
+      else others.push(paramName);
+    }
+    return { localNumeric: num, localOthers: others };
+  }, [view.def, name]);
+  const paramChips: ExprChip[] = numericParams.map((param) => ({
+    label: `$${param}`,
+    kind: "param",
+    value: `$${param}`,
+  }));
+  const chips: readonly ExprChip[] = [...paramChips, ...(view.part === null ? NUMBER_EXPR_CHIPS : [])];
+
   return (
     <>
-      <CommitField
+      <ExprAutocompleteInput
         id={id}
-        fieldClassName="fx-mono"
-        aria-label={`${label}の式`}
-        value={numericText(raw)}
+        name={name}
+        ariaLabel={`${label}の式`}
+        value={rawText}
         disabled={!editable}
-        spellCheck={false}
+        mode="number"
+        allowTime={view.part === null}
+        numericParams={numericParams}
+        colorParams={[]}
+        allParams={allParams}
+        localNumeric={localNumeric}
+        localOthers={localOthers}
         onCommit={(text) => {
           if (text.trim() === "") return false;
           // 数値だけを書いても、式として（文字列のまま）書く。種類を「式」にしたままにするため。
@@ -530,35 +909,95 @@ function ExpressionEditor({ name, raw, label, id, write }: BodyProps): ReactNode
           return true;
         }}
       />
-      {/* 部品の調整値は、時間で変わらない（定数の式だけ）。曲線は出さず、式の値だけを出す。 */}
-      {view.part === null ? <Curve name={name} label={label} /> : <span className="fx-value fx-mono">= {typeof resolved?.[name] === "number" ? String(round4(resolved[name])) : "—"}</span>}
+      <div className="fx-value fx-expr-eval fx-mono fx-tabular" data-testid={`expr-eval-${name}`}>
+        {view.part === null ? `${atTime(time)} ${evalText}` : `= ${evalText}`}
+      </div>
+      {editable && chips.length > 0 && (
+        <div className="fx-expr-chips" data-testid={`expr-chips-${name}`} role="group" aria-label={`${label}のクイック挿入`}>
+          {chips.map((chip) => (
+            <button
+              key={chip.label}
+              type="button"
+              className={`fx-expr-chip${chip.kind === "param" ? " fx-expr-chip--param" : ""}`}
+              onClick={() => write(applyExprChip(rawText, chip, false))}
+            >
+              {chip.label}
+            </button>
+          ))}
+        </div>
+      )}
+      {/* 部品の調整値は、時間で変わらない（定数の式だけ）。曲線は出さない。 */}
+      {view.part === null && <Curve name={name} label={label} />}
     </>
   );
 }
 
 function ColorExpressionEditor({ name, raw, label, id, write }: BodyProps): ReactNode {
-  const { editable } = useSession();
-  const { resolved } = useField();
+  const { model, editable } = useSession();
+  const { view, resolved, time } = useField();
+  const rawText = typeof raw === "string" ? raw : "";
   const now = cssOf(resolved?.[name] as number[] | undefined);
+  const colorParams = useMemo(() => scopedExprParams(model, ["color"]), [model]);
+  const numericParams = useMemo(() => scopedExprParams(model, ["number", "int"]), [model]);
+  const allParams = useMemo(() => scopedExprParams(model, ["number", "int", "bool", "vec2", "color"]), [model]);
+  const { localNumeric, localOthers } = useMemo(() => {
+    const num: string[] = [];
+    const others: string[] = [];
+    for (const [paramName, def] of Object.entries(view.def?.params ?? {})) {
+      if (paramName === name) continue;
+      if (def.kind === "number" || def.kind === "int") num.push(paramName);
+      else others.push(paramName);
+    }
+    return { localNumeric: num, localOthers: others };
+  }, [view.def, name]);
+  const paramChips: ExprChip[] = colorParams.map((param) => ({
+    label: `$${param}`,
+    kind: "param",
+    value: `$${param}`,
+  }));
+  const chips: readonly ExprChip[] = [...paramChips, ...COLOR_EXPR_CHIPS];
+
   return (
     <>
-      <CommitField
+      <ExprAutocompleteInput
         id={id}
-        fieldClassName="fx-mono"
-        aria-label={`${label}の式`}
-        value={typeof raw === "string" ? raw : ""}
+        name={name}
+        ariaLabel={`${label}の式`}
+        value={rawText}
         disabled={!editable}
-        spellCheck={false}
+        mode="color"
+        allowTime={view.part === null}
+        numericParams={numericParams}
+        colorParams={colorParams}
+        allParams={allParams}
+        localNumeric={localNumeric}
+        localOthers={localOthers}
         onCommit={(text) => {
           if (text.trim() === "") return false;
           write(text.trim());
           return true;
         }}
       />
-      <div className="fx-row">
+      <div className="fx-row" data-testid={`expr-eval-${name}`}>
         <ColorSwatch color={now} />
-        <span className="fx-value fx-mono">= {now ?? "—"}</span>
+        <span className="fx-value fx-mono fx-tabular">
+          {atTime(time)} {now ?? "—"}
+        </span>
       </div>
+      {editable && (
+        <div className="fx-expr-chips" data-testid={`expr-chips-${name}`} role="group" aria-label={`${label}の色のクイック挿入`}>
+          {chips.map((chip) => (
+            <button
+              key={chip.label}
+              type="button"
+              className={`fx-expr-chip${chip.kind === "param" ? " fx-expr-chip--param" : ""}`}
+              onClick={() => write(applyExprChip(rawText, chip, true))}
+            >
+              {chip.label}
+            </button>
+          ))}
+        </div>
+      )}
     </>
   );
 }
@@ -660,9 +1099,17 @@ function TweenEditor({ name, def, raw, label, write, commit, preview }: BodyProp
     set(key, numericValue(text), fallback);
     return true;
   };
+  const rawEase: EaseSpec = isEaseSpec(raw.ease) ? raw.ease : "linear";
   const timing = (
     <div className="fx-row fx-row--top">
-      <EaseField fieldClassName="fx-flex2" label="動き" name="動き" value={typeof raw.ease === "string" ? raw.ease : "linear"} disabled={disabled} onChange={(ease) => set("ease", ease, "linear")} />
+      <EaseField
+        fieldClassName="fx-flex2"
+        label="動き"
+        name="動き"
+        value={rawEase}
+        disabled={disabled}
+        onChange={(ease) => set("ease", easeToJson(ease), "linear")}
+      />
       <CommitField label="始まり" value={numericText(raw.start ?? 0)} disabled={disabled} onCommit={numeric("start", 0)} />
       <CommitField label="終わり" value={numericText(raw.end ?? 1)} disabled={disabled} onCommit={numeric("end", 1)} />
     </div>
@@ -755,7 +1202,7 @@ function KeysEditor({ name, def, raw, label, write, commit, preview }: BodyProps
   const keys = rawKeys(raw);
   const expr = compiled?.params[name];
   const compiledKeys = expr?.kind === "keys" ? expr.keys : [];
-  const baseEase = typeof raw.ease === "string" ? raw.ease : "linear";
+  const baseEase: EaseSpec = isEaseSpec(raw.ease) ? raw.ease : "linear";
 
   const setKeys = (next: JsonValue[][]): void => write(withKey(raw, KEYS_ORDER, "keys", next));
   const setKey = (index: number, slot: number, value: JsonValue): void => {
@@ -809,10 +1256,16 @@ function KeysEditor({ name, def, raw, label, write, commit, preview }: BodyProps
   };
   const remove = (index: number): ReactNode => <RemoveButton label={`${ordinal(index)}のキーを削除`} disabled={disabled || keys.length <= 1} onClick={() => removeKey(index)} />;
 
-  const easeOf = (index: number): string => (typeof keys[index]![2] === "string" ? (keys[index]![2] as string) : baseEase);
+  const easeOf = (index: number): EaseSpec => (isEaseSpec(keys[index]![2]) ? (keys[index]![2] as EaseSpec) : baseEase);
   const ease = (index: number, width?: string): ReactNode =>
     index < keys.length - 1 ? (
-      <EaseField {...(width ? { fieldClassName: width } : {})} name={`${ordinal(index)}のキーから次のキーまでの動き`} value={easeOf(index)} disabled={disabled} onChange={(next) => setKey(index, 2, next)} />
+      <EaseField
+        {...(width ? { fieldClassName: width } : {})}
+        name={`${ordinal(index)}のキーから次のキーまでの動き`}
+        value={easeOf(index)}
+        disabled={disabled}
+        onChange={(next) => setKey(index, 2, easeToJson(next))}
+      />
     ) : (
       <span className={width ?? "fx-grow"} style={width ? undefined : { flex: "1 1 0" }} />
     );
@@ -821,7 +1274,7 @@ function KeysEditor({ name, def, raw, label, write, commit, preview }: BodyProps
   const key = keys[chosen];
   /** 選んだキーの、次のキーまでの動き。最後のキーには、ない。 */
   const chosenEase = (title?: string): ReactNode => (
-    <EaseField {...(title ? { label: title } : {})} name="次のキーまでの動き" value={chosen < keys.length - 1 ? easeOf(chosen) : null} disabled={disabled} onChange={(next) => setKey(chosen, 2, next)} />
+    <EaseField {...(title ? { label: title } : {})} name="次のキーまでの動き" value={chosen < keys.length - 1 ? easeOf(chosen) : null} disabled={disabled} onChange={(next) => setKey(chosen, 2, easeToJson(next))} />
   );
   const buttons = (
     <div className="fx-row fx-row--tight">

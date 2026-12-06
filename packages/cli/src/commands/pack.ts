@@ -1,0 +1,617 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
+import { parseArgs } from "node:util";
+import {
+  MAX_SHEET_SIZE,
+  compileGraph,
+  frameTrimBox,
+  packAtlasRects,
+  parseJson,
+  registry,
+  suggest,
+  validateText,
+  type CompiledGraph,
+  type JsonValue,
+} from "@fxgraph/core";
+import { RenderSession } from "../browser";
+import { frameSliceHash } from "../cache";
+import { defaultCodegenFileName, generateCatalogCode, parseCodegen, type CodegenTarget } from "../codegen";
+import { CliError } from "../errors";
+import {
+  EXPORT_FORMATS,
+  findGodotProject,
+  manifestJson,
+  packedExportFiles,
+  type ExportFormat,
+  type ExportManifestEntry,
+  type PackedAtlas,
+  type PackedAtlasEntry,
+} from "../export";
+import { countIssues, formatIssue, formatTable, readGraphFile } from "../format";
+import { ImageStore } from "../images";
+import { encodePng } from "../png";
+import { parseVariants, type VariantSpec } from "../variants";
+import { applyOverrides, expandPaths, extractGraphVariants, graphName, parseScale } from "./render";
+
+const USAGE =
+  "`fxgraph pack <file または フォルダ>... --out <dir> [--name <atlas>] [--format sheet|texturepacker|godot|aseprite] [--variant <名前>:<k>=<v>,...]... [--all-variants] [--trim] [--dedupe] [--webp] [--max-size <n>] [--padding <n>] [--margin <n>] [--pot] [--scale <n>] [--manifest <file>] [--codegen ts|gd [--codegen-out <file>]]` の形で実行する。";
+
+function parseNonNegInt(text: string | undefined, flag: string, fallback: number, max = 64): number {
+  if (text === undefined) return fallback;
+  const n = Number(text);
+  if (!Number.isInteger(n) || n < 0 || n > max) {
+    throw new CliError("E_ARGS", flag, `${flag} は 0〜${max} の整数です（実際は ${text}）。`);
+  }
+  return n;
+}
+
+function parseMaxSize(text: string | undefined): number {
+  if (text === undefined) return MAX_SHEET_SIZE;
+  const n = Number(text);
+  if (!Number.isInteger(n) || n < 64 || n > MAX_SHEET_SIZE) {
+    throw new CliError("E_ARGS", "--max-size", `--max-size は 64〜${MAX_SHEET_SIZE} の整数です（実際は ${text}）。`);
+  }
+  return n;
+}
+
+export function parsePackFormat(text: string | undefined): ExportFormat {
+  if (text === undefined) return "sheet";
+  const format = EXPORT_FORMATS.find((candidate) => candidate === text);
+  if (format) return format;
+  const near = suggest(text, EXPORT_FORMATS);
+  throw new CliError("E_ARGS", "--format", `--format に "${text}" という形式はありません。あるのは ${EXPORT_FORMATS.join("、")} です。`, near ? `--format ${near} と書く。` : undefined);
+}
+
+function seconds(ms: number): string {
+  return `${(ms / 1000).toFixed(2)} 秒`;
+}
+
+export interface PreparedPackJob {
+  file: string;
+  name: string;
+  graph: CompiledGraph;
+  json: JsonValue;
+  images: ImageStore;
+}
+
+export interface RawPackEntry {
+  name: string;
+  source: string;
+  width: number;
+  height: number;
+  fps: number;
+  frameDurations?: readonly number[];
+  loop: boolean;
+  anchor: readonly [number, number];
+  events?: readonly { readonly frame: number; readonly name: string }[];
+  clips?: readonly { readonly name: string; readonly from: number; readonly to: number; readonly loop: boolean }[];
+  frames: Uint8Array[];
+  normalFrames?: Uint8Array[] | null;
+  layer?: "front" | "back";
+}
+
+interface FrameSlice {
+  entryIndex: number;
+  frameIndex: number;
+  rgba: Uint8Array;
+  normalRgba: Uint8Array | null;
+  srcWidth: number;
+  srcHeight: number;
+  srcX: number;
+  srcY: number;
+  srcW: number;
+  srcH: number;
+}
+
+export interface PackWriteOptions {
+  outDir: string;
+  atlasName: string;
+  format: ExportFormat;
+  resDir: string | null;
+  trim: boolean;
+  dedupe: boolean;
+  webp: boolean;
+  maxSize: number;
+  padding: number;
+  margin: number;
+  powerOfTwo: boolean;
+  scale: number;
+  manifest?: string;
+  codegen: CodegenTarget | null;
+  codegenOut?: string;
+  encodeWebp?: (rgba: Uint8Array, width: number, height: number) => Promise<Buffer>;
+}
+
+interface BuiltPage {
+  atlas: PackedAtlas;
+  rgba: Uint8Array;
+  uniqueCount: number;
+  totalSlices: number;
+}
+
+/** 1 ページ分のエントリ群を棚詰め合成する。maxSize に収まらない場合は null を返す。 */
+function buildAtlasPage(
+  pageName: string,
+  pageEntries: readonly RawPackEntry[],
+  opts: { trim: boolean; dedupe: boolean; padding: number; margin: number; powerOfTwo: boolean; scale: number; maxSize: number },
+): BuiltPage | null {
+  const { trim, dedupe, padding, margin, powerOfTwo, scale, maxSize } = opts;
+  const hasAnyNormal = pageEntries.some((e) => e.normalFrames && e.normalFrames.length === e.frames.length);
+
+  const allSlices: FrameSlice[] = [];
+  const uniqueSlices: FrameSlice[] = [];
+  const sliceToUnique: number[] = [];
+  const seenHash = new Map<string, number>();
+
+  pageEntries.forEach((entry, entryIndex) => {
+    entry.frames.forEach((rgba, frameIndex) => {
+      const [x0, y0, x1, y1] = trim ? frameTrimBox(rgba, entry.width, entry.height, false) : ([0, 0, entry.width, entry.height] as const);
+      const srcW = Math.max(1, x1 - x0);
+      const srcH = Math.max(1, y1 - y0);
+      const normalRgba = entry.normalFrames?.[frameIndex] ?? null;
+      const slice: FrameSlice = { entryIndex, frameIndex, rgba, normalRgba, srcWidth: entry.width, srcHeight: entry.height, srcX: x0, srcY: y0, srcW, srcH };
+      allSlices.push(slice);
+      if (dedupe) {
+        const key = frameSliceHash(rgba, entry.width, x0, y0, srcW, srcH, normalRgba);
+        const hit = seenHash.get(key);
+        if (hit !== undefined) {
+          sliceToUnique.push(hit);
+        } else {
+          const uid = uniqueSlices.length;
+          seenHash.set(key, uid);
+          uniqueSlices.push(slice);
+          sliceToUnique.push(uid);
+        }
+      } else {
+        sliceToUnique.push(uniqueSlices.length);
+        uniqueSlices.push(slice);
+      }
+    });
+  });
+
+  const packSizes: [number, number][] = uniqueSlices.map((s) => [s.srcW * scale, s.srcH * scale]);
+  const packed = packAtlasRects(packSizes, { padding, margin, powerOfTwo });
+  if (packed.width > maxSize || packed.height > maxSize) return null;
+
+  const pixels = new Uint8Array(packed.width * packed.height * 4);
+  const normalPixels = hasAnyNormal ? new Uint8Array(packed.width * packed.height * 4) : null;
+
+  uniqueSlices.forEach((slice, uid) => {
+    const [dstX, dstY] = packed.rects[uid]!;
+    for (let y = 0; y < slice.srcH; y++) {
+      for (let x = 0; x < slice.srcW; x++) {
+        const si = ((slice.srcY + y) * slice.srcWidth + (slice.srcX + x)) * 4;
+        const r = slice.rgba[si]!;
+        const g = slice.rgba[si + 1]!;
+        const b = slice.rgba[si + 2]!;
+        const a = slice.rgba[si + 3]!;
+        const nr = slice.normalRgba ? slice.normalRgba[si]! : 128;
+        const ng = slice.normalRgba ? slice.normalRgba[si + 1]! : 128;
+        const nb = slice.normalRgba ? slice.normalRgba[si + 2]! : 255;
+        const na = slice.normalRgba ? slice.normalRgba[si + 3]! : a;
+        for (let dy = 0; dy < scale; dy++) {
+          let di = ((dstY + y * scale + dy) * packed.width + (dstX + x * scale)) * 4;
+          for (let dx = 0; dx < scale; dx++) {
+            pixels[di] = r;
+            pixels[di + 1] = g;
+            pixels[di + 2] = b;
+            pixels[di + 3] = a;
+            if (normalPixels) {
+              normalPixels[di] = nr;
+              normalPixels[di + 1] = ng;
+              normalPixels[di + 2] = nb;
+              normalPixels[di + 3] = na;
+            }
+            di += 4;
+          }
+        }
+      }
+    }
+  });
+
+  const perEntryRects: [number, number, number, number][][] = pageEntries.map((e) => new Array(e.frames.length));
+  const perEntrySourceRects: [number, number, number, number][][] = pageEntries.map((e) => new Array(e.frames.length));
+  allSlices.forEach((slice, idx) => {
+    const uid = sliceToUnique[idx]!;
+    const [dstX, dstY, dstW, dstH] = packed.rects[uid]!;
+    perEntryRects[slice.entryIndex]![slice.frameIndex] = [dstX, dstY, dstW, dstH];
+    perEntrySourceRects[slice.entryIndex]![slice.frameIndex] = [slice.srcX * scale, slice.srcY * scale, dstW, dstH];
+  });
+
+  const entries: PackedAtlasEntry[] = pageEntries.map((entry, idx) => ({
+    name: entry.name,
+    source: entry.source,
+    frameWidth: entry.width * scale,
+    frameHeight: entry.height * scale,
+    fps: entry.fps,
+    ...(entry.frameDurations && entry.frameDurations.length > 0 ? { frameDurations: entry.frameDurations } : {}),
+    loop: entry.loop,
+    anchor: entry.anchor,
+    trimmed: trim,
+    rects: perEntryRects[idx]!,
+    sourceRects: perEntrySourceRects[idx]!,
+    ...(entry.events && entry.events.length > 0 ? { events: entry.events } : {}),
+    ...(entry.clips && entry.clips.length > 0 ? { clips: entry.clips } : {}),
+    ...(entry.layer ? { layer: entry.layer } : {}),
+  }));
+
+  const atlas: PackedAtlas = {
+    name: pageName,
+    png: encodePng(packed.width, packed.height, pixels),
+    ...(normalPixels ? { normalPng: encodePng(packed.width, packed.height, normalPixels) } : {}),
+    width: packed.width,
+    height: packed.height,
+    trimmed: trim,
+    ...(dedupe ? { deduped: true } : {}),
+    entries,
+  };
+  return { atlas, rgba: pixels, uniqueCount: uniqueSlices.length, totalSlices: allSlices.length };
+}
+
+/**
+ * 描画済みエントリ群を 1 枚またはマルチページのアトラスへ決定的にパックして書き出す（`pack` と `build` で共有）。
+ */
+export async function writePackedAtlases(
+  rawEntries: readonly RawPackEntry[],
+  options: PackWriteOptions,
+): Promise<{ rows: string[][]; manifestEntries: ExportManifestEntry[]; pages: BuiltPage[]; totalFrames: number; uniqueFrames: number }> {
+  const { outDir, atlasName, format, resDir, trim, dedupe, webp, maxSize, padding, margin, powerOfTwo, scale } = options;
+  const pageOpts = { trim, dedupe, padding, margin, powerOfTwo, scale, maxSize };
+
+  // まず全エントリを 1 ページで試す。収まれば既存と完全互換の単一ページ。
+  const single = buildAtlasPage(atlasName, rawEntries, pageOpts);
+  let builtPages: BuiltPage[];
+  if (single) {
+    builtPages = [single];
+  } else {
+    // 収まらない場合はアニメーション単位で決定的マルチページ分割する。
+    const buckets: RawPackEntry[][] = [];
+    for (const entry of rawEntries) {
+      let placed = false;
+      for (const bucket of buckets) {
+        if (buildAtlasPage("probe", [...bucket, entry], pageOpts) !== null) {
+          bucket.push(entry);
+          placed = true;
+          break;
+        }
+      }
+      if (!placed) {
+        if (buildAtlasPage("probe", [entry], pageOpts) === null) {
+          throw new CliError(
+            "E_EXPORT",
+            "--max-size",
+            `アニメーション "${entry.name}" 単体でも上限（${maxSize}×${maxSize}px）に収まりません。`,
+            "--trim・--dedupe を付けるか、--max-size を上げるか、--scale を下げてください。",
+          );
+        }
+        buckets.push([entry]);
+      }
+    }
+    builtPages = buckets.map((bucket, pageIdx) => {
+      const name = buckets.length === 1 ? atlasName : `${atlasName}-${pageIdx}`;
+      return buildAtlasPage(name, bucket, pageOpts)!;
+    });
+  }
+
+  if (webp && options.encodeWebp) {
+    for (const page of builtPages) {
+      const encoded = await options.encodeWebp(page.rgba, page.atlas.width, page.atlas.height);
+      page.atlas = { ...page.atlas, webp: encoded };
+    }
+  }
+
+  const rows: string[][] = [];
+  const manifestEntries: ExportManifestEntry[] = [];
+  try {
+    mkdirSync(outDir, { recursive: true });
+    for (const page of builtPages) {
+      const exportedFiles = packedExportFiles(format, page.atlas, { resDir });
+      for (const item of exportedFiles) {
+        const target = join(outDir, item.name);
+        writeFileSync(target, item.data);
+        rows.push([
+          target,
+          item.name.endsWith(".png") || item.name.endsWith(".webp") ? `${page.atlas.width}×${page.atlas.height}` : "",
+          item.note,
+        ]);
+      }
+      const imageFile = exportedFiles.find((f) => f.name.endsWith(".png") && !f.name.endsWith("-normal.png") && !f.name.endsWith("-normal.sheet.png"))!.name;
+      const normalImage = exportedFiles.find((f) => f.name.endsWith("-normal.png") || f.name.endsWith("-normal.sheet.png"))?.name;
+      const dataFile = exportedFiles.find((f) => f.name.endsWith(".json") || f.name.endsWith(".tres"))!.name;
+      for (const entry of page.atlas.entries) {
+        manifestEntries.push({
+          name: entry.name,
+          source: entry.source,
+          image: imageFile,
+          ...(normalImage ? { normalImage } : {}),
+          data: dataFile,
+          size: [page.atlas.width, page.atlas.height],
+          frameSize: [entry.frameWidth, entry.frameHeight],
+          frames: entry.rects.length,
+          fps: entry.fps,
+          ...(entry.frameDurations && entry.frameDurations.length > 0 ? { frameDurations: entry.frameDurations } : {}),
+          loop: entry.loop,
+          anchor: entry.anchor,
+          trimmed: entry.trimmed,
+          premultiplied: false,
+          additive: false,
+          ...(entry.events && entry.events.length > 0 ? { events: entry.events } : {}),
+          ...(entry.clips && entry.clips.length > 0 ? { clips: entry.clips } : {}),
+          ...(entry.layer ? { layer: entry.layer } : {}),
+        });
+      }
+    }
+    if (options.manifest) {
+      mkdirSync(dirname(resolve(options.manifest)), { recursive: true });
+      writeFileSync(options.manifest, manifestJson(manifestEntries, format));
+      rows.push([options.manifest, "", `統合アトラスのマニフェスト（${manifestEntries.length} 種）`]);
+    }
+    if (options.codegen !== null) {
+      const codegenPath = options.codegenOut ?? join(outDir, defaultCodegenFileName(options.codegen, atlasName));
+      mkdirSync(dirname(resolve(codegenPath)), { recursive: true });
+      writeFileSync(codegenPath, generateCatalogCode(options.codegen, manifestEntries, { format, resDir, atlas: atlasName }));
+      rows.push([codegenPath, "", `ゲームエンジン用カタログ（${options.codegen}、${manifestEntries.length} 種）`]);
+    }
+  } catch (error) {
+    if (error instanceof CliError) throw error;
+    throw new CliError("E_WRITE", outDir, `統合アトラスを書き込めませんでした（${error instanceof Error ? error.message : String(error)}）。`, undefined, 2);
+  }
+
+  const totalFrames = builtPages.reduce((sum, p) => sum + p.totalSlices, 0);
+  const uniqueFrames = builtPages.reduce((sum, p) => sum + p.uniqueCount, 0);
+  return { rows, manifestEntries, pages: builtPages, totalFrames, uniqueFrames };
+}
+
+/**
+ * `fxgraph pack` — 複数のグラフを 1 枚（または上限超過時はマルチページ）の共有テクスチャアトラスへ決定的にパックする。
+ */
+export async function runPack(args: string[]): Promise<number> {
+  const started = performance.now();
+  const { values, positionals } = parseArgs({
+    args,
+    options: {
+      out: { type: "string" },
+      name: { type: "string" },
+      format: { type: "string" },
+      trim: { type: "boolean" },
+      dedupe: { type: "boolean" },
+      webp: { type: "boolean" },
+      "max-size": { type: "string" },
+      padding: { type: "string" },
+      margin: { type: "string" },
+      pot: { type: "boolean" },
+      scale: { type: "string" },
+      manifest: { type: "string" },
+      variant: { type: "string", multiple: true },
+      "all-variants": { type: "boolean" },
+      codegen: { type: "string" },
+      "codegen-out": { type: "string" },
+    },
+    allowPositionals: true,
+  });
+
+  if (positionals.length === 0) {
+    throw new CliError("E_ARGS", "pack", "パックするグラフファイルかフォルダを指定してください。", USAGE);
+  }
+  const outDir = values.out;
+  if (!outDir) {
+    throw new CliError("E_ARGS", "--out", "書き出し先フォルダを --out <dir> で指定してください。", USAGE);
+  }
+  const atlasName = values.name ?? "atlas";
+  if (!/^[a-zA-Z0-9._-]+$/.test(atlasName)) {
+    throw new CliError("E_ARGS", "--name", `--name "${atlasName}" はファイル名に使えません。英数字・ドット・ハイフン・アンダースコアで指定してください。`);
+  }
+
+  const format = parsePackFormat(values.format);
+  let resDir: string | null = null;
+  if (format === "godot") {
+    const project = findGodotProject(outDir);
+    if (!project) {
+      throw new CliError(
+        "E_EXPORT",
+        "--out",
+        `${resolve(outDir)} は、Godot のプロジェクトの中にありません（上のフォルダに project.godot がない）。`,
+        "--out を、project.godot のあるフォルダか、その下のフォルダにする。",
+      );
+    }
+    resDir = project.resDir;
+  }
+
+  const trim = values.trim === true;
+  const dedupe = values.dedupe === true;
+  const webp = values.webp === true;
+  const maxSize = parseMaxSize(values["max-size"]);
+  const padding = parseNonNegInt(values.padding, "--padding", 1);
+  const margin = parseNonNegInt(values.margin, "--margin", 0);
+  const powerOfTwo = values.pot === true;
+  const scale = parseScale(values.scale) ?? 1;
+  const cliVariants = parseVariants(values.variant ?? []);
+  const allVariants = values["all-variants"] === true;
+  const codegen = parseCodegen(values.codegen);
+  if (values["codegen-out"] !== undefined && codegen === null) {
+    throw new CliError("E_ARGS", "--codegen-out", "--codegen-out は --codegen と一緒に使います。", "`--codegen ts --codegen-out <file>` のように書く。");
+  }
+
+  const files = expandPaths(positionals, /\.fx\.json$/);
+  if (files.length === 0) {
+    throw new CliError("E_ARGS", "pack", `${positionals.join("、")} にグラフファイル（*.fx.json）がありません。`, USAGE);
+  }
+
+  // 重複名チェック & 全ファイル（× --variant / --all-variants）事前検証。
+  const seenNames = new Map<string, string>();
+  const jobs: PreparedPackJob[] = [];
+  let hadValidationError = false;
+  for (const file of files) {
+    const baseName = graphName(file);
+    const text = readGraphFile(file);
+    const variantList: (VariantSpec | null)[] = [];
+    if (allVariants) {
+      variantList.push(null);
+      const map = new Map<string, VariantSpec>();
+      for (const v of extractGraphVariants(file)) map.set(v.name, v);
+      for (const v of cliVariants) map.set(v.name, v);
+      variantList.push(...map.values());
+    } else if (cliVariants.length > 0) {
+      variantList.push(...cliVariants);
+    } else {
+      variantList.push(null);
+    }
+    for (const variant of variantList) {
+      const name = variant ? `${baseName}-${variant.name}` : baseName;
+      const dup = seenNames.get(name);
+      if (dup) {
+        throw new CliError("E_ARGS", "pack", `アニメーション名 "${name}" が重複しています（${dup}、${file}）。`, "ファイル名かバリアント名を変える。");
+      }
+      seenNames.set(name, file);
+      const images = new ImageStore(file);
+      let validated;
+      if (variant && variant.overrides.length > 0) {
+        const parsed = parseJson(text);
+        if (parsed.value !== undefined) {
+          const overridden = applyOverrides(parsed.value, variant.overrides);
+          const compiled = compileGraph(overridden, registry, { image: images.info });
+          const issues = [...parsed.issues, ...compiled.issues];
+          const ok = !issues.some((i) => i.severity === "error");
+          validated = { ok, issues, graph: ok ? compiled.graph : null, parts: compiled.parts, json: overridden };
+        } else {
+          validated = validateText(text, registry, { image: images.info });
+        }
+      } else {
+        validated = validateText(text, registry, { image: images.info });
+      }
+      for (const issue of validated.issues) console.error(formatIssue(issue));
+      if (!validated.ok || !validated.graph || validated.json === undefined) {
+        const { errors, warnings } = countIssues(validated.issues);
+        console.error(`ng ${file}${variant ? `（バリアント ${variant.name}）` : ""}（エラー ${errors} 件、警告 ${warnings} 件）。`);
+        hadValidationError = true;
+        continue;
+      }
+      jobs.push({ file, name, graph: validated.graph, json: validated.json, images });
+    }
+  }
+  if (hadValidationError) return 1;
+
+  // 単一 Chromium セッションで全グラフを描画。
+  const launchStarted = performance.now();
+  const session = await RenderSession.launch();
+  let rendererName = "";
+  let drawStarted = launchStarted;
+  let drawEnded = launchStarted;
+
+  const rawEntries: RawPackEntry[] = [];
+  let packResult: Awaited<ReturnType<typeof writePackedAtlases>>;
+  try {
+    drawStarted = performance.now();
+    for (const job of jobs) {
+      const { width, height, frames: frameCount, fps, frameDurations, loop, anchor } = job.graph.canvas;
+      const opened = await session.open(job.json, { images: job.images.encoded() });
+      rendererName = opened.renderer;
+      const frontFrames: Uint8Array[] = [];
+      const backFrames: Uint8Array[] | null = opened.hasBack ? [] : null;
+      const normalFrames: Uint8Array[] | null = opened.hasNormal ? [] : null;
+      for (let i = 0; i < frameCount; i++) {
+        if (backFrames !== null || normalFrames !== null) {
+          const layers = await session.renderLayers(i);
+          frontFrames.push(layers.front);
+          if (backFrames !== null) backFrames.push(layers.back!);
+          if (normalFrames !== null) normalFrames.push(layers.normal!);
+        } else {
+          frontFrames.push(await session.renderFrame(i));
+        }
+      }
+      const source = basename(job.file);
+      const events = job.graph.events.length > 0 ? job.graph.events.map((e) => ({ frame: e.frame, name: e.name })) : undefined;
+      const clips = job.graph.clips.length > 0 ? job.graph.clips.map((c) => ({ name: c.name, from: c.from, to: c.to, loop: c.loop })) : undefined;
+      if (backFrames !== null) {
+        rawEntries.push(
+          {
+            name: `${job.name}-front`,
+            source,
+            width,
+            height,
+            fps,
+            ...(frameDurations ? { frameDurations } : {}),
+            loop,
+            anchor,
+            ...(events ? { events } : {}),
+            ...(clips ? { clips } : {}),
+            frames: frontFrames,
+            normalFrames,
+            layer: "front",
+          },
+          {
+            name: `${job.name}-back`,
+            source,
+            width,
+            height,
+            fps,
+            ...(frameDurations ? { frameDurations } : {}),
+            loop,
+            anchor,
+            ...(events ? { events } : {}),
+            ...(clips ? { clips } : {}),
+            frames: backFrames,
+            layer: "back",
+          },
+        );
+      } else {
+        rawEntries.push({
+          name: job.name,
+          source,
+          width,
+          height,
+          fps,
+          ...(frameDurations ? { frameDurations } : {}),
+          loop,
+          anchor,
+          ...(events ? { events } : {}),
+          ...(clips ? { clips } : {}),
+          frames: frontFrames,
+          normalFrames,
+        });
+      }
+    }
+    drawEnded = performance.now();
+
+    packResult = await writePackedAtlases(rawEntries, {
+      outDir,
+      atlasName,
+      format,
+      resDir,
+      trim,
+      dedupe,
+      webp,
+      maxSize,
+      padding,
+      margin,
+      powerOfTwo,
+      scale,
+      manifest: values.manifest,
+      codegen,
+      codegenOut: values["codegen-out"],
+      encodeWebp: (rgba, w, h) => session.encodeWebp(rgba, w, h),
+    });
+  } finally {
+    await session.close();
+  }
+
+  const ended = performance.now();
+  const pageInfo =
+    packResult.pages.length === 1
+      ? `${packResult.pages[0]!.atlas.width}×${packResult.pages[0]!.atlas.height}`
+      : `${packResult.pages.length} ページ（上限 ${maxSize}px）`;
+  const dedupeNote = dedupe && packResult.uniqueFrames < packResult.totalFrames ? `、重複排除 ${packResult.totalFrames}→${packResult.uniqueFrames}` : "";
+  const allEntries = packResult.pages.flatMap((p) => p.atlas.entries);
+  console.log(`packed ${jobs.length} 個のグラフ → ${atlasName}（${pageInfo}、${allEntries.length} アニメーション、計 ${packResult.totalFrames} フレーム${dedupeNote}、形式 ${format}）`);
+  console.log(formatTable(packResult.rows));
+  console.log("");
+  console.log(
+    formatTable([
+      ["animation", "source", "frameSize", "frames", "fps", "loop"],
+      ...allEntries.map((e) => [e.name, e.source, `${e.frameWidth}×${e.frameHeight}`, String(e.rects.length), String(e.fps), String(e.loop)]),
+    ]),
+  );
+  console.log("");
+  console.log(`所要時間: ${seconds(ended - started)}（起動 ${seconds(drawStarted - launchStarted)}、描画 ${seconds(drawEnded - drawStarted)}、書き出し ${seconds(ended - drawEnded)}）。描画: ${rendererName}`);
+  return 0;
+}

@@ -46,6 +46,15 @@ describe.each([
   ["sparks", 20],
   ["trail", 32],
   ["smoke", 24],
+  ["vortex", 16],
+  ["bounce", 20],
+  ["bolt", 16],
+  ["swirl", 16],
+  ["rain-splash", 20],
+  ["firework", 20],
+  ["color-sparks", 16],
+  ["wrap-aura", 16],
+  ["echo-mask", 16],
 ])("examples/%s.fx.json（状態を持つノードを使う）", (name, frameCount) => {
   const graph = example(name);
   const all = Array.from({ length: frameCount }, (_, frame) => frame);
@@ -192,6 +201,158 @@ describe("particle.simulate", () => {
     expect(alphaAt(frames[3]!, 100, 50, 69)).toBe(255);
     expect(alphaAt(frames[3]!, 100, 50, 50)).toBe(0);
   });
+
+  it("vortex と bounce: 描いた絵の位置が、求めた補助線の位置と合う", async () => {
+    const orbit: JsonValue = {
+      version: 1,
+      canvas: { size: [100, 100], frames: 21 },
+      nodes: {
+        dot: { type: "shape.circle", radius: 0.04, softness: 0 },
+        sim: { type: "particle.simulate", in: "dot", count: 1, origin: [0.8, 0.5], speed: 0, life: 1, stagger: 0, attractor: [0.5, 0.5], vortex: 360, fadeIn: 0, fadeOut: 0 },
+        out: { type: "output.spritesheet", in: "sim" },
+      },
+    };
+    const frames = await render(orbit, [0, 5, 10]);
+    expect(alphaAt(frames[0]!, 100, 80, 50)).toBe(255);
+    expect(alphaAt(frames[1]!, 100, 50, 80)).toBe(255);
+    expect(alphaAt(frames[2]!, 100, 20, 50)).toBe(255);
+
+    const bounceGraph: JsonValue = {
+      version: 1,
+      canvas: { size: [100, 100], frames: 21 },
+      nodes: {
+        dot: { type: "shape.circle", radius: 0.04, softness: 0 },
+        sim: { type: "particle.simulate", in: "dot", count: 1, origin: [0.5, 0.5], speed: 0, life: 1, stagger: 0, gravity: [0, 4], bounce: 0.7, floorY: 0.75, fadeIn: 0, fadeOut: 0 },
+        out: { type: "output.spritesheet", in: "sim" },
+      },
+    };
+    const bounced = await render(bounceGraph, [9, 12]);
+    // 跳ね返っているので、床より下（y = 90）には落ちず、床より上にある。
+    expect(alphaAt(bounced[0]!, 100, 50, 90)).toBe(0);
+    expect(alphaAt(bounced[1]!, 100, 50, 90)).toBe(0);
+    const compiled = compileGraph(bounceGraph, registry).graph!;
+    const points = traceGuides(compiled, registry, "sim")!;
+    const p9 = points.frames[9]![0]!;
+    expect(alphaAt(bounced[0]!, 100, Math.round(p9.x * 100), Math.round(p9.y * 100))).toBe(255);
+  });
+
+  it("edgeFade: 端へ飛び出す粒でも、最外周の 1px が透明になる（particle.simulate と particle.emit）", async () => {
+    const makeGraph = (type: "particle.simulate" | "particle.emit", edgeFade: number): JsonValue => ({
+      version: 1,
+      canvas: { size: [64, 64], frames: 5 },
+      nodes: {
+        dot: { type: "shape.circle", radius: 0.12, softness: 0 },
+        p:
+          type === "particle.simulate"
+            ? { type, in: "dot", count: 1, origin: [0.95, 0.5], speed: 0, life: 1, stagger: 0, fadeIn: 0, fadeOut: 0, edgeFade }
+            : { type, in: "dot", count: 1, origin: [0.95, 0.5], distance: 0, life: 1, stagger: 0, fadeIn: 0, fadeOut: 0, edgeFade },
+        out: { type: "output.spritesheet", in: "p" },
+      },
+    });
+    for (const type of ["particle.simulate", "particle.emit"] as const) {
+      const [clipped] = await render(makeGraph(type, 0), [1]);
+      const [faded] = await render(makeGraph(type, 0.12), [1]);
+      // 右端（x = 63, y = 32）が、edgeFade = 0 なら不透明、edgeFade > 0 なら透明。
+      expect(alphaAt(clipped!, 64, 63, 32), `${type} clipped`).toBe(255);
+      expect(alphaAt(faded!, 64, 63, 32), `${type} faded edge`).toBe(0);
+      // 少し内側（x = 58, y = 32）は、薄く残っている。
+      expect(alphaAt(faded!, 64, 58, 32), `${type} faded inner`).toBeGreaterThan(20);
+    }
+  });
+
+  it("hueJitter と valueJitter: 粒ごとに色と明度が変わる（particle.simulate と particle.emit）", async () => {
+    const makeGraph = (type: "particle.simulate" | "particle.emit"): JsonValue => ({
+      version: 1,
+      canvas: { size: [64, 64], frames: 3 },
+      nodes: {
+        dot: { type: "shape.circle", radius: 0.08, softness: 0 },
+        red: { type: "color.fill", in: "dot", color: "#ff4040" },
+        p:
+          type === "particle.simulate"
+            ? { type, in: "red", count: 8, origin: [0.5, 0.5], area: [0.6, 0.6], speed: 0, life: 1, stagger: 0, fadeIn: 0, fadeOut: 0, hueJitter: 120, valueJitter: 0.5, seed: 3 }
+            : { type, in: "red", count: 8, origin: [0.5, 0.5], area: [0.6, 0.6], distance: 0, life: 1, stagger: 0, fadeIn: 0, fadeOut: 0, hueJitter: 120, valueJitter: 0.5, seed: 3 },
+        out: { type: "output.spritesheet", in: "p" },
+      },
+    });
+    for (const type of ["particle.simulate", "particle.emit"] as const) {
+      const [frame] = await render(makeGraph(type), [1]);
+      // 赤だけだった粒から、緑・青が勝つ粒（色相がずれた粒）と、暗い粒が出る。
+      let shifted = 0;
+      for (let i = 0; i < frame!.length; i += 4) {
+        if (frame![i + 3]! > 200 && (frame![i + 1]! > frame![i]! + 20 || frame![i + 2]! > frame![i]! + 20)) shifted++;
+      }
+      expect(shifted, type).toBeGreaterThan(10);
+    }
+  });
+
+  it("colorOverLife: 白い粒が年齢に応じて赤から青へ変色する（particle.simulate と particle.emit）", async () => {
+    const makeGraph = (type: "particle.simulate" | "particle.emit"): JsonValue => ({
+      version: 1,
+      canvas: { size: [64, 64], frames: 11 },
+      nodes: {
+        dot: { type: "shape.circle", radius: 0.14, softness: 0 },
+        p:
+          type === "particle.simulate"
+            ? { type, in: "dot", count: 1, origin: [0.5, 0.5], speed: 0, life: 1, stagger: 0, fadeIn: 0, fadeOut: 0, colorOverLife: ["#ff0000", "#0000ff"] }
+            : { type, in: "dot", count: 1, origin: [0.5, 0.5], distance: 0, life: 1, stagger: 0, fadeIn: 0, fadeOut: 0, colorOverLife: ["#ff0000", "#0000ff"] },
+        out: { type: "output.spritesheet", in: "p" },
+      },
+    });
+    for (const type of ["particle.simulate", "particle.emit"] as const) {
+      const frames = await render(makeGraph(type), [0, 9]);
+      const idx = (32 * 64 + 32) * 4;
+      // 年齢 0: 赤、年齢 0.9: 青優勢。
+      expect(frames[0]![idx]!, `${type} start R`).toBeGreaterThan(240);
+      expect(frames[0]![idx + 2]!, `${type} start B`).toBeLessThan(15);
+      expect(frames[1]![idx + 2]!, `${type} end B`).toBeGreaterThan(200);
+      expect(frames[1]![idx]!, `${type} end R`).toBeLessThan(40);
+    }
+  });
+
+  it("サブエミッタ（subIn、subTrigger = floor）: 親が床で消えて、別色の subIn が着弾点から広がる", async () => {
+    const graph: JsonValue = {
+      version: 1,
+      canvas: { size: [100, 100], frames: 21 },
+      nodes: {
+        dropShape: { type: "shape.circle", radius: 0.04, softness: 0 },
+        drop: { type: "color.fill", in: "dropShape", color: "#4080ff" },
+        splashShape: { type: "shape.circle", radius: 0.05, softness: 0 },
+        splash: { type: "color.fill", in: "splashShape", color: "#ff5050" },
+        sim: {
+          type: "particle.simulate",
+          in: "drop",
+          subIn: "splash",
+          count: 1,
+          origin: [0.5, 0.4],
+          direction: 90,
+          spread: 0,
+          speed: 1,
+          life: 1,
+          stagger: 0,
+          floorY: 0.7,
+          fadeIn: 0,
+          fadeOut: 0,
+          subCount: 1,
+          subTrigger: "floor",
+          subDirection: -90,
+          subSpread: 0,
+          subSpeed: 0,
+          subLife: 0.4,
+          subScaleStart: 1,
+          subScaleEnd: 1,
+        },
+        out: { type: "output.spritesheet", in: "sim" },
+      },
+    };
+    const frames = await render(graph, [4, 7]);
+    // フレーム 4（t = 0.2）: まだ青い親粒が落下中（y = 0.6）。床（y = 0.7）は空。
+    expect(frames[0]![(60 * 100 + 50) * 4 + 2]!).toBeGreaterThan(200);
+    expect(alphaAt(frames[0]!, 100, 50, 70)).toBe(0);
+    // フレーム 7（t = 0.35）: 親は消え、床（y = 0.7）に赤い subIn の子粒が出ている。
+    expect(alphaAt(frames[1]!, 100, 50, 60)).toBe(0);
+    expect(frames[1]![(70 * 100 + 50) * 4]!).toBeGreaterThan(200);
+    expect(frames[1]![(70 * 100 + 50) * 4 + 2]!).toBeLessThan(100);
+  });
 });
 
 describe("粒の位置を、絵を描かずに求める（SPEC 14.4）", () => {
@@ -274,5 +435,88 @@ describe("粒の位置を、絵を描かずに求める（SPEC 14.4）", () => {
     expect(points.frames[0]!.length).toBeGreaterThan(10);
     const last = new Set(points.frames[23]!.map((point) => point.key));
     expect(points.frames[0]!.filter((point) => last.has(point.key)).length).toBeGreaterThan(10);
+  });
+});
+
+describe("2 層出力（output.*.back）の状態と決定性", () => {
+  it("examples/wrap-aura.fx.json: front と back が同じフレーム計算から得られ、順不同に描いてもバイト一致する", async () => {
+    const graph = example("wrap-aura");
+    const open = await session.open(graph);
+    expect(open.hasBack).toBe(true);
+    const seqFront: Uint8Array[] = [];
+    const seqBack: Uint8Array[] = [];
+    for (let f = 0; f < 16; f++) {
+      const layers = await session.renderLayers(f);
+      expect(layers.back).not.toBeNull();
+      seqFront.push(layers.front);
+      seqBack.push(layers.back!);
+    }
+    // 同じフレームで front と back は別の絵になっている。
+    expect(same(seqFront[4]!, seqBack[4]!)).toBe(false);
+    // 開き直して順不同（15 → 7 → 0 → 7）で描いても、両方ともバイト一致する。
+    await session.open(graph);
+    for (const f of [15, 7, 0, 7]) {
+      const layers = await session.renderLayers(f);
+      expect(same(layers.front, seqFront[f]!), `front frame ${f}`).toBe(true);
+      expect(same(layers.back!, seqBack[f]!), `back frame ${f}`).toBe(true);
+    }
+  });
+});
+
+describe("Wave 11: filter.echo・emitMask の動作と決定性", () => {
+  it("filter.echo は遅延フレームの明確な分身を残し、filter.trail と混在しても順不同描画でバイト一致する", async () => {
+    const graph: JsonValue = {
+      version: 1,
+      canvas: { size: [100, 100], frames: 6 },
+      nodes: {
+        dot: { type: "shape.circle", center: { from: [0.2, 0.5], to: [0.8, 0.5] }, radius: 0.05, softness: 0 },
+        echo: { type: "filter.echo", in: "dot", copies: 2, delay: 1, decay: 0.6, mode: "normal" },
+        trail: { type: "filter.trail", in: "echo", length: 0.2, substeps: 3 },
+        out: { type: "output.spritesheet", in: "trail" },
+      },
+    };
+    const seq = await render(graph, [0, 1, 2, 3, 4, 5]);
+    // フレーム 2 で現在位置（x=44）と過去分身位置（x=32, x=20）にアルファがある。
+    expect(alphaAt(seq[2]!, 100, 44, 50)).toBe(255);
+    expect(alphaAt(seq[2]!, 100, 32, 50)).toBeGreaterThan(100);
+    expect(alphaAt(seq[2]!, 100, 20, 50)).toBeGreaterThan(40);
+    // ランダム順で再描画しても 1 バイトも変わらない。
+    const rand = await render(graph, [5, 2, 0, 4, 2]);
+    expect(same(rand[0]!, seq[5]!)).toBe(true);
+    expect(same(rand[1]!, seq[2]!)).toBe(true);
+    expect(same(rand[2]!, seq[0]!)).toBe(true);
+    expect(same(rand[3]!, seq[4]!)).toBe(true);
+    expect(same(rand[4]!, seq[2]!)).toBe(true);
+  });
+
+  it("emitMask は非透明領域からのみパーティクルを放出する（particle.emit・particle.simulate）", async () => {
+    const make = (type: "particle.emit" | "particle.simulate"): JsonValue => ({
+      version: 1,
+      canvas: { size: [64, 64], frames: 4 },
+      nodes: {
+        rightMask: { type: "shape.rect", center: [0.8, 0.5], width: 0.2, height: 0.6, softness: 0 },
+        dot: { type: "shape.circle", radius: 0.04, softness: 0 },
+        p:
+          type === "particle.emit"
+            ? { type, in: "dot", emitMask: "rightMask", count: 16, distance: 0, life: 1, stagger: 0, fadeIn: 0, fadeOut: 0, seed: 5 }
+            : { type, in: "dot", emitMask: "rightMask", count: 16, speed: 0, life: 1, stagger: 0, fadeIn: 0, fadeOut: 0, seed: 5 },
+        out: { type: "output.spritesheet", in: "p" },
+      },
+    });
+    for (const type of ["particle.emit", "particle.simulate"] as const) {
+      const [frame] = await render(make(type), [1]);
+      let leftLit = 0;
+      let rightLit = 0;
+      for (let y = 0; y < 64; y++) {
+        for (let x = 0; x < 64; x++) {
+          if (alphaAt(frame!, 64, x, y) > 20) {
+            if (x < 32) leftLit++;
+            else rightLit++;
+          }
+        }
+      }
+      expect(leftLit, `${type} left`).toBe(0);
+      expect(rightLit, `${type} right`).toBeGreaterThan(20);
+    }
   });
 });

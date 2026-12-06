@@ -11,6 +11,7 @@ export default defineNode({
     mirror: p.bool({ default: false, doc: "0→1→0 と折り返す。1 から 0 へ戻る所の段差がなくなる。回る明暗のむらを付けるときに使う" }),
   },
   example: { rotate: { from: 0, to: 360 }, repeat: 1 },
+  gizmos: [{ kind: "point", param: "center", label: "中心" }],
   fragment: /* glsl */ `
 vec4 node(vec2 uv) {
   vec2 p = fx_unit(uv) - fx_unit(u_center);

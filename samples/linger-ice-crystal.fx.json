@@ -1,0 +1,59 @@
+{
+  "version": 1,
+  "description": "氷晶プリズム。六角形の氷結晶が波紋コースティクスを屈折させ、立体ベベルとフレネル光沢を帯びて継ぎ目なく揺らめく。用途は、氷属性の結界やアイテムオーラ。サンプル集の「滞留 × 氷」",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 12, "loop": true },
+  "params": {
+    "iceColor": { "type": "color", "value": "#3ecaff", "label": "氷の色" },
+    "refract": { "type": "number", "value": 0.085, "min": 0.02, "max": 0.18, "label": "屈折の強さ" },
+    "seed": { "type": "int", "value": 9, "min": 0, "max": 99, "label": "波紋模様" }
+  },
+  "clips": [
+    { "name": "loop", "from": 0, "to": 15, "loop": true }
+  ],
+  "nodes": {
+    "crystalShape": {
+      "type": "shape.polygon",
+      "sides": 6,
+      "radius": "0.28 + 0.015 * sin(t * TAU)",
+      "rotate": "15 + 6 * sin(t * TAU)",
+      "softness": 0.016,
+      "comment": "呼吸するようにわずかに揺らぐ六角氷晶"
+    },
+    "crystalNormal": { "type": "filter.normalMap", "in": "crystalShape", "strength": 2.4, "bevelPx": 5 },
+    "caustics": { "type": "pattern.caustics", "scale": 4, "phase": "t", "contrast": 2.5, "layers": 2, "seed": "$seed", "comment": "継ぎ目なくループする光の網目" },
+    "iceGradGray": { "type": "gradient.radial", "center": [0.46, 0.44], "radius": 0.46 },
+    "iceGrad": {
+      "type": "color.ramp",
+      "in": "iceGradGray",
+      "stops": [[0, "lighten($iceColor, 0.48)"], [0.48, "$iceColor"], [1, "darken(hue($iceColor, 26), 0.62)"]]
+    },
+    "causticColor": { "type": "color.ramp", "in": "caustics", "stops": [[0, "#00000000"], [0.45, "lighten($iceColor, 0.38)"], [1, "#e8faff"]] },
+    "fill": { "type": "composite.layers", "in1": "iceGrad", "in2": "causticColor", "mode": "screen" },
+    "refracted": {
+      "type": "distort.refract",
+      "in": "fill",
+      "normal": "crystalNormal",
+      "strength": "$refract",
+      "dispersion": 0.22,
+      "fresnel": 0.65,
+      "fresnelColor": "#d8f8ff",
+      "fresnelPower": 2.4,
+      "maskByNormal": true
+    },
+    "beveled": {
+      "type": "filter.bevel",
+      "in": "refracted",
+      "widthPx": 5,
+      "angle": -135,
+      "elevation": 42,
+      "strength": 1.5,
+      "highlight": "#e8f8ff",
+      "shadow": "darken(hue($iceColor, 34), 0.78)",
+      "specular": 0.85,
+      "shininess": 26
+    },
+    "outlined": { "type": "filter.outline", "in": "beveled", "widthPx": 2, "color": "darken(hue($iceColor, 30), 0.76)" },
+    "out": { "type": "output.spritesheet", "in": "outlined" },
+    "preview": { "type": "output.gif", "in": "outlined", "scale": 3 }
+  }
+}

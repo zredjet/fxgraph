@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "description": "闇のグリッチ斬撃。しなやかな曲線斬撃にデジタルグリッチと方向ブラーを重ねたサイバー・闇属性の斬撃。用途は、攻撃と特殊技。サンプル集の「線 × 闇」",
+  "canvas": { "size": [128, 128], "frames": 14, "fps": 24, "loop": false },
+  "params": {
+    "color": { "type": "color", "value": "#b84dff", "label": "斬撃の色" },
+    "glitch": { "type": "number", "value": 0.07, "min": 0, "max": 0.12, "label": "グリッチ量" },
+    "seed": { "type": "int", "value": 5, "min": 0, "max": 99, "label": "乱れ方" }
+  },
+  "nodes": {
+    "slash": {
+      "type": "shape.curve",
+      "start": [0.16, 0.72],
+      "control1": [0.32, 0.22],
+      "control2": [0.68, 0.22],
+      "end": [0.84, 0.68],
+      "width": { "keys": [[0, 0.02, "outExpo"], [0.25, 0.085], [0.75, 0.04], [1, 0.005]] },
+      "taper": 0.85,
+      "taperSide": "start",
+      "trimStart": { "from": 0, "to": 1, "start": 0.22, "end": 0.92, "ease": "inQuad" },
+      "trimEnd": { "from": 0.05, "to": 1, "start": 0, "end": 0.42, "ease": "outExpo" },
+      "softness": 0.008
+    },
+    "blur": {
+      "type": "filter.motionBlur",
+      "in": "slash",
+      "mode": "directional",
+      "amount": 0.04,
+      "angle": -20,
+      "samples": 8,
+      "centered": true
+    },
+    "tint": {
+      "type": "color.ramp",
+      "in": "blur",
+      "stops": [[0, "#00000000"], [0.22, "darken(saturate(hue($color, -14), 1.3), 0.62)"], [0.58, "$color"], [0.92, "lighten($color, 0.8)"]]
+    },
+    "glitched": {
+      "type": "distort.glitch",
+      "in": "tint",
+      "amount": "$glitch",
+      "slices": 14,
+      "density": { "keys": [[0, 0.2], [0.35, 0.55], [0.8, 0.3], [1, 0]] },
+      "rgbSplitPx": 3,
+      "scanlines": 0.15,
+      "speed": 10,
+      "seed": "$seed"
+    },
+    "glow": { "type": "filter.glow", "in": "glitched", "radiusPx": 4, "strength": 0.9, "threshold": 0.35, "color": "$color", "mode": "behind" },
+    "fade": { "type": "color.opacity", "in": "glow", "opacity": { "keys": [[0, 0.9], [0.2, 1], [0.78, 0.8], [1, 0]] } },
+    "out": { "type": "output.spritesheet", "in": "fade" },
+    "preview": { "type": "output.gif", "in": "fade", "scale": 2 }
+  }
+}

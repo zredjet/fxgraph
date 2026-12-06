@@ -12,6 +12,8 @@ export interface GifOptions {
   frames: readonly Uint8Array[];
   /** 1 フレームの表示時間（1/100 秒）。1 以上の整数。 */
   delayCs: number;
+  /** フレームごとの表示時間（1/100 秒、長さ frames.length）。省略時はすべて delayCs。 */
+  frameDelaysCs?: readonly number[];
   /** true なら繰り返し再生（NETSCAPE2.0 拡張、ループ回数 0）。false なら 1 回だけ（拡張を書かない）。 */
   repeat: boolean;
   /**
@@ -447,7 +449,8 @@ export function encodeGif(options: GifOptions): Buffer {
 
     // Graphic Control Extension。透明な GIF は、次のフレームの前に消す（disposal 2）。不透明なら、そのまま残す（disposal 1）。
     out.bytes([0x21, 0xf9, 0x04, transparent ? (2 << 2) | 1 : 1 << 2]);
-    out.u16(delayCs);
+    const frameDelay = options.frameDelaysCs?.[frame] ?? delayCs;
+    out.u16(Math.max(1, Math.min(0xffff, Math.round(frameDelay))));
     out.byte(transparent ? transparentIndex : 0); // 透明色の番号
     out.byte(0);
     // 画像記述子。画面全体。ローカルカラーテーブルなし、インターレースなし。

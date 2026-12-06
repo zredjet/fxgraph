@@ -19,6 +19,8 @@ fxgraph は、ノードグラフを書いた JSON（`*.fx.json`）から、ス�
 | `recipes/*.fx.json` | そのまま描画できるレシピ（爆発、斬撃、ヒット、煙、オーラ、魔法陣、砕ける結晶）。作り方の見本 |
 | `presets.md` | プリセットの一覧。動きの型（放射、収束、線、上昇、落下、回転、滞留）と、属性（火、水、氷、雷、風、土、毒、光、闇、無）の組み合わせで並べてある |
 | `presets/*.fx.json` | プリセット。仕上がったエフェクト。写して、直して使う |
+| `sprite-presets/*.fx.json` | スプライト加工プリセット 9 種（凍結・石化・毒・ホログラム・ディゾルブ・リム＋法線・破片飛散・コミック線画・CRT グリッチ）。`fxgraph new out.fx.json --from sprite-freeze --image hero.png` でそのまま適用できる |
+| `parts/common.fx.json` | 再利用可能な共通部品ライブラリ（`glowCore`・`shockRing`・`bloomFinish`・`celShade`・`silhouetteRim`）。`fxgraph part import` で取り込んで使う |
 
 ## コマンド
 
@@ -30,12 +32,32 @@ fxgraph は、ノードグラフを書いた JSON（`*.fx.json`）から、ス�
 | `fxgraph nodes` | 使えるノードの一覧。**最初に必ず実行する** |
 | `fxgraph nodes <type> [<type>...]` | ノードの入力、パラメータ、使用例。使う前に読む。種類を並べると、まとめて読める（値の書き方の注記は、最後に 1 回だけ出る） |
 | `fxgraph nodes --all` | 全ノードの詳細を 1 回で出す（長い） |
-| `fxgraph new <file>` | ひな形を作る。`--template loop`（ループ素材）、`--image <png>`（スプライトの加工）、`--size 128x128`、`--frames 16` |
+| `fxgraph new <file>` | ひな形やプリセットから作る。`--template loop`、`--from <プリセット\|レシピ\|パス>`、`--set 名前=値`、`--image <png>`、`--size 128x128`、`--frames 16` |
+| `fxgraph presets [<検索語>]` | 組み込みプリセット・レシピの一覧と検索（`--json` 可） |
+| `fxgraph part list <file>` / `part import <target> <source> <partName>` | ファイル内の部品（`parts`）の一覧表示、別ファイルからの部品取り込み（`--as <別名>`、`--force` 可。依存 `params` も自動で取り込む） |
 | `fxgraph validate <file>` | 検証だけ。ブラウザを起動しないので速い |
-| `fxgraph render <file>` | 検証して描画する。`out/<名前>/` に出力する。`--out <dir>` で出力先を変える |
+| `fxgraph info <file> [--json \| --mermaid]` | ブラウザなしで構造（ノード数・深さ・推定パス数・生 RGBA 容量・`params`/`parts` 参照元・Mermaid フローチャート）を解析して出す |
+| `fxgraph set <file> <名前>=<値>...` | `params` や `canvas.*`（`canvas.size=128x128` 等）を未編集行を保ったまま安全に書き換える（検証に通った場合のみ保存） |
+| `fxgraph render <file>` | 検証して描画する。`out/<名前>/` に出力する。`--out <dir>`、`--show-anchor`（基準点十字）、`--show-events`（イベントバッジ）、`--diagnose`（警告の原因ノード自動特定＋`*.diagnose.json`）、`--disable <id>`（一時バイパス）、`--all-variants`（`variants` 一括描画）、`--webp`（WebP 出力）、`--strict`（警告で終了コード 1）に対応 |
+| `fxgraph render <file> --ref <silhouette \| PNG \| GIF>` | 確認用コンタクトシートに人型シルエット・静止 PNG・動く GIF / スプライトシート（`--ref-grid <cols>x<rows>`）をフレーム同期で重ねて確かめる（成果物には入らない） |
 | `fxgraph render <file> --node <id>` | 途中のノードの出力だけを描く。何度でも付けられる |
 | `fxgraph render <file> --set <名前>=<値>` | params を一時的に変えて描く。ファイルは変えない。何度でも付けられる（`--set size=0.2 --set 'color=#ff4040'`） |
-| `fxgraph render <file> --export <dir> --format <形式>` | 描画して、成果物を、ゲームの素材のフォルダへ、取り込み形式で書き出す。形式は `godot`、`texturepacker`、`sheet`（下の「ゲームに入れる」） |
+| `fxgraph render <file> --sweep <bounds \| 名前=値…>` | params の境界（`bounds`）や範囲（`seed=0..9`、`size=0.2..0.4:0.05` など）を 1 回で一括検証し、警告一覧表と比較コンタクトシート（`*.sweep.contact.png`）を出す（`--strict` 併用可） |
+| `fxgraph diff <before> <after>` / `<file> --set ...` | 2 つのグラフ（または `--set` 適用前後）を並べて比較し、ヒートマップ付き差分シート（`diff.contact.png`）と統計（`diff.json`）を出す（`--structure` でブラウザ不要の意味構造差分、`--json` 可） |
+| `fxgraph score <file\|フォルダ>... [--min-score <0-100>] [--json]` | 明暗対比・時間リズム・輪郭明瞭度・構図収まり・連続性の 5 軸 100 点でエフェクト品質を定量採点し、S〜D グレードと改善提案を出力する（`--min-score` 未満で終了コード 1） |
+| `fxgraph recolor <file> (--theme <名> \| --palette <#hex,...> \| --from-image <png\|gif>)` | 色パラメータ・色式・グラデーションの明度・彩度比を保って一括カラーリマッピングする（10 テーマ内蔵、`--variant <名>` でバリアント追記、`--out` / `--write` / `--json` 可） |
+| `fxgraph optimize <file\|フォルダ>... [--threshold <%>] [--collapse-holds] [--write] [--json]` | `trim`・`dedupe` による面積削減見込みを算出し、`--collapse-holds` で連続同一フレームを安全な範囲で `canvas.frameDurations` へ統合・圧縮する |
+| `fxgraph fix <file> [--apply] [--out <dir>] [--json]` | `render --diagnose` の結果から安全に直せる描画警告（端切れ・残り絵・白飛び）の CST 修正案を提案し、`--apply` で適用＆前後比較シートを出力する |
+| `fxgraph snapshot <file\|フォルダ>... [--dir <dir>]` | プロジェクト全体の基準スプライトシートとハッシュを保存する（視覚回帰テストの基準作成） |
+| `fxgraph verify <file\|フォルダ>... [--dir <dir>] [--budget ...] [--report <html>]` | 保存したスナップショット基準とのピクセル差分・アセット予算を一括検証し、外部 URL ゼロの HTML 差分レポートを出力する |
+| `fxgraph analyze <file.png\|file.gif> [--cols N --rows M] [--json]` | 参照 PNG / GIF / スプライトシートから解像度・フレーム数・有効領域・重心軌跡・k-means 代表色パレット（`color.ramp` 候補）・ピークイベント候補・ループ連続性を定量抽出する |
+| `fxgraph clean <file\|フォルダ>... [--write] [--no-layout] [--no-groups]` | 未接続ノード・未使用 params・孤立 `layout` / `groups` エントリを CST 編集で安全に整理する（既定はドライラン、`--write` で保存） |
+| `fxgraph render <file> --export <dir> --format <形式>` | 描画して、成果物を、ゲームの素材のフォルダへ、取り込み形式で書き出す。形式は `godot`、`texturepacker`、`aseprite`、`sheet`（`clips`・`events` 反映）。`--variant <名前>:<k>=<v>,...` で 1 グラフから複数バリエーションを量産、`--manifest <file>` で一覧 JSON、`--codegen ts\|gd`（`--codegen-out <file>` 可）で型付きカタログを自動生成できる（下の「ゲームに入れる」） |
+| `fxgraph pack <file\|フォルダ>... --out <dir>` | 複数グラフや `--variant` / `--all-variants` バリアントを統合メガアトラス PNG へ決定的に棚詰めし、4 形式（`sheet`/`texturepacker`/`aseprite`/`godot`）・`--manifest`・`--codegen ts\|gd` を書き出す（`--name`・`--trim`・`--dedupe`・`--max-size <n>` 自動マルチページ分割・`--webp`・`--pot`・`--padding`・`--margin`・`--scale`・同期法線ペア対応） |
+| `fxgraph build [fxgraph.config.json]` | プロジェクト設定に従い複数ターゲット（`export`/`pack`）を決定的フレームキャッシュ・マルチ解像度 `scales` LOD（`@2x` 等）・アセット予算ガード付きで一括ビルドする（`--target`・`--no-cache`・`--clean-cache`・`--strict`・`--watch` 対応） |
+| `fxgraph audit <file\|フォルダ>... [--bounds] [--budget ...] [--strict] [--json]` | プロジェクト全体の検証・描画警告・（`--bounds` で）params 境界チェック・（`--budget` / `--max-texture\|vram\|kb\|frames\|fill` で）アセット予算・`--trim` 削減見込を 1 回のブラウザ起動で一括監査する（`--strict` は警告・予算超過で終了コード 1） |
+| `fxgraph doctor [--json]` | Node・登録ノード・バンドル・同梱フォント・ヘッドレス Chromium WebGL2 / `RGBA16F` 対応の環境診断を行う |
+| `fxgraph preview <file\|フォルダ>... [--interactive] [--out <file.html>]` | 複数エフェクトのアニメーションを一覧・比較できる、外部 URL ゼロの自己完結 HTML ギャラリーを生成する（`--interactive` でクリック／ドラッグ試し撃ちプレイグラウンド付き、`--scale`・`--title` 対応） |
 | `fxgraph render <フォルダ>` | フォルダの直下の `*.fx.json` を、全部描く。ファイルを並べてもよい。出力先は `out/<名前>/`（`--out`、`--node`、`--set` は、グラフが 1 つのときだけ） |
 | `fxgraph render <フォルダ> --watch --export <dir> --format <形式>` | 見張って、変わったグラフを書き出し直す。動き続けるので、人間が動かす（下の「ゲームに入れる」） |
 | `fxgraph render <file> --image <PNG か、フォルダ>` | 1 つのグラフを、画像ごとに描く。`image.load` が読む画像を、差し替える（下の「スプライトの加工」） |
@@ -45,7 +67,7 @@ fxgraph は、ノードグラフを書いた JSON（`*.fx.json`）から、ス�
 - `<名前>.contact.png`: 全フレームを並べた確認用の画像（暗い背景）。**これを Read で開いて見る**
 - `<名前>.contact.light.png`: 同じものを明るい背景に置いた画像
 - 標準出力: フレームごとの統計と警告（同じものが `<名前>.stats.json` にも入る）
-- 成果物: `<名前>.sheet.png` と `<名前>.sheet.json`（出力ノードに応じて、GIF や連番も）
+- 成果物: `<名前>.sheet.png` と `<名前>.sheet.json`（出力ノードに応じて、GIF・フルアルファ APNG・連番も）
 
 `--node` と `--set` を付けたときは、確認用の画像（`<名前>.node.<id>.contact.png`、`<名前>.set.contact.png`）だけを出し、成果物は書き出さない。
 `--node` の出力には、`W_ENDS_VISIBLE`（最後のフレームに絵が残っている）は出ない。途中のノードは、消す前の絵なので。
@@ -108,11 +130,11 @@ fxgraph は、ノードグラフを書いた JSON（`*.fx.json`）から、ス�
 
 | 段 | 使うノード | 要点 |
 |---|---|---|
-| 形 | `shape.*`、`noise.*`、`gradient.*` | 出力は白かグレー。色はまだ付けない |
+| 形 | `shape.*`、`noise.*`、`gradient.*`、`pattern.*`（`pattern.grid`・`pattern.rays`） | 出力は白かグレー。色はまだ付けない |
 | ゆがめる | `distort.displace`（`map` に `noise.fbm`） | 円や帯の輪郭を、炎や煙らしく乱す |
-| 欠けさせる | `composite.mask`、`composite.blend`（multiply）、`filter.threshold`、`color.levels` | 形にノイズを掛けて、むらや穴を作る |
+| 欠けさせる | `composite.mask`、`composite.blend`（multiply）、`filter.threshold`、`color.levels`、`color.channel`（`lumaToAlpha` で輝度→アルファ変換） | 形にノイズを掛けて、むらや穴を作る |
 | 色を付ける | `color.ramp` | 明るさをグラデーションの色に置き換える。先頭の色は透明（`#00000000`）にする |
-| 光らせる | `filter.glow` | `mode` を `behind`、`color` を主役の色にすると、白く飛ばずに周りだけ光る |
+| 光らせる | `filter.glow`（`threshold` > 0 で高輝度だけ選択的ブルーム）、`filter.innerGlow`（図形の内側リム発光） | `mode` を `behind`、`color` を主役の色にすると、白く飛ばずに周りだけ光る |
 | 消す | `filter.dissolve`、`color.opacity` | 虫食い状に消すなら `filter.dissolve`。全体を薄くするなら `color.opacity` |
 | 重ねる | `composite.layers`（3 枚以上）、`composite.blend`（2 枚） | 光るものは `add`、煙や影は `normal` で下に敷く |
 
@@ -162,6 +184,10 @@ fxgraph は、ノードグラフを書いた JSON（`*.fx.json`）から、ス�
 | 途中の時刻から出す（砕けた瞬間の破片、着弾してからの火花） | `start` を、出始める時刻に。それより前は何も出ない。`stagger` を 0 にすれば、その時刻に一斉に出る。`life` を 1 にすれば、`start` から最後まで見えている |
 | 降る（雨、雪、灰） | `origin` を上端、`area` を横長、`direction` を 90 |
 | 沸き続ける、湧き続ける（ループ素材） | `canvas.loop` を `true`、`stagger` を 1。1 周の間に均等に散って出て、継ぎ目をまたいで続く |
+| ふくらんでしぼむ、またたく（きらめき、泡） | `scaleStart` と `scaleEnd` を 0 にして `scalePeak` を上げる（山なりに変化）。`twinkle` を 0.5〜0.8 にすると、粒ごとに位相をずらしてまたたく |
+| 色や明るさにばらつきを付ける（火の粉、紙吹雪、きらめき） | 色付きの粒に `hueJitter`（度）や `valueJitter`（0〜1）。白い図形でも `valueJitter` で明るさに差を付けて `color.ramp` へ渡せる |
+| 端切れ（`W_CLIPPED`）を防ぐ | `edgeFade` を 0.08〜0.12 にすると、端へ届く前に薄く消え、`seed` を変えても切れにくくなる |
+| 粒ごとに違う絵・フリップブックアニメを使う（破片、花びら、煙コマ） | `in` に `cellCols × cellRows` のスプライトシート（グラフ内で合成または `image.load`）をつなぎ、`cellMode` を `"random"`（粒ごとに別セル）・`"life"`（寿命に沿ってコマ再生）・`"index"`（粒番号順）から選ぶ（`particle.simulate` も同じ） |
 
 - **時間**。`start` は、出始める時刻（既定は 0）。`life` は、粒 1 つが見えている長さ（全体の時間に対する割合）。`stagger` は、出る時刻の散らし方（0 で全部が `start` に同時、1 で、出せる時間の全体に均等）。
   ループでなければ、出る時刻は `start`〜(1 − `life`) に収まる。最後の粒も t = 1 までに消えるので、最終フレームは空になる。`life` が短いほど、出る時刻が後ろまで散る（`start` 0、`life` 0.5 なら、`stagger` 1 で前半に出て、後半に消えていく。`stagger` 0.3 なら、t = 0〜0.15 の間に出る）。
@@ -169,7 +195,7 @@ fxgraph は、ノードグラフを書いた JSON（`*.fx.json`）から、ス�
 - **位置**。粒の位置は、どのフレームでも「出る位置 ＋ 向き × `distance` × ease(年齢)」。年齢は、出た時が 0、消える時が 1。まっすぐ飛ぶ。
 - **絵**。粒の絵は、白い図形のまま（色を付ける前）でつなぎ、`mode` を `max` にして、後で `color.ramp` で色を付ける。ほかの要素と同じ色の流れに乗り、消えかけの粒は暗い色へ落ちる。
 - **2 種類を重ねる**。大きさと速さの違う 2 種類（十字と細かい粒、破片と火花）を、`seed` を変えた 2 つの `particle.emit` で出すと、単調にならない。`count` は 64 まで。
-- **できないこと**。粒は状態を持たず、まっすぐ飛ぶ。重力（放物線）、風、ゆらぎ、尾（残像）はない。それらは、下の「粒を重力や風で動かす、尾を引かせる」の `particle.simulate` と `filter.trail` で作る。粒ごとに形や色を変えることもできない（同じ絵の複製。変わるのは、位置、向き、大きさ、不透明度）。
+- **できないこと**。粒は状態を持たず、まっすぐ飛ぶ。重力（放物線）、引力・回転力、地面バウンド、風、ゆらぎ、尾（残像）はない。それらは、下の「粒を重力や風で動かす、尾を引かせる」の `particle.simulate` と `filter.trail` で作る。
   `origin` や `distance` を動かすと、すでに出ている粒も一緒に動く。
 
 このノードで書けない動き（粒ごとに違うゆれ方、決めた位置と順番）は、1 個を 1 ノードとして、式で位相をずらして並べる。ループ素材なら、`fract(t + 位相)` が「0 から 1 へ進んで、また 0 に戻る」値になる。
@@ -198,6 +224,11 @@ fxgraph は、ノードグラフを書いた JSON（`*.fx.json`）から、ス�
 | ゆらぎながら昇る（煙、火の粉、湯気） | `gravity` を `[0, -0.1〜-0.3]`（上向き）、`drag` を 0.5〜1、`turbulence` を 0.15〜0.3。煙は `scaleEnd` を `scaleStart` の 3〜4 倍にして、広がりながら消す |
 | 動く物の後ろに、粒が残る（流れ星のくず、魔法の粉） | `origin` に、動く物の位置と同じ式を書く。粒は、出た時に `origin` があった所から出て、そこに残る。`speed` を小さく、`spread` を 360 に |
 | 回りながら落ちる（岩の破片、葉、羽） | `angleJitter` を 360（ばらばらの向き）、`spin` を 180〜720、`gravity` を下向きに |
+| 1 点へ吸い込む、渦を巻いて回る（チャージ、闇の吸収、竜巻） | `area` を広め、`speed` を小さく、`attractor` を中心に、`attract` を正（引き寄せ。負で弾く）、`vortex` に 1 周の回転角（例: 360）、`drag` を 1.5〜3。`filter.trail` と組み合わせると螺旋の尾になる |
+| 地面で跳ねる（跳ねる石、火花、しぶき） | `gravity` を下向き（`[0, 3〜6]`）、`floorY` に地面の高さ（例: 0.82）、`bounce` に 0.4〜0.8 |
+| 親粒が消えた所・着弾した所から子粒を出す（雨のしぶき・波紋、打ち上げ花火、跳ねる石の砂埃） | `subCount` を 1 以上にし、`subTrigger` を `"floor"`（床で親が消えて子粒が出る。雨のしぶき・波紋）、`"death"`（寿命の終わりで出る。花火・はじける泡）、`"bounce"`（跳ねるたびに出る）から選ぶ。親と別の絵にしたいときは任意入力 `subIn` につなぐ。飛ぶ弾の慣性を引き継ぐなら `subInheritVel`（0〜1）、子粒の色遷移は `subColorOverLife`。波紋のように広げたいときは `subSpeed` を 0 にして `subScaleStart` を小さく、`subScaleEnd` を大きくする。非ループ素材では子粒も `t = 1` までに消えるよう自動で縮むので、親の `life` と `stagger` を短めにして子粒の時間を残す |
+| 寿命に沿って色を変える・円周や円内から外向きに出す | `colorOverLife`（白→黄→橙→暗赤など、重なりと独立に年齢で変色。白い粒のまま使える。`hueJitter` も効く）、`emitShape`（`"ring"` で魔法陣や輪の縁、`"circle"` で楕円の内側）、`radial: true`（`direction: 0` で外向き、180 で内向き、90 で接線方向）。いずれも `particle.emit` でも同じ |
+| ふくらんでしぼむ・またたく・色と明るさのばらつき・端切れ防止 | `scalePeak`、`twinkle`、`hueJitter`、`valueJitter`、`edgeFade`（`particle.emit` と同じ） |
 | 動く絵に尾を引かせる（軌跡、剣の残像、粒の尾） | 絵を `filter.trail` に通す。`length` が尾の長さ。白い図形のまま通して `mode` を `max` にし、後で `color.ramp` で色を付ける |
 
 - **単位**。長さは、短辺を 1.0 とする値。時間は、全体（t の 0〜1）に対する割合。`speed` 1 は、全体の時間で、キャンバスの短辺 1 つ分を進む速さ。
@@ -220,26 +251,37 @@ fxgraph は、ノードグラフを書いた JSON（`*.fx.json`）から、ス�
 
 ### 折れ線（稲妻、放電、ひび）
 
-角のある折れ線を描く図形はない。まっすぐな線 1 本を、三角波でずらして作る。
+`shape.bolt` を使う。始点（`start`）と終点（`end`）の位置を保ったまま、鋭い折れ線を 1 ノードで描ける。
 
 ```json
-"trunk": { "type": "shape.line", "start": [0.5, 0.08], "end": [0.5, 0.92], "width": 0.035, "softness": 0.012 },
-"zigA": { "type": "gradient.linear", "start": [0.5, 0.3], "end": [0.5, 0.42], "wrap": "mirror" },
-"zigB": { "type": "gradient.linear", "start": [0.5, 0.5], "end": [0.5, 0.57], "wrap": "mirror" },
-"zig": { "type": "composite.blend", "a": "zigA", "b": "zigB", "opacity": 0.5 },
-"bolt": { "type": "distort.displace", "in": "trunk", "map": "zig", "amount": 0.07 }
+"bolt": { "type": "shape.bolt", "start": [0.5, 0.08], "end": [0.5, 0.85], "segments": 7, "jag": 0.09, "width": 0.035, "taper": 0.6, "taperSide": "end", "evolve": "floor(t * 3.8)", "seed": 4 }
 ```
 
-- `gradient.linear` の `wrap` を `mirror` にすると、0→1→0 と繰り返す三角波になる。`start` から `end` までが、折れ線の 1 区間。向きは、線に沿わせる（縦の線なら、縦に並べる）。
-- それを `distort.displace` の `map` にすると、線が左右へ `amount` ずつ振れて、区間ごとにまっすぐな折れ線になる。`map` の値が 0.5 の所はずれず、0 と 1 の所で最も振れる。`map` に `noise.fbm` を使うと、角のない波になる。
-- 周期の違う三角波を 2 つ、`composite.blend`（`opacity` 0.5）で平均すると、区間の長さがふぞろいになる。
-- 形を入れ替える（稲妻のちらつき）には、三角波の `start` と `end` を、時刻で跳ばす（`step(0.25, t)` を掛けた式や、同じ時刻のキー）。
-- 枝は、幹から分かれる線を足して、同じ `map` でずらす。
-- 折れ線の端は、ずれた分だけ動く。決まった点（着弾点）で止めたいときは、`composite.mask` で、その先を切る。
+- `start` と `end` は動かないので、着弾点や接続点に正確に合わせられる。
+- `taperSide` を `"end"` にすると始点が太く終点へ向かって細くなり、稲妻の枝や地割れに向く。
+- `evolve` を `"floor(t * 4)"` のように階段状にすると、稲妻がぱちぱちと形を入れ替えながら明滅する。連続して動かすと電撃がうねる。
+- 放射状の放電は、横向きに 1 本描いて `transform.radial` で並べる。消え際は `width` を 0 にしすぎず、`color.opacity` で落とすと点線になりにくい。
 
-### 回る軌道（つむじ風、まわりを回る輪や帯）
+### 自由曲線・片側テーパー・色収差（しなやかな斬撃、風のリボン、ヒット演出）
 
-キャラクターのまわりを回る輪や弧は、真上から見た形（`shape.ring`）をキャンバスの中央に描き、`transform.affine` の `stretch` で縦につぶして、斜め上から見た楕円にする。
+- **S 字や湾曲したリボン・斬撃**: `shape.curve` を使う。`start`・`control1`・`control2`・`end` で 3 次ベジェ曲線を決め、`trimEnd`（頭が伸びる）と `trimStart`（尾が消える）をずらして動かすと、曲線に沿って光跡が走る。
+- **頭が太く尾だけとがる形**: `shape.curve`・`shape.ring`・`shape.line`・`shape.bolt` のすべてに `taperSide`（`"both"` / `"start"` / `"end"`）がある。斬撃や彗星は `"start"`（開始側が細い）にすると頭がくっきりして尾が鋭くなる。
+- **衝撃・斬撃・グリッチの RGB ずれ**: 仕上げに `filter.chromatic` を挟む。衝撃波・爆発・ヒットは `mode: "radial"`（中心から外へ行くほどずれる）、斬撃やグリッチは `mode: "linear"`。頂点のフレームだけ `amount` を 0.015〜0.03 に上げて 0 へ戻すとキレが出る。
+
+### 疑似ライティング・セル陰影（アニメ調の煙、水しぶき、岩や氷の立体感）
+
+`filter.shade` を輪郭のしっかりした図形や煙（`filter.threshold` 後）に掛けると、光源の向き（`lightAngle`、左上は `-135`）に沿ったハイライトと影が自動で付く。
+
+- **アニメ調のもくもくした煙**: `steps: 3`（影・中間・ハイライトの 3 段階）、`bevelPx: 8〜12`、`channel: "alpha"` にし、さらに `filter.outline` で濃い輪郭線を付ける。前後の煙クラスターを 2 層に分けて重ねると奥行きが出る。
+- **水滴のつや・岩肌**: `steps: 0`（滑らか）や `channel: "luminance"`（ノイズの明暗を凹凸にする）を使い分ける。
+
+### 回る軌道・渦・遠近パース・波（つむじ風、魔法陣、ブラックホール、水面）
+
+- **中心へ巻き込む渦・竜巻**: 放射状の線（`shape.line` → `transform.radial`）やノイズを `distort.swirl` に通す。`angle` を大きくするほど強く巻き込む。`radius` は元絵より大きく保つ（元絵が `radius` をはみ出すと境界で折れる）。
+- **衝撃波のレンズ膨張・ブラックホールの吸い込み**: `distort.pinch` を使う。`strength` が正で外へ膨らみ、負で中心へ吸い込む。
+- **水面・熱気・同心円の波紋**: `distort.wave` を使う（`linear` で平行波、`ripple` で同心円波）。`phase` を 0 から整数まで動かすと継ぎ目なくループする。
+- **床に寝かせる魔法陣・奥行きのある軌跡**: 平行につぶす `transform.affine`（`stretch`）ではなく **`distort.perspective`**（`tiltX` を 45〜65 度、`fov` を 1.4 前後）を使うと、奥が狭く手前が広い本物の遠近パースが付く。
+- **斜め上から見た回る輪や帯**: 真上から見た形（`shape.ring`）をキャンバスの中央に描き、`transform.affine` の `stretch` で縦につぶして楕円にする。
 
 ```json
 "streak": { "type": "shape.ring", "radius": 0.36, "width": 0.07, "softness": 0.02, "arcStart": "360 * t", "arcLength": 220, "taper": 0.7 },
@@ -249,14 +291,17 @@ fxgraph は、ノードグラフを書いた JSON（`*.fx.json`）から、ス�
 - **中央に描いて、つぶしてから、動かす**。`transform.affine` が読めるのは、キャンバスに収まっている絵だけ。足元（`[0.5, 0.78]`）に直接描いた輪は、下半分がキャンバスの外で切れている。それをつぶしても、下の欠けた輪になる（警告は出ない）。中央に描けば切れない。`translate` は、つぶした後に掛かる。
 - **つぶすと、線も細くなる**。輪の奥と手前（上下）は、太さが `stretch` 倍になる。1px を切った所は、点線のように途切れる。つぶした後の太さ（`width` × 倍率 × 短辺の px）が 1.5px 以上になるように、太く描く（128px のキャンバスで 0.3 倍なら、`width` は 0.05 以上）。`taper` は 0.7 までにして、弧の先を細くしすぎない。それでも途切れる所は、`filter.blur` を 1px ほど掛けてつなぐ。
 - 回すには、`arcStart` を `"360 * t"` にする（ループ素材で 1 周。360 を超えてもよい）。位相をずらした弧を 2〜3 本重ねると、渦になる。昇らせるなら、`translate` の y を式で動かす。
-- 手前と奥の重なり（奥の線がキャラクターの後ろを通る）は、1 枚のシートでは作れない。奥の側を細く、薄くして、それらしく見せる。
-- 粒を軌道に乗せて回すことは、`particle.emit` ではできない（まっすぐ飛ぶ）。回る粒は、1 個を 1 ノードにして、`translate` を `cos`、`sin` の式で動かす。
+- **キャラクターを前後から挟み込む 2 層エフェクト（オーラ、魔法陣、バリア、竜巻）**: 出力ノード（`output.spritesheet` / `output.sequence` / `output.gif`）の任意入力 `back` に「キャラの後ろに敷く絵」をつなぎ、`in` に「キャラの手前に重ねる絵」をつなぐ。
+  - 地面の魔法陣や輪を 1 回描いて `distort.perspective` で床に寝かせたあと、`shape.rect` と `composite.mask`（`invert: false` / `true`）で奥半分と手前半分に分割すると、上流の描画を共有したまま正確に 2 層へ分けられる。
+  - 確認時は `fxgraph render <file> --ref silhouette`（または実キャラの PNG パス）を付けると、コンタクトシート上で `奥(back) → キャラ → 手前(in)` の順に挟み込まれた絵が見られる（成果物には入らず、`<名前>-front` と `<名前>-back` の 2 組として書き出される）。
+  - 単層シートのまま奥行き感を出したい場合は、奥の側を細く・薄く描いて疑似的に見せる。
+- まわりを回る粒や、渦を巻いて集まる粒は、`particle.simulate` の `vortex` と `attract` で作れる。
 
 ### 硬い物（氷、岩、結晶、破片）
 
 光や煙と違い、輪郭が硬く、面のある物は、作り方が変わる。`recipes/shatter.fx.json` が例。
 
-- **輪郭**。`softness` を小さく（0.004 前後）して、硬い縁にする。先細りの形を放射状に並べると、星や花、葉に見えやすい。結晶は、縦長の形を 1 本立てるか、大きさの違う数本を束ねる。
+- **輪郭**。`softness` を小さく（0.004 前後）して、硬い縁にする。岩や氷の破片・かけらは、`shape.polygon` の `jitter`（0.5〜0.85）と `seed` で不規則な多角形を作れる。先細りの形を放射状に並べると、星や花、葉に見えやすい。結晶は、縦長の形を 1 本立てるか、大きさの違う数本を束ねる。
 - **面の塗り分け**。白い形に、不透明なグレー（`gradient.linear` を `color.levels` で 2 段にしたもの）を `composite.blend` の `multiply` で掛けると、形はそのままで、面ごとに明るさが変わる。`color.ramp` で、暗い面を濃い色（`"darken($color, 0.6)"`）、明るい面を淡い色（`"lighten($color, 0.9)"`）にする。
   `color.opacity` で明るさを下げると、不透明なグレーではなく、半透明の白になる。重ねたときに下が透けるので、面の塗り分けには使わない。
 - **縁**。`filter.outline` で、濃い色の縁を付ける（`"color": "darken($color, 0.6)"`）。明るい背景でも輪郭が読める。
@@ -278,7 +323,7 @@ fxgraph は、ノードグラフを書いた JSON（`*.fx.json`）から、ス�
   - `noise.voronoi` の `edge` から作る線（ひび、網目）の、`filter.threshold` の `level`。`level` は区画の幅に対する割合なので、大きさを下げて区画が細かくなると、線が 1px を切って点線になる。`noise.voronoi` の `scale` に比例させる（`scale` が `"$pieces / $size"` なら、`level` は `"0.007 * $pieces / $size"`）。線の太さは、およそ `level ÷ scale × 短辺の px`。
   - 影、縁、明るい面の色。主役の色の、色の式で書く（`"darken($color, 0.6)"`）。固定の色で書くと、色を変えたときに、そこだけ元の色のまま残る。影の濃さを人間に調整させたいなら、量を params に出す（`"darken($color, $shade)"`）。
 - `min` と `max` は、その範囲で絵が破綻しない値にする。端にするとエラーになる場合は、`validate` が `W_PARAM_RANGE` で教える。
-- **端の絵は、`--set` で描いて確かめる**。`fxgraph render <file> --set size=<min の値>` と、`--set size=<max の値>`。グラフファイルを書き換えなくてよい。小さくして形がつぶれないか、大きくして端で切れないか（`W_CLIPPED`）を見る。色の params も、別の色で 1 回描く（`--set 'color=#ff5a7a'`）。影、縁、明るい面が、新しい色に追従しているかを見る。
+- **端の絵と耐性は、`--sweep bounds` や `--set` で描いて確かめる**。`fxgraph render <file> --sweep bounds` なら、既定値・各数値の `min`/`max`・`bool` 反転・色相シフトを 1 回で一括検証でき、端切れ（`W_CLIPPED`）や色追従を 1 枚の比較コンタクトシート（`<名前>.sweep.contact.png`）で確認できる。乱数の種をまとめて試すなら `--sweep seed=0..19`。個別に試すときは `--set size=<値>` を使う。
   `--set` の画像は、名前が決まっている（`<名前>.set.contact.png`）。続けて描くと、上書きされる。見比べるなら、`--out` で出力先を分ける（`--out out/<名前>/size-min`）。
 
 ## ループ素材
@@ -397,9 +442,10 @@ fxgraph render fx/outline.fx.json --image sprites/slime.png    # 1 枚だけ
 | `output.spritesheet` | `<名前>.sheet.png`、`<名前>.sheet.json` | ゲームに組み込む素材。必ず置く |
 | `output.sequence` | `<名前>.frames/<名前>_00.png`…、`<名前>.frames.json` | 連番しか読めないツール向け |
 | `output.gif` | `<名前>.gif` | 動きの確認と、人に見せる用。256 色に減色される |
+| `output.apng` | `<名前>.apng` | フルカラー・フルアルファのアニメーション PNG（減色なし） |
 
-取り込み先に合わせて、`output.spritesheet` のパラメータで並べ方を変える。`columns`（フレーム数以上にすると横 1 列）、`paddingPx`（フレームの間）、`marginPx`（外周）、`scale`（整数倍に拡大）、`premultiplied`、`powerOfTwo`。
-`<名前>.sheet.json` の `rects` に、各フレームの `[x, y, 幅, 高さ]` が入る。取り込む側は、これを読めば切り出せる。
+取り込み先に合わせて、`output.spritesheet` のパラメータで並べ方や形式を変える。`columns`（フレーム数以上にすると横 1 列）、`paddingPx`（フレームの間）、`marginPx`（外周）、`scale`（整数倍に拡大）、`premultiplied`、`additive`（加算合成用・黒背景不透明）、`trim`（余白トリミング）、`powerOfTwo`。
+`<名前>.sheet.json` の `rects` に各フレームの `[x, y, 幅, 高さ]` が入り、`trim: true` のときは `sourceRects` も出力される。取り込む側は、これを読めば切り出せる。
 
 ## ゲームに入れる
 
@@ -414,15 +460,18 @@ fxgraph render fx/hit.fx.json --out out/hit --export assets/fx --format texturep
 |---|---|---|
 | `godot` | `<名前>.png`、`<名前>.tres` | Godot 4。`.tres` は `SpriteFrames`（`AnimatedSprite2D` の `sprite_frames` に入れる）。アニメーションは 1 つで、名前は `default` |
 | `texturepacker` | `<名前>.png`、`<名前>.json` | Phaser、PixiJS。フレームの名前は `<名前>_00`、`<名前>_01`…。アニメーションの名前は `<名前>` |
+| `aseprite` | `<名前>.png`、`<名前>.json` | Aseprite 互換 JSON（各フレームの `duration` ミリ秒、`meta.frameTags`、`meta.slices` のアンカー `pivot` 付き） |
 | `sheet`（省いたとき） | `<名前>.sheet.png`、`<名前>.sheet.json` | そのほか。`rects`（各フレームの位置）を、ゲームの側のスクリプトで読む |
+
+- 複数エフェクトをまとめて書き出すときに `--manifest <file>` を添えると、書き出した全シートのファイル名・フレーム数・`fps`・`loop`・`anchor`・`additive`・層（`front`/`back`）を名前順でまとめた決定的なマニフェスト JSON を一緒に出力できる。
 
 - グラフ（`*.fx.json`）は、ゲームのリポジトリの、素材のフォルダの外に置く（`fx/` など）。原本はグラフで、素材のフォルダの中身は、いつでも書き出し直せる。
 - どの形式で、どのフォルダへ書き出すかは、ゲームのリポジトリの決まりに従う（そのリポジトリの CLAUDE.md や、スクリプトに書いてある）。書いていなければ、人間に聞く。
 - グラフに `output.spritesheet` が要る。並べ方、余白、拡大は、そのノードのパラメータのとおりに出る。
-- `--export` は、`--node`、`--set` と一緒には使えない（どちらも確認用で、成果物を出さない）。
-- `godot` は、書き出し先を、Godot のプロジェクト（`project.godot` のあるフォルダ）の中にする。`.tres` は、絵を `res://` からのパスで参照する。書き出した後で、ファイルを別のフォルダへ動かさない（動かすなら、`--export` を変えて、書き出し直す）。
+- `--export` は、`--node`、`--set`、`--sweep` と一緒には使えない（確認用で、成果物を出さない）。
+- `godot` は、書き出し先を、Godot のプロジェクト（`project.godot` のあるフォルダ）の中にする。`.tres` は、絵を `res://` からのパスで参照する。書き出した後で、ファイルを別のフォルダへ動かさない（動かすなら、`--export` を変えて、書き出し直す）。`trim: true` は `AtlasTexture.margin` に、非中央の `canvas.anchor` は `metadata/fxgraph_anchor`・`metadata/fxgraph_offset` に、`additive: true` は `metadata/fxgraph_additive` に出力される。
 - 速さ（fps）と、繰り返すか（loop）は、取り込み用のファイルに入っている（`godot` は `speed` と `loop`、`texturepacker` は `meta.fps` と `meta.loop`）。ゲームの側のコードに、数字を書き写さない。グラフを直して書き出し直せば、ゲームの側は変えずに済む。
-- 置く位置の基準は、絵の中央（どの形式でも）。エフェクトを出したい点を、そのまま位置に入れる。
+- 置く位置の基準は、`canvas.anchor`（省略時は `[0.5, 0.5]` の中央。足元基準なら `[0.5, 0.85]` など）。`texturepacker` では各フレームの `anchor`、`sheet.json` では `anchor`、`godot` では `metadata/fxgraph_offset` に反映される。
 - ゲームの側のコード（エフェクトを出す所）を書いたら、その動きも確かめる。素材を再生する検査がリポジトリにあっても、それが見るのは、素材が再生できるかまでで、あなたが書いたコードは通らないことが多い。確かめる方法がなければ、入力を送って、出たかどうかを調べる小さいスクリプトを書く。確かめられなかったら、そう伝える。
 - 絵は、ふつうのアルファ合成で、位置を整数にして、等倍で置くと、コンタクトシートと同じ見た目になる。
 
