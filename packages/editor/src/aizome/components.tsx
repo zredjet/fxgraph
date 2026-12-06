@@ -1,4 +1,4 @@
-// デザインシステム Aizome の部品（https://claude.ai/artifact/TfnRLCnw9rWYijm2vxJkE6）。
+// デザインシステム Aizome の部品。
 //
 // Aizome が配っている components/bundle.js は、`window.React` に依存する形なので、そのままでは使えない。
 // 同じクラス名と同じ構造で、ここに書き直した。見た目は components.css（Aizome の写し）が決める。

@@ -46,7 +46,8 @@ const editorDev = process.env.FXGRAPH_EDITOR_DEV === "1";
 const common = {
   bundle: true,
   absWorkingDir: root,
-  legalComments: "none",
+  // サードパーティ（React・React Flow・D3 等）の著作権表示をバンドル末尾に残す。
+  legalComments: "eof",
   logLevel: "warning",
 };
 

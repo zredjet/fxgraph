@@ -1,6 +1,5 @@
 /*
  * デザインシステム Aizome の components/bundle.css の写し（版 1794536906-d4a1）。
- * 原本: https://claude.ai/artifact/TfnRLCnw9rWYijm2vxJkE6
  * 変えたのは 1 か所だけ。先頭にあった、Google Fonts から書体（IBM Plex）を読み込む @import を外した。
  * エディタのページは、このサーバー以外から何も読み込めない（SPEC 14.1）。書体は、--font-sans と --font-mono に
  * 書かれた代替の書体（ヒラギノなど）で表示する。
