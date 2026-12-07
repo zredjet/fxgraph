@@ -9,6 +9,7 @@
   },
   "scripts": {
     "build": "node scripts/build.mjs && node scripts/typecheck.mjs",
+    "build:playground": "node scripts/build-playground.mjs",
     "typecheck": "node scripts/typecheck.mjs",
     "test": "node scripts/build.mjs && node scripts/typecheck.mjs && vitest run",
     "fxgraph": "node scripts/build.mjs --if-stale && node packages/cli/dist/fxgraph.js",

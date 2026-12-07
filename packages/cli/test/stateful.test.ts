@@ -55,6 +55,7 @@ describe.each([
   ["color-sparks", 16],
   ["wrap-aura", 16],
   ["echo-mask", 16],
+  ["fluid-smoke", 16],
 ])("examples/%s.fx.json（状態を持つノードを使う）", (name, frameCount) => {
   const graph = example(name);
   const all = Array.from({ length: frameCount }, (_, frame) => frame);

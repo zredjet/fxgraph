@@ -93,10 +93,12 @@ import shapeDrop from "./shape/drop";
 import shapeGear from "./shape/gear";
 import shapeLine from "./shape/line";
 import shapePolygon from "./shape/polygon";
+import shapePrimitive3d from "./shape/primitive3d";
 import shapeRect from "./shape/rect";
 import shapeRing from "./shape/ring";
 import shapeSpiral from "./shape/spiral";
 import shapeStar from "./shape/star";
+import simFluid from "./sim/fluid";
 import transformAffine from "./transform/affine";
 import transformMirror from "./transform/mirror";
 import transformRadial from "./transform/radial";
@@ -119,6 +121,7 @@ const all: NodeDef[] = [
   shapeDrop,
   shapeGear,
   shapeBlob,
+  shapePrimitive3d,
   gradientLinear,
   gradientRadial,
   gradientAngular,
@@ -154,6 +157,7 @@ const all: NodeDef[] = [
   distortGlitch,
   particleEmit,
   particleSimulate,
+  simFluid,
   filterGlow,
   filterBloom,
   filterLensFlare,

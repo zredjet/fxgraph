@@ -47,6 +47,7 @@ const CATEGORY_LABELS: Record<string, string> = {
   transform: "変形",
   distort: "ゆがみ",
   particle: "粒",
+  sim: "流体・物理",
   filter: "フィルタ",
   color: "色",
   composite: "合成",

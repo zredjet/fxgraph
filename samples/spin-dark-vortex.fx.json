@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "description": "奈落の流体渦。2D 流体シミュレーション（sim.fluid）の強い回転渦と暗紫の螺旋が中心へ引き込む。重力・吸引・呪い。サンプル集の「回転 × 闇」",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 20, "loop": false },
+  "params": {
+    "swirl": { "type": "number", "value": 5.2, "min": -8, "max": 8, "label": "渦回転力" },
+    "palette": {
+      "type": "gradient",
+      "value": [[0, "#00000000"], [0.22, "#240a42cc"], [0.55, "#8028e8"], [0.85, "#d88aff"], [1, "#ffffff"]],
+      "label": "闇渦グラデーション"
+    }
+  },
+  "nodes": {
+    "arm": {
+      "type": "shape.spiral",
+      "arms": 3,
+      "turns": 1.1,
+      "innerRadius": 0.06,
+      "outerRadius": 0.28,
+      "width": 0.032,
+      "taper": 0.65,
+      "rotation": { "from": 0, "to": 240 }
+    },
+    "armFade": { "type": "color.opacity", "in": "arm", "opacity": { "keys": [[0, 0.9], [0.55, 0.8], [0.74, 0]] } },
+    "fluid": {
+      "type": "sim.fluid",
+      "source": "armFade",
+      "buoyancy": 0,
+      "swirl": "$swirl",
+      "vorticity": 3.0,
+      "turbulence": 1.5,
+      "turbScale": 4.0,
+      "speed": 0.35,
+      "dissipation": 0.2,
+      "velocityDecay": 0.72,
+      "injection": 0.9,
+      "pressureSteps": 12,
+      "seed": 31
+    },
+    "colored": { "type": "color.ramp", "in": "fluid", "stops": "$palette" },
+    "core": { "type": "shape.circle", "radius": { "keys": [[0, 0.04], [0.45, 0.1, "outCubic"], [0.85, 0.06], [1, 0]] }, "softness": 0.03 },
+    "coreCol": { "type": "color.fill", "in": "core", "color": "#12041f" },
+    "composed": { "type": "composite.blend", "a": "colored", "b": "coreCol", "mode": "normal", "opacity": 0.9 },
+    "glow": { "type": "filter.glow", "in": "composed", "radiusPx": 8, "strength": 0.65, "color": "#9a4dff", "mode": "behind" },
+    "endFade": { "type": "color.opacity", "in": "glow", "opacity": { "keys": [[0, 1], [0.78, 0.95], [1, 0, "inQuad"]] } },
+    "out": { "type": "output.spritesheet", "in": "endFade" },
+    "preview": { "type": "output.gif", "in": "endFade", "scale": 2 }
+  }
+}

@@ -37,6 +37,8 @@ export function kindsFor(def: ParamDef): ValueKind[] {
       return ["const", "param", ...animated];
     case "int":
     case "bool":
+    case "enum":
+    case "gradient":
       return ["const", "param"];
     default:
       return [];
@@ -65,6 +67,10 @@ export function compatibleParamTypes(def: ParamDef): ParamType[] {
       return ["vec2"];
     case "color":
       return ["color"];
+    case "enum":
+      return ["enum"];
+    case "gradient":
+      return ["gradient"];
     default:
       return [];
   }
@@ -108,6 +114,14 @@ export function constantOf(def: ParamDef, current: ResolvedValue | undefined): J
       return Array.isArray(current) && current.length === 2 ? [round4(current[0] as number), round4(current[1] as number)] : [def.default[0], def.default[1]];
     case "color":
       return Array.isArray(current) && current.length === 4 ? colorToHex(current as number[]) : def.default;
+    case "enum":
+      return typeof current === "number" && def.options[current] !== undefined ? def.options[current]! : def.default;
+    case "gradient": {
+      if (current && typeof current === "object" && "stops" in current && Array.isArray(current.stops)) {
+        return current.stops.map((stop) => [round4(stop.pos), colorToHex(stop.color)]);
+      }
+      return def.default as JsonValue;
+    }
     default:
       return def.default as JsonValue;
   }

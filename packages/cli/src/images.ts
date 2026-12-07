@@ -1,16 +1,88 @@
-// グラフが読み込む画像（image.load の path）を、Node 側で読む（SPEC 3.5）。
-// ブラウザには画像のデコードをさせない。デコード結果が環境で変わるのを避けるためと、
-// ページにローカルのバンドル以外を読み込ませないため。
+// グラフが読み込む画像（image.load の path）を、Node 側で読む（SPEC 3.5 + Wave 18: PNG / APNG / GIF / WebP 対応）。
+// 複数フレームのアニメ画像（GIF / APNG / WebP）は横一列ストリップとして結合し、frames を添えて返す。
 
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import type { EncodedImage, ImageInfo } from "@fxgraph/core";
-import { decodePng, type DecodedPng } from "./png";
+import type { EncodedImage, EncodedWebpFrame, ImageInfo } from "@fxgraph/core";
+import { decodeApng, isApngBytes } from "./apng-decode";
+import { decodeGif, isGifBytes } from "./gif-decode";
+import { decodePng } from "./png";
+import { isWebpBytes, parseWebpContainer } from "./webp-container";
 
 /** 読み込める画像の長辺の上限（px）。 */
 const MAX_IMAGE_SIZE = 4096;
 
-type Loaded = { ok: true; image: DecodedPng } | { ok: false; error: string; hint?: string };
+interface LoadedImage {
+  width: number;
+  height: number;
+  frames: number;
+  data: Uint8Array;
+  webpFrames?: EncodedWebpFrame[];
+}
+
+type Loaded = { ok: true; image: LoadedImage } | { ok: false; error: string; hint?: string };
+
+function stitchHorizontal(frames: readonly Uint8Array[], frameW: number, frameH: number): Uint8Array {
+  if (frames.length === 1) return frames[0]!;
+  const totalW = frameW * frames.length;
+  const out = new Uint8Array(totalW * frameH * 4);
+  for (let i = 0; i < frames.length; i++) {
+    const src = frames[i]!;
+    for (let y = 0; y < frameH; y++) {
+      const srcOff = y * frameW * 4;
+      const dstOff = (y * totalW + i * frameW) * 4;
+      out.set(src.subarray(srcOff, srcOff + frameW * 4), dstOff);
+    }
+  }
+  return out;
+}
+
+export function decodeAnyImage(bytes: Uint8Array): LoadedImage {
+  if (isGifBytes(bytes)) {
+    const gif = decodeGif(bytes);
+    const maxFrames = Math.max(1, Math.min(gif.frames.length, Math.floor(MAX_IMAGE_SIZE / Math.max(1, gif.width))));
+    const used = gif.frames.slice(0, maxFrames);
+    return {
+      width: gif.width * used.length,
+      height: gif.height,
+      frames: used.length,
+      data: stitchHorizontal(used, gif.width, gif.height),
+    };
+  }
+  if (isWebpBytes(bytes)) {
+    const parsed = parseWebpContainer(bytes);
+    const maxFrames = Math.max(1, Math.min(parsed.frames.length, Math.floor(MAX_IMAGE_SIZE / Math.max(1, parsed.width))));
+    const used = parsed.frames.slice(0, maxFrames);
+    return {
+      width: parsed.width * used.length,
+      height: parsed.height,
+      frames: used.length,
+      data: new Uint8Array(0),
+      webpFrames: used.map((f) => ({
+        x: f.x,
+        y: f.y,
+        width: f.width,
+        height: f.height,
+        blend: f.blend,
+        dispose: f.dispose,
+        data: Buffer.from(f.webp.buffer, f.webp.byteOffset, f.webp.byteLength).toString("base64"),
+      })),
+    };
+  }
+  if (isApngBytes(bytes)) {
+    const apng = decodeApng(bytes);
+    const maxFrames = Math.max(1, Math.min(apng.frames.length, Math.floor(MAX_IMAGE_SIZE / Math.max(1, apng.width))));
+    const used = apng.frames.slice(0, maxFrames);
+    return {
+      width: apng.width * used.length,
+      height: apng.height,
+      frames: used.length,
+      data: stitchHorizontal(used, apng.width, apng.height),
+    };
+  }
+  const png = decodePng(bytes);
+  return { width: png.width, height: png.height, frames: 1, data: png.data };
+}
 
 export class ImageStore {
   private readonly baseDir: string;
@@ -27,7 +99,7 @@ export class ImageStore {
     const absolute = resolve(this.baseDir, path);
     let loaded: Loaded;
     try {
-      const image = decodePng(readFileSync(absolute));
+      const image = decodeAnyImage(readFileSync(absolute));
       if (image.width > MAX_IMAGE_SIZE || image.height > MAX_IMAGE_SIZE) {
         loaded = { ok: false, error: `画像 "${path}" は ${image.width}×${image.height}px で、上限の ${MAX_IMAGE_SIZE}px を超えています。`, hint: "画像を縮小する。" };
       } else {
@@ -49,11 +121,15 @@ export class ImageStore {
     return loaded;
   }
 
-  /** 検証に渡す関数。画像の大きさか、読めない理由を返す。 */
+  /** 検証に渡す関数。画像の大きさ（とフレーム数）か、読めない理由を返す。 */
   readonly info = (path: string): ImageInfo | { error: string; hint?: string } => {
     const loaded = this.load(path);
     if (!loaded.ok) return { error: loaded.error, ...(loaded.hint ? { hint: loaded.hint } : {}) };
-    return { width: loaded.image.width, height: loaded.image.height };
+    return {
+      width: loaded.image.width,
+      height: loaded.image.height,
+      ...(loaded.image.frames > 1 ? { frames: loaded.image.frames } : {}),
+    };
   };
 
   /** 読もうとした画像の、絶対パス。読めなかったものも含む。見張るとき（render --watch）に使う。 */
@@ -66,8 +142,14 @@ export class ImageStore {
     const result: Record<string, EncodedImage> = {};
     for (const [path, loaded] of this.cache) {
       if (!loaded.ok) continue;
-      const { width, height, data } = loaded.image;
-      result[path] = { width, height, data: Buffer.from(data.buffer, data.byteOffset, data.byteLength).toString("base64") };
+      const { width, height, frames, data, webpFrames } = loaded.image;
+      result[path] = {
+        width,
+        height,
+        data: Buffer.from(data.buffer, data.byteOffset, data.byteLength).toString("base64"),
+        ...(frames > 1 ? { frames } : {}),
+        ...(webpFrames ? { webpFrames } : {}),
+      };
     }
     return result;
   }

@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "description": "アニメーション GIF 直接読み込み（image.load）のサンプル。spinner.gif の各フレームを自動展開して、色味・残像・グロー演出を重ねる。",
+  "canvas": { "size": [64, 64], "frames": 8, "fps": 12, "loop": true },
+  "params": {
+    "glowColor": { "type": "color", "value": "#6be8ff", "label": "オーラ色" }
+  },
+  "nodes": {
+    "src": { "type": "image.load", "path": "assets/spinner.gif", "filter": "nearest" },
+    "fit": { "type": "transform.affine", "in": "src", "scale": 0.72 },
+    "trail": { "type": "filter.trail", "in": "fit", "length": 0.16, "mode": "max" },
+    "glow": { "type": "filter.glow", "in": "trail", "radiusPx": 7, "strength": 0.85, "color": "$glowColor", "mode": "behind" },
+    "out": { "type": "output.spritesheet", "in": "glow" }
+  }
+}

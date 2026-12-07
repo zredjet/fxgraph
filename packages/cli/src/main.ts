@@ -2,7 +2,9 @@ import { runAnalyze } from "./commands/analyze";
 import { runAudit } from "./commands/audit";
 import { runBuild } from "./commands/build";
 import { runClean } from "./commands/clean";
+import { runCompileShader } from "./commands/compileShader";
 import { runCompose } from "./commands/compose";
+import { runDaemon } from "./commands/daemon";
 import { runDiff } from "./commands/diff";
 import { runDoctor } from "./commands/doctor";
 import { runDraft } from "./commands/draft";
@@ -44,9 +46,9 @@ const USAGE = `使い方:
   fxgraph set <file> <名前>=<値>...        params や canvas.* を安全に書き換える（未編集行を保持し、検証してから保存）
   fxgraph render <file または フォルダ>... [--out <dir>] [--scale <n>] [--bg <color>] [--ref <silhouette|PNG|GIF>] [--ref-grid <列>x<行>] [--show-anchor] [--show-events]
                         [--node <id>]... [--disable <id>]... [--set <名前>=<値>]... [--variant <名前>:<k>=<v>,...]... [--all-variants]
-                        [--sweep <bounds|名前=値…>]... [--diagnose] [--strict] [--webp] [--quantize <16-256>] [--hitboxes] [--hitbox-threshold <0-1>] [--jobs <n>]
-                        [--export <dir> [--format sheet|texturepacker|godot|aseprite|unity] [--manifest <file>] [--codegen ts|gd|cs [--codegen-out <file>]]] [--watch]
-                        [--image <PNG または フォルダ>]... [--image-node <id>]
+                        [--sweep <bounds|名前=値…>]... [--diagnose] [--strict] [--webp] [--quantize <16-256>] [--hitboxes] [--hitbox-threshold <0-1>] [--flow] [--jobs <n>]
+                        [--export <dir> [--format sheet|texturepacker|godot|aseprite|unity] [--manifest <file>] [--codegen ts|gd|cs [--codegen-out <file>] [--runtime]]] [--watch]
+                        [--image <PNG/GIF/APNG/WebP または フォルダ>]... [--image-node <id>]
                                           検証して描画する。フォルダを指定すると、直下の *.fx.json を全部描く。
                                           --ref は、確認用コンタクトシートに参照キャラを重ねる（成果物には入らない）。
                                           --show-anchor / --show-events は、コンタクトシートに基準点十字やイベントバッジを重ねる。
@@ -97,8 +99,12 @@ const USAGE = `使い方:
                                           現在の描画結果を基準スナップショットと照合し、差分や予算違反があれば HTML / Markdown レポートを出す（--update で基準更新）
   fxgraph analyze <file.png|file.gif> [--cols <n>] [--rows <n>] [--fps <n>] [--json]
                                           参考 GIF / スプライトシートから尺・パレット・重心軌跡・イベント候補を定量抽出する
-  fxgraph draft <out.fx.json> --from-ref <file.gif|file.png> [--cols <n>] [--rows <n>] [--fps <n>] [--size <W>x<H>] [--force] [--json]
-                                          参考 GIF / スプライトシートを解析し、尺・パレット・イベントを転写した .fx.json たたき台を自動生成する
+  fxgraph draft <out.fx.json> --from-ref <file.gif|file.png> [--preset <名前>] [--fit] [--fit-count <2-12>] [--cols <n>] [--rows <n>] [--fps <n>] [--size <W>x<H>] [--force] [--json]
+                                          参考 GIF / スプライトシートを解析し、全プリセット照合・参照フィッティング付きで .fx.json たたき台を自動生成する
+  fxgraph compile-shader <file> [--target glsl|godot|unity] [--out <file>] [--json]
+                                          ステートレスグラフを Godot 4 .gdshader / GLSL / Unity HLSL へ直接トランスパイルする
+  fxgraph daemon start|status|stop [--idle <秒>] [--json]
+                                          ヘッドレス Chromium ワーカーをローカル常駐させて連続 render を高速化する
   fxgraph clean <file または フォルダ>... [--write] [--no-layout] [--no-groups] [--json]
                                           未使用ノード・未使用 params・孤立 layout / groups を CST 編集で安全に整理する
   fxgraph nodes [<type>] [--json] [--all] ノードの一覧、または 1 ノードの詳細。--all は全ノードの詳細
@@ -143,6 +149,10 @@ async function main(argv: string[]): Promise<number> {
       return runRecolor(rest);
     case "compose":
       return runCompose(rest);
+    case "compile-shader":
+      return runCompileShader(rest);
+    case "daemon":
+      return runDaemon(rest);
     case "evolve":
       return runEvolve(rest);
     case "parametrize":
@@ -178,7 +188,7 @@ async function main(argv: string[]): Promise<number> {
       console.log(USAGE);
       return command === undefined ? 1 : 0;
     default:
-      throw new CliError("E_ARGS", command, `"${command}" というコマンドはありません。`, "new、presets、validate、lint、info、audit、build、doctor、set、render、pack、preview、diff、optimize、score、recolor、compose、evolve、parametrize、mutate-style、fix、snapshot、verify、analyze、draft、clean、nodes、part、editor のどれかを使う。");
+      throw new CliError("E_ARGS", command, `"${command}" というコマンドはありません。`, "new、presets、validate、lint、info、audit、build、doctor、set、render、pack、preview、diff、optimize、score、recolor、compose、compile-shader、daemon、evolve、parametrize、mutate-style、fix、snapshot、verify、analyze、draft、clean、nodes、part、editor のどれかを使う。");
   }
 }
 

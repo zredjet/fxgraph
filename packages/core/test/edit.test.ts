@@ -627,9 +627,9 @@ describe("部品の中と、部品そのものを書き換える（SPEC 14.5）"
     expect(added.id).toBe("blur");
     expect(changedLines(PARTS, added.text)).toEqual(['        "body": { "type": "composite.layers", "in1": "haloDim", "in2": "ball", "mode": "max" },', '        "blur": { "type": "filter.blur" }']);
     expect(removeNode(added.text, registry, "blur", orb)).toBe(PARTS);
-    // 部品の中に、出力ノードと、部品を使うノードは置けない。部品の入力と同じ名前のノードも、置けない。
+    // 部品の中に、出力ノードと自分自身の部品は置けない。部品の入力と同じ名前のノードも、置けない。
     expectEditError(() => addNode(PARTS, registry, "output.spritesheet", {}, orb), "E_EDIT_TARGET");
-    expectEditError(() => addNode(PARTS, withParts(PARTS), "part.orb", {}, orb), "E_EDIT_TARGET");
+    expectEditError(() => addNode(PARTS, withParts(PARTS), "part.orb", {}, orb), "E_EDIT_CYCLE");
     expectEditError(() => addNode(GLOW, registry, "filter.blur", { id: "in" }, { part: "glowing" }), "E_EDIT_NAME");
     // ID は、部品の中のノードと、部品の入力を避けて作る（グラフのノードの ID は、関係ない）。
     expect(addNode(GLOW, registry, "filter.blur", {}, { part: "glowing" }).id).toBe("blur2");

@@ -21,7 +21,7 @@ import {
 import { RenderSession, parseJobsOption, runParallel } from "../browser";
 import { evaluateBudget, hasBudget, parseBudgetObject, type BudgetSpec, type BudgetSubject } from "../budget";
 import { clearRenderCache, computeRenderCacheKey, readRenderCache, writeRenderCache, type CachedFrames } from "../cache";
-import { defaultCodegenFileName, generateCatalogCode, parseCodegen, type CodegenTarget } from "../codegen";
+import { defaultCodegenFileName, defaultRuntimeFileName, generateCatalogCode, generateRuntimePlayer, parseCodegen, type CodegenTarget } from "../codegen";
 import { compositeOver } from "../contact";
 import { CliError } from "../errors";
 import { exportFiles, findGodotProject, manifestEntry, manifestJson, type ExportFormat, type ExportManifestEntry, type ExportSheet } from "../export";
@@ -56,11 +56,13 @@ interface BuildTargetConfig {
   quantize?: number;
   hitboxes: boolean;
   hitboxThreshold: number;
+  flow: boolean;
   allVariants: boolean;
   variants: VariantSpec[];
   manifest?: string;
   codegen: CodegenTarget | null;
   codegenOut?: string;
+  runtime: boolean;
 }
 
 interface BuildConfig {
@@ -191,11 +193,13 @@ function parseConfigFile(configPath: string): BuildConfig {
       ...(quantize !== undefined ? { quantize } : {}),
       hitboxes,
       hitboxThreshold,
+      flow: raw.flow === true,
       allVariants: raw.allVariants === true,
       variants,
       ...(typeof raw.manifest === "string" ? { manifest: resolveFrom(baseDir, raw.manifest) } : {}),
       codegen,
       ...(typeof raw.codegenOut === "string" ? { codegenOut: resolveFrom(baseDir, raw.codegenOut) } : {}),
+      runtime: raw.runtime === true,
     });
   });
 
@@ -464,9 +468,11 @@ async function runBuildOnce(
             scale: s,
             ...(target.quantize !== undefined ? { quantize: target.quantize } : {}),
             ...(target.hitboxes ? { hitboxes: true, hitboxThreshold: target.hitboxThreshold } : {}),
+            ...(target.flow ? { flow: true } : {}),
             ...(multiScale ? {} : target.manifest ? { manifest: target.manifest } : {}),
             codegen: multiScale ? null : target.codegen,
             ...(multiScale ? {} : target.codegenOut ? { codegenOut: target.codegenOut } : {}),
+            ...(multiScale ? {} : { runtime: target.runtime }),
             encodeWebp: async (rgba, w, h) => (await ensureSession()).encodeWebp(rgba, w, h),
           });
           totalPages += packed.pages.length;
@@ -496,6 +502,12 @@ async function runBuildOnce(
           const codegenPath = target.codegenOut ?? join(target.out, defaultCodegenFileName(target.codegen));
           mkdirSync(dirname(codegenPath), { recursive: true });
           writeFileSync(codegenPath, generateCatalogCode(target.codegen, allPackedManifest, { format: target.format, resDir }));
+          if (target.runtime) {
+            writeFileSync(
+              join(dirname(codegenPath), defaultRuntimeFileName(target.codegen)),
+              generateRuntimePlayer(target.codegen, { catalogFile: basename(codegenPath) }),
+            );
+          }
         }
         for (const { job, avgCoverage } of renderedJobs) {
           budgetSubjects.push({
@@ -541,6 +553,7 @@ async function runBuildOnce(
             const sheetExtra = {
               ...(target.quantize !== undefined ? { quantize: target.quantize } : {}),
               ...(target.hitboxes ? { hitboxes: true, hitboxThreshold: target.hitboxThreshold } : {}),
+              ...(target.flow ? { opticalFlow: true } : {}),
             };
             const sheetsToExport: { sheet: ExportSheet; layer?: "front" | "back" }[] = [];
             if (frames.back) {
@@ -615,6 +628,12 @@ async function runBuildOnce(
           const codegenPath = target.codegenOut ?? join(target.out, defaultCodegenFileName(target.codegen));
           mkdirSync(dirname(codegenPath), { recursive: true });
           writeFileSync(codegenPath, generateCatalogCode(target.codegen, manifestEntries, { format: target.format, resDir }));
+          if (target.runtime) {
+            writeFileSync(
+              join(dirname(codegenPath), defaultRuntimeFileName(target.codegen)),
+              generateRuntimePlayer(target.codegen, { catalogFile: basename(codegenPath) }),
+            );
+          }
         }
         summaryRows.push([
           target.name,

@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "description": "shape.primitive3d のサンプル。六角模様テクスチャを貼った 2.5D 回転エネルギー球と斜め立体リングを描き、同期法線マップ出力（normal）もつなぐ。",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 24, "loop": true },
+  "params": {
+    "primitive": { "type": "enum", "value": "sphere", "options": ["sphere", "torus", "cylinder", "cone", "octahedron"], "label": "主プリミティブ" },
+    "shieldColor": { "type": "color", "value": "#3cc8ff", "label": "バリア色" },
+    "ringColor": { "type": "color", "value": "#8bf5ff", "label": "リング色" }
+  },
+  "nodes": {
+    "hex": { "type": "pattern.grid", "mode": "hex", "scale": 8, "thickness": 0.16, "softness": 0.04 },
+    "hexTint": {
+      "type": "color.ramp",
+      "in": "hex",
+      "stops": [[0, "#0b2438cc"], [0.45, "$shieldColor"], [1, "#e8fbff"]]
+    },
+    "sphere3d": {
+      "type": "shape.primitive3d",
+      "texture": "hexTint",
+      "primitive": "$primitive",
+      "center": [0.5, 0.5],
+      "radius": 0.28,
+      "rotX": 24,
+      "rotY": { "from": 0, "to": 360 },
+      "fresnel": 1.1,
+      "shade": 0.5,
+      "uvRepeat": [2, 1.5],
+      "uvOffset": [0, "t"]
+    },
+    "sphereNormal": {
+      "type": "shape.primitive3d",
+      "primitive": "$primitive",
+      "center": [0.5, 0.5],
+      "radius": 0.28,
+      "rotX": 24,
+      "rotY": { "from": 0, "to": 360 },
+      "outputMode": "normal"
+    },
+    "ringGrad": { "type": "gradient.linear", "start": [0, 0], "end": [1, 0] },
+    "ringTex": {
+      "type": "color.ramp",
+      "in": "ringGrad",
+      "stops": [[0, "$ringColor"], [0.5, "#ffffff"], [1, "$ringColor"]]
+    },
+    "ring3d": {
+      "type": "shape.primitive3d",
+      "texture": "ringTex",
+      "primitive": "torus",
+      "center": [0.5, 0.5],
+      "radius": 0.35,
+      "thickness": 0.14,
+      "rotX": 66,
+      "rotY": { "from": 0, "to": 360 },
+      "rotZ": -18,
+      "fresnel": 0.7,
+      "shade": 0.35
+    },
+    "combined": { "type": "composite.blend", "a": "sphere3d", "b": "ring3d", "mode": "screen", "opacity": 0.9 },
+    "glow": { "type": "filter.glow", "in": "combined", "radiusPx": 8, "strength": 0.65, "color": "$shieldColor", "mode": "behind" },
+    "out": { "type": "output.spritesheet", "in": "glow", "normal": "sphereNormal" }
+  }
+}

@@ -4,6 +4,7 @@ import { parseArgs } from "node:util";
 import {
   MAX_SHEET_SIZE,
   compileGraph,
+  computeOpticalFlowFrames,
   extractAllHitboxes,
   extrudeRectPixels,
   frameTrimBox,
@@ -18,7 +19,7 @@ import {
 } from "@fxgraph/core";
 import { RenderSession, parseJobsOption, runParallel } from "../browser";
 import { frameSliceHash } from "../cache";
-import { defaultCodegenFileName, generateCatalogCode, parseCodegen, type CodegenTarget } from "../codegen";
+import { defaultCodegenFileName, defaultRuntimeFileName, generateCatalogCode, generateRuntimePlayer, parseCodegen, type CodegenTarget } from "../codegen";
 import { CliError } from "../errors";
 import {
   EXPORT_FORMATS,
@@ -96,6 +97,7 @@ export interface RawPackEntry {
   clips?: readonly { readonly name: string; readonly from: number; readonly to: number; readonly loop: boolean }[];
   frames: Uint8Array[];
   normalFrames?: Uint8Array[] | null;
+  flowFrames?: Uint8Array[] | null;
   layer?: "front" | "back";
 }
 
@@ -104,6 +106,7 @@ interface FrameSlice {
   frameIndex: number;
   rgba: Uint8Array;
   normalRgba: Uint8Array | null;
+  flowRgba: Uint8Array | null;
   srcWidth: number;
   srcHeight: number;
   srcX: number;
@@ -130,9 +133,11 @@ export interface PackWriteOptions {
   quantize?: number;
   hitboxes?: boolean;
   hitboxThreshold?: number;
+  flow?: boolean;
   manifest?: string;
   codegen: CodegenTarget | null;
   codegenOut?: string;
+  runtime?: boolean;
   encodeWebp?: (rgba: Uint8Array, width: number, height: number) => Promise<Buffer>;
 }
 
@@ -160,10 +165,19 @@ function buildAtlasPage(
     quantize?: number;
     hitboxes?: boolean;
     hitboxThreshold?: number;
+    flow?: boolean;
   },
 ): BuiltPage | null {
-  const { trim, dedupe, padding, margin, extrude, packer, powerOfTwo, scale, maxSize, quantize, hitboxes, hitboxThreshold } = opts;
+  const { trim, dedupe, padding, margin, extrude, packer, powerOfTwo, scale, maxSize, quantize, hitboxes, hitboxThreshold, flow } = opts;
   const hasAnyNormal = pageEntries.some((e) => e.normalFrames && e.normalFrames.length === e.frames.length);
+  const hasAnyFlow = flow === true || pageEntries.some((e) => e.flowFrames && e.flowFrames.length === e.frames.length);
+  const resolvedEntryFlows = hasAnyFlow
+    ? pageEntries.map((e) =>
+        e.flowFrames && e.flowFrames.length === e.frames.length
+          ? e.flowFrames
+          : computeOpticalFlowFrames(e.frames, e.width, e.height, e.loop, 8).frames,
+      )
+    : null;
 
   const allSlices: FrameSlice[] = [];
   const uniqueSlices: FrameSlice[] = [];
@@ -176,7 +190,8 @@ function buildAtlasPage(
       const srcW = Math.max(1, x1 - x0);
       const srcH = Math.max(1, y1 - y0);
       const normalRgba = entry.normalFrames?.[frameIndex] ?? null;
-      const slice: FrameSlice = { entryIndex, frameIndex, rgba, normalRgba, srcWidth: entry.width, srcHeight: entry.height, srcX: x0, srcY: y0, srcW, srcH };
+      const flowRgba = resolvedEntryFlows?.[entryIndex]?.[frameIndex] ?? null;
+      const slice: FrameSlice = { entryIndex, frameIndex, rgba, normalRgba, flowRgba, srcWidth: entry.width, srcHeight: entry.height, srcX: x0, srcY: y0, srcW, srcH };
       allSlices.push(slice);
       if (dedupe) {
         const key = frameSliceHash(rgba, entry.width, x0, y0, srcW, srcH, normalRgba);
@@ -202,6 +217,15 @@ function buildAtlasPage(
 
   const pixels = new Uint8Array(packed.width * packed.height * 4);
   const normalPixels = hasAnyNormal ? new Uint8Array(packed.width * packed.height * 4) : null;
+  const flowPixels = hasAnyFlow ? new Uint8Array(packed.width * packed.height * 4) : null;
+  if (flowPixels) {
+    for (let i = 0; i < flowPixels.length; i += 4) {
+      flowPixels[i] = 128;
+      flowPixels[i + 1] = 128;
+      flowPixels[i + 2] = 128;
+      flowPixels[i + 3] = 255;
+    }
+  }
 
   uniqueSlices.forEach((slice, uid) => {
     const [dstX, dstY, dstW, dstH] = packed.rects[uid]!;
@@ -216,6 +240,10 @@ function buildAtlasPage(
         const ng = slice.normalRgba ? slice.normalRgba[si + 1]! : 128;
         const nb = slice.normalRgba ? slice.normalRgba[si + 2]! : 255;
         const na = slice.normalRgba ? slice.normalRgba[si + 3]! : a;
+        const fr = slice.flowRgba ? slice.flowRgba[si]! : 128;
+        const fg = slice.flowRgba ? slice.flowRgba[si + 1]! : 128;
+        const fb = slice.flowRgba ? slice.flowRgba[si + 2]! : 128;
+        const fa = slice.flowRgba ? slice.flowRgba[si + 3]! : 255;
         for (let dy = 0; dy < scale; dy++) {
           let di = ((dstY + y * scale + dy) * packed.width + (dstX + x * scale)) * 4;
           for (let dx = 0; dx < scale; dx++) {
@@ -229,6 +257,12 @@ function buildAtlasPage(
               normalPixels[di + 2] = nb;
               normalPixels[di + 3] = na;
             }
+            if (flowPixels) {
+              flowPixels[di] = fr;
+              flowPixels[di + 1] = fg;
+              flowPixels[di + 2] = fb;
+              flowPixels[di + 3] = fa;
+            }
             di += 4;
           }
         }
@@ -237,6 +271,7 @@ function buildAtlasPage(
     if (extrude > 0) {
       extrudeRectPixels(pixels, packed.width, packed.height, dstX, dstY, dstW, dstH, extrude);
       if (normalPixels) extrudeRectPixels(normalPixels, packed.width, packed.height, dstX, dstY, dstW, dstH, extrude);
+      if (flowPixels) extrudeRectPixels(flowPixels, packed.width, packed.height, dstX, dstY, dstW, dstH, extrude);
     }
   });
 
@@ -273,6 +308,7 @@ function buildAtlasPage(
     name: pageName,
     png: quantize !== undefined ? encodeIndexedPng(packed.width, packed.height, pixels, quantize) : encodePng(packed.width, packed.height, pixels),
     ...(normalPixels ? { normalPng: encodePng(packed.width, packed.height, normalPixels) } : {}),
+    ...(flowPixels ? { flowPng: encodePng(packed.width, packed.height, flowPixels), flowMaxDisp: 8 } : {}),
     width: packed.width,
     height: packed.height,
     trimmed: trim,
@@ -289,7 +325,7 @@ export async function writePackedAtlases(
   rawEntries: readonly RawPackEntry[],
   options: PackWriteOptions,
 ): Promise<{ rows: string[][]; manifestEntries: ExportManifestEntry[]; pages: BuiltPage[]; totalFrames: number; uniqueFrames: number }> {
-  const { outDir, atlasName, format, resDir, trim, dedupe, webp, maxSize, padding, margin, powerOfTwo, scale, quantize, hitboxes, hitboxThreshold } = options;
+  const { outDir, atlasName, format, resDir, trim, dedupe, webp, maxSize, padding, margin, powerOfTwo, scale, quantize, hitboxes, hitboxThreshold, flow } = options;
   const extrude = Math.max(0, Math.trunc(options.extrude ?? 0));
   const packer: SheetPacker = options.packer ?? "shelf";
   const pageOpts = {
@@ -304,6 +340,7 @@ export async function writePackedAtlases(
     maxSize,
     ...(quantize !== undefined ? { quantize } : {}),
     ...(hitboxes ? { hitboxes, hitboxThreshold: hitboxThreshold ?? 0.2 } : {}),
+    ...(flow ? { flow: true } : {}),
   };
 
   // まず全エントリを 1 ページで試す。収まれば既存と完全互換の単一ページ。
@@ -400,6 +437,11 @@ export async function writePackedAtlases(
       mkdirSync(dirname(resolve(codegenPath)), { recursive: true });
       writeFileSync(codegenPath, generateCatalogCode(options.codegen, manifestEntries, { format, resDir, atlas: atlasName }));
       rows.push([codegenPath, "", `ゲームエンジン用カタログ（${options.codegen}、${manifestEntries.length} 種）`]);
+      if (options.runtime) {
+        const runtimePath = join(dirname(resolve(codegenPath)), defaultRuntimeFileName(options.codegen));
+        writeFileSync(runtimePath, generateRuntimePlayer(options.codegen, { catalogFile: basename(codegenPath), atlas: atlasName }));
+        rows.push([runtimePath, "", `ゼロ依存ランタイムプレイヤー（${options.codegen}）`]);
+      }
     }
   } catch (error) {
     if (error instanceof CliError) throw error;
@@ -436,11 +478,13 @@ export async function runPack(args: string[]): Promise<number> {
       quantize: { type: "string" },
       hitboxes: { type: "boolean" },
       "hitbox-threshold": { type: "string" },
+      flow: { type: "boolean" },
       manifest: { type: "string" },
       variant: { type: "string", multiple: true },
       "all-variants": { type: "boolean" },
       codegen: { type: "string" },
       "codegen-out": { type: "string" },
+      runtime: { type: "boolean" },
     },
     allowPositionals: true,
   });
@@ -561,21 +605,13 @@ export async function runPack(args: string[]): Promise<number> {
   try {
     drawStarted = performance.now();
     const jobEntries = await runParallel(session, jobs, parallelJobs, async (worker, job) => {
-      const { width, height, frames: frameCount, fps, frameDurations, loop, anchor } = job.graph.canvas;
+      const { width, height, fps, frameDurations, loop, anchor } = job.graph.canvas;
       const opened = await worker.open(job.json, { images: job.images.encoded() });
-      const frontFrames: Uint8Array[] = [];
-      const backFrames: Uint8Array[] | null = opened.hasBack ? [] : null;
-      const normalFrames: Uint8Array[] | null = opened.hasNormal ? [] : null;
-      for (let i = 0; i < frameCount; i++) {
-        if (backFrames !== null || normalFrames !== null) {
-          const layers = await worker.renderLayers(i);
-          frontFrames.push(layers.front);
-          if (backFrames !== null) backFrames.push(layers.back!);
-          if (normalFrames !== null) normalFrames.push(layers.normal!);
-        } else {
-          frontFrames.push(await worker.renderFrame(i));
-        }
-      }
+      const all = await worker.renderAllLayers();
+      const frontFrames = all.front;
+      const backFrames = all.back;
+      const normalFrames = all.normal;
+      const flowFrames = all.flow;
       const source = basename(job.file);
       const events = job.graph.events.length > 0 ? job.graph.events.map((e) => ({ frame: e.frame, name: e.name })) : undefined;
       const clips = job.graph.clips.length > 0 ? job.graph.clips.map((c) => ({ name: c.name, from: c.from, to: c.to, loop: c.loop })) : undefined;
@@ -595,6 +631,7 @@ export async function runPack(args: string[]): Promise<number> {
                 ...(clips ? { clips } : {}),
                 frames: frontFrames,
                 normalFrames,
+                flowFrames,
                 layer: "front",
               },
               {
@@ -626,6 +663,7 @@ export async function runPack(args: string[]): Promise<number> {
                 ...(clips ? { clips } : {}),
                 frames: frontFrames,
                 normalFrames,
+                flowFrames,
               },
             ];
       return { renderer: opened.renderer, entries };
@@ -654,9 +692,11 @@ export async function runPack(args: string[]): Promise<number> {
       quantize: parseQuantizeOption(values.quantize),
       hitboxes: values.hitboxes === true,
       hitboxThreshold: parseHitboxThreshold(values["hitbox-threshold"]),
+      flow: values.flow === true,
       manifest: values.manifest,
       codegen,
       codegenOut: values["codegen-out"],
+      runtime: values.runtime === true,
       encodeWebp: (rgba, w, h) => session.encodeWebp(rgba, w, h),
     });
   } finally {

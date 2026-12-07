@@ -1,9 +1,10 @@
-// ヘッドレス Chromium を起動し、core のレンダラ（ブラウザ用バンドル）を動かす（SPEC 10.2）。
+// ヘッドレス Chromium を起動し、core のレンダラ（ブラウザ用バンドル）を動かす（SPEC 10.2 + Wave 18 常駐デーモン & 一括転送）。
 
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { BrowserApi, BrowserResult, JsonValue, OpenOptions, OpenResult } from "@fxgraph/core";
 import { chromium, type Browser, type Page } from "playwright";
+import { computeBundleHash, pingDaemon, readDaemonLock, type DaemonLockInfo } from "./commands/daemon";
 import { CliError } from "./errors";
 
 declare global {
@@ -33,22 +34,50 @@ function unwrap<T>(result: BrowserResult<T>): T {
   throw new CliError(result.code, "", result.message, undefined, 2);
 }
 
+export interface RenderedLayers {
+  front: Uint8Array;
+  back: Uint8Array | null;
+  normal: Uint8Array | null;
+  flow: Uint8Array | null;
+}
+
+export interface RenderedAllLayers {
+  front: Uint8Array[];
+  back: Uint8Array[] | null;
+  normal: Uint8Array[] | null;
+  flow: Uint8Array[] | null;
+}
+
 export interface RenderWorker {
   open(graph: JsonValue, options?: OpenOptions): Promise<OpenResult>;
   renderFrame(frame: number): Promise<Uint8Array>;
-  renderLayers(frame: number): Promise<{ front: Uint8Array; back: Uint8Array | null; normal: Uint8Array | null }>;
+  renderLayers(frame: number): Promise<RenderedLayers>;
+  renderAllLayers(): Promise<RenderedAllLayers>;
   renderNode(frame: number, nodeId: string): Promise<Uint8Array | null>;
   encodeWebp(rgba: Uint8Array, width: number, height: number, quality?: number): Promise<Buffer>;
 }
 
+function splitFrames(packedBase64: string, width: number, height: number, frames: number): Uint8Array[] {
+  const all = new Uint8Array(Buffer.from(packedBase64, "base64"));
+  const stride = width * height * 4;
+  const list: Uint8Array[] = new Array(frames);
+  for (let i = 0; i < frames; i++) {
+    list[i] = all.slice(i * stride, (i + 1) * stride);
+  }
+  return list;
+}
+
 class PageWorker implements RenderWorker {
+  protected meta: OpenResult | null = null;
   constructor(protected readonly page: Page) {}
 
   async open(graph: JsonValue, options: OpenOptions = {}): Promise<OpenResult> {
     // グラフは文字列にして渡す。JsonValue は再帰する型なので、そのまま渡すと Playwright の型が展開しきれない。
-    return unwrap(
+    const res = unwrap(
       await this.page.evaluate(([text, openOptions]) => globalThis.__fxgraph.open(JSON.parse(text) as JsonValue, openOptions), [JSON.stringify(graph), options] as const),
     );
+    this.meta = res;
+    return res;
   }
 
   async renderFrame(frame: number): Promise<Uint8Array> {
@@ -56,12 +85,25 @@ class PageWorker implements RenderWorker {
     return new Uint8Array(Buffer.from(base64, "base64"));
   }
 
-  async renderLayers(frame: number): Promise<{ front: Uint8Array; back: Uint8Array | null; normal: Uint8Array | null }> {
+  async renderLayers(frame: number): Promise<RenderedLayers> {
     const layers = unwrap(await this.page.evaluate((index) => globalThis.__fxgraph.renderLayers(index), frame));
     return {
       front: new Uint8Array(Buffer.from(layers.front, "base64")),
       back: layers.back !== null ? new Uint8Array(Buffer.from(layers.back, "base64")) : null,
       normal: layers.normal !== null ? new Uint8Array(Buffer.from(layers.normal, "base64")) : null,
+      flow: layers.flow !== null ? new Uint8Array(Buffer.from(layers.flow, "base64")) : null,
+    };
+  }
+
+  async renderAllLayers(): Promise<RenderedAllLayers> {
+    if (!this.meta) throw new CliError("E_RENDER", "", "グラフを開く前に描画しようとしました。", undefined, 2);
+    const { width, height, frames } = this.meta;
+    const all = unwrap(await this.page.evaluate(() => globalThis.__fxgraph.renderAllLayers()));
+    return {
+      front: splitFrames(all.front, width, height, frames),
+      back: all.back !== null ? splitFrames(all.back, width, height, frames) : null,
+      normal: all.normal !== null ? splitFrames(all.normal, width, height, frames) : null,
+      flow: all.flow !== null ? splitFrames(all.flow, width, height, frames) : null,
     };
   }
 
@@ -79,20 +121,145 @@ class PageWorker implements RenderWorker {
   }
 }
 
-export class RenderSession extends PageWorker {
+/** 常駐 `fxgraph daemon` へ HTTP RPC で接続する軽量ワーカー（起動待ちゼロ・出力は完全決定的）。 */
+class DaemonWorker implements RenderWorker {
+  private meta: OpenResult | null = null;
+  constructor(
+    private readonly lock: DaemonLockInfo,
+    private workerId: string,
+  ) {}
+
+  private async rpc<T>(path: string, body: Record<string, unknown>): Promise<T> {
+    const res = await fetch(`http://127.0.0.1:${this.lock.port}${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-fxgraph-token": this.lock.token },
+      body: JSON.stringify({ ...body, workerId: this.workerId }),
+    });
+    const json = (await res.json()) as { ok: boolean; workerId?: string; result?: BrowserResult<T>; error?: string };
+    if (json.workerId) this.workerId = json.workerId;
+    if (!res.ok || !json.ok || !json.result) {
+      throw new CliError("E_BROWSER", "", `常駐デーモン描画エラー: ${json.error ?? res.statusText}`, undefined, 2);
+    }
+    return unwrap(json.result);
+  }
+
+  async open(graph: JsonValue, options: OpenOptions = {}): Promise<OpenResult> {
+    const res = await this.rpc<OpenResult>("/worker/open", { graph, options });
+    this.meta = res;
+    return res;
+  }
+
+  async renderFrame(frame: number): Promise<Uint8Array> {
+    const base64 = await this.rpc<string>("/worker/frame", { frame });
+    return new Uint8Array(Buffer.from(base64, "base64"));
+  }
+
+  async renderLayers(frame: number): Promise<RenderedLayers> {
+    const layers = await this.rpc<{ front: string; back: string | null; normal: string | null; flow: string | null }>("/worker/layers", { frame });
+    return {
+      front: new Uint8Array(Buffer.from(layers.front, "base64")),
+      back: layers.back !== null ? new Uint8Array(Buffer.from(layers.back, "base64")) : null,
+      normal: layers.normal !== null ? new Uint8Array(Buffer.from(layers.normal, "base64")) : null,
+      flow: layers.flow !== null ? new Uint8Array(Buffer.from(layers.flow, "base64")) : null,
+    };
+  }
+
+  async renderAllLayers(): Promise<RenderedAllLayers> {
+    if (!this.meta) throw new CliError("E_RENDER", "", "グラフを開く前に描画しようとしました。", undefined, 2);
+    const { width, height, frames } = this.meta;
+    const all = await this.rpc<{ front: string; back: string | null; normal: string | null; flow: string | null }>("/worker/all", {});
+    return {
+      front: splitFrames(all.front, width, height, frames),
+      back: all.back !== null ? splitFrames(all.back, width, height, frames) : null,
+      normal: all.normal !== null ? splitFrames(all.normal, width, height, frames) : null,
+      flow: all.flow !== null ? splitFrames(all.flow, width, height, frames) : null,
+    };
+  }
+
+  async renderNode(frame: number, nodeId: string): Promise<Uint8Array | null> {
+    const base64 = await this.rpc<string | null>("/worker/node", { frame, nodeId });
+    return base64 !== null ? new Uint8Array(Buffer.from(base64, "base64")) : null;
+  }
+
+  async encodeWebp(rgba: Uint8Array, width: number, height: number, quality = 0.95): Promise<Buffer> {
+    const data = Buffer.from(rgba.buffer, rgba.byteOffset, rgba.byteLength).toString("base64");
+    const encoded = await this.rpc<string>("/worker/webp", { data, width, height, quality });
+    return Buffer.from(encoded, "base64");
+  }
+
+  async close(): Promise<void> {
+    await fetch(`http://127.0.0.1:${this.lock.port}/worker/close`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-fxgraph-token": this.lock.token },
+      body: JSON.stringify({ workerId: this.workerId }),
+    }).catch(() => undefined);
+  }
+}
+
+export class RenderSession implements RenderWorker {
   private constructor(
-    private readonly browser: Browser,
-    page: Page,
-    private readonly bundle: string,
-  ) {
-    super(page);
+    private readonly primary: RenderWorker,
+    private readonly extraFactory: () => Promise<{ worker: RenderWorker; close(): Promise<void> }>,
+    private readonly closer: () => Promise<void>,
+  ) {}
+
+  open(graph: JsonValue, options?: OpenOptions): Promise<OpenResult> {
+    return this.primary.open(graph, options);
+  }
+  renderFrame(frame: number): Promise<Uint8Array> {
+    return this.primary.renderFrame(frame);
+  }
+  renderLayers(frame: number): Promise<RenderedLayers> {
+    return this.primary.renderLayers(frame);
+  }
+  renderAllLayers(): Promise<RenderedAllLayers> {
+    return this.primary.renderAllLayers();
+  }
+  renderNode(frame: number, nodeId: string): Promise<Uint8Array | null> {
+    return this.primary.renderNode(frame, nodeId);
+  }
+  encodeWebp(rgba: Uint8Array, width: number, height: number, quality?: number): Promise<Buffer> {
+    return this.primary.encodeWebp(rgba, width, height, quality);
   }
 
   /**
    * ownSignals を true にすると、Ctrl+C（SIGINT）などを、呼び出した側が受ける。呼び出した側は、終わるときに close を呼ぶ。
-   * 既定では、Playwright が受けて、ブラウザを閉じ、プロセスを終了コード 130 で終わらせる。
+   * 常駐 `fxgraph daemon` が最新バンドルで稼働中なら透過的に再利用し、そうでなければヘッドレス Chromium を起動する。
    */
   static async launch(options: { ownSignals?: boolean } = {}): Promise<RenderSession> {
+    if (process.env.FXGRAPH_NO_DAEMON !== "1") {
+      const lock = readDaemonLock();
+      if (lock) {
+        const expectedHash = computeBundleHash();
+        const health = await pingDaemon(lock);
+        if (health?.ok && health.bundleHash === expectedHash) {
+          const createWorker = async (): Promise<DaemonWorker> => {
+            const res = await fetch(`http://127.0.0.1:${lock.port}/worker/new`, {
+              method: "POST",
+              headers: { "content-type": "application/json", "x-fxgraph-token": lock.token },
+              body: "{}",
+            });
+            const json = (await res.json()) as { ok: boolean; workerId?: string };
+            if (!res.ok || !json.ok || !json.workerId) throw new Error("failed to create daemon worker");
+            return new DaemonWorker(lock, json.workerId);
+          };
+          try {
+            const primary = await createWorker();
+            return new RenderSession(
+              primary,
+              async () => {
+                const w = await createWorker();
+                return { worker: w, close: () => w.close() };
+              },
+              () => primary.close(),
+            );
+          } catch {
+            // デーモン接続に失敗した場合は通常のローカル起動へフォールバック
+          }
+        }
+      }
+    }
+
     const bundle = readFileSync(bundlePath(), "utf8");
     const signals = options.ownSignals ? { handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false } : {};
     let browser: Browser;
@@ -113,30 +280,34 @@ export class RenderSession extends PageWorker {
       // 空のページ（about:blank）に、ローカルのバンドルだけを読み込む。外部の URL は開かない。
       const page = await browser.newPage();
       await page.addScriptTag({ content: bundle });
-      return new RenderSession(browser, page, bundle);
+      const primary = new PageWorker(page);
+      return new RenderSession(
+        primary,
+        async () => {
+          const extraPage = await browser.newPage();
+          try {
+            await extraPage.addScriptTag({ content: bundle });
+            return { worker: new PageWorker(extraPage), close: () => extraPage.close() };
+          } catch (error) {
+            await extraPage.close();
+            throw error;
+          }
+        },
+        () => browser.close(),
+      );
     } catch (error) {
       await browser.close();
       throw new CliError("E_BROWSER", "", `レンダラをページに読み込めませんでした。\n${error instanceof Error ? error.message : String(error)}`, undefined, 2);
     }
   }
 
-  /** 同じ Chromium ブラウザ内に追加の独立 WebGL2 ワーカーページを作る（--jobs 並列描画用）。 */
-  async openWorker(): Promise<{ worker: RenderWorker; close(): Promise<void> }> {
-    const page = await this.browser.newPage();
-    try {
-      await page.addScriptTag({ content: this.bundle });
-      return {
-        worker: new PageWorker(page),
-        close: () => page.close(),
-      };
-    } catch (error) {
-      await page.close();
-      throw error;
-    }
+  /** 同じ Chromium セッション内に追加の独立 WebGL2 ワーカーを作る（--jobs 並列描画用）。 */
+  openWorker(): Promise<{ worker: RenderWorker; close(): Promise<void> }> {
+    return this.extraFactory();
   }
 
-  async close(): Promise<void> {
-    await this.browser.close();
+  close(): Promise<void> {
+    return this.closer();
   }
 }
 

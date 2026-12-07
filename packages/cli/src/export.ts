@@ -3,7 +3,7 @@
 
 import { existsSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import type { FrameHitbox, SheetLayout } from "@fxgraph/core";
+import { generateFlowBlendShader, type FrameHitbox, type SheetLayout } from "@fxgraph/core";
 
 /** `--format` に書ける名前。 */
 export const EXPORT_FORMATS = ["sheet", "texturepacker", "godot", "aseprite", "unity"] as const;
@@ -56,6 +56,10 @@ export interface ExportSheet {
   clips?: readonly ExportClip[];
   /** 同期ペア法線マップシート PNG（rects / sourceRects は png と完全同一）。 */
   normalPng?: Uint8Array;
+  /** 同期モーションベクター（オプティカルフロー）シート PNG（Wave 18）。 */
+  flowPng?: Uint8Array;
+  /** フローマップの最大変位（px）。既定 8。 */
+  flowMaxDisp?: number;
   /** WebP 版シートバイナリ（--webp または output.spritesheet.webp 時）。 */
   webp?: Uint8Array;
   /** フレーム別タイト当たり判定（--hitboxes 時・Wave 16）。 */
@@ -403,6 +407,8 @@ export interface ExportManifestEntry {
   source: string;
   image: string;
   normalImage?: string;
+  flowImage?: string;
+  flowMaxDisp?: number;
   data: string;
   size: readonly [number, number];
   frameSize: readonly [number, number];
@@ -467,6 +473,8 @@ export function manifestJson(entries: readonly ExportManifestEntry[], format: Ex
       `"source": ${JSON.stringify(entry.source)}`,
       `"image": ${JSON.stringify(entry.image)}`,
       ...(entry.normalImage ? [`"normalImage": ${JSON.stringify(entry.normalImage)}`] : []),
+      ...(entry.flowImage ? [`"flowImage": ${JSON.stringify(entry.flowImage)}`] : []),
+      ...(entry.flowMaxDisp !== undefined ? [`"flowMaxDisp": ${entry.flowMaxDisp}`] : []),
       `"data": ${JSON.stringify(entry.data)}`,
       `"size": [${entry.size[0]}, ${entry.size[1]}]`,
       `"frameSize": [${entry.frameSize[0]}, ${entry.frameSize[1]}]`,
@@ -573,8 +581,17 @@ export function unityMetaJson(sheet: ExportSheet, image: string, source: string,
 
 /** 1 枚のシートからマニフェスト項目を作る。 */
 export function manifestEntry(sheet: ExportSheet, files: readonly ExportFile[], source: string, layer?: "front" | "back"): ExportManifestEntry {
-  const image = files.find((f) => f.name.endsWith(".png") && !f.name.endsWith("-normal.png") && !f.name.endsWith("-normal.sheet.png"))?.name ?? `${sheet.name}.png`;
+  const image =
+    files.find(
+      (f) =>
+        f.name.endsWith(".png") &&
+        !f.name.endsWith("-normal.png") &&
+        !f.name.endsWith("-normal.sheet.png") &&
+        !f.name.endsWith("-flow.png") &&
+        !f.name.endsWith("-flow.sheet.png"),
+    )?.name ?? `${sheet.name}.png`;
   const normalImage = files.find((f) => f.name.endsWith("-normal.png") || f.name.endsWith("-normal.sheet.png"))?.name;
+  const flowImage = files.find((f) => f.name.endsWith("-flow.png") || f.name.endsWith("-flow.sheet.png"))?.name;
   const data =
     files.find(
       (f) =>
@@ -587,6 +604,7 @@ export function manifestEntry(sheet: ExportSheet, files: readonly ExportFile[], 
     source,
     image,
     ...(normalImage ? { normalImage } : {}),
+    ...(flowImage ? { flowImage, ...(sheet.flowMaxDisp !== undefined ? { flowMaxDisp: sheet.flowMaxDisp } : {}) } : {}),
     data,
     size: [sheet.width, sheet.height],
     frameSize: [sheet.layout.cellWidth, sheet.layout.cellHeight],
@@ -615,12 +633,23 @@ export function exportFiles(format: ExportFormat, sheet: ExportSheet, options: {
     sheet.hitboxes && sheet.hitboxes.length > 0
       ? [{ name: `${name}.hitboxes.json`, data: hitboxesJson(sheet, options.source), note: "フレーム別タイト当たり判定（ヒットボックス）JSON" }]
       : [];
+  const flowFilesFor = (fmt: ExportFormat): ExportFile[] => {
+    if (!sheet.flowPng) return [];
+    const pngName = fmt === "sheet" ? `${name}-flow.sheet.png` : `${name}-flow.png`;
+    const shaderTarget = fmt === "godot" ? "godot" : fmt === "unity" ? "unity" : "glsl";
+    const shaderExt = fmt === "godot" ? "gdshader" : fmt === "unity" ? "shader" : "frag";
+    return [
+      { name: pngName, data: sheet.flowPng, note: `ゲーム用（${fmt}）。同期モーションベクター（オプティカルフロー）シート` },
+      { name: `${name}.flow.${shaderExt}`, data: generateFlowBlendShader(shaderTarget), note: `ゲーム用（${fmt}）。60fps フリップブック滑らか補間シェーダ` },
+    ];
+  };
   const files: ExportFile[] = [];
   if (format === "texturepacker") {
     const normalName = sheet.normalPng ? `${name}-normal.png` : undefined;
     files.push(
       { name: `${name}.png`, data: sheet.png, note: `ゲーム用（texturepacker）。スプライトシート。${size}` },
       ...(normalName && sheet.normalPng ? [{ name: normalName, data: sheet.normalPng, note: "ゲーム用（texturepacker）。同期ペア法線マップシート" }] : []),
+      ...flowFilesFor("texturepacker"),
       ...(sheet.webp ? [{ name: `${name}.webp`, data: sheet.webp, note: "ゲーム用（texturepacker）。WebP 版スプライトシート" }] : []),
       { name: `${name}.json`, data: texturePackerJson(sheet, `${name}.png`, normalName), note: `ゲーム用（texturepacker）。Phaser、PixiJS が読む JSON。フレームは ${name}_00…、アニメーションは "${name}"` },
       ...hitboxFiles,
@@ -632,6 +661,7 @@ export function exportFiles(format: ExportFormat, sheet: ExportSheet, options: {
     files.push(
       { name: `${name}.png`, data: sheet.png, note: `ゲーム用（aseprite）。スプライトシート。${size}` },
       ...(normalName && sheet.normalPng ? [{ name: normalName, data: sheet.normalPng, note: "ゲーム用（aseprite）。同期ペア法線マップシート" }] : []),
+      ...flowFilesFor("aseprite"),
       ...(sheet.webp ? [{ name: `${name}.webp`, data: sheet.webp, note: "ゲーム用（aseprite）。WebP 版スプライトシート" }] : []),
       { name: `${name}.json`, data: asepriteJson(sheet, `${name}.png`, options.source, normalName), note: `ゲーム用（aseprite）。Aseprite 互換 JSON（frameTags、slices、duration 付き）` },
       ...hitboxFiles,
@@ -643,6 +673,7 @@ export function exportFiles(format: ExportFormat, sheet: ExportSheet, options: {
     files.push(
       { name: `${name}.png`, data: sheet.png, note: `ゲーム用（unity）。スプライトシート。${size}` },
       ...(normalName && sheet.normalPng ? [{ name: normalName, data: sheet.normalPng, note: "ゲーム用（unity）。同期ペア法線マップシート" }] : []),
+      ...flowFilesFor("unity"),
       ...(sheet.webp ? [{ name: `${name}.webp`, data: sheet.webp, note: "ゲーム用（unity）。WebP 版スプライトシート" }] : []),
       { name: `${name}.tpsheet`, data: unityTpsheet(sheet, `${name}.png`), note: "ゲーム用（unity）。Unity TexturePacker Importer 互換シート定義（左下原点・ピボット付き）" },
       { name: `${name}.unity.json`, data: unityMetaJson(sheet, `${name}.png`, options.source, normalName), note: "ゲーム用（unity）。クリップ・イベント・FPS・加算合成メタ JSON" },
@@ -659,6 +690,7 @@ export function exportFiles(format: ExportFormat, sheet: ExportSheet, options: {
     files.push(
       { name: `${name}.png`, data: sheet.png, note: `ゲーム用（godot）。スプライトシート。${size}` },
       ...(normalName && sheet.normalPng ? [{ name: normalName, data: sheet.normalPng, note: "ゲーム用（godot）。CanvasTexture 用同期ペア法線マップ" }] : []),
+      ...flowFilesFor("godot"),
       ...(sheet.webp ? [{ name: `${name}.webp`, data: sheet.webp, note: "ゲーム用（godot）。WebP 版スプライトシート" }] : []),
       { name: `${name}.tres`, data: godotSpriteFrames(sheet, imagePath, normalPath), note: `ゲーム用（godot）。SpriteFrames。絵は ${imagePath}${normalPath ? `（法線マップ ${normalPath} 同期）` : ""}、アニメーションは "default"` },
       ...(sheet.additive ? [{ name: `${name}.additive.tres`, data: godotAdditiveMaterial(), note: "ゲーム用（godot）。加算合成 CanvasItemMaterial（blend_mode = 1）" }] : []),
@@ -670,6 +702,7 @@ export function exportFiles(format: ExportFormat, sheet: ExportSheet, options: {
   files.push(
     { name: `${name}.sheet.png`, data: sheet.png, note: `ゲーム用（sheet）。スプライトシート。${size}` },
     ...(normalName && sheet.normalPng ? [{ name: normalName, data: sheet.normalPng, note: "ゲーム用（sheet）。同期ペア法線マップシート" }] : []),
+    ...flowFilesFor("sheet"),
     ...(sheet.webp ? [{ name: `${name}.sheet.webp`, data: sheet.webp, note: "ゲーム用（sheet）。WebP 版スプライトシート" }] : []),
     { name: `${name}.sheet.json`, data: sheetJson(sheet, `${name}.sheet.png`, options.source, normalName), note: "ゲーム用（sheet）。シートの並べ方と、各フレームの位置（rects）" },
     ...hitboxFiles,
@@ -702,6 +735,8 @@ export interface PackedAtlas {
   name: string;
   png: Uint8Array;
   normalPng?: Uint8Array;
+  flowPng?: Uint8Array;
+  flowMaxDisp?: number;
   webp?: Uint8Array;
   width: number;
   height: number;
@@ -1032,11 +1067,22 @@ export function packedExportFiles(format: ExportFormat, atlas: PackedAtlas, opti
   const hitboxFiles: ExportFile[] = hasHitboxes
     ? [{ name: `${name}.hitboxes.json`, data: packedHitboxesJson(atlas), note: "統合アトラス。フレーム別タイト当たり判定（ヒットボックス）JSON" }]
     : [];
+  const flowFiles = (fmt: ExportFormat): ExportFile[] => {
+    if (!atlas.flowPng) return [];
+    const pngName = fmt === "sheet" ? `${name}-flow.sheet.png` : `${name}-flow.png`;
+    const shaderTarget = fmt === "godot" ? "godot" : fmt === "unity" ? "unity" : "glsl";
+    const shaderExt = fmt === "godot" ? "gdshader" : fmt === "unity" ? "shader" : "frag";
+    return [
+      { name: pngName, data: atlas.flowPng, note: `統合アトラス（${fmt}）。同期モーションベクター（オプティカルフロー）` },
+      { name: `${name}.flow.${shaderExt}`, data: generateFlowBlendShader(shaderTarget), note: `統合アトラス（${fmt}）。60fps 滑らか補間シェーダ` },
+    ];
+  };
   if (format === "unity") {
     const normalName = atlas.normalPng ? `${name}-normal.png` : undefined;
     return [
       { name: `${name}.png`, data: atlas.png, note: `統合アトラス（unity）。${countText}` },
       ...(normalName && atlas.normalPng ? [{ name: normalName, data: atlas.normalPng, note: "統合アトラス（unity）。同期ペア法線マップ" }] : []),
+      ...flowFiles("unity"),
       ...(atlas.webp ? [{ name: `${name}.webp`, data: atlas.webp, note: "統合アトラス（unity）。WebP 版" }] : []),
       { name: `${name}.tpsheet`, data: packedUnityTpsheet(atlas, `${name}.png`), note: "統合アトラス（unity）。Unity TexturePacker Importer 互換シート定義" },
       { name: `${name}.unity.json`, data: packedUnityMetaJson(atlas, `${name}.png`, normalName), note: "統合アトラス（unity）。クリップ・イベント・アニメーション一覧 JSON" },
@@ -1048,6 +1094,7 @@ export function packedExportFiles(format: ExportFormat, atlas: PackedAtlas, opti
     return [
       { name: `${name}.png`, data: atlas.png, note: `統合アトラス（texturepacker）。${countText}` },
       ...(normalName && atlas.normalPng ? [{ name: normalName, data: atlas.normalPng, note: "統合アトラス（texturepacker）。同期ペア法線マップ" }] : []),
+      ...flowFiles("texturepacker"),
       ...(atlas.webp ? [{ name: `${name}.webp`, data: atlas.webp, note: "統合アトラス（texturepacker）。WebP 版" }] : []),
       { name: `${name}.json`, data: packedTexturePackerJson(atlas, `${name}.png`, normalName), note: "統合アトラス（texturepacker）。Phaser / PixiJS 向けマルチアニメーション JSON" },
       ...hitboxFiles,
@@ -1058,6 +1105,7 @@ export function packedExportFiles(format: ExportFormat, atlas: PackedAtlas, opti
     return [
       { name: `${name}.png`, data: atlas.png, note: `統合アトラス（aseprite）。${countText}` },
       ...(normalName && atlas.normalPng ? [{ name: normalName, data: atlas.normalPng, note: "統合アトラス（aseprite）。同期ペア法線マップ" }] : []),
+      ...flowFiles("aseprite"),
       ...(atlas.webp ? [{ name: `${name}.webp`, data: atlas.webp, note: "統合アトラス（aseprite）。WebP 版" }] : []),
       { name: `${name}.json`, data: packedAsepriteJson(atlas, `${name}.png`, normalName), note: "統合アトラス（aseprite）。frameTags・slices・duration 付き JSON" },
       ...hitboxFiles,
@@ -1072,6 +1120,7 @@ export function packedExportFiles(format: ExportFormat, atlas: PackedAtlas, opti
     return [
       { name: `${name}.png`, data: atlas.png, note: `統合アトラス（godot）。${countText}` },
       ...(normalName && atlas.normalPng ? [{ name: normalName, data: atlas.normalPng, note: "統合アトラス（godot）。CanvasTexture 用同期ペア法線マップ" }] : []),
+      ...flowFiles("godot"),
       ...(atlas.webp ? [{ name: `${name}.webp`, data: atlas.webp, note: "統合アトラス（godot）。WebP 版" }] : []),
       { name: `${name}.tres`, data: packedGodotSpriteFrames(atlas, imagePath, normalPath), note: `統合アトラス（godot）。複数アニメーション入り SpriteFrames（${imagePath}）` },
       ...hitboxFiles,
@@ -1081,6 +1130,7 @@ export function packedExportFiles(format: ExportFormat, atlas: PackedAtlas, opti
   return [
     { name: `${name}.sheet.png`, data: atlas.png, note: `統合アトラス（sheet）。${countText}` },
     ...(normalName && atlas.normalPng ? [{ name: normalName, data: atlas.normalPng, note: "統合アトラス（sheet）。同期ペア法線マップ" }] : []),
+    ...flowFiles("sheet"),
     ...(atlas.webp ? [{ name: `${name}.sheet.webp`, data: atlas.webp, note: "統合アトラス（sheet）。WebP 版" }] : []),
     { name: `${name}.sheet.json`, data: packedSheetJson(atlas, `${name}.sheet.png`, normalName), note: "統合アトラス（sheet）。アニメーションごとの rects 一覧" },
     ...hitboxFiles,

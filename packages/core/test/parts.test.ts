@@ -161,13 +161,54 @@ describe("部品の定義の誤り", () => {
     expect(issue.hint).toBe('"soft" を使う。');
   });
 
-  it("E_PART: 部品の中で、部品を使う", () => {
+  it("Wave 18: 部品の中で別部品をネスト利用できる。循環参照は E_CYCLE", () => {
+    const nested = base();
+    nested.parts.pair = {
+      params: { spread: 0.25 },
+      nodes: {
+        one: { type: "part.orb", phase: 0 },
+        two: { type: "part.orb", phase: "$spread" },
+        mix: { type: "composite.layers", in1: "one", in2: "two" },
+      },
+      out: "mix",
+    };
+    nested.nodes = {
+      duo: { type: "part.pair", spread: 0.5 },
+      out: { type: "output.spritesheet", in: "duo" },
+    };
+    const compiled = compile(nested);
+    expect(compiled.nodes["duo.one.ball"]?.type).toBe("shape.circle");
+    expect(compiled.nodes["duo.two.ball"]?.type).toBe("shape.circle");
+    expect(compiled.nodes["duo.mix"]?.inputs).toMatchObject({ in1: "duo.one.soft", in2: "duo.two.soft" });
+
+    // 循環参照は E_CYCLE
+    const cyclic = base();
+    cyclic.parts.a = { params: {}, nodes: { b: { type: "part.b" } }, out: "b" };
+    cyclic.parts.b = { params: {}, nodes: { a: { type: "part.a" } }, out: "a" };
+    expect(find(check(cyclic), "E_CYCLE").path).toMatch(/^parts\./);
+  });
+
+  it("Wave 18: 部品の複数出力（outputs）を inst.outName で参照できる", () => {
     const graph = base();
-    graph.parts.pair = { params: {}, nodes: { one: { type: "part.orb" } }, out: "one" };
-    graph.nodes.both = { type: "composite.layers", in1: "orbA", in2: "orbB" };
-    const issue = find(check(graph), "E_PART");
-    expect(issue.path).toBe("parts.pair.nodes.one.type");
-    expect(issue.message).toContain("部品の中では、部品");
+    delete graph.parts.orb;
+    delete graph.params.reach;
+    graph.parts.dual = {
+      params: {},
+      nodes: {
+        fg: { type: "shape.circle", radius: 0.15 },
+        bg: { type: "shape.ring", radius: 0.3 },
+      },
+      out: "fg",
+      outputs: { front: "fg", back: "bg" },
+    };
+    graph.nodes = {
+      aura: { type: "part.dual" },
+      out: { type: "output.spritesheet", in: "aura.front", back: "aura.back" },
+    };
+    const compiled = compile(graph);
+    expect(compiled.source).toBe("aura.fg");
+    expect(compiled.backSource).toBe("aura.bg");
+    expect(compiled.instances.aura?.outputs).toEqual({ front: "aura.fg", back: "aura.bg" });
   });
 
   it("E_PART: 部品の中に、出力ノードを置く", () => {
@@ -193,7 +234,7 @@ describe("部品の定義の誤り", () => {
     const issues = check(graph);
     expect(find(issues, "E_NAME").path).toBe("parts.Bad-name");
     expect(find(issues, "E_STRUCTURE").path).toBe("parts.list");
-    expect(find(issues, "E_UNKNOWN_KEY").hint).toBe('"out" を使う。');
+    expect(find(issues, "E_UNKNOWN_KEY").hint).toBe('"outputs" を使う。');
   });
 
   it("中のノードの誤りは、定義の場所に、1 回だけ報告する（使っているノードの数だけ、重ねない）", () => {

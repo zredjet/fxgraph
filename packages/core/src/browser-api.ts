@@ -14,6 +14,8 @@ export interface OpenResult {
   hasBack: boolean;
   /** 同期法線マップ層（output.*.normal）があるか。 */
   hasNormal: boolean;
+  /** 同期モーションベクター層（output.*.flow）があるか。 */
+  hasFlow: boolean;
   /** WebGL の実装名（SwiftShader など）。 */
   renderer: string;
   /** ノードの出力を RGBA16F で持てているか。false なら RGBA8 で、1.0 を超える値を持てない。 */
@@ -24,6 +26,19 @@ export interface EncodedLayers {
   front: string;
   back: string | null;
   normal: string | null;
+  flow: string | null;
+}
+
+/** WebP 単体フレーム（ブラウザ側で createImageBitmap デコードする用）。 */
+export interface EncodedWebpFrame {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  blend: boolean;
+  dispose: boolean;
+  /** 単体 WebP バイナリ（base64）。 */
+  data: string;
 }
 
 /** Node 側で読んだ画像。data は RGBA（8 ビット、ストレートアルファ、行 0 が上端）を base64 にしたもの。 */
@@ -31,6 +46,10 @@ export interface EncodedImage {
   width: number;
   height: number;
   data: string;
+  /** アニメーション画像（GIF / APNG / WebP）の場合のデコード済みフレーム数。省略時は 1。 */
+  frames?: number;
+  /** WebP 読み込み時の未展開フレーム列（ブラウザ側でストリップ RGBA8 へ展開する）。 */
+  webpFrames?: readonly EncodedWebpFrame[];
 }
 
 export interface OpenOptions {
@@ -44,11 +63,13 @@ export interface OpenOptions {
 
 export interface BrowserApi {
   /** グラフ（パース済みの JSON）を開き、レンダラを用意する。 */
-  open(graph: JsonValue, options?: OpenOptions): BrowserResult<OpenResult>;
+  open(graph: JsonValue, options?: OpenOptions): Promise<BrowserResult<OpenResult>> | BrowserResult<OpenResult>;
   /** 1 フレームを描く。RGBA（8 ビット、ストレートアルファ、行 0 が上端）を base64 にして返す。 */
   renderFrame(frame: number): BrowserResult<string>;
-  /** 1 フレームを描き、手前・奥・法線マップ（なければ null）を base64 で返す。 */
+  /** 1 フレームを描き、手前・奥・法線マップ・フローマップ（なければ null）を base64 で返す。 */
   renderLayers(frame: number): BrowserResult<EncodedLayers>;
+  /** 全フレームを一括描画し、各層（front / back / normal / flow）の連結バッファを 1 回の IPC 往復で返す。 */
+  renderAllLayers(): BrowserResult<{ front: string; back: string | null; normal: string | null; flow: string | null }>;
   /** 指定フレームの特定ノードの出力を base64 RGBA で返す（`--diagnose` 等の中間診断用）。 */
   renderNode(frame: number, nodeId: string): BrowserResult<string | null>;
   /** RGBA バッファ（base64）を WebP バイナリ（base64）へエンコードする。 */

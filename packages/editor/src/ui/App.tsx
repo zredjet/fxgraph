@@ -8,7 +8,7 @@ import { Alert, Badge, Button, Icon } from "../aizome/components";
 import { buildModel, issueInner, issueNode, issuePart, type GraphModel, type ShadowGraph } from "../model/graph";
 import { cleanGraphOp, parametrizeGraphOp } from "../model/ops";
 import { shadowText } from "../model/parts";
-import { decodeBase64 } from "../preview/engine";
+import { decodeEncodedImage } from "../preview/engine";
 import type { DocState, EditOp, Notice } from "../sync/document";
 import type { Transport } from "../sync/transport";
 import { Layer, useLayer } from "./common";
@@ -29,13 +29,16 @@ function useImages(transport: Transport, entries: Record<string, ImageEntry>): R
     for (const entry of Object.values(entries)) {
       if (!("key" in entry) || cache.has(entry.key)) continue;
       const { key } = entry;
-      transport.image(key).then(
-        (image) => {
-          cache.set(key, { width: image.width, height: image.height, data: decodeBase64(image.data) });
-          if (!cancelled) setLoaded((count) => count + 1);
-        },
-        () => undefined,
-      );
+      transport
+        .image(key)
+        .then((image) => decodeEncodedImage(image))
+        .then(
+          (decoded) => {
+            cache.set(key, decoded);
+            if (!cancelled) setLoaded((count) => count + 1);
+          },
+          () => undefined,
+        );
     }
     return () => {
       cancelled = true;

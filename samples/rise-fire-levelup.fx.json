@@ -1,0 +1,83 @@
+{
+  "version": 1,
+  "description": "レベルアップ祝砲。立体リング（shape.primitive3d）と立ち昇る黄金の光柱・星粒がキャラ足元から駆け上がる。レベルアップ・強化完了・UI演出。サンプル集の「上昇 × 火」",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 24, "loop": false, "anchor": [0.5, 0.8] },
+  "params": {
+    "goldColor": { "type": "color", "value": "#ffd24c", "label": "祝砲ゴールド" },
+    "flameColor": { "type": "color", "value": "#ff7828", "label": "炎アクセント" },
+    "glow": { "type": "number", "value": 0.75, "min": 0, "max": 2, "label": "輝きの強さ" }
+  },
+  "events": [
+    { "frame": 2, "name": "levelup_fanfare", "comment": "祝砲リング展開の瞬間" }
+  ],
+  "nodes": {
+    "pillar": {
+      "type": "shape.rect",
+      "center": { "from": [0.5, 0.74], "to": [0.5, 0.48], "ease": "outCubic" },
+      "width": { "keys": [[0, 0.08], [0.25, 0.24, "outExpo"], [0.8, 0.14], [1, 0.02]] },
+      "height": { "keys": [[0, 0.08], [0.4, 0.56, "outCubic"], [0.85, 0.44], [1, 0.08]] },
+      "softness": 0.06
+    },
+    "pillarGradRaw": { "type": "gradient.linear", "start": [0.5, 0.85], "end": [0.5, 0.12] },
+    "pillarGrad": {
+      "type": "color.ramp",
+      "in": "pillarGradRaw",
+      "stops": [[0, "$flameColor"], [0.45, "$goldColor"], [1, "#ffffff00"]]
+    },
+    "pillarMasked": { "type": "composite.mask", "in": "pillarGrad", "mask": "pillar" },
+    "pillarFade": { "type": "color.opacity", "in": "pillarMasked", "opacity": { "keys": [[0, 0], [0.18, 0.75], [0.68, 0.55], [0.95, 0]] } },
+    "ringGrad": { "type": "gradient.linear", "start": [0, 0], "end": [1, 0] },
+    "ringTex": {
+      "type": "color.ramp",
+      "in": "ringGrad",
+      "stops": [[0, "$flameColor"], [0.5, "#fff8d6"], [1, "$goldColor"]]
+    },
+    "ring3d": {
+      "type": "shape.primitive3d",
+      "texture": "ringTex",
+      "primitive": "torus",
+      "center": { "from": [0.5, 0.72], "to": [0.5, 0.3], "ease": "outCubic" },
+      "radius": { "keys": [[0, 0.14], [0.35, 0.3, "outBack"], [0.85, 0.26], [1, 0.18]] },
+      "thickness": 0.13,
+      "rotX": 74,
+      "rotY": 0,
+      "rotZ": { "from": 0, "to": 360 },
+      "fresnel": 0.8,
+      "shade": 0.35
+    },
+    "ringFade": { "type": "color.opacity", "in": "ring3d", "opacity": { "keys": [[0, 0.2], [0.18, 0.95], [0.75, 0.85], [1, 0, "inQuad"]] } },
+    "star": { "type": "shape.star", "points": 4, "outerRadius": 0.04, "innerRadius": 0.012, "softness": 0.006 },
+    "starCol": { "type": "color.fill", "in": "star", "color": "$goldColor" },
+    "sparks": {
+      "type": "particle.simulate",
+      "in": "starCol",
+      "count": 26,
+      "origin": [0.5, 0.76],
+      "area": [0.34, 0.08],
+      "direction": -90,
+      "spread": 32,
+      "speed": 0.65,
+      "speedJitter": 0.4,
+      "start": 0.05,
+      "life": 0.82,
+      "stagger": 0.25,
+      "gravity": [0, -0.3],
+      "turbulence": 0.18,
+      "scaleStart": 0.65,
+      "scalePeak": 1.1,
+      "scaleEnd": 0.15,
+      "fadeIn": 0.1,
+      "fadeOut": 0.3,
+      "edgeFade": 0.08,
+      "colorOverLife": [[0, "$flameColor"], [0.45, "$goldColor"], [1, "#ffffff"]],
+      "mode": "add",
+      "seed": 42
+    },
+    "merged": { "type": "composite.layers", "in1": "pillarFade", "in2": "ringFade", "in3": "sparks", "mode": "add" },
+    "glowed": { "type": "filter.glow", "in": "merged", "radiusPx": 8, "strength": "$glow", "color": "$goldColor", "mode": "behind" },
+    "mapped": { "type": "color.tonemap", "in": "glowed", "mode": "aces", "exposure": 1.0 },
+    "endFade": { "type": "color.opacity", "in": "mapped", "opacity": { "keys": [[0, 1], [0.86, 0.95], [1, 0]] } },
+    "out": { "type": "output.spritesheet", "in": "endFade" },
+    "preview": { "type": "output.gif", "in": "endFade", "scale": 2 }
+  }
+}

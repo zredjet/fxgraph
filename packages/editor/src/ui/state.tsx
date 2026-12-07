@@ -4,6 +4,7 @@
 import { createContext, useContext, useEffect, useMemo, useSyncExternalStore } from "react";
 import type { SourceImage } from "@fxgraph/core/render";
 import type { GraphModel, ShadowGraph } from "../model/graph";
+import type { LoadedAudioClip, SfxPreset } from "../preview/audio";
 import type { PreviewEngine } from "../preview/engine";
 import type { DocState, DocumentStore, EditOp } from "../sync/document";
 import type { Transport } from "../sync/transport";
@@ -97,6 +98,14 @@ export interface UiState {
    * 開いていなければ null。画面の中だけで持つ（ファイルにも、ブラウザにも書かない。読み込み直すと、グラフに戻る）。
    */
   openPart: { part: string; site: string | null } | null;
+  /** 手触りプレイテスト用プロシージャル SE プリセット（UI 専用・Wave 18）。 */
+  sfxPreset: SfxPreset;
+  /** 手触りプレイテスト用ローカル WAV 波形＆再生クリップ（UI 専用・Wave 18）。 */
+  audioClip: LoadedAudioClip | null;
+  /** 手触りプレイテスト用：イベント／発火時にプレビュー画面を揺らす（UI 専用・Wave 18）。 */
+  screenShake: boolean;
+  /** 手触りプレイテスト用：イベントフレームで一時停止感（2.5× 溜め）をプレビュー再現（UI 専用・Wave 18）。 */
+  hitstop: boolean;
 }
 
 const THEME_KEY = "fxgraph.editor.theme";
@@ -155,6 +164,10 @@ export class UiStore {
     refCustom: null,
     layerView: "all",
     openPart: null,
+    sfxPreset: "off",
+    audioClip: null,
+    screenShake: false,
+    hitstop: false,
   };
   private readonly listeners = new Set<() => void>();
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -162,6 +175,7 @@ export class UiStore {
   private fps = 24;
   private frameDurations: readonly number[] | undefined;
   private clipRange: readonly [number, number] | null = null;
+  private eventFrames: ReadonlySet<number> = new Set();
 
   constructor() {
     document.documentElement.dataset.theme = this.state.theme;
@@ -255,10 +269,16 @@ export class UiStore {
     if (this.state.playing) this.startTimer();
   }
 
+  /** ヒットストップ演出に使うイベントフレーム集合を登録する（UI 専用）。 */
+  setEventFrames(frames: readonly number[]): void {
+    this.eventFrames = new Set(frames);
+  }
+
   private startTimer(): void {
     clearTimeout(this.timer);
     const mult = this.frameDurations?.[this.state.frame] ?? 1;
-    const ms = Math.max(8, Math.round((1000 * mult) / (this.fps * this.state.speed)));
+    const hitstopMult = this.state.hitstop && (this.eventFrames.size > 0 ? this.eventFrames.has(this.state.frame) : this.state.frame === Math.floor(this.frames * 0.25)) ? 2.5 : 1;
+    const ms = Math.max(8, Math.round((1000 * mult * hitstopMult) / (this.fps * this.state.speed)));
     this.timer = setTimeout(() => {
       if (!this.state.playing) return;
       if (this.clipRange) {

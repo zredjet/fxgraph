@@ -6,7 +6,21 @@ import { RECOLOR_THEMES, setNodeValue } from "@fxgraph/core/edit";
 import { tokensToCss } from "../../../scripts/aizome-tokens.mjs";
 import { DEFAULT_NORMAL_LIGHT, shadeNormalMapImage } from "../src/model/normalLight";
 import { alignNodePositions, extractGraphPalette, findDroppedEdgeTarget, findParamConsumerNodes, traceUpstreamChain } from "../src/model/palette";
-import { addNodeConnectedOp, autoFixOp, cleanGraphOp, parametrizeGraphOp, promoteNodeParamOp, recolorGraphOp, replaceHexOp, replaceNodeTypeOp, spliceExistingNodeOnEdgeOp } from "../src/model/ops";
+import {
+  addNodeConnectedOp,
+  autoFixOp,
+  cleanGraphOp,
+  composeGraphOp,
+  mutateStyleOp,
+  parametrizeGraphOp,
+  promoteNodeParamOp,
+  recolorGraphOp,
+  replaceHexOp,
+  replaceNodeTypeOp,
+  spliceExistingNodeOnEdgeOp,
+} from "../src/model/ops";
+import { createBrowserTransport } from "../src/sync/browserTransport";
+import { buildAiReviewBrief } from "../src/ui/Wave18Tools";
 import { formatUvArray, samplePixel } from "../src/model/probe";
 import { applyTweenTiming, extractTimelineTracks, frameToNormTime, moveTimelineKey, normTimeToFrame, shiftParticleStart, shiftTimelineSpan } from "../src/model/timeline";
 import {
@@ -213,14 +227,15 @@ describe("値の種類", () => {
     expect(kindsFor(ring.params.radius!)).toEqual(["const", "param", "tween", "keys", "expr"]);
     expect(kindsFor(ring.params.center!)).toEqual(["const", "param", "tween", "keys"]);
     expect(kindsFor(glow.params.color!)).toEqual(["const", "param", "tween", "keys", "expr"]);
-    expect(kindsFor(glow.params.mode!)).toEqual([]);
+    expect(kindsFor(glow.params.mode!)).toEqual(["const", "param"]);
     // seed は int。アニメーションを書けない number には、tween と keys を出さない。
     expect(kindsFor(fbm.params.seed!)).toEqual(["const", "param"]);
     for (const def of registry.values()) {
       for (const param of Object.values(def.params)) {
         const kinds = kindsFor(param);
         expect(kinds.includes("tween")).toBe(isAnimatable(param));
-        if (param.kind === "enum" || param.kind === "gradient" || param.kind === "file") expect(kinds).toEqual([]);
+        if (param.kind === "file") expect(kinds).toEqual([]);
+        if (param.kind === "enum" || param.kind === "gradient") expect(kinds).toEqual(["const", "param"]);
       }
     }
     expect(compatibleParamTypes(ring.params.radius!)).toEqual(["number", "int"]);
@@ -862,7 +877,7 @@ describe("部品（SPEC 2.6）を使っているノードを、1 つのノード
       ["dot", {}],
       ["pre", { in: "dot" }],
       ["lit", { in: "pre" }],
-      ["out", { in: "lit", back: null, normal: null }],
+      ["out", { in: "lit", back: null, normal: null, flow: null }],
     ]);
   });
 
@@ -1470,5 +1485,87 @@ describe("Wave 17: ノード種別差し替え＆リント一括昇格操作", (
     expect(validateText(promoted, registry).ok).toBe(true);
     const pJson = JSON.parse(promoted) as { params?: Record<string, unknown> };
     expect(Object.keys(pJson.params ?? {}).length).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe("Wave 18: enum/gradient params・画風/合成操作・AI 指示・Web Playground Transport", () => {
+  it("buildModel は enum/gradient params・ネスト parts・複数 outputs を正しく読み込み、mutateStyleOp / composeGraphOp が有効なグラフを返す", () => {
+    const nestedSrc = readFileSync(`${root}examples/nested-parts-params.fx.json`, "utf8");
+    const model = buildModel(nestedSrc)!;
+    expect(model.errors).toEqual([]);
+    const blendParam = model.params.find((p) => p.name === "blendMode");
+    expect(blendParam?.type).toBe("enum");
+    expect(blendParam?.options).toEqual(["add", "screen", "normal"]);
+    const palParam = model.params.find((p) => p.name === "palette");
+    expect(palParam?.type).toBe("gradient");
+    const auraPart = model.parts.find((p) => p.name === "auraLayers");
+    expect(auraPart?.outputs).toEqual({ front: "frontSigil", back: "backHalo" });
+    expect(auraPart?.nodes.find((n) => n.id === "core")?.def).toBeDefined();
+
+    // relatedNodeIds は "sigil.front" のような複数出力参照からも sigil を上流としてたどる。
+    const flow = relatedNodeIds(model.nodes, ["out"]);
+    expect([...flow.upstream]).toContain("sigil");
+
+    // mutateStyleOp（画風変換）が 1 回の CST 編集で有効なグラフを返す。
+    const styled = mutateStyleOp("pixel").apply(readFileSync(`${root}examples/orb.fx.json`, "utf8"));
+    expect(validateText(styled, registry).ok).toBe(true);
+    expect(styled).toContain("filter.pixelate");
+
+    // composeGraphOp（レイヤー合成）が 2 つのグラフを有効に合成する。
+    const baseText = readFileSync(`${root}examples/orb.fx.json`, "utf8");
+    const otherText = readFileSync(`${root}examples/shockwave.fx.json`, "utf8");
+    const composed = composeGraphOp("orb.fx.json", "shockwave.fx.json", otherText, { mode: "screen", delay: 2 }).apply(baseText);
+    expect(validateText(composed, registry).ok).toBe(true);
+  });
+
+  it("buildAiReviewBrief はフレーム範囲・UV 領域・params・選択ノード・リントを構造化 Markdown で生成する", () => {
+    const src = readFileSync(`${root}examples/orb.fx.json`, "utf8");
+    const model = buildModel(src)!;
+    const brief = buildAiReviewBrief({
+      fileName: "orb.fx.json",
+      filePath: "examples/orb.fx.json",
+      model,
+      text: src,
+      fromFrame: 2,
+      toFrame: 6,
+      selection: ["glow"],
+      uvBox: [0.25, 0.25, 0.75, 0.75],
+      score: null,
+      warnings: [],
+      note: "中盤の光を抑えたい",
+    });
+    expect(brief).toContain("examples/orb.fx.json");
+    expect(brief).toContain("f2〜f6");
+    expect(brief).toContain("[0.25, 0.25] 〜 [0.75, 0.75]");
+    expect(brief).toContain("`glow`");
+    expect(brief).toContain("中盤の光を抑えたい");
+  });
+
+  it("createBrowserTransport はプリセット読込・編集保存・ファイル作成・presetText 取得をサーバーレスで完結できる", async () => {
+    const orbText = readFileSync(`${root}examples/orb.fx.json`, "utf8");
+    const shockText = readFileSync(`${root}examples/shockwave.fx.json`, "utf8");
+    const ctrl = createBrowserTransport({
+      presets: [
+        { kind: "preset", name: "orb", description: "光の玉", text: orbText },
+        { kind: "preset", name: "shockwave", description: "衝撃波", text: shockText },
+      ],
+      defaultFile: "orb.fx.json",
+    });
+    const first = await ctrl.transport.get();
+    expect(first?.name).toBe("orb.fx.json");
+    expect(first?.files).toEqual(["orb.fx.json", "shockwave.fx.json"]);
+
+    const putRes = await ctrl.transport.put(orbText.replace("光の玉", "更新済み"), first!.revision);
+    expect(putRes.kind).toBe("ok");
+    expect(ctrl.getCurrent().text).toContain("更新済み");
+
+    const fetched = await ctrl.transport.presetText!({ name: "preset:shockwave" });
+    expect(fetched.name).toBe("shockwave");
+    expect(fetched.text).toBe(shockText);
+
+    const created = await ctrl.transport.createFile!({ name: "copy", source: "current" });
+    expect(created.name).toBe("copy.fx.json");
+    const gallery = await ctrl.transport.gallery!();
+    expect(gallery.files.length).toBe(3);
   });
 });

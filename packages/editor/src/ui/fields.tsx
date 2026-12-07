@@ -89,19 +89,50 @@ export function ParamField({ name, def }: { name: string; def: ParamDef }): Reac
   const draft = (value: JsonValue | null): void => preview(value === null ? null : nodeValueOp(view.id, name, label, value, true, scope));
 
   // 選択肢は、ラジオボタンの見出しに名前を出す（キャンバスの「にじみの足し方（mode）」）。
+  // Wave 18: enum も $param 参照へ切り替えられるように KindMenu を併設する。
   if (def.kind === "enum") {
+    const kindMenuNode = (
+      <KindMenu
+        def={def}
+        name={name}
+        label={label}
+        raw={raw}
+        kind={kind}
+        kinds={kinds}
+        current={resolved?.[name]}
+        onPick={(_next, value) => {
+          setForced(null);
+          write(value);
+        }}
+      />
+    );
+    if (kind === "param") {
+      return (
+        <div className="fx-field" data-field={name} title={def.doc}>
+          <FieldHead label={label} name={name} htmlFor={id} doc={def.doc}>
+            <span className="fx-field__tools">{kindMenuNode}</span>
+          </FieldHead>
+          <ReferenceChip name={referenceName(raw) ?? ""} />
+        </div>
+      );
+    }
     const value = typeof raw === "string" ? raw : def.default;
     if (def.options.length > 4) {
       return (
-        <div className="fx-field" title={def.doc}>
-          <FieldHead label={label} name={name} htmlFor={id} />
+        <div className="fx-field" data-field={name} title={def.doc}>
+          <FieldHead label={label} name={name} htmlFor={id}>
+            <span className="fx-field__tools">{kindMenuNode}</span>
+          </FieldHead>
           <Select id={id} size="sm" options={def.options} value={value} disabled={!editable} onChange={(event) => write(event.target.value)} />
         </div>
       );
     }
     return (
-      <div title={def.doc}>
-        <RadioGroup label={`${label}（${name}）`} options={def.options} value={value} disabled={!editable} onChange={write} />
+      <div className="fx-enum-radio" data-field={name} title={def.doc}>
+        <div className="fx-enum-radio__body">
+          <RadioGroup label={`${label}（${name}）`} options={def.options} value={value} disabled={!editable} onChange={write} />
+        </div>
+        <span className="fx-enum-radio__kind">{kindMenuNode}</span>
       </div>
     );
   }
@@ -343,7 +374,16 @@ function KindMenu({
   const taken = [...model.params.map((param) => param.name), ...(part ? [...part.params.map((param) => param.name), ...part.inputs] : [])];
 
   const draft = (): ParamDraft => {
-    const type = def.kind === "number" || def.kind === "int" || def.kind === "bool" || def.kind === "vec2" || def.kind === "color" ? def.kind : "number";
+    const type =
+      def.kind === "number" ||
+      def.kind === "int" ||
+      def.kind === "bool" ||
+      def.kind === "vec2" ||
+      def.kind === "color" ||
+      def.kind === "enum" ||
+      def.kind === "gradient"
+        ? def.kind
+        : "number";
     const range = def.kind === "number" || def.kind === "int" ? sliderRange(def, typeof constant === "number" ? constant : def.default) : null;
     return {
       ...EMPTY_DRAFT,
@@ -351,11 +391,13 @@ function KindMenu({
       label,
       type,
       value: typeof constant === "number" || typeof constant === "string" ? String(constant) : "",
-      x: Array.isArray(constant) ? String(constant[0]) : "0.5",
-      y: Array.isArray(constant) ? String(constant[1]) : "0.5",
+      x: Array.isArray(constant) && def.kind === "vec2" ? String(constant[0]) : "0.5",
+      y: Array.isArray(constant) && def.kind === "vec2" ? String(constant[1]) : "0.5",
       on: constant === true,
       min: range ? String(range[0]) : "",
       max: range ? String(range[1]) : "",
+      options: def.kind === "enum" ? def.options.join(", ") : EMPTY_DRAFT.options,
+      gradient: def.kind === "gradient" ? JSON.stringify(constant) : EMPTY_DRAFT.gradient,
     };
   };
 
@@ -1615,7 +1657,7 @@ function FileEditor({ raw, label, id, write }: BodyProps): ReactNode {
       value={path}
       disabled={!editable}
       spellCheck={false}
-      description="グラフファイルのあるフォルダからの相対パスで書きます。PNG だけを読めます。"
+      description="グラフファイルのあるフォルダからの相対パスで書きます。PNG / APNG / GIF / WebP を読めます。"
       error={entry && "error" in entry ? entry.error : undefined}
       onCommit={(text) => {
         if (text.trim() === "") return false;

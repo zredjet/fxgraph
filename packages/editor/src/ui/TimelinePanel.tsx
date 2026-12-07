@@ -30,7 +30,7 @@ type ActiveDrag =
 
 export function TimelinePanel(): ReactNode {
   const { ui, engine } = useEditor();
-  const { frame, activeClip } = useUi();
+  const { frame, activeClip, audioClip } = useUi();
   const { model, editable, edit, preview } = useSession();
   const previewVersion = usePreviewVersion();
   const tracks = useMemo(() => extractTimelineTracks(model), [model]);
@@ -428,6 +428,32 @@ export function TimelinePanel(): ReactNode {
           </div>
         );
       })()}
+
+      {audioClip && (
+        <div className="fx-tl__spark-row fx-tl__wave-row" data-testid="timeline-waveform">
+          <div className="fx-tl__spark-label" title={`読み込み済み SE: ${audioClip.name} (${audioClip.durationSec.toFixed(2)}s)`}>
+            <span className="fx-tl__name">音声 {audioClip.name}</span>
+            <span className="fx-mono fx-tl__spark-val">{audioClip.durationSec.toFixed(2)}s</span>
+          </div>
+          <div
+            className="fx-tl__spark-track"
+            onPointerDown={(e) => {
+              if (e.button !== 0) return;
+              scrubAt(e.currentTarget, e.clientX);
+            }}
+          >
+            <svg className="fx-tl__spark-svg" viewBox="0 0 100 24" preserveAspectRatio="none" aria-label="読み込み済み音声の波形">
+              {audioClip.peaks.map((amp, i) => {
+                const x = (i / Math.max(1, audioClip.peaks.length)) * 100;
+                const w = 100 / Math.max(1, audioClip.peaks.length) - 0.35;
+                const h = Math.max(1, amp * 20);
+                return <rect key={i} className="fx-tl__wave-bar" x={x} y={12 - h / 2} width={Math.max(0.5, w)} height={h} />;
+              })}
+            </svg>
+            <span className="fx-tl__playhead" style={{ left: playheadPct }} aria-hidden="true" />
+          </div>
+        </div>
+      )}
 
       <div className="fx-tl__subbar" data-testid="tl-clips-durations">
         <div className="fx-tl__subgroup" role="group" aria-label="クリップ区間">

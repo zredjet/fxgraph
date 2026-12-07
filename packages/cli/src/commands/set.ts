@@ -70,7 +70,7 @@ function parseAssignment(raw: string): Assignment {
     }
     return { target: name, kind: "canvas", key, text, value: parseCanvasValue(key as CanvasKey, text) };
   }
-  const [override] = parseOverrides([raw]);
+  const [override] = parseOverrides([raw], { allowEnum: true });
   return { target: name, kind: "param", key: override!.name, text: override!.text, value: override!.value };
 }
 

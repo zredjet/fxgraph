@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "description": "シームレス水面の波紋タイル。3×3 敷き詰めても空間・時間の継ぎ目が出ない周期的コースティクスと揺らぐ深い水面。背景タイル・水面演出。サンプル集の「滞留 × 水」",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 16, "loop": true },
+  "params": {
+    "deepColor": { "type": "color", "value": "#114a78", "label": "深水色" },
+    "causticColor": { "type": "color", "value": "#7ce8ff", "label": "集光色" },
+    "scale": { "type": "number", "value": 4, "min": 2, "max": 8, "label": "波紋の細かさ" }
+  },
+  "nodes": {
+    "caustics": {
+      "type": "pattern.caustics",
+      "scale": "$scale",
+      "phase": "t",
+      "contrast": 3.0,
+      "layers": 2,
+      "seed": 5
+    },
+    "water": {
+      "type": "color.ramp",
+      "in": "caustics",
+      "stops": [[0, "$deepColor"], [0.42, "#1c72a8"], [0.78, "$causticColor"], [1, "#e8fbff"]]
+    },
+    "flowNoise": {
+      "type": "noise.fbm",
+      "scale": 3,
+      "octaves": 3,
+      "evolve": { "from": 0, "to": 1 },
+      "seed": 9
+    },
+    "shimmer": {
+      "type": "composite.blend",
+      "a": "water",
+      "b": "flowNoise",
+      "mode": "overlay",
+      "opacity": 0.22
+    },
+    "out": { "type": "output.spritesheet", "in": "shimmer" },
+    "preview": { "type": "output.gif", "in": "shimmer", "scale": 2 }
+  }
+}

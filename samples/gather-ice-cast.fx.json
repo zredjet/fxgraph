@@ -1,0 +1,73 @@
+{
+  "version": 1,
+  "description": "氷晶チャージ詠唱。外周に散った六角氷片が中心の回転する結晶（shape.primitive3d）へ収束し、冷気のリングが結界を描く。詠唱・チャージ。サンプル集の「収束 × 氷」",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 24, "loop": false },
+  "params": {
+    "iceColor": { "type": "color", "value": "#5cd8ff", "label": "氷の色" },
+    "coreColor": { "type": "color", "value": "#e2fbff", "label": "結晶の芯色" },
+    "glow": { "type": "number", "value": 0.85, "min": 0, "max": 2, "label": "冷気の輝き" }
+  },
+  "events": [
+    { "frame": 9, "name": "cast_peak", "comment": "氷晶が中心に集まりきった瞬間" }
+  ],
+  "nodes": {
+    "shard": { "type": "shape.polygon", "sides": 6, "radius": 0.036, "softness": 0.008 },
+    "shardCol": { "type": "color.fill", "in": "shard", "color": "$iceColor" },
+    "targetRing": { "type": "shape.ring", "radius": 0.14, "width": 0.05, "softness": 0.02 },
+    "swarm": {
+      "type": "particle.simulate",
+      "in": "shardCol",
+      "targetMask": "targetRing",
+      "targetStrength": 5.2,
+      "targetDamping": 0.9,
+      "count": 42,
+      "origin": [0.5, 0.5],
+      "area": [0.68, 0.68],
+      "emitShape": "ring",
+      "radial": true,
+      "speed": 0.18,
+      "life": 0.9,
+      "stagger": 0.08,
+      "scaleStart": 0.75,
+      "scalePeak": 1.0,
+      "scaleEnd": 0.2,
+      "fadeIn": 0.1,
+      "fadeOut": 0.25,
+      "edgeFade": 0.08,
+      "colorOverLife": [[0, "$iceColor"], [0.6, "$coreColor"], [1, "#ffffff"]],
+      "mode": "add",
+      "seed": 11
+    },
+    "crystalGrad": { "type": "gradient.radial", "center": [0.5, 0.5], "radius": 0.6 },
+    "crystalTex": {
+      "type": "color.ramp",
+      "in": "crystalGrad",
+      "stops": [[0, "#ffffff"], [0.55, "$iceColor"], [1, "#1b4e8a"]]
+    },
+    "crystal": {
+      "type": "shape.primitive3d",
+      "texture": "crystalTex",
+      "primitive": "octahedron",
+      "radius": { "keys": [[0, 0.06], [0.55, 0.22, "outBack"], [0.82, 0.2], [1, 0.05, "inQuad"]] },
+      "rotX": 22,
+      "rotY": { "from": 0, "to": 320, "ease": "outCubic" },
+      "fresnel": 1.15,
+      "shade": 0.55
+    },
+    "crystalFade": { "type": "color.opacity", "in": "crystal", "opacity": { "keys": [[0, 0], [0.22, 0.95], [0.78, 0.95], [1, 0, "inQuad"]] } },
+    "ring": {
+      "type": "shape.ring",
+      "radius": { "from": 0.38, "to": 0.12, "start": 0.05, "end": 0.7, "ease": "inOutCubic" },
+      "width": 0.024,
+      "softness": 0.01
+    },
+    "ringCol": { "type": "color.fill", "in": "ring", "color": "$coreColor" },
+    "ringFade": { "type": "color.opacity", "in": "ringCol", "opacity": { "keys": [[0, 0], [0.18, 0.85], [0.65, 0.65], [0.82, 0]] } },
+    "merged": { "type": "composite.layers", "in1": "swarm", "in2": "ringFade", "in3": "crystalFade", "mode": "add" },
+    "glowed": { "type": "filter.glow", "in": "merged", "radiusPx": 10, "strength": "$glow", "color": "$iceColor", "mode": "behind" },
+    "tonemapped": { "type": "color.tonemap", "in": "glowed", "mode": "aces", "exposure": 1.0 },
+    "endFade": { "type": "color.opacity", "in": "tonemapped", "opacity": { "keys": [[0, 1], [0.85, 0.95], [1, 0]] } },
+    "out": { "type": "output.spritesheet", "in": "endFade" },
+    "preview": { "type": "output.gif", "in": "endFade", "scale": 2 }
+  }
+}

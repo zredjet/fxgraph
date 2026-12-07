@@ -1,11 +1,12 @@
 // ブラウザ用バンドルの入口。CLI がヘッドレス Chromium の空のページに読み込む（SPEC 10.2）。
 
-import type { BrowserApi, BrowserResult } from "../browser-api";
+import type { BrowserApi, BrowserResult, EncodedImage } from "../browser-api";
 import { compileGraph } from "../graph/compile";
 import { registry } from "../nodes/registry";
 import { RenderError, Renderer, type SourceImage } from "./renderer";
 
 let renderer: Renderer | null = null;
+let currentMeta: { width: number; height: number; frames: number; hasBack: boolean; hasNormal: boolean; hasFlow: boolean } | null = null;
 
 function guard<T>(run: () => T): BrowserResult<T> {
   try {
@@ -14,6 +15,59 @@ function guard<T>(run: () => T): BrowserResult<T> {
     if (error instanceof RenderError) return { ok: false, code: error.code, message: error.message };
     return { ok: false, code: "E_RENDER", message: error instanceof Error ? error.message : String(error) };
   }
+}
+
+async function guardAsync<T>(run: () => Promise<T>): Promise<BrowserResult<T>> {
+  try {
+    return { ok: true, value: await run() };
+  } catch (error) {
+    if (error instanceof RenderError) return { ok: false, code: error.code, message: error.message };
+    return { ok: false, code: "E_RENDER", message: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+async function decodeEncodedImage(image: EncodedImage): Promise<SourceImage> {
+  if (!image.webpFrames || image.webpFrames.length === 0) {
+    return {
+      width: image.width,
+      height: image.height,
+      data: fromBase64(image.data),
+      ...(image.frames !== undefined && image.frames > 1 ? { frames: image.frames } : {}),
+    };
+  }
+  const frameCount = image.frames ?? image.webpFrames.length;
+  const frameW = Math.max(1, Math.round(image.width / frameCount));
+  const frameH = image.height;
+  const work = document.createElement("canvas");
+  work.width = frameW;
+  work.height = frameH;
+  const wctx = work.getContext("2d", { willReadFrequently: true });
+  if (!wctx) throw new RenderError("E_RENDER", "WebP デコード用の 2D コンテキストを作れませんでした。");
+
+  const strip = new Uint8Array(image.width * image.height * 4);
+  for (let i = 0; i < image.webpFrames.length; i++) {
+    const f = image.webpFrames[i]!;
+    const bytes = fromBase64(f.data);
+    const copy = new Uint8Array(bytes.length);
+    copy.set(bytes);
+    const bmp = await createImageBitmap(new Blob([copy], { type: "image/webp" }));
+    if (!f.blend) wctx.clearRect(f.x, f.y, f.width, f.height);
+    wctx.drawImage(bmp, f.x, f.y, f.width, f.height);
+    bmp.close();
+    const imgData = wctx.getImageData(0, 0, frameW, frameH).data;
+    for (let y = 0; y < frameH; y++) {
+      const srcOff = y * frameW * 4;
+      const dstOff = (y * image.width + i * frameW) * 4;
+      strip.set(imgData.subarray(srcOff, srcOff + frameW * 4), dstOff);
+    }
+    if (f.dispose) wctx.clearRect(f.x, f.y, f.width, f.height);
+  }
+  return {
+    width: image.width,
+    height: image.height,
+    data: strip,
+    ...(frameCount > 1 ? { frames: frameCount } : {}),
+  };
 }
 
 function fromBase64(text: string): Uint8Array {
@@ -34,11 +88,9 @@ function toBase64(bytes: Uint8Array): string {
 
 const api: BrowserApi = {
   open(json, options = {}) {
-    return guard(() => {
-      const images = new Map<string, SourceImage>();
-      for (const [path, image] of Object.entries(options.images ?? {})) {
-        images.set(path, { width: image.width, height: image.height, data: fromBase64(image.data) });
-      }
+    const entries = Object.entries(options.images ?? {});
+    const hasWebp = entries.some(([, img]) => img.webpFrames && img.webpFrames.length > 0);
+    const finish = (images: Map<string, SourceImage>) => {
       // Node 側で検証済みだが、同じ検証をここでも通して CompiledGraph を作る。規則を 2 か所に持たないため。
       // 画像はここでは読めないので、Node 側が読んで渡したものだけを使う。
       const { graph, issues } = compileGraph(json, registry, {
@@ -52,15 +104,42 @@ const api: BrowserApi = {
       }
       renderer?.dispose();
       renderer = new Renderer(document.createElement("canvas"), graph, registry, images);
-      return {
+      currentMeta = {
         width: graph.canvas.width,
         height: graph.canvas.height,
         frames: graph.canvas.frames,
         hasBack: graph.backSource !== null,
         hasNormal: graph.normalSource !== null,
+        hasFlow: graph.flowSource !== null,
+      };
+      return {
+        ...currentMeta,
         renderer: renderer.rendererName,
         floatTargets: renderer.floatTargets,
       };
+    };
+
+    if (!hasWebp) {
+      return guard(() => {
+        const images = new Map<string, SourceImage>();
+        for (const [path, image] of entries) {
+          images.set(path, {
+            width: image.width,
+            height: image.height,
+            data: fromBase64(image.data),
+            ...(image.frames !== undefined && image.frames > 1 ? { frames: image.frames } : {}),
+          });
+        }
+        return finish(images);
+      });
+    }
+
+    return guardAsync(async () => {
+      const images = new Map<string, SourceImage>();
+      for (const [path, image] of entries) {
+        images.set(path, await decodeEncodedImage(image));
+      }
+      return finish(images);
     });
   },
   renderFrame(frame) {
@@ -77,6 +156,31 @@ const api: BrowserApi = {
         front: toBase64(layers.front),
         back: layers.back ? toBase64(layers.back) : null,
         normal: layers.normal ? toBase64(layers.normal) : null,
+        flow: layers.flow ? toBase64(layers.flow) : null,
+      };
+    });
+  },
+  renderAllLayers() {
+    return guard(() => {
+      if (!renderer || !currentMeta) throw new RenderError("E_RENDER", "グラフを開く前に描画しようとしました。");
+      const { width, height, frames, hasBack, hasNormal, hasFlow } = currentMeta;
+      const stride = width * height * 4;
+      const frontAll = new Uint8Array(stride * frames);
+      const backAll = hasBack ? new Uint8Array(stride * frames) : null;
+      const normalAll = hasNormal ? new Uint8Array(stride * frames) : null;
+      const flowAll = hasFlow ? new Uint8Array(stride * frames) : null;
+      for (let f = 0; f < frames; f++) {
+        const layers = renderer.renderLayers(f);
+        frontAll.set(layers.front, f * stride);
+        if (backAll && layers.back) backAll.set(layers.back, f * stride);
+        if (normalAll && layers.normal) normalAll.set(layers.normal, f * stride);
+        if (flowAll && layers.flow) flowAll.set(layers.flow, f * stride);
+      }
+      return {
+        front: toBase64(frontAll),
+        back: backAll ? toBase64(backAll) : null,
+        normal: normalAll ? toBase64(normalAll) : null,
+        flow: flowAll ? toBase64(flowAll) : null,
       };
     });
   },

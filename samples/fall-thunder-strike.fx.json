@@ -1,0 +1,83 @@
+{
+  "version": 1,
+  "description": "裁きの落雷。上空の放電前兆から鋭い稲妻柱が垂直に落ち、着弾点で電撃リングと火花が弾ける。雷撃・範囲攻撃。サンプル集の「落下 × 雷」",
+  "canvas": { "size": [128, 128], "frames": 14, "fps": 24, "loop": false, "anchor": [0.5, 0.78] },
+  "params": {
+    "boltColor": { "type": "color", "value": "#78d8ff", "label": "雷の色" },
+    "coreColor": { "type": "color", "value": "#fff5b8", "label": "放電芯色" },
+    "seed": { "type": "int", "value": 14, "min": 0, "max": 99, "label": "稲妻の形" }
+  },
+  "events": [
+    { "frame": 3, "name": "thunder_impact", "comment": "落雷が地面に到達した瞬間" }
+  ],
+  "nodes": {
+    "mainBolt": {
+      "type": "shape.bolt",
+      "start": [0.5, 0.08],
+      "end": [0.5, 0.78],
+      "segments": 8,
+      "width": { "keys": [[0, 0.008], [0.22, 0.036, "outExpo"], [0.5, 0.02], [0.8, 0.006]] },
+      "jag": 0.085,
+      "taper": 0.3,
+      "taperSide": "end",
+      "evolve": "floor(t * 4)",
+      "seed": "$seed"
+    },
+    "subBolt": {
+      "type": "shape.bolt",
+      "start": [0.48, 0.24],
+      "end": [0.64, 0.66],
+      "segments": 5,
+      "width": 0.014,
+      "jag": 0.07,
+      "taper": 0.9,
+      "taperSide": "end",
+      "evolve": "floor(t * 4)",
+      "seed": 31
+    },
+    "bolts": { "type": "composite.blend", "a": "mainBolt", "b": "subBolt", "mode": "add", "opacity": 0.75 },
+    "boltCol": { "type": "color.ramp", "in": "bolts", "stops": [[0, "#00000000"], [0.35, "$boltColor"], [0.8, "$coreColor"], [1, "#ffffff"]] },
+    "boltFade": { "type": "color.opacity", "in": "boltCol", "opacity": { "keys": [[0, 0.25], [0.2, 1], [0.45, 0.9], [0.78, 0]] } },
+    "impactRing": {
+      "type": "shape.ring",
+      "center": [0.5, 0.5],
+      "radius": { "from": 0.05, "to": 0.28, "start": 0.2, "end": 0.85, "ease": "outCubic" },
+      "width": { "from": 0.045, "to": 0.01, "start": 0.2, "end": 0.85 },
+      "softness": 0.012
+    },
+    "ringSquash": { "type": "transform.affine", "in": "impactRing", "stretch": [1.0, 0.42], "translate": [0, 0.28] },
+    "ringCol": { "type": "color.fill", "in": "ringSquash", "color": "$boltColor" },
+    "ringFade": { "type": "color.opacity", "in": "ringCol", "opacity": { "keys": [[0, 0], [0.2, 0], [0.26, 0.95], [0.88, 0]] } },
+    "sparkShape": { "type": "shape.line", "start": [0.5, 0.5], "end": [0.58, 0.5], "width": 0.016, "taper": 1 },
+    "sparkCol": { "type": "color.fill", "in": "sparkShape", "color": "$coreColor" },
+    "sparks": {
+      "type": "particle.simulate",
+      "in": "sparkCol",
+      "count": 20,
+      "origin": [0.5, 0.78],
+      "area": [0.08, 0.04],
+      "direction": -90,
+      "spread": 150,
+      "speed": 0.9,
+      "speedJitter": 0.45,
+      "start": 0.2,
+      "life": 0.65,
+      "stagger": 0.08,
+      "gravity": [0, 1.4],
+      "drag": 2.5,
+      "align": true,
+      "scaleStart": 0.9,
+      "scaleEnd": 0.2,
+      "fadeOut": 0.35,
+      "edgeFade": 0.08,
+      "mode": "add",
+      "seed": "$seed"
+    },
+    "merged": { "type": "composite.layers", "in1": "boltFade", "in2": "ringFade", "in3": "sparks", "mode": "add" },
+    "glow": { "type": "filter.glow", "in": "merged", "radiusPx": 9, "strength": 0.8, "color": "$boltColor", "mode": "behind" },
+    "mapped": { "type": "color.tonemap", "in": "glow", "mode": "aces", "exposure": 1.0 },
+    "endFade": { "type": "color.opacity", "in": "mapped", "opacity": { "keys": [[0, 1], [0.86, 0.9], [1, 0]] } },
+    "out": { "type": "output.spritesheet", "in": "endFade" },
+    "preview": { "type": "output.gif", "in": "endFade", "scale": 2 }
+  }
+}

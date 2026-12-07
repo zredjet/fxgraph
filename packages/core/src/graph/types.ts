@@ -45,8 +45,8 @@ export type CubicBezierEase = readonly [x1: number, y1: number, x2: number, y2: 
 /** イージング指定。名前付きイージング、または 3 次ベジェ曲線 `[x1, y1, x2, y2]`。 */
 export type EaseSpec = EaseName | CubicBezierEase;
 
-/** params に書ける型（SPEC 2.3）。 */
-export const PARAM_TYPES = ["number", "int", "bool", "vec2", "color"] as const;
+/** params に書ける型（SPEC 2.3 + Wave 18: enum / gradient）。 */
+export const PARAM_TYPES = ["number", "int", "bool", "vec2", "color", "enum", "gradient"] as const;
 export type ParamType = (typeof PARAM_TYPES)[number];
 
 /** 補間できる値。number、vec2、color（プリマルチプライド）。 */
@@ -70,6 +70,8 @@ export interface FileRef {
   readonly path: string;
   readonly width: number;
   readonly height: number;
+  /** アニメーション画像（GIF / APNG / WebP）の場合のデコード済みフレーム数。静止画は 1。 */
+  readonly frames?: number;
 }
 
 /**
@@ -136,12 +138,14 @@ export interface CompiledNode {
   disabled?: boolean;
 }
 
-/** 部品を使っているノード 1 つ（SPEC 2.6）。検証の時点で、中のノードに展開してある。 */
+/** 部品を使っているノード 1 つ（SPEC 2.6 + Wave 18 複数出力・ネスト対応）。検証の時点で、中のノードに展開してある。 */
 export interface CompiledInstance {
   /** 部品の名前。 */
   part: string;
-  /** 部品の出力にするノードの、展開した後の ID（「<ノード ID>.<中のノード ID>」）。 */
+  /** 部品の主出力にするノードの、展開した後の ID（「<ノード ID>.<中のノード ID>」）。 */
   out: string;
+  /** 複数出力を持つ部品の「出力名 → 展開後ノード ID」マップ（Wave 18）。 */
+  outputs?: Readonly<Record<string, string>>;
   /** 展開した中のノードの ID。部品に書いた順。 */
   nodes: string[];
 }
@@ -152,7 +156,7 @@ export interface CompiledGraph {
   nodes: Record<string, CompiledNode>;
   /** source からたどれるノードの評価順。source 自身を最後に含む。出力ノードは含まない。 */
   order: string[];
-  /** 出力ノード。1 つ以上で、種類ごとに 1 つまで。どれも同じノードを in（と back・normal）にする（SPEC 2.4）。 */
+  /** 出力ノード。1 つ以上で、種類ごとに 1 つまで。どれも同じノードを in（と back・normal・flow）にする（SPEC 2.4）。 */
   outputs: CompiledNode[];
   /** 描画結果として読み出すノードの ID。出力ノードの in。途中のノードを描くときは、そのノード。 */
   source: string;
@@ -160,6 +164,8 @@ export interface CompiledGraph {
   backSource: string | null;
   /** 同期ペア法線マップとして読み出すノードの ID。出力ノードの normal。つないでいないか、途中のノードを描くときは null。 */
   normalSource: string | null;
+  /** 同期モーションベクター（フローマップ）として読み出すノードの ID。出力ノードの flow。つないでいないか、途中のノードを描くときは null。 */
+  flowSource: string | null;
   /**
    * 出力につながる、状態を持つノード（評価順）。1 フレームをいくつに区切って計算するかを、ここから決める（SPEC 14.2）。
    * 途中のノードを描くとき（source が出力ノードの in でないとき）も、出力につながるノードを入れる。

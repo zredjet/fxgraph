@@ -210,9 +210,10 @@ export function uniformDeclarations(def: NodeDef): string {
         lines.push(`uniform sampler2D u_${name};`);
         break;
       case "file":
-        // 読み込んだ画像と、その大きさ（px）。
+        // 読み込んだ画像と、その大きさ（px）・アニメーション画像のフレーム数。
         lines.push(`uniform sampler2D u_${name};`);
         lines.push(`uniform vec2 u_${name}Size;`);
+        lines.push(`uniform int u_${name}Frames;`);
         break;
     }
   }

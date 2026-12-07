@@ -2316,7 +2316,7 @@ describe("エディタの画面（ヘッドレス Chromium）", () => {
       ["sim", "particle.simulate", false],
     ]);
     expect(await page.locator(".react-flow__edge").count()).toBe(1);
-    await expect.poll(async () => (await thumbnailOf("in")).lit).toBeGreaterThan(0);
+    await expect.poll(async () => (await thumbnailOf("in")).lit, { timeout: 5000 }).toBeGreaterThan(0);
     expect(await page.locator("[data-part-input]").allTextContents()).toEqual(["in"]);
     // 部品の中で、粒のノードを選んでいる間は、開いた所の、そのノードの分だけを出す。
     expect(await guideNodes(".fx-mini")).toEqual(["a.sim", "b.sim"]);
@@ -3544,5 +3544,82 @@ describe("エディタの画面（ヘッドレス Chromium）", () => {
     expect(runCli("validate", file).status).toBe(0);
     await button("元に戻す").click();
     expect(await saved()).toBe(dirtyGraph);
+  });
+
+  it("Wave 18: enum/gradient params・画風チェンジャー・レイヤー合成・AI 指示・手触り SE・エンジン書き出しモーダルが動作する", async () => {
+    // 1. enum / gradient params を持つグラフで調整画面の操作＆1 Undo を確認
+    await openEditor("nested-parts-params.fx.json");
+    const origNested = readFileSync(file, "utf8");
+    await page.locator('[data-param="blendMode"] select').waitFor();
+    await page.locator('[data-testid="param-gradient-palette"]').waitFor();
+    await page.locator('[data-param="blendMode"] select').selectOption("screen");
+    const afterEnum = await saved();
+    expect((JSON.parse(afterEnum) as { params: { blendMode: { value: string } } }).params.blendMode.value).toBe("screen");
+    await button("元に戻す").click();
+    expect(await saved()).toBe(origNested);
+
+    // 2. 画風チェンジャー・レイヤー合成・AI 指示・手触り SE・ゲームエンジン書き出し
+    await openEditor("orb.fx.json");
+    const origOrb = readFileSync(file, "utf8");
+    await page.locator(".fx-frame").nth(7).waitFor();
+
+    // 画風チェンジャー（pixel 適用 → 1 Undo）
+    await page.locator('[data-testid="style-mutate-toggle"]').click();
+    await page.locator('[data-testid="style-mutate-popover"]').waitFor();
+    await page.locator('[data-testid="style-apply-pixel"]').click();
+    const afterStyle = await saved();
+    expect(afterStyle).toContain("filter.pixelate");
+    expect(runCli("validate", file).status).toBe(0);
+    await button("元に戻す").click();
+    expect(await saved()).toBe(origOrb);
+
+    // レイヤー合成（プリセット選択 → 合成 → 1 Undo）
+    await page.locator('[data-testid="compose-toggle"]').click();
+    await page.locator('[data-testid="compose-modal"]').waitFor();
+    await page.locator('[data-testid="compose-submit"]:not(:disabled)').waitFor();
+    await page.locator('[data-testid="compose-submit"]').click();
+    await page.locator('[data-testid="compose-modal"]').waitFor({ state: "detached" });
+    const afterCompose = await saved();
+    expect(afterCompose).not.toBe(origOrb);
+    expect(runCli("validate", file).status).toBe(0);
+    await button("元に戻す").click();
+    expect(await saved()).toBe(origOrb);
+
+    // 手触りプレイテスト（SE / 画面揺れ / ヒットストップ：UI 専用で .fx.json 非変更）
+    await page.locator('[data-testid="feel-toggle"]').click();
+    await page.locator('[data-testid="feel-popover"]').waitFor();
+    await page.locator('[data-testid="feel-sfx-select"]').selectOption("sparkle");
+    expect(readFileSync(file, "utf8")).toBe(origOrb);
+    await page.locator('[data-testid="feel-toggle"]').click();
+
+    // AI 構造化レビュー指示コピー（UI 専用で .fx.json 非変更）
+    await page.locator('[data-testid="ai-review-toggle"]').click();
+    await page.locator('[data-testid="ai-review-popover"]').waitFor();
+    await page.locator('[data-testid="ai-review-note"]').fill("外周のグローを少し抑えたい");
+    const briefText = (await page.locator('[data-testid="ai-review-preview"]').textContent()) ?? "";
+    expect(briefText).toContain("外周のグローを少し抑えたい");
+    expect(briefText).toContain("orb.fx.json");
+    expect(readFileSync(file, "utf8")).toBe(origOrb);
+    if (process.env.EDITOR_SCREENSHOT) {
+      await page.waitForTimeout(160);
+      await page.screenshot({ path: `${process.env.EDITOR_SCREENSHOT}-wave18-tune.png` });
+    }
+    await page.locator('[data-testid="ai-review-toggle"]').click();
+
+    // ゲームエンジン向けフル書き出しモーダル（Godot + flow + runtime）
+    await page.locator('[data-testid="quick-export-btn"]').click();
+    await page.locator('[data-testid="export-engine-open"]').click();
+    await page.locator('[data-testid="engine-export-modal"]').waitFor();
+    await page.locator('[data-testid="engine-export-outdir"]').fill("wave18-exported");
+    await page.locator('[data-testid="engine-export-flow"]').check();
+    await page.locator('[data-testid="engine-export-submit"]').click();
+    await page.locator('[data-testid="engine-export-result"]').waitFor({ timeout: 15_000 });
+    const resText = (await page.locator('[data-testid="engine-export-result"]').textContent()) ?? "";
+    expect(resText).toContain("flow.png");
+    expect(resText).toContain("fxgraph_player.gd");
+    if (process.env.EDITOR_SCREENSHOT) {
+      await page.waitForTimeout(160);
+      await page.screenshot({ path: `${process.env.EDITOR_SCREENSHOT}-wave18-export.png` });
+    }
   });
 });

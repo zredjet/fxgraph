@@ -1,0 +1,65 @@
+{
+  "version": 1,
+  "description": "毒状態異常ループ。紫緑の毒霧（sim.fluid）と浮かび上がって弾ける毒泡がキャラクター上で継続するループ演出。状態異常・継続ダメージ。サンプル集の「滞留 × 毒」",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 18, "loop": true },
+  "params": {
+    "poisonColor": { "type": "color", "value": "#88d936", "label": "毒泡の色" },
+    "miasmaColor": { "type": "color", "value": "#7b34c8", "label": "毒霧の色" }
+  },
+  "nodes": {
+    "cloud": {
+      "type": "shape.circle",
+      "center": ["0.5 + sin(t * 6.28318) * 0.05", 0.68],
+      "radius": 0.12,
+      "softness": 0.065
+    },
+    "cloudAlpha": { "type": "color.opacity", "in": "cloud", "opacity": 0.65 },
+    "fluid": {
+      "type": "sim.fluid",
+      "source": "cloudAlpha",
+      "buoyancy": 0.95,
+      "vorticity": 1.1,
+      "turbulence": 0.55,
+      "turbScale": 3.5,
+      "speed": 0.24,
+      "dissipation": 0.08,
+      "velocityDecay": 0.45,
+      "injection": 0.85,
+      "pressureSteps": 10,
+      "seed": 19
+    },
+    "miasma": {
+      "type": "color.ramp",
+      "in": "fluid",
+      "stops": [[0, "#00000000"], [0.22, "alpha($miasmaColor, 0.72)"], [0.62, "$poisonColor"], [1, "#dcff9a"]]
+    },
+    "bubbleShape": { "type": "shape.ring", "radius": 0.034, "width": 0.012, "softness": 0.006 },
+    "bubbleCol": { "type": "color.fill", "in": "bubbleShape", "color": "$poisonColor" },
+    "bubbles": {
+      "type": "particle.simulate",
+      "in": "bubbleCol",
+      "count": 14,
+      "origin": [0.5, 0.72],
+      "area": [0.32, 0.1],
+      "direction": -90,
+      "spread": 32,
+      "speed": 0.3,
+      "speedJitter": 0.25,
+      "life": 0.75,
+      "stagger": 1.0,
+      "turbulence": 0.16,
+      "scaleStart": 0.55,
+      "scalePeak": 1.05,
+      "scaleEnd": 0.25,
+      "fadeIn": 0.15,
+      "fadeOut": 0.25,
+      "edgeFade": 0.08,
+      "mode": "normal",
+      "seed": 19
+    },
+    "merged": { "type": "composite.blend", "a": "miasma", "b": "bubbles", "mode": "normal", "opacity": 0.95 },
+    "glow": { "type": "filter.glow", "in": "merged", "radiusPx": 6, "strength": 0.45, "color": "$miasmaColor", "mode": "behind" },
+    "out": { "type": "output.spritesheet", "in": "glow" },
+    "preview": { "type": "output.gif", "in": "glow", "scale": 2 }
+  }
+}

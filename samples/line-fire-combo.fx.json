@@ -1,0 +1,81 @@
+{
+  "version": 1,
+  "description": "3段コンボ火弾セット（cast → fly → impact）。1 グラフ内に詠唱溜め・高速飛翔・着弾爆発の 3 クリップとイベントを格納した一連の魔法演出。コンボ魔法・遠距離攻撃。サンプル集の「線 × 火」",
+  "canvas": { "size": [128, 128], "frames": 24, "fps": 24, "loop": false, "anchor": [0.5, 0.5] },
+  "params": {
+    "fireColor": { "type": "color", "value": "#ff741c", "label": "炎の色" },
+    "coreColor": { "type": "color", "value": "#fff2a8", "label": "芯の色" },
+    "glow": { "type": "number", "value": 0.85, "min": 0, "max": 2, "label": "発光強度" }
+  },
+  "events": [
+    { "frame": 0, "name": "se_cast", "comment": "詠唱チャージ開始" },
+    { "frame": 8, "name": "se_launch", "comment": "火弾発射" },
+    { "frame": 16, "name": "hit_impact", "comment": "着弾爆発" }
+  ],
+  "clips": [
+    { "name": "cast", "from": 0, "to": 7, "loop": false },
+    { "name": "fly", "from": 8, "to": 15, "loop": true },
+    { "name": "impact", "from": 16, "to": 23, "loop": false }
+  ],
+  "nodes": {
+    "castRing": {
+      "type": "shape.ring",
+      "center": [0.3, 0.5],
+      "radius": { "from": 0.24, "to": 0.06, "start": 0, "end": 0.3, "ease": "inCubic" },
+      "width": 0.024,
+      "softness": 0.012
+    },
+    "castCore": {
+      "type": "shape.circle",
+      "center": [0.3, 0.5],
+      "radius": { "from": 0.03, "to": 0.1, "start": 0, "end": 0.32, "ease": "outBack" },
+      "softness": 0.03
+    },
+    "castMix": { "type": "composite.blend", "a": "castRing", "b": "castCore", "mode": "add" },
+    "castCol": { "type": "color.ramp", "in": "castMix", "stops": [[0, "#00000000"], [0.4, "$fireColor"], [0.9, "$coreColor"], [1, "#ffffff"]] },
+    "castStage": { "type": "color.opacity", "in": "castCol", "opacity": { "keys": [[0, 0.2], [0.25, 1], [0.33, 0]] } },
+
+    "flyHead": {
+      "type": "shape.circle",
+      "center": { "from": [0.26, 0.5], "to": [0.74, 0.5], "start": 0.33, "end": 0.66 },
+      "radius": 0.09,
+      "softness": 0.035
+    },
+    "flyTail": {
+      "type": "shape.line",
+      "start": { "from": [0.12, 0.5], "to": [0.52, 0.5], "start": 0.33, "end": 0.66 },
+      "end": { "from": [0.28, 0.5], "to": [0.74, 0.5], "start": 0.33, "end": 0.66 },
+      "width": 0.085,
+      "taper": 1
+    },
+    "flyNoise": { "type": "noise.fbm", "scale": 7, "evolve": { "from": 0, "to": 3 }, "seed": 5 },
+    "flyShape": { "type": "composite.blend", "a": "flyTail", "b": "flyHead", "mode": "add" },
+    "flyWarp": { "type": "distort.displace", "in": "flyShape", "map": "flyNoise", "amount": 0.045 },
+    "flyCol": { "type": "color.ramp", "in": "flyWarp", "stops": [[0, "#00000000"], [0.3, "$fireColor"], [0.75, "$coreColor"], [1, "#ffffff"]] },
+    "flyStage": { "type": "color.opacity", "in": "flyCol", "opacity": { "keys": [[0, 0], [0.32, 0], [0.36, 1], [0.64, 1], [0.68, 0]] } },
+
+    "boomCore": {
+      "type": "shape.circle",
+      "center": [0.64, 0.5],
+      "radius": { "from": 0.06, "to": 0.24, "start": 0.66, "end": 0.94, "ease": "outExpo" },
+      "softness": 0.07
+    },
+    "boomWarp": { "type": "distort.displace", "in": "boomCore", "map": "flyNoise", "amount": 0.06 },
+    "boomRing": {
+      "type": "shape.ring",
+      "center": [0.64, 0.5],
+      "radius": { "from": 0.06, "to": 0.3, "start": 0.66, "end": 0.95, "ease": "outCubic" },
+      "width": { "from": 0.036, "to": 0.006, "start": 0.66, "end": 0.95 },
+      "softness": 0.014
+    },
+    "boomMix": { "type": "composite.blend", "a": "boomWarp", "b": "boomRing", "mode": "add" },
+    "boomCol": { "type": "color.ramp", "in": "boomMix", "stops": [[0, "#00000000"], [0.28, "darken($fireColor, 0.45)"], [0.58, "$fireColor"], [0.88, "$coreColor"], [1, "#ffffff"]] },
+    "boomStage": { "type": "color.opacity", "in": "boomCol", "opacity": { "keys": [[0, 0], [0.65, 0], [0.7, 1], [0.9, 0.6], [1, 0, "inQuad"]] } },
+
+    "all": { "type": "composite.layers", "in1": "castStage", "in2": "flyStage", "in3": "boomStage", "mode": "add" },
+    "glowed": { "type": "filter.glow", "in": "all", "radiusPx": 8, "strength": "$glow", "color": "$fireColor", "mode": "behind" },
+    "mapped": { "type": "color.tonemap", "in": "glowed", "mode": "aces", "exposure": 1.0 },
+    "out": { "type": "output.spritesheet", "in": "mapped" },
+    "preview": { "type": "output.gif", "in": "mapped", "scale": 2 }
+  }
+}

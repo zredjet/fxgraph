@@ -3,6 +3,7 @@ import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import {
   compileGraph,
+  computeOpticalFlowFrames,
   constParams,
   extractAllHitboxes,
   frameTrimBox,
@@ -26,7 +27,7 @@ import {
 import { encodeApng } from "../apng";
 import { RenderSession, parseJobsOption, runParallel, type RenderWorker } from "../browser";
 import { frameSliceHash } from "../cache";
-import { defaultCodegenFileName, generateCatalogCode, parseCodegen, type CodegenTarget } from "../codegen";
+import { defaultCodegenFileName, defaultRuntimeFileName, generateCatalogCode, generateRuntimePlayer, parseCodegen, type CodegenTarget } from "../codegen";
 import {
   bakeAdditiveFrame,
   composeContactSheet,
@@ -55,8 +56,8 @@ import {
 } from "../export";
 import { countIssues, formatFrameRanges, formatIssue, formatTable, readGraphFile } from "../format";
 import { encodeGif } from "../gif";
-import { ImageStore } from "../images";
-import { parseOverrides, type Override } from "../overrides";
+import { ImageStore, decodeAnyImage } from "../images";
+import { parseOverrides, rejectUnparsedEnum, type Override } from "../overrides";
 import { parseVariants, type VariantSpec } from "../variants";
 import { encodeIndexedPng, encodePng, pngSize } from "../png";
 import { formatStatsJson, frameStats, loopSeam, renderWarnings, type LoopSeam, type RenderWarning } from "../stats";
@@ -114,13 +115,17 @@ export function applyOverrides(json: JsonValue, overrides: readonly Override[]):
   if (typeof json !== "object" || json === null || Array.isArray(json)) return json;
   const source = json.params;
   const params: Record<string, JsonValue> = typeof source === "object" && source !== null && !Array.isArray(source) ? { ...source } : {};
-  for (const { name, value } of overrides) {
+  for (const { name, text, value, enumCandidate } of overrides) {
     const current = params[name];
     if (current === undefined) {
       const names = Object.keys(params);
       const near = suggest(name, names);
       const list = names.length > 0 ? `あるのは ${names.join("、")} です。` : "このグラフに params はありません。";
       throw new CliError("E_ARGS", "--set", `params に "${name}" はありません。${list}`, near ? `--set ${near}=… と書く。` : undefined);
+    }
+    const isEnumDef = typeof current === "object" && current !== null && !Array.isArray(current) && current.type === "enum";
+    if (enumCandidate && !isEnumDef) {
+      rejectUnparsedEnum(name, text);
     }
     // 長い書き方（{ "type": ..., "value": ... }）なら value だけを、短い書き方なら値そのものを置き換える。
     params[name] = typeof current === "object" && current !== null && !Array.isArray(current) ? { ...current, value } : value;
@@ -134,12 +139,17 @@ function isObject(value: JsonValue | undefined): value is JsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** PNG の大きさ。読めなければ null。 */
+/** 画像（PNG / APNG / GIF / WebP）の 1 フレーム分の大きさ。読めなければ null。 */
 function imageSize(path: string): { width: number; height: number } | null {
   try {
-    return pngSize(readFileSync(path));
+    const decoded = decodeAnyImage(readFileSync(path));
+    return { width: Math.max(1, Math.round(decoded.width / Math.max(1, decoded.frames))), height: decoded.height };
   } catch {
-    return null;
+    try {
+      return pngSize(readFileSync(path));
+    } catch {
+      return null;
+    }
   }
 }
 
@@ -265,6 +275,7 @@ interface OutputContext {
   params: Record<string, ResolvedValue>;
   frames: readonly Uint8Array[];
   normalFrames?: readonly Uint8Array[] | null;
+  flowFrames?: readonly Uint8Array[] | null;
   canvas: CompiledCanvas;
   events?: readonly { readonly frame: number; readonly name: string }[];
   clips?: readonly CompiledClip[];
@@ -292,6 +303,7 @@ export function buildSheet({
   params,
   frames,
   normalFrames,
+  flowFrames,
   canvas,
   events,
   clips,
@@ -299,15 +311,29 @@ export function buildSheet({
   quantize,
   hitboxes,
   hitboxThreshold,
-}: Pick<OutputContext, "params" | "frames" | "normalFrames" | "canvas" | "events" | "clips" | "name"> & {
+  opticalFlow,
+}: Pick<OutputContext, "params" | "frames" | "normalFrames" | "flowFrames" | "canvas" | "events" | "clips" | "name"> & {
   quantize?: number;
   hitboxes?: boolean;
   hitboxThreshold?: number;
+  opticalFlow?: boolean;
 }): BuiltSheetResult {
   const premultiplied = params.premultiplied === true;
   const additive = params.additive === true;
   const trimmed = params.trim === true;
   const deduped = params.dedupe === true;
+  const wantFlow = opticalFlow === true || params.opticalFlow === true || (flowFrames !== undefined && flowFrames !== null);
+  let resolvedFlowFrames: readonly Uint8Array[] | null = flowFrames ?? null;
+  let flowMaxDisp: number | undefined;
+  if (wantFlow) {
+    if (resolvedFlowFrames && resolvedFlowFrames.length === frames.length) {
+      flowMaxDisp = 8;
+    } else {
+      const est = computeOpticalFlowFrames(frames, canvas.width, canvas.height, canvas.loop, 8);
+      resolvedFlowFrames = est.frames;
+      flowMaxDisp = est.maxDisp;
+    }
+  }
   const options = sheetOptions(params);
   const encodeSheetPng = (w: number, h: number, data: Uint8Array): Buffer =>
     quantize !== undefined ? encodeIndexedPng(w, h, data, quantize) : encodePng(w, h, data);
@@ -334,11 +360,13 @@ export function buildSheet({
       const seen = new Map<string, number>();
       const uniqueFrames: Uint8Array[] = [];
       const uniqueNormals: Uint8Array[] = [];
+      const uniqueFlows: Uint8Array[] = [];
       const uniqueBoxes: (readonly [number, number, number, number])[] = [];
       const mapping: number[] = [];
       frames.forEach((frame, index) => {
         const [x0, y0, x1, y1] = rawBoxes[index]!;
         const norm = normalFrames?.[index] ?? null;
+        const fl = resolvedFlowFrames?.[index] ?? null;
         const hashKey = frameSliceHash(frame, canvas.width, x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0), norm);
         const hit = seen.get(hashKey);
         if (hit !== undefined) {
@@ -348,6 +376,7 @@ export function buildSheet({
           seen.set(hashKey, uniqueIdx);
           uniqueFrames.push(frame);
           if (norm) uniqueNormals.push(norm);
+          if (fl) uniqueFlows.push(fl);
           uniqueBoxes.push(rawBoxes[index]!);
           mapping.push(uniqueIdx);
         }
@@ -357,6 +386,10 @@ export function buildSheet({
       const normalPng =
         normalFrames && uniqueNormals.length === uniqueFrames.length
           ? encodePng(sheetImg.width, sheetImg.height, composeTrimmedSheet(uniqueNormals, canvas.width, canvas.height, packedUnique, false, false).data)
+          : undefined;
+      const flowPng =
+        resolvedFlowFrames && uniqueFlows.length === uniqueFrames.length
+          ? encodePng(sheetImg.width, sheetImg.height, composeTrimmedSheet(uniqueFlows, canvas.width, canvas.height, packedUnique, false, false).data)
           : undefined;
       const rects = mapping.map((uid) => packedUnique.rects[uid]!);
       const sourceRects = rawBoxes.map(([x0, y0, x1, y1]): [number, number, number, number] => [
@@ -371,6 +404,7 @@ export function buildSheet({
           name,
           png: encodeSheetPng(sheetImg.width, sheetImg.height, sheetImg.data),
           ...(normalPng ? { normalPng } : {}),
+          ...(flowPng ? { flowPng, ...(flowMaxDisp !== undefined ? { flowMaxDisp } : {}) } : {}),
           width: sheetImg.width,
           height: sheetImg.height,
           rects,
@@ -393,12 +427,16 @@ export function buildSheet({
     const normalPng = normalFrames
       ? encodePng(sheetImg.width, sheetImg.height, composeTrimmedSheet(normalFrames, canvas.width, canvas.height, packed, false, false).data)
       : undefined;
+    const flowPng = resolvedFlowFrames
+      ? encodePng(sheetImg.width, sheetImg.height, composeTrimmedSheet(resolvedFlowFrames, canvas.width, canvas.height, packed, false, false).data)
+      : undefined;
     return {
       rgba: sheetImg.data,
       sheet: {
         name,
         png: encodeSheetPng(sheetImg.width, sheetImg.height, sheetImg.data),
         ...(normalPng ? { normalPng } : {}),
+        ...(flowPng ? { flowPng, ...(flowMaxDisp !== undefined ? { flowMaxDisp } : {}) } : {}),
         width: sheetImg.width,
         height: sheetImg.height,
         rects: packed.rects,
@@ -419,12 +457,16 @@ export function buildSheet({
   const normalPng = normalFrames
     ? encodePng(sheetImg.width, sheetImg.height, composeSheet(normalFrames, canvas.width, canvas.height, layout, false, false).data)
     : undefined;
+  const flowPng = resolvedFlowFrames
+    ? encodePng(sheetImg.width, sheetImg.height, composeSheet(resolvedFlowFrames, canvas.width, canvas.height, layout, false, false).data)
+    : undefined;
   return {
     rgba: sheetImg.data,
     sheet: {
       name,
       png: encodeSheetPng(sheetImg.width, sheetImg.height, sheetImg.data),
       ...(normalPng ? { normalPng } : {}),
+      ...(flowPng ? { flowPng, ...(flowMaxDisp !== undefined ? { flowMaxDisp } : {}) } : {}),
       width: sheetImg.width,
       height: sheetImg.height,
       rects: frames.map((_, index): [number, number, number, number] => [...sheetCell(layout, index), layout.cellWidth, layout.cellHeight]),
@@ -448,8 +490,10 @@ function writeSpritesheet(context: OutputContext): Written[] {
   const pngPath = join(outDir, `${name}.sheet.png`);
   const jsonPath = join(outDir, `${name}.sheet.json`);
   const normalName = sheet.normalPng ? `${name}-normal.sheet.png` : undefined;
+  const flowName = sheet.flowPng ? `${name}-flow.sheet.png` : undefined;
   writeFileSync(pngPath, sheet.png);
   if (normalName && sheet.normalPng) writeFileSync(join(outDir, normalName), sheet.normalPng);
+  if (flowName && sheet.flowPng) writeFileSync(join(outDir, flowName), sheet.flowPng);
   if (sheet.webp) writeFileSync(join(outDir, `${name}.sheet.webp`), sheet.webp);
   writeFileSync(jsonPath, sheetJson(sheet, basename(pngPath), source, normalName));
   if (sheet.hitboxes && sheet.hitboxes.length > 0) {
@@ -743,6 +787,10 @@ interface RenderOptions {
   codegen: CodegenTarget | null;
   /** --codegen-out。生成先パス（省略時は --export フォルダ内）。 */
   codegenOut: string | undefined;
+  /** --runtime。カタログと一緒にゼロ依存ランタイムプレイヤーを生成する。 */
+  runtime?: boolean;
+  /** --flow。オプティカルフロー（モーションベクター）シート＋補間シェーダを同期書き出しする。 */
+  flow?: boolean;
   /** --strict。描画時の警告（W_CLIPPED 等）が 1 件でもあれば終了コード 1 で終わる。 */
   strict: boolean;
   /** --show-anchor。確認用コンタクトシートに基準点（canvas.anchor）の十字マークを重ねる。 */
@@ -971,7 +1019,7 @@ async function renderGraph(
   const launchStarted = performance.now();
   const acquired = workerOverride ? { session: workerOverride, launched: false } : await sessions.get();
   const { session, launched } = acquired;
-  const passes: { node: string | null; frames: Uint8Array[]; backFrames: Uint8Array[] | null; normalFrames: Uint8Array[] | null }[] = [];
+  const passes: { node: string | null; frames: Uint8Array[]; backFrames: Uint8Array[] | null; normalFrames: Uint8Array[] | null; flowFrames: Uint8Array[] | null }[] = [];
   let rendererName = "";
   let floatTargets = true;
   let drawStarted = launchStarted;
@@ -985,20 +1033,9 @@ async function renderGraph(
     rendererName = opened.renderer;
     floatTargets = opened.floatTargets;
     if (passes.length === 0) drawStarted = performance.now();
-    const frames: Uint8Array[] = [];
-    const backFrames: Uint8Array[] | null = opened.hasBack ? [] : null;
-    const normalFrames: Uint8Array[] | null = opened.hasNormal ? [] : null;
-    for (let i = 0; i < frameCount; i++) {
-      if (backFrames !== null || normalFrames !== null) {
-        const layers = await session.renderLayers(i);
-        frames.push(layers.front);
-        if (backFrames !== null) backFrames.push(layers.back!);
-        if (normalFrames !== null) normalFrames.push(layers.normal!);
-      } else {
-        frames.push(await session.renderFrame(i));
-      }
-    }
-    passes.push({ node, frames, backFrames, normalFrames });
+    // 1 回の IPC 往復で全フレーム・全層を一括取得（Wave 18 バッチ転送）。
+    const all = await session.renderAllLayers();
+    passes.push({ node, frames: all.front, backFrames: all.back, normalFrames: all.normal, flowFrames: all.flow });
   }
   const drawEnded = performance.now();
 
@@ -1034,7 +1071,7 @@ async function renderGraph(
   const isConfirmRun = overrides.length > 0 || disabledNodes.length > 0;
   try {
     mkdirSync(outDir, { recursive: true });
-    for (const { node, frames, backFrames, normalFrames } of passes) {
+    for (const { node, frames, backFrames, normalFrames, flowFrames } of passes) {
       const combined = backFrames ? frames.map((front, i) => compositeOver(backFrames[i]!, front)) : frames;
       const stats = combined.map((frame, i) => frameStats(i, frame, width, height));
       const seam = loop ? loopSeam(combined) : null;
@@ -1096,11 +1133,12 @@ async function renderGraph(
         const sheetExtra = {
           ...(options.quantize !== undefined ? { quantize: options.quantize } : {}),
           ...(options.hitboxes ? { hitboxes: true, hitboxThreshold: options.hitboxThreshold ?? 0.2 } : {}),
+          ...(options.flow ? { opticalFlow: true } : {}),
         };
         const exportedSheets: { sheet: ExportSheet; layer?: "front" | "back" }[] = [];
         if (backFrames) {
           const frontSheet = sheetParams
-            ? await attachWebp(buildSheet({ params: sheetParams, frames, normalFrames, canvas, events: graph.events, clips: graph.clips, name: `${name}-front`, ...sheetExtra }))
+            ? await attachWebp(buildSheet({ params: sheetParams, frames, normalFrames, flowFrames, canvas, events: graph.events, clips: graph.clips, name: `${name}-front`, ...sheetExtra }))
             : null;
           const backSheet = sheetParams
             ? await attachWebp(buildSheet({ params: sheetParams, frames: backFrames, canvas, events: graph.events, clips: graph.clips, name: `${name}-back`, ...sheetExtra }))
@@ -1123,6 +1161,7 @@ async function renderGraph(
                   params,
                   frames,
                   normalFrames,
+                  flowFrames,
                   canvas,
                   events: graph.events,
                   clips: graph.clips,
@@ -1148,18 +1187,18 @@ async function renderGraph(
           }
         } else {
           const sheet = sheetParams
-            ? await attachWebp(buildSheet({ params: sheetParams, frames, normalFrames, canvas, events: graph.events, clips: graph.clips, name, ...sheetExtra }))
+            ? await attachWebp(buildSheet({ params: sheetParams, frames, normalFrames, flowFrames, canvas, events: graph.events, clips: graph.clips, name, ...sheetExtra }))
             : null;
           if (sheet) exportedSheets.push({ sheet });
           for (const output of graph.outputs) {
             const params = constParams(output.params);
             if (output.type === "output.webp") {
-              written.push(...(await writeAnimatedWebp(session, { node: output, params, frames, normalFrames, canvas, events: graph.events, clips: graph.clips, outDir, name, source, sheet })));
+              written.push(...(await writeAnimatedWebp(session, { node: output, params, frames, normalFrames, flowFrames, canvas, events: graph.events, clips: graph.clips, outDir, name, source, sheet })));
               continue;
             }
             const writer = WRITERS[output.type];
             if (!writer) throw new CliError("E_RENDER", `nodes.${output.id}`, `出力ノード ${output.type} の書き出しが実装されていません。`, undefined, 2);
-            written.push(...writer({ node: output, params, frames, normalFrames, canvas, events: graph.events, clips: graph.clips, outDir, name, source, sheet }));
+            written.push(...writer({ node: output, params, frames, normalFrames, flowFrames, canvas, events: graph.events, clips: graph.clips, outDir, name, source, sheet }));
           }
         }
         const statsPath = join(outDir, `${name}.stats.json`);
@@ -1513,7 +1552,11 @@ function expandJobs(
     if (file === undefined || graphs.length > 1) {
       throw new CliError("E_ARGS", "--image", "--image は、グラフを 1 つだけ指定して使います。1 つのグラフを、画像ごとに描きます。", "グラフファイルを 1 つだけ指定する。");
     }
-    jobs = expandPaths(imageInputs, /\.png$/i).map((image) => ({ file, name: `${basename(image).replace(/\.png$/i, "")}-${graphName(file)}`, image }));
+    jobs = expandPaths(imageInputs, /\.(png|apng|gif|webp)$/i).map((image) => ({
+      file,
+      name: `${basename(image).replace(/\.(png|apng|gif|webp)$/i, "")}-${graphName(file)}`,
+      image,
+    }));
   }
   const byName = new Map<string, Job>();
   for (const job of jobs) {
@@ -1550,11 +1593,23 @@ function writeManifest(path: string, entries: readonly ExportManifestEntry[], fo
   }
 }
 
-/** ゲームエンジン向け型付きカタログ（`--codegen`）を書き出す。 */
-function writeCodegen(target: CodegenTarget, outPath: string, entries: readonly ExportManifestEntry[], exportTo: ExportTarget): void {
+/** ゲームエンジン向け型付きカタログ（`--codegen`）と任意のランタイムプレイヤー（`--runtime`）を書き出す。 */
+function writeCodegen(
+  target: CodegenTarget,
+  outPath: string,
+  entries: readonly ExportManifestEntry[],
+  exportTo: ExportTarget,
+  runtime = false,
+): string | null {
   try {
     mkdirSync(dirname(resolve(outPath)), { recursive: true });
     writeFileSync(outPath, generateCatalogCode(target, entries, { format: exportTo.format, resDir: exportTo.resDir }));
+    if (runtime) {
+      const runtimePath = join(dirname(resolve(outPath)), defaultRuntimeFileName(target));
+      writeFileSync(runtimePath, generateRuntimePlayer(target, { catalogFile: basename(outPath) }));
+      return runtimePath;
+    }
+    return null;
   } catch (error) {
     throw new CliError("E_WRITE", outPath, `カタログコードを書き込めませんでした（${error instanceof Error ? error.message : String(error)}）。`, undefined, 2);
   }
@@ -1644,7 +1699,7 @@ async function watchGraphs(inputs: readonly string[], imageInputs: readonly stri
       if (options.codegen) {
         const outPath = options.codegenOut ?? join(options.exportTo.dir, defaultCodegenFileName(options.codegen));
         try {
-          writeCodegen(options.codegen, outPath, allEntries, options.exportTo);
+          writeCodegen(options.codegen, outPath, allEntries, options.exportTo, options.runtime === true);
         } catch (error) {
           if (!(error instanceof CliError)) throw error;
           printError(error);
@@ -1684,11 +1739,13 @@ export async function runRender(args: string[]): Promise<number> {
       quantize: { type: "string" },
       hitboxes: { type: "boolean" },
       "hitbox-threshold": { type: "string" },
+      flow: { type: "boolean" },
       export: { type: "string" },
       format: { type: "string" },
       manifest: { type: "string" },
       codegen: { type: "string" },
       "codegen-out": { type: "string" },
+      runtime: { type: "boolean" },
       watch: { type: "boolean" },
       jobs: { type: "string" },
       image: { type: "string", multiple: true },
@@ -1701,7 +1758,7 @@ export async function runRender(args: string[]): Promise<number> {
   const strict = values.strict === true;
   const targets = values.node ?? [];
   const disabledNodes = values.disable ?? [];
-  const overrides = parseOverrides(values.set ?? []);
+  const overrides = parseOverrides(values.set ?? [], { allowEnum: true });
   const variants = parseVariants(values.variant ?? []);
   const allVariants = values["all-variants"] === true;
   const sweeps = (values.sweep ?? []).map(parseSweepSpec);
@@ -1726,6 +1783,9 @@ export async function runRender(args: string[]): Promise<number> {
   if (values["codegen-out"] !== undefined && codegen === null) {
     throw new CliError("E_ARGS", "--codegen-out", "--codegen-out は --codegen と一緒に使います。", "`--codegen ts --codegen-out <file>` のように書く。");
   }
+  if (values.runtime === true && codegen === null) {
+    throw new CliError("E_ARGS", "--runtime", "--runtime は --codegen と一緒に使います。", "`--export <フォルダ> --codegen gd --runtime` のように書く。");
+  }
   const options: RenderOptions = {
     scale: parseScale(values.scale),
     background: parseBackground(values.bg),
@@ -1738,6 +1798,8 @@ export async function runRender(args: string[]): Promise<number> {
     manifest: values.manifest,
     codegen,
     codegenOut: values["codegen-out"],
+    runtime: values.runtime === true,
+    flow: values.flow === true,
     strict,
     showAnchor: values["show-anchor"] === true,
     showEvents: values["show-events"] === true,
@@ -1783,8 +1845,9 @@ export async function runRender(args: string[]): Promise<number> {
       }
       if (options.codegen && options.exportTo && rendered.exported.length > 0) {
         const outPath = options.codegenOut ?? join(options.exportTo.dir, defaultCodegenFileName(options.codegen));
-        writeCodegen(options.codegen, outPath, rendered.exported, options.exportTo);
+        const runtimePath = writeCodegen(options.codegen, outPath, rendered.exported, options.exportTo, options.runtime === true);
         console.log(`カタログコードを書き出しました: ${outPath}（${rendered.exported.length} 件、${options.codegen}）`);
+        if (runtimePath) console.log(`ランタイムプレイヤーを書き出しました: ${runtimePath}`);
       }
       return rendered.code;
     }
@@ -1834,8 +1897,9 @@ export async function runRender(args: string[]): Promise<number> {
     }
     if (options.codegen && options.exportTo && allExported.length > 0) {
       const outPath = options.codegenOut ?? join(options.exportTo.dir, defaultCodegenFileName(options.codegen));
-      writeCodegen(options.codegen, outPath, allExported, options.exportTo);
+      const runtimePath = writeCodegen(options.codegen, outPath, allExported, options.exportTo, options.runtime === true);
       console.log(`カタログコードを書き出しました: ${outPath}（${allExported.length} 件、${options.codegen}）`);
+      if (runtimePath) console.log(`ランタイムプレイヤーを書き出しました: ${runtimePath}`);
     }
     console.log("");
     const unit = imageInputs.length > 0 ? "枚の画像" : variants.length > 0 ? "件のバリアント" : "個のグラフ";

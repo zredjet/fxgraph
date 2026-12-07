@@ -4,7 +4,7 @@
 import type { EncodedImage } from "./browser-api";
 
 /** グラフが読み込む画像。読めたときは、中身を `/api/image/<key>` で取るためのキーと大きさ。読めなければ、理由。 */
-export type ImageEntry = { key: string; width: number; height: number } | { error: string; hint?: string };
+export type ImageEntry = { key: string; width: number; height: number; frames?: number } | { error: string; hint?: string };
 
 /** キャラ重ね確認の初期参照（`fxgraph editor --ref`）。アニメーション参照の場合は frames / frameKeys を持つ。 */
 export type RefInfo =
@@ -100,4 +100,41 @@ export interface EditorPartLibraryEntry {
 /** `GET /api/parts-library` の応答。 */
 export interface EditorPartsLibraryResponse {
   parts: EditorPartLibraryEntry[];
+}
+
+/** `POST /api/export-engine` の要求（GUI からのゲームエンジン向け書き出し・Wave 18）。 */
+export interface EngineExportRequest {
+  /** 出力先フォルダ（開いているグラフファイルからの相対パス）。 */
+  outDir: string;
+  format: "sheet" | "texturepacker" | "godot" | "aseprite" | "unity";
+  trim?: boolean;
+  extrudePx?: number;
+  packer?: "shelf" | "maxrects";
+  dedupe?: boolean;
+  hitboxes?: boolean;
+  flow?: boolean;
+  quantize?: number;
+  codegen?: "ts" | "gd" | "cs" | "";
+  runtime?: boolean;
+  /** 描画済みの各フレーム（base64 RGBA）。 */
+  width: number;
+  height: number;
+  fps: number;
+  loop: boolean;
+  anchor: readonly [number, number];
+  frameDurations?: readonly number[];
+  events?: readonly { frame: number; name: string }[];
+  clips?: readonly { name: string; from: number; to: number; loop: boolean }[];
+  frames: readonly string[];
+  backFrames?: readonly string[];
+  normalFrames?: readonly string[];
+  flowFrames?: readonly string[];
+  premultiplied?: boolean;
+  additive?: boolean;
+}
+
+/** `POST /api/export-engine` の応答。 */
+export interface EngineExportResponse {
+  outDir: string;
+  files: readonly { name: string; bytes: number; note: string }[];
 }

@@ -26,6 +26,8 @@ export interface SourceImage {
   width: number;
   height: number;
   data: Uint8Array;
+  /** アニメーション画像（GIF / APNG / WebP）の場合のデコード済みフレーム数。省略時は 1。 */
+  frames?: number;
 }
 
 /** ノードの出力を持つテクスチャと、そこへ描くためのフレームバッファ。ノードには Tex として渡す。 */
@@ -118,6 +120,8 @@ interface Snapshot {
   state: unknown;
   /** 過去フレームの主入力履歴（historyFrames 宣言ノード用。index 0 が 1 フレーム前）。 */
   history: (Target | null)[];
+  /** フレームをまたいで保持する名前付き補助テクスチャ（sim.fluid 等）。 */
+  buffers: Record<string, Target>;
 }
 
 /** 状態を持つノードが、フレームをまたいで持つもの（SPEC 14.2）。 */
@@ -129,7 +133,7 @@ interface Memory {
   current: Snapshot;
 }
 
-/** `renderLayers` の結果。2 層出力（output.*.back）や同期法線マップ（output.*.normal）があれば併せて返す。 */
+/** `renderLayers` の結果。2 層出力（output.*.back）、同期法線（normal）、同期フロー（flow）があれば併せて返す。 */
 export interface FrameLayers {
   /** 手前の絵（output.*.in）。RGBA、8 ビット、ストレートアルファ、行 0 が上端。 */
   front: Uint8Array;
@@ -137,6 +141,8 @@ export interface FrameLayers {
   back: Uint8Array | null;
   /** 法線マップ（output.*.normal）。同期法線出力でなければ null。 */
   normal: Uint8Array | null;
+  /** モーションベクター／フローマップ（output.*.flow）。接続されていなければ null。 */
+  flow: Uint8Array | null;
 }
 
 /** `renderFrameWithThumbnails` の結果。どれも RGBA（8 ビット、ストレートアルファ）で、行 0 が上端。 */
@@ -147,6 +153,8 @@ export interface FrameWithThumbnails {
   backPixels: Uint8Array | null;
   /** 法線マップ（output.*.normal）。同期法線出力でなければ null。 */
   normalPixels: Uint8Array | null;
+  /** フローマップ（output.*.flow）。接続されていなければ null。 */
+  flowPixels: Uint8Array | null;
   /** ノード ID → そのノードの出力を縮めた絵。出力ノードは含まない。 */
   thumbnails: Map<string, Uint8Array>;
   thumbnailWidth: number;
@@ -308,7 +316,15 @@ export class Renderer {
       gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, data);
       thumbnails.set(id, data);
     });
-    return { pixels: layers.front, backPixels: layers.back, normalPixels: layers.normal, thumbnails, thumbnailWidth: width, thumbnailHeight: height };
+    return {
+      pixels: layers.front,
+      backPixels: layers.back,
+      normalPixels: layers.normal,
+      flowPixels: layers.flow,
+      thumbnails,
+      thumbnailWidth: width,
+      thumbnailHeight: height,
+    };
   }
 
   /**
@@ -358,13 +374,16 @@ export class Renderer {
       return consumers;
     };
     const consumers = count(order);
-    // 最終読み出しも、source（と backSource・normalSource）の出力を使う箇所と数える。
+    // 最終読み出しも、source（と backSource・normalSource・flowSource）の出力を使う箇所と数える。
     consumers.set(this.graph.source, (consumers.get(this.graph.source) ?? 0) + 1);
     if (this.graph.backSource !== null) {
       consumers.set(this.graph.backSource, (consumers.get(this.graph.backSource) ?? 0) + 1);
     }
     if (this.graph.normalSource !== null) {
       consumers.set(this.graph.normalSource, (consumers.get(this.graph.normalSource) ?? 0) + 1);
+    }
+    if (this.graph.flowSource !== null) {
+      consumers.set(this.graph.flowSource, (consumers.get(this.graph.flowSource) ?? 0) + 1);
     }
     const stateful = order.filter((id) => this.registry.get(nodes[id]!.type)?.stateful === true && nodes[id]!.disabled !== true);
     // 状態を持つノードと、その上流。order は評価順なので、後ろからたどれば、上流を 1 回で拾える。
@@ -409,8 +428,8 @@ export class Renderer {
       const state: unknown = def?.impl.kind === "render" && def.impl.state ? def.impl.state() : undefined;
       this.memories.set(id, {
         frame: -1,
-        previous: { target: null, state, history: [] },
-        current: { target: null, state, history: [] },
+        previous: { target: null, state, history: [], buffers: {} },
+        current: { target: null, state, history: [], buffers: {} },
       });
     }
     const { frames, loop } = this.graph.canvas;
@@ -441,11 +460,13 @@ export class Renderer {
   private holdSnapshot(snapshot: Snapshot): void {
     this.hold(snapshot.target);
     for (const item of snapshot.history) this.hold(item);
+    for (const buf of Object.values(snapshot.buffers)) this.hold(buf);
   }
 
   private unholdSnapshot(snapshot: Snapshot): void {
     this.unhold(snapshot.target);
     for (const item of snapshot.history) this.unhold(item);
+    for (const buf of Object.values(snapshot.buffers)) this.unhold(buf);
   }
 
   /** 状態を持つノードが持っていたテクスチャの参照を 1 つ外し、0 になったらプールへ返す。 */
@@ -562,7 +583,8 @@ export class Renderer {
       const front = readTarget(this.graph.source);
       const back = this.graph.backSource !== null ? readTarget(this.graph.backSource) : null;
       const normal = this.graph.normalSource !== null ? readTarget(this.graph.normalSource) : null;
-      layers = { front, back, normal };
+      const flow = this.graph.flowSource !== null ? readTarget(this.graph.flowSource) : null;
+      layers = { front, back, normal, flow };
     }
 
     for (const target of outputs.values()) this.release(target);
@@ -723,6 +745,7 @@ export class Renderer {
           const file = value as FileRef;
           textures[`u_${name}`] = { texture: this.image(file, label), wrap: "clamp", filter: "linear" };
           uniforms[`u_${name}Size`] = [file.width, file.height];
+          uniforms[`u_${name}Frames`] = file.frames ?? 1;
         } else {
           uniforms[`u_${name}`] = value as UniformValue;
         }
@@ -746,7 +769,7 @@ export class Renderer {
       const memory = impl.stateful ? this.memories.get(id) : undefined;
       if (impl.stateful && !memory) throw new RenderError("E_RENDER", `${label}の、前のフレームの結果がありません。`);
       /** このノードが「前の結果」として受け取るもの。 */
-      let base: Snapshot = { target: null, state: undefined, history: [] };
+      let base: Snapshot = { target: null, state: undefined, history: [], buffers: {} };
       if (memory) {
         if (clock.continuing) {
           // 同じフレームの中の、次の区切り。直前の区切りの結果から続ける。
@@ -821,6 +844,7 @@ export class Renderer {
       };
       const gradient = (value: Gradient): Tex => ({ texture: this.lut(value) }) as unknown as Tex;
       // params と inputs の中身は定義どおりに作ってある。ノード側の細かい型（タプルなど）へは、ここで変換する。
+      const nextBuffers: Record<string, Target> = {};
       const ctx = {
         params,
         inputs,
@@ -833,6 +857,10 @@ export class Renderer {
         dt: clock.dt,
         previous: base.target,
         history: base.history,
+        buffers: base.buffers,
+        setBuffer: (name: string, tex: Tex): void => {
+          nextBuffers[name] = tex as unknown as Target;
+        },
         maskPoints,
         forceField,
         collider,
@@ -854,7 +882,22 @@ export class Renderer {
         });
         result = copy;
       }
-      for (const target of created) if (target !== result) this.pool.push(target);
+      // 保持バッファとして渡されたテクスチャが、別のノード入力などの借用物なら写しを作って所有権を分離する。
+      const baseBufferSet = new Set(Object.values(base.buffers));
+      const kept = new Set<Target>([result]);
+      for (const [bName, bTarget] of Object.entries(nextBuffers)) {
+        if (!created.includes(bTarget) && !baseBufferSet.has(bTarget)) {
+          const copy = this.acquire();
+          this.draw(this.program(fragmentSource(COPY), `${label}のバッファ保存`), copy, builtins, {
+            u_src: { texture: bTarget.texture, wrap: "clamp", filter: "nearest" },
+          });
+          nextBuffers[bName] = copy;
+          kept.add(copy);
+        } else {
+          kept.add(bTarget);
+        }
+      }
+      for (const target of created) if (!kept.has(target)) this.pool.push(target);
       for (const table of tables) gl.deleteTexture(table.texture);
       if (memory) {
         const maxHist = impl.historyFrames ? Math.max(0, Math.trunc(impl.historyFrames(params))) : 0;
@@ -870,8 +913,8 @@ export class Renderer {
           }
           nextHistory = [inCopy, ...base.history].slice(0, maxHist);
         }
-        const nextSnapshot: Snapshot = { target: result, state: nextState, history: nextHistory };
-        // 先に新しいスナップショットを保持してから古い継続スナップショットを解放し、共有履歴テクスチャの誤解放を防ぐ。
+        const nextSnapshot: Snapshot = { target: result, state: nextState, history: nextHistory, buffers: nextBuffers };
+        // 先に新しいスナップショットを保持してから古い継続スナップショットを解放し、共有履歴・バッファテクスチャの誤解放を防ぐ。
         this.holdSnapshot(nextSnapshot);
         if (clock.continuing) this.unholdSnapshot(base);
         memory.current = nextSnapshot;

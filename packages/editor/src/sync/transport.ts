@@ -1,7 +1,16 @@
 // サーバーとのやり取り（SPEC 14.1「サーバー」）。画面は、ここを通してだけファイルを読み書きする。
 // テストでは、同じ形の偽物に差し替える。
 
-import type { ChangeEvent, EditorPartsLibraryResponse, EditorPresetsResponse, EncodedImage, GalleryResponse, GraphResponse } from "@fxgraph/core";
+import type {
+  ChangeEvent,
+  EditorPartsLibraryResponse,
+  EditorPresetsResponse,
+  EncodedImage,
+  EngineExportRequest,
+  EngineExportResponse,
+  GalleryResponse,
+  GraphResponse,
+} from "@fxgraph/core";
 
 export type PutResult =
   /** 書けた。 */
@@ -41,14 +50,18 @@ export interface Transport {
   switchFile?(file: string): Promise<GraphResponse>;
   /** 同じフォルダにある *.fx.json の一覧（ギャラリー用）。 */
   gallery?(): Promise<GalleryResponse>;
-  /** 組み込みプリセット一覧（新規作成用）。 */
+  /** 組み込みプリセット一覧（新規作成・合成用）。 */
   presets?(): Promise<EditorPresetsResponse>;
+  /** プリセットまたは同フォルダ内ファイルのグラフ JSON 本文を取得（GUI 合成用）。 */
+  presetText?(query: { name?: string; file?: string }): Promise<{ name: string; text: string }>;
   /** 共通部品ライブラリ一覧（GUI から 1 クリック取込用）。 */
   partsLibrary?(): Promise<EditorPartsLibraryResponse>;
   /** 現在のグラフ複製またはプリセットから新規ファイルを作成して切り替える。 */
   createFile?(req: CreateFileRequest): Promise<GraphResponse>;
   /** レンダリング済みフレーム群をサーバーで GIF / APNG / スプライトシート PNG へエンコードする。 */
   exportFile?(req: ExportFileRequest): Promise<Blob>;
+  /** ゲームエンジン向けフルパッケージ書き出し（Godot / Unity / TexturePacker / Aseprite + flow + runtime）。 */
+  exportEngine?(req: EngineExportRequest): Promise<EngineExportResponse>;
   /** ファイルの変更の通知を受ける。返り値を呼ぶと、止める。 */
   subscribe(onChange: (event: ChangeEvent) => void, onConnection: (connected: boolean) => void): () => void;
 }
@@ -121,6 +134,17 @@ export function httpTransport(): Transport {
       return (await response.json()) as EditorPresetsResponse;
     },
 
+    async presetText(query) {
+      const qs = query.name
+        ? `name=${encodeURIComponent(query.name)}`
+        : query.file
+          ? `file=${encodeURIComponent(query.file)}`
+          : "";
+      const response = await fetch(`/api/preset-text?${qs}`, { cache: "no-store" });
+      if (!response.ok) throw new Error(await errorMessage(response));
+      return (await response.json()) as { name: string; text: string };
+    },
+
     async partsLibrary() {
       const response = await fetch("/api/parts-library", { cache: "no-store" });
       if (!response.ok) throw new Error(await errorMessage(response));
@@ -145,6 +169,16 @@ export function httpTransport(): Transport {
       });
       if (!response.ok) throw new Error(await errorMessage(response));
       return await response.blob();
+    },
+
+    async exportEngine(req) {
+      const response = await fetch("/api/export-engine", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(req),
+      });
+      if (!response.ok) throw new Error(await errorMessage(response));
+      return (await response.json()) as EngineExportResponse;
     },
 
     subscribe(onChange, onConnection) {

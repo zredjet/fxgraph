@@ -7,7 +7,7 @@
 // Host と Origin を確かめる（DNS リバインディングと、別サイトからのリクエストへの対策）。
 
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, readFileSync, readdirSync, renameSync, rmSync, statSync, watch, writeFileSync, type FSWatcher } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, watch, writeFileSync, type FSWatcher } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,10 +17,13 @@ import {
   registry,
   sheetLayout,
   type ChangeEvent,
+  type CompiledCanvas,
   type EditorPartLibraryEntry,
   type EditorPartsLibraryResponse,
   type EditorPresetsResponse,
   type EncodedImage,
+  type EngineExportRequest,
+  type EngineExportResponse,
   type GalleryFileEntry,
   type GalleryResponse,
   type GraphResponse,
@@ -29,8 +32,11 @@ import {
   type RefInfo,
 } from "@fxgraph/core";
 import { encodeApng } from "../apng";
+import { defaultCodegenFileName, defaultRuntimeFileName, generateCatalogCode, generateRuntimePlayer } from "../codegen";
 import { findSkillDir, loadPresets } from "../commands/presets";
+import { buildSheet } from "../commands/render";
 import { composeSheet } from "../contact";
+import { EXPORT_FORMATS, exportFiles, findGodotProject, manifestEntry, type ExportFormat } from "../export";
 import { encodeGif } from "../gif";
 import { ImageStore } from "../images";
 import { encodePng } from "../png";
@@ -135,8 +141,19 @@ function load(file: string): Snapshot | null {
       watched.set(absolute, mtime(absolute));
       const image = encoded[path];
       if (image) {
-        const key = hash(String(image.width), String(image.height), image.data);
-        images[path] = { key, width: image.width, height: image.height };
+        const key = hash(
+          String(image.width),
+          String(image.height),
+          String(image.frames ?? 1),
+          image.data,
+          image.webpFrames ? String(image.webpFrames.length) : "",
+        );
+        images[path] = {
+          key,
+          width: image.width,
+          height: image.height,
+          ...(image.frames !== undefined && image.frames > 1 ? { frames: image.frames } : {}),
+        };
         imageData.set(key, image);
       } else {
         const info = store.info(path);
@@ -391,6 +408,149 @@ export async function startEditorServer(options: EditorServerOptions): Promise<E
     if (method === "GET" && url.pathname === "/api/presets") {
       const presets = loadPresets().map((p) => ({ name: p.name, kind: p.kind, description: p.description }));
       return json(response, 200, { presets } satisfies EditorPresetsResponse);
+    }
+
+    if (method === "GET" && url.pathname === "/api/preset-text") {
+      const presetName = url.searchParams.get("name");
+      const fileName = url.searchParams.get("file");
+      if (presetName) {
+        const hit = loadPresets().find((p) => p.name === presetName || `${p.kind}:${p.name}` === presetName);
+        if (!hit) return json(response, 404, { error: `プリセット "${presetName}" が見つかりません。` });
+        return json(response, 200, { name: hit.name, text: readFileSync(hit.path, "utf8") });
+      }
+      if (fileName) {
+        if (basename(fileName) !== fileName || !fileName.endsWith(".fx.json")) {
+          return json(response, 400, { error: "無効なファイル名です。" });
+        }
+        const targetPath = join(dir, fileName);
+        if (!existsSync(targetPath)) return json(response, 404, { error: `ファイル "${fileName}" が見つかりません。` });
+        return json(response, 200, { name: fileName, text: readFileSync(targetPath, "utf8") });
+      }
+      return json(response, 400, { error: "name または file を指定してください。" });
+    }
+
+    if (method === "POST" && url.pathname === "/api/export-engine") {
+      const origin = request.headers.origin;
+      if (origin !== undefined && !origins.includes(origin)) return json(response, 403, { error: "このページからは書き出せません。" });
+      if (!(request.headers["content-type"] ?? "").startsWith("application/json")) {
+        return json(response, 415, { error: "Content-Type は application/json にしてください。" });
+      }
+      const body = await readBody(request, 64 * 1024 * 1024);
+      let reqPayload: Partial<EngineExportRequest> | null = null;
+      try {
+        reqPayload = body === null ? null : (JSON.parse(body) as Partial<EngineExportRequest>);
+      } catch {
+        reqPayload = null;
+      }
+      if (!reqPayload || typeof reqPayload.outDir !== "string" || reqPayload.outDir.trim() === "") {
+        return json(response, 400, { error: "出力先フォルダ（outDir）を指定してください。" });
+      }
+      const rawOutDir = reqPayload.outDir.trim();
+      if (rawOutDir.startsWith("/") || rawOutDir.startsWith("~") || /^[a-zA-Z]:/.test(rawOutDir)) {
+        return json(response, 400, { error: "安全のため、出力先はグラフフォルダからの相対パスで指定してください（例: out/export）。" });
+      }
+      const format = EXPORT_FORMATS.find((f) => f === reqPayload!.format) as ExportFormat | undefined;
+      if (!format) return json(response, 400, { error: `書き出し形式 "${String(reqPayload.format)}" は未対応です。` });
+      const width = Number(reqPayload.width ?? 0);
+      const height = Number(reqPayload.height ?? 0);
+      const fps = Number(reqPayload.fps ?? 24);
+      const loop = reqPayload.loop === true;
+      const framesB64 = Array.isArray(reqPayload.frames) ? reqPayload.frames : [];
+      if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 || framesB64.length === 0) {
+        return json(response, 400, { error: "フレームデータが不正です。" });
+      }
+      const decodeFrames = (arr: readonly string[] | undefined): Uint8Array[] | null =>
+        Array.isArray(arr) && arr.length === framesB64.length ? arr.map((b) => new Uint8Array(Buffer.from(b, "base64"))) : null;
+      const frontFrames = decodeFrames(framesB64);
+      if (!frontFrames) return json(response, 400, { error: "フレームデータのデコードに失敗しました。" });
+      const backFrames = decodeFrames(reqPayload.backFrames);
+      const normalFrames = decodeFrames(reqPayload.normalFrames);
+      const flowFrames = decodeFrames(reqPayload.flowFrames);
+
+      const targetDir = resolve(dir, rawOutDir);
+      const resDir = format === "godot" ? (findGodotProject(targetDir)?.resDir ?? "res://") : null;
+      const anchor: readonly [number, number] =
+        Array.isArray(reqPayload.anchor) && reqPayload.anchor.length === 2 ? [Number(reqPayload.anchor[0]), Number(reqPayload.anchor[1])] : [0.5, 0.5];
+      const canvas: CompiledCanvas = {
+        width,
+        height,
+        frames: frontFrames.length,
+        fps: Number.isFinite(fps) && fps >= 1 ? fps : 24,
+        loop,
+        anchor,
+        ...(Array.isArray(reqPayload.frameDurations) && reqPayload.frameDurations.length === frontFrames.length ? { frameDurations: reqPayload.frameDurations } : {}),
+      };
+      const baseName = basename(file).replace(/\.fx\.json$/i, "").replace(/\.json$/i, "");
+      const sheetParams = {
+        columns: 0,
+        paddingPx: 0,
+        marginPx: 0,
+        extrudePx: Math.max(0, Math.min(8, Math.trunc(Number(reqPayload.extrudePx ?? 0)))),
+        scale: 1,
+        premultiplied: reqPayload.premultiplied === true,
+        additive: reqPayload.additive === true,
+        trim: reqPayload.trim === true,
+        packer: reqPayload.packer === "maxrects" ? 1 : 0,
+        dedupe: reqPayload.dedupe === true,
+        webp: false,
+        opticalFlow: reqPayload.flow === true,
+        powerOfTwo: false,
+      };
+      const quantize =
+        typeof reqPayload.quantize === "number" && Number.isInteger(reqPayload.quantize) && reqPayload.quantize >= 16 && reqPayload.quantize <= 256
+          ? reqPayload.quantize
+          : undefined;
+      const extra = {
+        ...(quantize !== undefined ? { quantize } : {}),
+        ...(reqPayload.hitboxes ? { hitboxes: true, hitboxThreshold: 0.2 } : {}),
+        ...(reqPayload.flow ? { opticalFlow: true } : {}),
+      };
+      const source = basename(file);
+      const events = reqPayload.events ?? [];
+      const clips = reqPayload.clips ?? [];
+
+      try {
+        mkdirSync(targetDir, { recursive: true });
+        const writtenFiles: { name: string; bytes: number; note: string }[] = [];
+        const manifestEntries = [];
+        const layersToWrite = backFrames
+          ? [
+              { sheet: buildSheet({ params: sheetParams, frames: frontFrames, normalFrames, flowFrames, canvas, events, clips, name: `${baseName}-front`, ...extra }).sheet, layer: "front" as const },
+              { sheet: buildSheet({ params: sheetParams, frames: backFrames, canvas, events, clips, name: `${baseName}-back`, ...extra }).sheet, layer: "back" as const },
+            ]
+          : [{ sheet: buildSheet({ params: sheetParams, frames: frontFrames, normalFrames, flowFrames, canvas, events, clips, name: baseName, ...extra }).sheet, layer: undefined }];
+
+        for (const { sheet, layer } of layersToWrite) {
+          const items = exportFiles(format, sheet, { source, resDir });
+          for (const item of items) {
+            const p = join(targetDir, item.name);
+            writeFileSync(p, item.data);
+            writtenFiles.push({
+              name: item.name,
+              bytes: typeof item.data === "string" ? Buffer.byteLength(item.data, "utf8") : item.data.byteLength,
+              note: item.note,
+            });
+          }
+          manifestEntries.push(manifestEntry(sheet, items, source, layer));
+        }
+
+        const cg = reqPayload.codegen;
+        if (cg === "ts" || cg === "gd" || cg === "cs") {
+          const cgName = defaultCodegenFileName(cg);
+          const cgCode = generateCatalogCode(cg, manifestEntries, { format, resDir });
+          writeFileSync(join(targetDir, cgName), cgCode, "utf8");
+          writtenFiles.push({ name: cgName, bytes: Buffer.byteLength(cgCode, "utf8"), note: `型付きカタログ（${cg}）` });
+          if (reqPayload.runtime) {
+            const rtName = defaultRuntimeFileName(cg);
+            const rtCode = generateRuntimePlayer(cg, { catalogFile: cgName });
+            writeFileSync(join(targetDir, rtName), rtCode, "utf8");
+            writtenFiles.push({ name: rtName, bytes: Buffer.byteLength(rtCode, "utf8"), note: `ゼロ依存ランタイムプレイヤー（${cg}）` });
+          }
+        }
+        return json(response, 200, { outDir: targetDir, files: writtenFiles } satisfies EngineExportResponse);
+      } catch (error) {
+        return json(response, 500, { error: `エンジン書き出しに失敗しました: ${error instanceof Error ? error.message : String(error)}` });
+      }
     }
 
     if (method === "GET" && url.pathname === "/api/parts-library") {

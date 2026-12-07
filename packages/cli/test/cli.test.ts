@@ -102,7 +102,7 @@ describe("fxgraph nodes", () => {
     expect(result.status).toBe(0);
     const types = result.stdout.split("\n").map((line) => line.split(/\s+/)[0]).filter((word) => word?.includes("."));
     expect(types).toEqual([...registry.keys()]);
-    expect(types).toHaveLength(100);
+    expect(types).toHaveLength(102);
   });
 
   it("type を指定すると、入力、パラメータ、使用例を出す", () => {
@@ -225,7 +225,7 @@ describe("画像の読み込み（image.load）", () => {
   it.each([
     ["絶対パス", "/tmp/a.png", "絶対パスと URL は書けません"],
     ["URL", "https://example.com/a.png", "絶対パスと URL は書けません"],
-    ["PNG 以外", "art/a.jpg", "読み込めるのは PNG だけです"],
+    ["非対応画像", "art/a.jpg", "読み込めるのは PNG・APNG・GIF・WebP です"],
   ])("E_IMAGE: %s", (_name, path, message) => {
     const result = runCli("validate", write("image-path.fx.json", graph(path)));
     expect(result.status).toBe(1);
@@ -298,7 +298,7 @@ describe("スキル（skills/fxgraph）", () => {
     for (const file of ["SKILL.md", "format.md"]) {
       const text = readFileSync(join(skill, file), "utf8");
       const categories = [...new Set([...registry.keys()].map((type) => type.slice(0, type.indexOf("."))))].join("|");
-      const mentioned = new Set([...text.matchAll(new RegExp(`\\b(?:${categories})\\.[a-z][a-zA-Z]*`, "g"))].map((match) => match[0]));
+      const mentioned = new Set([...text.matchAll(new RegExp(`\\b(?:${categories})\\.[a-z][a-zA-Z0-9]*`, "g"))].map((match) => match[0]));
       expect([...mentioned].filter((type) => !registry.has(type)), file).toEqual([]);
     }
   });

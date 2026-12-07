@@ -1,0 +1,65 @@
+{
+  "version": 1,
+  "description": "癒やしの光輪収束。柔らかなエメラルドと金の光粒が中心へ集まり、十字の輝きと二重リングで回復を示す。回復・バフ付与。サンプル集の「収束 × 光」",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 24, "loop": false },
+  "params": {
+    "healColor": { "type": "color", "value": "#6bffb8", "label": "癒やし色" },
+    "goldColor": { "type": "color", "value": "#ffe787", "label": "光芯色" },
+    "glow": { "type": "number", "value": 0.8, "min": 0, "max": 2, "label": "光の強さ" }
+  },
+  "events": [
+    { "frame": 8, "name": "heal_apply", "comment": "回復が適用される瞬間" }
+  ],
+  "nodes": {
+    "mote": { "type": "shape.star", "points": 4, "outerRadius": 0.044, "innerRadius": 0.012, "softness": 0.006 },
+    "moteCol": { "type": "color.fill", "in": "mote", "color": "$healColor" },
+    "centerTarget": { "type": "shape.circle", "radius": 0.08, "softness": 0.04 },
+    "motes": {
+      "type": "particle.simulate",
+      "in": "moteCol",
+      "targetMask": "centerTarget",
+      "targetStrength": 4.8,
+      "targetDamping": 0.9,
+      "count": 32,
+      "origin": [0.5, 0.5],
+      "area": [0.66, 0.66],
+      "emitShape": "ring",
+      "speed": 0.14,
+      "life": 0.92,
+      "stagger": 0.1,
+      "scaleStart": 0.7,
+      "scalePeak": 1.15,
+      "scaleEnd": 0.25,
+      "fadeIn": 0.12,
+      "fadeOut": 0.28,
+      "edgeFade": 0.08,
+      "colorOverLife": [[0, "$healColor"], [0.55, "$goldColor"], [1, "#ffffff"]],
+      "mode": "add",
+      "seed": 23
+    },
+    "cross": {
+      "type": "shape.star",
+      "points": 4,
+      "outerRadius": { "keys": [[0, 0.04], [0.5, 0.25, "outExpo"], [0.85, 0.18], [1, 0.04]] },
+      "innerRadius": { "keys": [[0, 0.015], [0.5, 0.055, "outExpo"], [0.85, 0.04], [1, 0.01]] },
+      "rotation": { "from": 0, "to": 45 },
+      "softness": 0.015
+    },
+    "crossCol": { "type": "color.ramp", "in": "cross", "stops": [[0, "#00000000"], [0.45, "$healColor"], [0.85, "$goldColor"], [1, "#ffffff"]] },
+    "crossFade": { "type": "color.opacity", "in": "crossCol", "opacity": { "keys": [[0, 0], [0.35, 0.9], [0.72, 0.85], [1, 0, "inQuad"]] } },
+    "ring": {
+      "type": "shape.ring",
+      "radius": { "from": 0.37, "to": 0.11, "start": 0.05, "end": 0.72, "ease": "outCubic" },
+      "width": 0.022,
+      "softness": 0.012
+    },
+    "ringCol": { "type": "color.fill", "in": "ring", "color": "$goldColor" },
+    "ringFade": { "type": "color.opacity", "in": "ringCol", "opacity": { "keys": [[0, 0], [0.2, 0.8], [0.7, 0.45], [0.88, 0]] } },
+    "merged": { "type": "composite.layers", "in1": "motes", "in2": "ringFade", "in3": "crossFade", "mode": "add" },
+    "glowed": { "type": "filter.glow", "in": "merged", "radiusPx": 10, "strength": "$glow", "color": "$healColor", "mode": "behind" },
+    "mapped": { "type": "color.tonemap", "in": "glowed", "mode": "aces", "exposure": 0.98 },
+    "endFade": { "type": "color.opacity", "in": "mapped", "opacity": { "keys": [[0, 1], [0.85, 0.95], [1, 0]] } },
+    "out": { "type": "output.spritesheet", "in": "endFade" },
+    "preview": { "type": "output.gif", "in": "endFade", "scale": 2 }
+  }
+}

@@ -4,8 +4,9 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { evaluateVisualScore, extractFrameHitbox, parseColor, type CompiledGraph, type FrameHitbox, type JsonObject, type JsonValue, type VisualScoreResult } from "@fxgraph/core";
 import { RECOLOR_THEMES, RECOLOR_THEME_LABELS, collectMutableParams, proposeQuickFixes, setGraphParamValue } from "@fxgraph/core/edit";
-import { Button, Icon, Switch } from "../aizome/components";
+import { Button, Icon, Select, Switch } from "../aizome/components";
 import { buildModel, type ParamView } from "../model/graph";
+import { readGradient, toPairs } from "../model/gradient";
 import { DEFAULT_NORMAL_LIGHT, shadeNormalMapImage } from "../model/normalLight";
 import {
   addParamOp,
@@ -25,6 +26,7 @@ import { extractGraphPalette, type PaletteSwatch } from "../model/palette";
 import { registryFor } from "../model/parts";
 import { formatUvArray, samplePixel, type ProbeSample } from "../model/probe";
 import { cssColor, decimalsOf, formatNumber, parseNumber, round4, sliderStep } from "../model/values";
+import { SFX_PRESETS, decodeAudioFile, playAudioBuffer, playProceduralSfx, type SfxPreset } from "../preview/audio";
 import { PreviewEngine } from "../preview/engine";
 import {
   AnchorOverlay,
@@ -50,6 +52,7 @@ import { EMPTY_DRAFT, ParamForm, type ParamDraft } from "./ParamForm";
 import { LayerSwitch, RefOverlay, RefToggle } from "./RefOverlay";
 import { useDoc, useEditor, usePreviewVersion, useSession, useUi, type Background, type GridOverlay, type VisionMode } from "./state";
 import { TimelinePanel } from "./TimelinePanel";
+import { AiReviewPopover, ComposeModal, EngineExportModal, StyleMutatePopover } from "./Wave18Tools";
 
 const BACKGROUNDS: { value: Background; label: string }[] = [
   { value: "dark", label: "暗" },
@@ -201,7 +204,7 @@ function VariantMatrixView({
 /** インゲーム風クリック／ドラッグ試射（Playtest）ステージ（UI 専用・ファイルに一切書かない）。 */
 function PlaytestStage({ visionFilter }: { visionFilter: string | undefined }): ReactNode {
   const { engine } = useEditor();
-  const { layerView } = useUi();
+  const { layerView, sfxPreset, audioClip, screenShake } = useUi();
   const { model } = useSession();
   const previewVersion = usePreviewVersion();
   const info = engine.info;
@@ -213,6 +216,7 @@ function PlaytestStage({ visionFilter }: { visionFilter: string | undefined }): 
   const [recentEvents, setRecentEvents] = useState<{ id: number; name: string; x: number; y: number }[]>([]);
   const draggingRef = useRef(false);
   const lastDragSpawnRef = useRef(0);
+  const shakeUntilRef = useRef(0);
   const nextIdRef = useRef(1);
   const instancesRef = useRef<{ id: number; x: number; y: number; startMs: number; fired: Set<number> }[]>([]);
 
@@ -249,11 +253,18 @@ function PlaytestStage({ visionFilter }: { visionFilter: string | undefined }): 
     return { ends, totalMs: Math.max(1, acc) };
   }, [info, model.canvas.frameDurations]);
 
+  const fireFeedback = (): void => {
+    if (audioClip) playAudioBuffer(audioClip.buffer);
+    else if (sfxPreset !== "off") playProceduralSfx(sfxPreset);
+    if (screenShake) shakeUntilRef.current = performance.now() + 180;
+  };
+
   const spawnAt = (x: number, y: number): void => {
     const id = nextIdRef.current++;
     instancesRef.current.push({ id, x, y, startMs: performance.now(), fired: new Set() });
     if (instancesRef.current.length > 32) instancesRef.current.shift();
     setActiveCount(instancesRef.current.length);
+    if (model.events.length === 0) fireFeedback();
   };
 
   // 初回表示時に中央へ 1 発試し撃ちを出す。
@@ -314,6 +325,14 @@ function PlaytestStage({ visionFilter }: { visionFilter: string | undefined }): 
           const alive: typeof instancesRef.current = [];
           const popped: { id: number; name: string; x: number; y: number }[] = [];
 
+          ctx.save();
+          if (screenShake && now < shakeUntilRef.current) {
+            const rem = (shakeUntilRef.current - now) / 180;
+            const amp = 7 * rem;
+            const sx = Math.sin(now * 0.085) * amp;
+            const sy = Math.cos(now * 0.115) * amp;
+            ctx.translate(sx, sy);
+          }
           ctx.imageSmoothingEnabled = false;
           ctx.globalCompositeOperation = additive ? "lighter" : "source-over";
           for (const inst of instancesRef.current) {
@@ -334,10 +353,14 @@ function PlaytestStage({ visionFilter }: { visionFilter: string | undefined }): 
             const evNames = eventsByFrame.get(frameIdx);
             if (evNames && !inst.fired.has(frameIdx)) {
               inst.fired.add(frameIdx);
+              if (audioClip) playAudioBuffer(audioClip.buffer);
+              else if (sfxPreset !== "off") playProceduralSfx(sfxPreset);
+              if (screenShake) shakeUntilRef.current = now + 180;
               for (const name of evNames) popped.push({ id: inst.id * 100 + frameIdx, name, x: inst.x, y: inst.y });
             }
             alive.push(inst);
           }
+          ctx.restore();
           if (alive.length !== instancesRef.current.length) {
             instancesRef.current = alive;
             setActiveCount(alive.length);
@@ -351,7 +374,7 @@ function PlaytestStage({ visionFilter }: { visionFilter: string | undefined }): 
     };
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [backdrop, additive, burstScale, frameCanvases, frameTimeline, info, model.events]);
+  }, [backdrop, additive, burstScale, frameCanvases, frameTimeline, info, model.events, audioClip, sfxPreset, screenShake]);
 
   useEffect(() => {
     if (recentEvents.length === 0) return;
@@ -464,12 +487,15 @@ function PaletteBar({
   const { ui } = useEditor();
   const { playtest, seamCheck, tileCheck } = useUi();
   const doc = useDoc();
-  const { model, editable, edit } = useSession();
+  const { model, editable, edit, transport } = useSession();
   const [copiedHex, setCopiedHex] = useState<string | null>(null);
   const [selectedTheme, setSelectedTheme] = useState<string>("fire");
   const recolorLayer = useLayer();
+  const styleLayer = useLayer();
+  const aiReviewLayer = useLayer();
   const scoreLayer = useLayer();
   const [evolveOpen, setEvolveOpen] = useState(false);
+  const [composeOpen, setComposeOpen] = useState(false);
 
   const hasColorParams = useMemo(() => model.params.some((p) => p.type === "color"), [model.params]);
   const hasMutableParams = useMemo(() => (model.json ? collectMutableParams(model.json).length > 0 : false), [model.json]);
@@ -646,6 +672,56 @@ function PaletteBar({
                 </Button>
               </div>
             </div>
+          </Layer>
+        )}
+        {editable && (
+          <span ref={styleLayer.setAnchor}>
+            <button
+              type="button"
+              className={`fx-tl__pill${styleLayer.open ? " fx-tl__pill--active" : ""}`}
+              data-testid="style-mutate-toggle"
+              aria-haspopup="dialog"
+              aria-expanded={styleLayer.open}
+              title="画風チェンジャー：ドット絵・アニメ・油彩・ホロ・インク調へワンクリック変換"
+              onClick={() => styleLayer.setOpen(!styleLayer.open)}
+            >
+              画風
+            </button>
+          </span>
+        )}
+        {styleLayer.open && (
+          <Layer anchor={styleLayer.anchor} align="end" onClose={() => styleLayer.setOpen(false)}>
+            <StyleMutatePopover onClose={() => styleLayer.setOpen(false)} />
+          </Layer>
+        )}
+        {editable && transport.presetText && (
+          <button
+            type="button"
+            className={`fx-tl__pill${composeOpen ? " fx-tl__pill--active" : ""}`}
+            data-testid="compose-toggle"
+            title="プリセットや別エフェクトをレイヤー合成（1 Undo）"
+            onClick={() => setComposeOpen(true)}
+          >
+            合成
+          </button>
+        )}
+        {composeOpen && <ComposeModal onClose={() => setComposeOpen(false)} />}
+        <span ref={aiReviewLayer.setAnchor}>
+          <button
+            type="button"
+            className={`fx-tl__pill${aiReviewLayer.open ? " fx-tl__pill--active" : ""}`}
+            data-testid="ai-review-toggle"
+            aria-haspopup="dialog"
+            aria-expanded={aiReviewLayer.open}
+            title="現在のフレーム・params・スコア・リントを構造化して AI 修正指示をコピー"
+            onClick={() => aiReviewLayer.setOpen(!aiReviewLayer.open)}
+          >
+            AI指示
+          </button>
+        </span>
+        {aiReviewLayer.open && (
+          <Layer anchor={aiReviewLayer.anchor} align="end" onClose={() => aiReviewLayer.setOpen(false)}>
+            <AiReviewPopover score={score} onClose={() => aiReviewLayer.setOpen(false)} />
           </Layer>
         )}
         {score && (
@@ -1103,6 +1179,11 @@ function PreviewStage(): ReactNode {
     tileCheck,
     selection,
     timeline,
+    playing,
+    sfxPreset,
+    audioClip,
+    screenShake,
+    hitstop,
   } = useUi();
   const { model, transport } = useSession();
   const paletteSwatches = useMemo(() => extractGraphPalette(model), [model]);
@@ -1142,9 +1223,13 @@ function PreviewStage(): ReactNode {
   const [wipeX, setWipeX] = useState(0.5);
   const [exporting, setExporting] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [engineExportOpen, setEngineExportOpen] = useState(false);
+  const [shakePx, setShakePx] = useState<readonly [number, number]>([0, 0]);
+  const [audioError, setAudioError] = useState<string | null>(null);
   const zoomMenu = useLayer();
   const exportMenu = useLayer();
   const visionMenu = useLayer();
+  const feelMenu = useLayer();
   // 粒の補助線（SPEC 14.4）。出力につながる、補助線を出せるノードの全部。
   const guides = useGuideView(null);
   // 補助線の読み方と知らせは、プレビューのすぐ下に出す。その分、絵を出す所が低くなるので、
@@ -1178,6 +1263,43 @@ function PreviewStage(): ReactNode {
     setSnapshotA(null);
     setAbMode("off");
   }, [doc.path]);
+
+  // ヒットストップ判定用のイベントフレーム集合を UiStore へ同期（UI 専用）。
+  useEffect(() => {
+    ui.setEventFrames(model.events.map((e) => e.frame));
+  }, [model.events, ui]);
+
+  // 手触りプレイテスト：再生中にイベントフレーム（なければ f0）を通過した瞬間に SE と画面揺れを発火する（UI 専用）。
+  useEffect(() => {
+    if (!playing) {
+      setShakePx([0, 0]);
+      return;
+    }
+    const triggerFrames = model.events.length > 0 ? model.events.map((e) => e.frame) : [0];
+    if (!triggerFrames.includes(frame)) return;
+    if (audioClip) playAudioBuffer(audioClip.buffer);
+    else if (sfxPreset !== "off") playProceduralSfx(sfxPreset);
+    if (!screenShake) return;
+    let raf = 0;
+    const start = performance.now();
+    const duration = 180;
+    const stepShake = (): void => {
+      const elapsed = performance.now() - start;
+      if (elapsed >= duration) {
+        setShakePx([0, 0]);
+        return;
+      }
+      const rem = 1 - elapsed / duration;
+      const amp = 6 * rem;
+      setShakePx([Math.round(Math.sin(elapsed * 0.09) * amp), Math.round(Math.cos(elapsed * 0.13) * amp)]);
+      raf = requestAnimationFrame(stepShake);
+    };
+    raf = requestAnimationFrame(stepShake);
+    return () => {
+      cancelAnimationFrame(raf);
+      setShakePx([0, 0]);
+    };
+  }, [playing, frame, model.events, audioClip, sfxPreset, screenShake]);
 
   useEffect(() => {
     if (!copiedKind) return;
@@ -1576,9 +1698,27 @@ function PreviewStage(): ReactNode {
                   </button>
                 </>
               )}
+              {transport.exportEngine && (
+                <>
+                  <span className="fx-menu__rule" />
+                  <button
+                    type="button"
+                    className="fx-menu__item"
+                    role="menuitem"
+                    data-testid="export-engine-open"
+                    onClick={() => {
+                      exportMenu.setOpen(false);
+                      setEngineExportOpen(true);
+                    }}
+                  >
+                    ゲームエンジン書き出し…
+                  </button>
+                </>
+              )}
             </div>
           </Layer>
         )}
+        {engineExportOpen && <EngineExportModal onClose={() => setEngineExportOpen(false)} />}
         <div className="fx-segment" role="group" aria-label="背景">
           {BACKGROUNDS.map((item) => (
             <button key={item.value} type="button" aria-pressed={background === item.value} onClick={() => ui.set({ background: item.value })}>
@@ -1643,7 +1783,12 @@ function PreviewStage(): ReactNode {
           <div
             ref={frameRef}
             className={`fx-view__frame${probe || normalLight ? " fx-view__frame--probe" : ""}`}
-            style={{ width: width * scale, height: height * scale, ...(visionFilter ? { filter: visionFilter } : {}) }}
+            style={{
+              width: width * scale,
+              height: height * scale,
+              ...(visionFilter ? { filter: visionFilter } : {}),
+              ...(shakePx[0] !== 0 || shakePx[1] !== 0 ? { transform: `translate(${shakePx[0]}px, ${shakePx[1]}px)` } : {}),
+            }}
             onMouseMove={
               probe
                 ? (event) => {
@@ -1951,6 +2096,108 @@ function PreviewStage(): ReactNode {
         <div className="fx-transport__buttons">
           <TransportButtons />
           <SpeedButton />
+          <span ref={feelMenu.setAnchor}>
+            <Button
+              variant={sfxPreset !== "off" || audioClip !== null || screenShake || hitstop ? "secondary" : "ghost"}
+              size="sm"
+              className={sfxPreset !== "off" || audioClip !== null || screenShake || hitstop ? "fx-ref-active" : undefined}
+              data-testid="feel-toggle"
+              aria-haspopup="dialog"
+              aria-expanded={feelMenu.open}
+              title="SE・画面揺れ・ヒットストップ連動の手触り確認（UI 専用・ファイル非変更）"
+              onClick={() => feelMenu.setOpen(!feelMenu.open)}
+            >
+              手触り
+            </Button>
+          </span>
+          {feelMenu.open && (
+            <Layer anchor={feelMenu.anchor} align="start" onClose={() => feelMenu.setOpen(false)}>
+              <div className="fx-pop fx-feel-pop" role="dialog" aria-label="手触りプレイテスト設定" data-testid="feel-popover">
+                <h3 className="fx-pop__title">手触り確認（SE・揺れ・ヒットストップ）</h3>
+                <p className="fx-caption">再生中や試射時のイベント／発火タイミングに連動します（.fx.json には書きません）。</p>
+                <div className="fx-feel__row">
+                  <select
+                    className="fx-inline-select"
+                    data-testid="feel-sfx-select"
+                    aria-label="プロシージャル SE"
+                    value={sfxPreset}
+                    onChange={(e) => {
+                      const next = e.target.value as SfxPreset;
+                      ui.set({ sfxPreset: next });
+                      if (next !== "off") playProceduralSfx(next);
+                    }}
+                  >
+                    {SFX_PRESETS.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.label}
+                      </option>
+                    ))}
+                  </select>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    data-testid="feel-sfx-test"
+                    disabled={sfxPreset === "off" && audioClip === null}
+                    onClick={() => {
+                      if (audioClip) playAudioBuffer(audioClip.buffer);
+                      else playProceduralSfx(sfxPreset);
+                    }}
+                  >
+                    試聴
+                  </Button>
+                </div>
+                <div className="fx-feel__wav">
+                  <label className="fx-feel__file-btn">
+                    <span>WAV / 音声を読込</span>
+                    <input
+                      type="file"
+                      accept="audio/*"
+                      data-testid="feel-wav-input"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = "";
+                        if (!file) return;
+                        setAudioError(null);
+                        void decodeAudioFile(file).then(
+                          (clip) => {
+                            ui.set({ audioClip: clip, timeline: true });
+                            playAudioBuffer(clip.buffer);
+                          },
+                          (err: unknown) => setAudioError(err instanceof Error ? err.message : String(err)),
+                        );
+                      }}
+                    />
+                  </label>
+                  {audioClip && (
+                    <span className="fx-feel__clip fx-mono">
+                      {audioClip.name}
+                      <button
+                        type="button"
+                        className="fx-probe-pin"
+                        data-testid="feel-wav-clear"
+                        onClick={() => ui.set({ audioClip: null })}
+                      >
+                        ×
+                      </button>
+                    </span>
+                  )}
+                </div>
+                {audioError && <p className="fx-caption fx-text-danger">{audioError}</p>}
+                <div className="fx-feel__switches">
+                  <Switch
+                    label="画面揺れ（イベント／発火時）"
+                    checked={screenShake}
+                    onChange={(checked) => ui.set({ screenShake: checked })}
+                  />
+                  <Switch
+                    label="ヒットストップ（イベントで 2.5× 溜め）"
+                    checked={hitstop}
+                    onChange={(checked) => ui.set({ hitstop: checked })}
+                  />
+                </div>
+              </div>
+            </Layer>
+          )}
         </div>
         <span className="fx-transport__count" data-testid="frame-count">
           {frameCount(frame, frames)}
@@ -2291,6 +2538,12 @@ function isReferenced(json: JsonObject, name: string): boolean {
 /** 調整値の今の値を、短い文字にする。 */
 export function paramValueText(param: ParamView): string {
   const { value } = param;
+  if (param.type === "gradient" && Array.isArray(value)) {
+    const { stops } = readGradient(value);
+    const colors = stops.map((s) => (typeof s.color === "string" ? s.color : "")).filter(Boolean);
+    if (colors.length >= 2) return `${colors[0]} → ${colors[colors.length - 1]} (${colors.length}色)`;
+    return `${stops.length}色`;
+  }
   if (typeof value === "number") return formatNumber(value, param.type === "int" ? 0 : 2);
   if (typeof value === "boolean") return value ? "オン" : "オフ";
   if (Array.isArray(value)) return value.join(", ");
@@ -2337,8 +2590,11 @@ function ParamRow({ param, used }: { param: ParamView; used: readonly string[] }
     name: param.name,
     label: param.label ?? "",
     type: param.type,
+    value: typeof param.value === "number" || typeof param.value === "string" ? String(param.value) : EMPTY_DRAFT.value,
     min: param.min === undefined ? "" : String(param.min),
     max: param.max === undefined ? "" : String(param.max),
+    options: param.options ? param.options.join(", ") : EMPTY_DRAFT.options,
+    gradient: param.type === "gradient" ? JSON.stringify(param.value) : EMPTY_DRAFT.gradient,
   };
 
   return (
@@ -2472,6 +2728,93 @@ function ParamControl({ param, label, id, disabled, onChange }: { param: ParamVi
         <CommitField id={id} aria-label={`${label}の X`} value={String(x)} disabled={disabled} onCommit={commit(0)} />
         <span className="fx-axis">Y</span>
         <CommitField aria-label={`${label}の Y`} value={String(y)} disabled={disabled} onCommit={commit(1)} />
+      </div>
+    );
+  }
+  if (param.type === "enum" && typeof value === "string") {
+    const opts = param.options && param.options.length > 0 ? param.options : [value];
+    const options = opts.includes(value) ? opts : [value, ...opts];
+    return (
+      <Select
+        id={id}
+        size="sm"
+        aria-label={label}
+        options={options}
+        value={value}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.value)}
+      />
+    );
+  }
+  if (param.type === "gradient" && Array.isArray(value)) {
+    const { paired, stops } = readGradient(value);
+    const cssStops = stops
+      .map((s, idx) => {
+        const pos = typeof s.pos === "number" ? s.pos : stops.length <= 1 ? 0 : idx / (stops.length - 1);
+        const col = typeof s.color === "string" ? cssColor(s.color) ?? "#ffffff" : "#ffffff";
+        return `${col} ${(pos * 100).toFixed(1)}%`;
+      })
+      .join(", ");
+    const setStopColor = (idx: number, nextColor: string): void => {
+      if (paired) {
+        const pairs = toPairs(stops);
+        onChange(pairs.map((p, i) => (i === idx ? [p[0]!, nextColor] : p)));
+      } else {
+        onChange(stops.map((s, i) => (i === idx ? nextColor : s.color)));
+      }
+    };
+    const addStop = (): void => {
+      const last = stops[stops.length - 1];
+      const lastColor = typeof last?.color === "string" ? last.color : "#ffffff";
+      if (paired) {
+        const pairs = toPairs(stops);
+        onChange([...pairs.slice(0, -1), [0.5, lastColor], pairs[pairs.length - 1]!]);
+      } else {
+        onChange([...stops.map((s) => s.color), lastColor]);
+      }
+    };
+    const removeStopAt = (idx: number): void => {
+      if (stops.length <= 2) return;
+      if (paired) {
+        const pairs = toPairs(stops);
+        onChange(pairs.filter((_, i) => i !== idx));
+      } else {
+        onChange(stops.filter((_, i) => i !== idx).map((s) => s.color));
+      }
+    };
+    return (
+      <div className="fx-grad-param" data-testid={`param-gradient-${param.name}`}>
+        <div className="fx-grad-param__bar fx-checker">
+          <span style={{ background: `linear-gradient(90deg, ${cssStops})` }} />
+        </div>
+        <div className="fx-grad-param__stops">
+          {stops.map((s, idx) => {
+            const hex = typeof s.color === "string" ? s.color : "#ffffff";
+            return (
+              <div key={idx} className="fx-row">
+                <ColorSwatch color={hex} label={`${label} ${idx + 1}番目の色`} small disabled={disabled} onChange={(c) => setStopColor(idx, c)} />
+                <CommitField
+                  fieldClassName="fx-w104"
+                  aria-label={`${label} ${idx + 1}番目のコード`}
+                  value={hex}
+                  disabled={disabled}
+                  spellCheck={false}
+                  onCommit={(text) => {
+                    if (!parseColor(text.trim())) return false;
+                    setStopColor(idx, text.trim());
+                    return true;
+                  }}
+                />
+                {stops.length > 2 && (
+                  <Button variant="ghost" size="sm" iconStart="x" aria-label={`${idx + 1}番目の色を削除`} disabled={disabled} onClick={() => removeStopAt(idx)} />
+                )}
+              </div>
+            );
+          })}
+          <Button variant="ghost" size="sm" iconStart="plus" disabled={disabled} onClick={addStop}>
+            色を追加
+          </Button>
+        </div>
       </div>
     );
   }

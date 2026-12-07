@@ -34,8 +34,8 @@ const NAME = /^[a-z][a-zA-Z0-9_]*$/;
 const VARIANT_NAME = /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/;
 const TOP_ORDER = ["version", "description", "canvas", "params", "variants", "events", "clips", "parts", "nodes", "groups", "layout"];
 const CANVAS_ORDER = ["size", "frames", "fps", "loop", "anchor", "frameDurations"];
-const PARAM_ORDER = ["type", "value", "min", "max", "label"];
-const PART_ORDER = ["label", "comment", "inputs", "params", "nodes", "out", "groups", "layout"];
+const PARAM_ORDER = ["type", "value", "min", "max", "options", "label"];
+const PART_ORDER = ["label", "comment", "inputs", "params", "nodes", "out", "outputs", "groups", "layout"];
 /** 部品を使うノードの種類の、先頭（SPEC 2.6）。 */
 const PART_PREFIX = "part.";
 /** 部品の入力と調整値に、使えない名前。部品を使うノードのキーと、ぶつかる（SPEC 2.6）。 */
@@ -196,11 +196,12 @@ export function connectInput(text: string, registry: Registry, nodeId: string, i
   if (sourceId === null) return setMember(text, node, nodeKeyOrder(def), input, undefined);
   // 部品の入力は、つなぐ元にしかならない。循環にはならない。
   if (reservedIds(text, scope).includes(sourceId)) return setMember(text, node, nodeKeyOrder(def), input, sourceId);
-  const source = nodeMember(text, sourceId, scope).value;
+  const baseSourceId = sourceId.includes(".") ? sourceId.slice(0, sourceId.indexOf(".")) : sourceId;
+  const source = nodeMember(text, baseSourceId, scope).value;
   if (isOutputType(stringAt(text, findMember(source, "type")?.value))) {
     throw new EditError("E_EDIT_TARGET", `"${sourceId}" は出力ノードなので、ほかのノードの入力にはつなげません。`);
   }
-  if (dependsOn(text, registry, sourceId, nodeId, scope)) {
+  if (dependsOn(text, registry, baseSourceId, nodeId, scope)) {
     throw new EditError("E_EDIT_CYCLE", `"${sourceId}" を "${nodeId}" の ${input} につなぐと、循環になります。`);
   }
   return setMember(text, node, nodeKeyOrder(def), input, sourceId);
@@ -234,8 +235,11 @@ export interface AddNodeOptions {
 export function addNode(text: string, registry: Registry, type: string, options: AddNodeOptions = {}, scope?: EditScope): { text: string; id: string } {
   const def = registry.get(type);
   if (!def) throw new EditError("E_EDIT_TARGET", `"${type}" という種類のノードはありません。`);
-  if (scope?.part !== undefined && (isOutputType(type) || type.startsWith(PART_PREFIX))) {
-    throw new EditError("E_EDIT_TARGET", "部品の中に、出力ノードと、部品を使うノードは置けません。");
+  if (scope?.part !== undefined && isOutputType(type)) {
+    throw new EditError("E_EDIT_TARGET", "部品の中に、出力ノードは置けません。");
+  }
+  if (scope?.part !== undefined && type === `${PART_PREFIX}${scope.part}`) {
+    throw new EditError("E_EDIT_CYCLE", `部品 "${scope.part}" の中に自分自身は置けません。`);
   }
   const all = nodes(text, scope);
   const reserved = reservedIds(text, scope);
@@ -486,10 +490,11 @@ export interface GraphParamMeta {
   label?: string;
   min?: number;
   max?: number;
+  options?: string[];
 }
 
 /**
- * params の label、min、max を書く。meta にないキーは消す。
+ * params の label、min、max、options を書く。meta にないキーは消す。
  * 値だけの短い書き方に設定を足すときは、type と value を持つ長い書き方に直す（型は値から決まる。SPEC 2.3）。
  */
 export function setGraphParamMeta(text: string, name: string, meta: GraphParamMeta): string {
@@ -497,7 +502,7 @@ export function setGraphParamMeta(text: string, name: string, meta: GraphParamMe
 }
 
 function setParamMeta(text: string, find: (text: string) => CstMember, meta: GraphParamMeta): string {
-  const keys = ["min", "max", "label"] as const;
+  const keys = ["min", "max", "options", "label"] as const;
   const member = find(text);
   if (member.value.kind !== "object") {
     if (keys.every((key) => meta[key] === undefined)) return text;

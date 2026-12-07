@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "description": "Wave 18 グラフ言語拡張のサンプル。enum / gradient 型の params、ネストした部品（parts）、複数出力（outputs: front / back）を組み合わせた魔法結界。",
+  "canvas": { "size": [128, 128], "frames": 12, "fps": 20, "loop": true },
+  "params": {
+    "blendMode": { "type": "enum", "value": "add", "options": ["add", "screen", "normal"], "label": "合成モード" },
+    "palette": {
+      "type": "gradient",
+      "value": [[0, "#00000000"], [0.3, "#5a2dff"], [0.72, "#d86bff"], [1, "#ffffff"]],
+      "label": "魔力カラー"
+    },
+    "accent": { "type": "color", "value": "#6be8ff", "label": "紋章色" }
+  },
+  "parts": {
+    "glyph": {
+      "label": "魔方陣コア",
+      "params": {
+        "points": { "type": "int", "value": 6, "min": 3, "max": 12, "label": "頂点数" }
+      },
+      "nodes": {
+        "star": { "type": "shape.star", "points": "$points", "outerRadius": 0.25, "innerRadius": 0.11, "rotation": { "from": 0, "to": 60 }, "softness": 0.045 },
+        "tint": { "type": "color.ramp", "in": "star", "stops": "$palette" }
+      },
+      "out": "tint"
+    },
+    "auraLayers": {
+      "label": "前後2層オーラ",
+      "params": {
+        "ringRadius": { "type": "number", "value": 0.34, "min": 0.15, "max": 0.42, "label": "リング半径" }
+      },
+      "nodes": {
+        "core": { "type": "part.glyph", "points": 6 },
+        "ring": { "type": "shape.ring", "radius": "$ringRadius", "width": 0.04, "softness": 0.012 },
+        "ringCol": { "type": "color.fill", "in": "ring", "color": "$accent" },
+        "backHalo": { "type": "filter.glow", "in": "ringCol", "radiusPx": 10, "strength": 0.85, "color": "$accent", "mode": "behind" },
+        "frontSigil": { "type": "composite.blend", "a": "core", "b": "ringCol", "mode": "$blendMode", "opacity": 0.75 }
+      },
+      "outputs": {
+        "front": "frontSigil",
+        "back": "backHalo"
+      }
+    }
+  },
+  "nodes": {
+    "sigil": { "type": "part.auraLayers", "ringRadius": 0.33 },
+    "out": { "type": "output.spritesheet", "in": "sigil.front", "back": "sigil.back" }
+  }
+}

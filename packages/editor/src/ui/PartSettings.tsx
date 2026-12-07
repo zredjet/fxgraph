@@ -164,11 +164,13 @@ function PartParamRow({ part, param, used }: { part: PartView; param: ParamView;
     label: param.label ?? "",
     type: param.type,
     value: typeof param.value === "number" || typeof param.value === "string" ? String(param.value) : "",
-    x: Array.isArray(param.value) ? String(param.value[0]) : "0.5",
-    y: Array.isArray(param.value) ? String(param.value[1]) : "0.5",
+    x: Array.isArray(param.value) && param.type === "vec2" ? String(param.value[0]) : "0.5",
+    y: Array.isArray(param.value) && param.type === "vec2" ? String(param.value[1]) : "0.5",
     on: param.value === true,
     min: param.min === undefined ? "" : String(param.min),
     max: param.max === undefined ? "" : String(param.max),
+    options: param.options ? param.options.join(", ") : EMPTY_DRAFT.options,
+    gradient: param.type === "gradient" ? JSON.stringify(param.value) : EMPTY_DRAFT.gradient,
   };
   return (
     <div className="fx-psec__item" data-part-param={param.name}>

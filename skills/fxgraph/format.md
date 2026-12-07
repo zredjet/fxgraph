@@ -30,6 +30,7 @@
 | `canvas` | `size` は `[幅, 高さ]`（px、各 1〜2048）。`frames` はフレーム数（1〜256）。`fps` は再生速度（既定 24）。`loop` はループ素材なら `true`。`anchor` は配置の基準点 `[x, y]`（各 0〜1、省略時 `[0.5, 0.5]`、足元基準なら `[0.5, 0.85]` など）。`frameDurations` は各フレームの表示倍率（長さ `frames` の正の数値配列。ヒットストップ等に使う。任意） |
 | `params` | 人間が後から調整する値。ノードから `"$名前"` で参照する |
 | `variants` | グラフ内の名前付きバリアント（`{ "ice": { "color": "#45d4ff" } }`）。`--all-variants` やエディタのバリアント切替・`audit` で使われる。任意 |
+| `clips` | マルチクリップ区間（`[{ "name": "intro", "from": 0, "to": 3 }, { "name": "loop", "from": 4, "to": 11, "loop": true }]`）。全書き出し形式・`--codegen`・エディタに反映される。任意 |
 | `events` | フレームイベントの配列（`[{ "frame": 4, "name": "hit", "comment": "ヒット判定" }]`）。全書き出し形式・`--codegen`・コンタクトシート `--show-events`・エディタに反映される。任意 |
 | `parts` | 部品。同じ形のノードの並びを、1 つにまとめて、何回も使う（「parts（部品）」の節）。任意 |
 | `nodes` | ノード ID をキーにしたノードの一覧 |
@@ -67,7 +68,7 @@
 | `color` | `#rgb`、`#rgba`、`#rrggbb`、`#rrggbbaa` か、色の式 | `"#ffb347"`、`"#00000000"`（透明）、`"darken($color, 0.4)"` |
 | `enum` | 選択肢の文字列 | `"add"` |
 | `gradient` | 色の配列か、`[位置, 色]` の配列 | 下 |
-| `file` | 画像のパス | `"sprites/hero.png"` |
+| `file` | 画像のパス（PNG / APNG / GIF / WebP。アニメーション画像は横並びストリップへ自動展開） | `"sprites/hero.png"`、`"assets/spinner.gif"` |
 | 入力 | 接続元のノード ID | `"ring"` |
 
 色の名前（`"white"`、`"transparent"`）は書けない。
@@ -89,12 +90,14 @@
   "power": 1.0,
   "color": { "type": "color", "value": "#ffb347", "label": "色" },
   "size": { "type": "number", "value": 0.36, "min": 0.1, "max": 0.45, "label": "大きさ" },
-  "count": { "type": "int", "value": 8, "min": 3, "max": 16, "label": "数" }
+  "count": { "type": "int", "value": 8, "min": 3, "max": 16, "label": "数" },
+  "blendMode": { "type": "enum", "value": "add", "options": ["normal", "add", "screen"], "label": "合成" },
+  "palette": { "type": "gradient", "value": ["#00000000", "#ff6a20", "#fff4c0"], "label": "配色" }
 }
 ```
 
-- 短い書き方（値だけ）と、長い書き方（`type` と `value` が必須。`min`、`max`、`label` は任意）がある。人間が触る値は、長い書き方にして `label`、`min`、`max` を付ける。
-- 型は `number`、`int`、`bool`、`vec2`、`color`。`int` は長い書き方でだけ書ける。
+- 短い書き方（値だけ）と、長い書き方（`type` と `value` が必須。`min`、`max`、`label` は任意、`enum` では `options` が必須）がある。人間が触る値は、長い書き方にして `label`、`min`、`max` を付ける。
+- 型は `number`、`int`、`bool`、`vec2`、`color`、`enum`、`gradient`。`int`・`enum`・`gradient` は長い書き方で書く。
 - params の値は定数。アニメーションも、式も、色の式も書けない。
 - どのノードからも使われない params は警告になる（`W_UNUSED_PARAM`）。
 
@@ -102,8 +105,8 @@
 
 - 数値を書く場所には `"$名前"` と、それを使った式を書ける（次の節）。`int` の params も数値の場所で使える。
 - 色を書く場所には `"$名前"` と、それを使った色の式を書ける（「色の式」の節）。gradient は、色の 1 つずつに書ける。
-- `int`、`bool` の場所には `"$名前"` だけを書ける。型は一致が必要（`int` の場所に `number` の params は書けない）。
-- `enum` と入力には書けない。
+- `int`、`bool`、`enum`、`gradient` の場所には `"$名前"` だけを書ける。型は一致が必要（`int` の場所に `number` の params は書けない）。`enum` の場合は、`params` の `options` がすべて接続先パラメータの許可値に含まれている必要がある。
+- 入力（接続先ノード ID）には書けない。
 
 ## parts（部品）
 
@@ -142,14 +145,14 @@
 }
 ```
 
-- 部品は `parts` に書く。`nodes`（中のノード）と `out`（出力にする、中のノードの ID）が必須。`params`（部品の調整値）、`inputs`（入力の名前の並び。`["in", "mask"]`）、`label`、`comment` は任意。
+- 部品は `parts` に書く。`nodes`（中のノード）と、出力指定（単一出力の `out` または複数出力の `outputs: { "front": "nodeA", "back": "nodeB" }` のどちらか一方）が必須。`params`（部品の調整値）、`inputs`（入力の名前の並び。`["in", "mask"]`）、`label`、`comment` は任意。
 - 使う側は `"type": "part.<部品の名前>"`。キーは、部品の調整値と、部品の入力（接続元のノード ID）。書かなかった調整値は、部品の `params` に書いた値になる。
 - 部品の調整値に書けるのは、定数、`"$名前"`、時間を使わない式（`"$reach * 0.2"`）。tween、keys、`t` を使う式は書けない。
   動きは、部品の中に、`t` と調整値で書く。時刻をずらすなら `"fract(t + $phase)"`、ループ素材で回すなら `"TAU * (t + $phase)"`。
 - 中のノードの `$名前` は、部品の調整値を先に探し、なければ、グラフの params を探す。グラフの params は、部品の中でも、そのまま使える（上の `$reach`）。
 - 中のノードの入力には、同じ部品の中のノードの ID か、部品の入力の名前を書く。外のノードは、部品の入力を通してつなぐ。
-- 部品を使っているノードの ID をつなぐと、部品の出力につながる（上の `"in1": "orbA"`）。部品の中のノードには、外からつなげない。
-- 部品の中では、部品を使えない。出力ノードも置けない。別のファイルの部品は、読み込めない（`E_PART`）。
+- 単一出力の部品はノード ID をそのままつなぐ（上の `"in1": "orbA"`）。マルチ出力の部品（`outputs` を持つ部品）は `"<部品インスタンスID>.<出力名>"`（例: `"shield.front"`、`"shield.back"`）でつなぐ。出力名にない内部ノードへは外からつなげない。
+- 部品の中から別の部品（`part.<別の部品>`）を入れ子で呼べる（循環呼び出しは `E_CYCLE` でエラー）。出力ノード（`output.*`）は部品内に置けない。別のファイルの部品は、そのままでは読めず `fxgraph part import` で取り込む。
 - 途中を見るときは、`--node orbB`（部品の出力）か、`--node orbB.ball`（中のノード。「使っているノードの ID.中のノードの ID」）。
 - 部品の中の誤りは、`parts.<名前>...` の場所に、1 回だけ出る。使う側に書いた値のときだけ起きる誤りは、そのノード（`nodes.<ID>`）の場所に出る。
 - 使われていない部品は、警告になる（`W_UNUSED_PART`）。
@@ -334,7 +337,7 @@ error E_UNKNOWN_KEY nodes.glow.radius
 | `E_EXPR` | 式、色の式の誤り。何文字目かと、そこに何が要るかが出る |
 | `E_OUTPUT` | 出力ノードがない。同じ種類が 2 つある。`in` がそろっていない |
 | `E_IMAGE` | 画像がない、読めない、パスの形が違う |
-| `E_PART` | 部品の決まりに合わない。`out` がない。部品の中で、部品や出力ノードを使った。入力と、調整値や中のノードが、同じ名前 |
+| `E_PART` | 部品の決まりに合わない。`out`/`outputs` がない、部品内に出力ノードがある、入力と調整値や中のノードが同じ名前など（部品の循環呼び出しは `E_CYCLE`） |
 | `W_RANGE` | 目安の範囲の外。値はそのまま使われる |
 | `W_PARAM_RANGE` | params をスライダーの端（`min`、`max`）にするとエラーになる。`min`、`max` を狭めるか、式を `clamp` で囲む |
 | `W_UNREACHABLE`、`W_UNUSED_PARAM`、`W_UNUSED_PART` | 使われていないノード、params、部品 |

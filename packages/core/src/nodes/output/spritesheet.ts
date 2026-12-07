@@ -7,7 +7,8 @@ export default defineNode({
   inputs: {
     in: { doc: "出力する画像（2 層出力のときは手前の絵）" },
     back: { optional: true, doc: "奥の絵（任意）。キャラクターの後ろに敷く層を同時に書き出すときにつなぐ" },
-    normal: { optional: true, doc: "法線マップ（任意）。filter.normalMap の出力をつなぐと、in と完全に同じトリム矩形・アトラス配置で同期ペア書き出しする" },
+    normal: { optional: true, doc: "法線マップ（任意）。filter.normalMap や shape.primitive3d（normal）の出力をつなぐと、in と完全に同じトリム矩形・アトラス配置で同期ペア書き出しする" },
+    flow: { optional: true, doc: "フローマップ（任意）。sim.fluid（velocity）等の速度場をつなぐと、フリップブック補間用の同期フローマップ（*.flow.png）を書き出す" },
   },
   params: {
     columns: p.int({ default: 0, hardMin: 0, max: 16, doc: "列数。0 は自動（フレーム数の平方根の切り上げ）。フレーム数以上にすると横 1 列、1 にすると縦 1 列" }),
@@ -21,6 +22,7 @@ export default defineNode({
     packer: p.enum({ default: "shelf", options: ["shelf", "maxrects"], doc: "詰め方。shelf は従来の棚詰め、maxrects はトリム時の面積をさらに小さく詰める" }),
     dedupe: p.bool({ default: false, doc: "重複フレームの共有（デデュープ）。内容が完全に一致するフレームをシート上に 1 回だけ配置し、rects で同じ矩形を参照して面積を削減する" }),
     webp: p.bool({ default: false, doc: "WebP も出力。PNG に加えて *.sheet.webp も書き出す（Web 向けの容量削減）" }),
+    opticalFlow: p.bool({ default: false, doc: "フローマップも出力。オプティカルフローを自動推定して *.flow.png を同期書き出しする（ゲーム内 60fps 滑らか補間シェーダ用）" }),
     powerOfTwo: p.bool({ default: false, doc: "2 のべき乗に切り上げる（シートの幅と高さ）。増えた分は右と下の余白になる" }),
   },
   output: true,

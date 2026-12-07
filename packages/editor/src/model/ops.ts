@@ -14,6 +14,7 @@ import {
   applyQuickFixes,
   cleanGraphCst,
   clearLayout,
+  composeGraphs,
   connectInput,
   createPart,
   dissolvePart,
@@ -21,6 +22,7 @@ import {
   importPart,
   inlineGraphParam,
   insertNodeOnEdge,
+  mutateStyleGraphText,
   parametrizeGraph,
   pasteNodes,
   promoteNodeParamToGraphParam,
@@ -54,11 +56,14 @@ import {
   setPartParamValue,
   setVariant,
   type ClipEntryInput,
+  type ComposeOptions,
   type EditScope,
   type EventEntryInput,
   type GraphParamMeta,
   type GroupEntryInput,
   type PasteNodeInput,
+  type StylePresetName,
+  STYLE_PRESETS,
 } from "@fxgraph/core/edit";
 import type { EditOp } from "../sync/document";
 import { registryFor } from "./parts";
@@ -491,5 +496,38 @@ export function parametrizeGraphOp(): EditOp {
   return {
     label: "主要パラメータを $params へ自動昇格",
     apply: (current) => parametrizeGraph(current, registryFor(current)).text,
+  };
+}
+
+// ---- Wave 18: 画風チェンジャー（mutate-style）＆ GUI レイヤー合成（compose） ----
+
+/** 現在のグラフ出力直前に画風変換チェーンを組み込む（1 回の Undo）。 */
+export function mutateStyleOp(style: StylePresetName): EditOp {
+  const def = STYLE_PRESETS[style];
+  return {
+    label: `画風変換「${def.label}」`,
+    apply: (current) => mutateStyleGraphText(current, registryFor(current), style).text,
+  };
+}
+
+/** 現在のグラフと別のグラフ（プリセットまたは同フォルダ別ファイル）をレイヤー合成する（1 回の Undo）。 */
+export function composeGraphOp(
+  currentName: string,
+  otherName: string,
+  otherText: string,
+  options: ComposeOptions & { delay?: number } = {},
+): EditOp {
+  const { delay = 0, ...composeOptions } = options;
+  return {
+    label: `「${otherName}」をレイヤー合成`,
+    apply: (current) =>
+      composeGraphs(
+        [
+          { name: currentName.replace(/\.fx\.json$/, "") || "base", text: current, delay: 0 },
+          { name: otherName.replace(/\.fx\.json$/, "") || "layer", text: otherText, delay },
+        ],
+        registryFor(current),
+        composeOptions,
+      ).text,
   };
 }

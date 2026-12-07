@@ -239,6 +239,16 @@ export interface RenderContext<
    * 渡す値は、新しく作る（`state` の中身を書き換えない。同じフレームを描き直すときに、前の状態からやり直すため）。
    */
   setState(next: S): void;
+  /**
+   * 状態を持つノード（stateful）がフレームをまたいで保持する名前付き補助テクスチャ（sim.fluid の速度・密度場など）。
+   * 最初のフレームでは空。
+   */
+  readonly buffers: Readonly<Record<string, Tex>>;
+  /**
+   * 状態を持つノード（stateful）が次のフレームへ引き継ぐ名前付き補助テクスチャを保存する。
+   * レンダラが参照カウントを管理し、フレームの再描画・巻き戻し時も安全に巻き戻す。
+   */
+  setBuffer(name: string, tex: Tex): void;
   /** file 型のパラメータが指す画像。名前はパラメータ名。 */
   readonly images: { readonly [K in keyof P as P[K] extends FileParam ? K : never]: Tex };
   /**
@@ -401,6 +411,8 @@ export interface NodeDef {
   category: string;
   summary: string;
   inputs: Record<string, InputDef>;
+  /** 複数出力を持つ部品の出力名一覧（通常の組み込みノードでは省略）。 */
+  outputs?: readonly string[];
   params: Record<string, ParamDef>;
   impl: NodeImpl;
   /** 前のフレームに依存するか（SPEC 14.2）。ノード一覧に出す。 */

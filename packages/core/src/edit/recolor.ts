@@ -124,11 +124,14 @@ export function recolorGraphText(
   const rawNodes = isObject(root.nodes) ? root.nodes : {};
 
   const colorParams: { name: string; hex: string; parsed: RgbColor }[] = [];
+  const gradientParams: { name: string; raw: JsonValue[] }[] = [];
   for (const [name, raw] of Object.entries(rawParams)) {
     const val = isObject(raw) ? raw.value : raw;
     if (typeof val === "string") {
       const parsed = parseHexRgba(val);
       if (parsed) colorParams.push({ name, hex: val, parsed });
+    } else if (isObject(raw) && raw.type === "gradient" && Array.isArray(val)) {
+      gradientParams.push({ name, raw: val });
     }
   }
 
@@ -150,6 +153,15 @@ export function recolorGraphText(
   }
 
   const allColorLumas: number[] = colorParams.map((p) => p.parsed.luma);
+  for (const gp of gradientParams) {
+    for (const stop of gp.raw) {
+      const hex = typeof stop === "string" ? stop : Array.isArray(stop) && typeof stop[1] === "string" ? stop[1] : null;
+      if (hex && !hex.startsWith("$")) {
+        const parsed = parseHexRgba(hex);
+        if (parsed) allColorLumas.push(parsed.luma);
+      }
+    }
+  }
   const nodeColorTargets: { nodeId: string; paramName: string; kind: "color" | "gradient"; raw: JsonValue }[] = [];
   for (const [nodeId, rawNode] of Object.entries(rawNodes)) {
     if (!isObject(rawNode) || typeof rawNode.type !== "string") continue;
@@ -188,6 +200,26 @@ export function recolorGraphText(
     const nextHex = mapColorByLuma(cp.parsed, minL, maxL, palette);
     nextText = setGraphParamValue(nextText, cp.name, nextHex);
     changes.push({ target: `params.${cp.name}`, before: cp.hex, after: nextHex });
+  }
+  for (const gp of gradientParams) {
+    const nextStops: JsonValue[] = gp.raw.map((stop) => {
+      if (typeof stop === "string" && !stop.startsWith("$")) {
+        const parsed = parseHexRgba(stop);
+        if (!parsed) return stop;
+        const nextHex = mapColorByLuma(parsed, minL, maxL, palette);
+        changes.push({ target: `params.${gp.name}`, before: stop, after: nextHex });
+        return nextHex;
+      }
+      if (Array.isArray(stop) && stop.length === 2 && typeof stop[1] === "string" && !stop[1].startsWith("$")) {
+        const parsed = parseHexRgba(stop[1]);
+        if (!parsed) return stop;
+        const nextHex = mapColorByLuma(parsed, minL, maxL, palette);
+        changes.push({ target: `params.${gp.name}`, before: stop[1], after: nextHex });
+        return [stop[0]!, nextHex];
+      }
+      return stop;
+    });
+    nextText = setGraphParamValue(nextText, gp.name, nextStops);
   }
   for (const nt of nodeColorTargets) {
     if (nt.kind === "color" && typeof nt.raw === "string") {

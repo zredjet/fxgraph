@@ -25,6 +25,7 @@ export interface ParamView {
   value: JsonValue;
   min?: number;
   max?: number;
+  options?: readonly string[];
   label?: string;
 }
 
@@ -96,6 +97,8 @@ export interface PartView {
   params: ParamView[];
   /** 部品の出力にする、中のノードの ID。書いていなければ null。 */
   out: string | null;
+  /** 部品の複数名前付き出力（outputs）。 */
+  outputs?: Record<string, string>;
   /** 中のノード。 */
   nodes: NodeView[];
   /** 中のノードの、ファイルに書かれた位置。 */
@@ -197,6 +200,7 @@ function readParams(raw: JsonValue | undefined): ParamView[] {
         value: entry.value,
         ...(typeof entry.min === "number" ? { min: entry.min } : {}),
         ...(typeof entry.max === "number" ? { max: entry.max } : {}),
+        ...(Array.isArray(entry.options) ? { options: entry.options.filter((v): v is string => typeof v === "string") } : {}),
         ...(typeof entry.label === "string" ? { label: entry.label } : {}),
       });
     } else {
@@ -207,13 +211,19 @@ function readParams(raw: JsonValue | undefined): ParamView[] {
   return result;
 }
 
-const NO_PARTS: ReadonlyMap<string, NodeDef> = new Map();
-
 function readParts(raw: JsonValue | undefined, defs: ReadonlyMap<string, NodeDef>, nodes: readonly NodeView[]): PartView[] {
   if (!isObject(raw)) return [];
   return Object.entries(raw).flatMap(([name, entry]) => {
     if (!isObject(entry)) return [];
     const rawLabel = typeof entry.label === "string" ? entry.label : "";
+    let outputs: Record<string, string> | undefined;
+    if (isObject(entry.outputs)) {
+      const collected: Record<string, string> = {};
+      for (const [k, v] of Object.entries(entry.outputs)) {
+        if (typeof v === "string") collected[k] = v;
+      }
+      if (Object.keys(collected).length > 0) outputs = collected;
+    }
     return [
       {
         name,
@@ -224,8 +234,9 @@ function readParts(raw: JsonValue | undefined, defs: ReadonlyMap<string, NodeDef
         inputs: Array.isArray(entry.inputs) ? entry.inputs.filter((input): input is string => typeof input === "string") : [],
         params: readParams(entry.params),
         out: typeof entry.out === "string" ? entry.out : null,
-        // 部品の中に、部品は置けない（SPEC 2.6）。中のノードは、ふつうのノード定義だけで読む。
-        nodes: readNodes(entry.nodes, NO_PARTS),
+        ...(outputs ? { outputs } : {}),
+        // Wave 18: 部品ネスト（part.A の中で part.B を参照）に対応。
+        nodes: readNodes(entry.nodes, defs),
         layout: readLayout(entry.layout),
         groups: readGroups(entry.groups),
         uses: nodes.filter((node) => node.part === name).map((node) => node.id),
@@ -340,7 +351,9 @@ export function buildModel(text: string, images: Record<string, ImageEntry> = {}
     image: (path) => {
       const entry = images[path];
       if (entry === undefined) return { error: `画像 "${path}" を読み込んでいます。` };
-      return "key" in entry ? { width: entry.width, height: entry.height } : entry;
+      return "key" in entry
+        ? { width: entry.width, height: entry.height, ...(entry.frames !== undefined ? { frames: entry.frames } : {}) }
+        : entry;
     },
   });
   const json = result.json;
@@ -456,8 +469,10 @@ export function relatedNodeIds(nodes: readonly Pick<NodeView, "id" | "inputs">[]
   const children = new Map<string, string[]>();
   for (const node of nodes) byId.set(node.id, node);
   for (const node of nodes) {
-    for (const source of Object.values(node.inputs)) {
-      if (source === null || !byId.has(source)) continue;
+    for (const rawSource of Object.values(node.inputs)) {
+      if (rawSource === null) continue;
+      const source = rawSource.includes(".") ? rawSource.split(".")[0]! : rawSource;
+      if (!byId.has(source)) continue;
       let list = children.get(source);
       if (!list) {
         list = [];
@@ -472,8 +487,10 @@ export function relatedNodeIds(nodes: readonly Pick<NodeView, "id" | "inputs">[]
     const current = upQueue.pop()!;
     const node = byId.get(current);
     if (!node) continue;
-    for (const source of Object.values(node.inputs)) {
-      if (source === null || !byId.has(source) || selected.has(source) || upstream.has(source)) continue;
+    for (const rawSource of Object.values(node.inputs)) {
+      if (rawSource === null) continue;
+      const source = rawSource.includes(".") ? rawSource.split(".")[0]! : rawSource;
+      if (!byId.has(source) || selected.has(source) || upstream.has(source)) continue;
       upstream.add(source);
       upQueue.push(source);
     }

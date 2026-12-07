@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "description": "sim.fluid のサンプル。2D 流体シミュレーション（Stable Fluids）で熱浮力と渦度閉じ込めにより炎の芯から煙が自然に巻き上がり、終盤で透明へ消える。",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 20, "loop": false },
+  "params": {
+    "buoyancy": { "type": "number", "value": 3.4, "min": 0.2, "max": 6, "label": "熱浮力" },
+    "vorticity": { "type": "number", "value": 4.2, "min": 0, "max": 8, "label": "渦の強さ" },
+    "palette": {
+      "type": "gradient",
+      "value": [[0, "#00000000"], [0.16, "#46354acc"], [0.42, "#cc4418"], [0.72, "#ffaa2b"], [1, "#fff6c8"]],
+      "label": "炎煙グラデーション"
+    }
+  },
+  "nodes": {
+    "emitter": {
+      "type": "shape.circle",
+      "center": ["0.5 + sin(t * 10.0) * 0.05", 0.78],
+      "radius": { "keys": [[0, 0.1], [0.42, 0.12], [0.65, 0.04], [0.72, 0]] },
+      "softness": 0.055
+    },
+    "srcFade": {
+      "type": "color.opacity",
+      "in": "emitter",
+      "opacity": { "keys": [[0, 0.95], [0.55, 0.9], [0.7, 0]] }
+    },
+    "fluid": {
+      "type": "sim.fluid",
+      "source": "srcFade",
+      "buoyancy": "$buoyancy",
+      "vorticity": "$vorticity",
+      "turbulence": 2.4,
+      "turbScale": 4.5,
+      "speed": 0.56,
+      "dissipation": 0.2,
+      "velocityDecay": 0.68,
+      "injection": 1.15,
+      "pressureSteps": 12,
+      "seed": 7
+    },
+    "colored": { "type": "color.ramp", "in": "fluid", "stops": "$palette" },
+    "glow": { "type": "filter.glow", "in": "colored", "radiusPx": 8, "strength": 0.55, "color": "#ff7a22", "mode": "behind" },
+    "fadeOut": { "type": "color.opacity", "in": "glow", "opacity": { "keys": [[0, 1], [0.75, 1], [1, 0, "inQuad"]] } },
+    "out": { "type": "output.spritesheet", "in": "fadeOut" }
+  }
+}

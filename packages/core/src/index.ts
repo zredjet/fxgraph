@@ -54,6 +54,16 @@ export {
   type VisualScoreResult,
 } from "./graph/score";
 export { extractAllHitboxes, extractFrameHitbox, type FrameHitbox } from "./graph/hitbox";
+export { computeOpticalFlowFrames, generateFlowBlendShader, type FlowShaderTarget, type OpticalFlowResult } from "./graph/flow";
+export {
+  SHADER_TARGETS,
+  exportGraphShader,
+  type ShaderExportError,
+  type ShaderExportOutput,
+  type ShaderExportResult,
+  type ShaderTarget,
+  type ShaderUniformMeta,
+} from "./graph/shaderExport";
 export { lintGraphText, type LintIssue, type LintReport, type LintSeverity } from "./graph/lint";
 export {
   formatFrameRanges,
@@ -86,13 +96,15 @@ export type {
   Wrap,
 } from "./nodes/define";
 export { createRegistry, registry } from "./nodes/registry";
-export type { BrowserApi, BrowserResult, EncodedImage, EncodedLayers, OpenOptions, OpenResult } from "./browser-api";
+export type { BrowserApi, BrowserResult, EncodedImage, EncodedLayers, EncodedWebpFrame, OpenOptions, OpenResult } from "./browser-api";
 export type {
   ChangeEvent,
   EditorPartLibraryEntry,
   EditorPartsLibraryResponse,
   EditorPresetSummary,
   EditorPresetsResponse,
+  EngineExportRequest,
+  EngineExportResponse,
   GalleryFileEntry,
   GalleryResponse,
   GraphResponse,

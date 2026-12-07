@@ -33,6 +33,7 @@ import {
   type CompiledInstance,
   type CompiledNode,
   type EaseSpec,
+  type Gradient,
   type GradientStop,
   type Issue,
   type JsonObject,
@@ -49,6 +50,8 @@ export type Registry = ReadonlyMap<string, NodeDef>;
 export interface ImageInfo {
   width: number;
   height: number;
+  /** アニメーション画像（GIF / APNG / WebP）の場合のデコード済みフレーム数。 */
+  frames?: number;
 }
 
 export interface CompileOptions {
@@ -80,16 +83,16 @@ const EVENT_NAME = /^[a-zA-Z][a-zA-Z0-9_.-]*$/;
 const CLIP_NAME = /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/;
 const VARIANT_NAME = /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/;
 const TOP_KEYS = ["version", "description", "canvas", "params", "variants", "events", "clips", "parts", "nodes", "groups", "layout"];
-const PART_KEYS = ["label", "comment", "inputs", "params", "nodes", "out", "groups", "layout"];
+const PART_KEYS = ["label", "comment", "inputs", "params", "nodes", "out", "outputs", "groups", "layout"];
 /** 部品を使うノードの種類の、先頭。`part.<部品の名前>`。 */
 const PART_PREFIX = "part.";
 const CANVAS_KEYS = ["size", "frames", "fps", "loop", "anchor", "frameDurations"];
-const PARAM_KEYS = ["type", "value", "min", "max", "label"];
+const PARAM_KEYS = ["type", "value", "min", "max", "options", "label"];
 const EVENT_KEYS = ["frame", "name", "comment"];
 const CLIP_KEYS = ["name", "from", "to", "loop"];
 const GROUP_KEYS = ["label", "color", "nodes"];
 
-type ConstValue = number | boolean | readonly number[];
+type ConstValue = number | boolean | readonly number[] | string | Gradient;
 
 interface GraphParam {
   type: ParamType;
@@ -97,6 +100,10 @@ interface GraphParam {
   /** GUI のスライダー範囲。number と int だけが持つ。 */
   min?: number;
   max?: number;
+  /** enum の選択肢一覧（type === "enum" のとき必須）。 */
+  options?: readonly string[];
+  /** gradient の元の JSON 表現（部品パラメータ定義への変換用）。 */
+  rawValue?: JsonValue;
 }
 
 /** 式の中で使える、同じノードのパラメータ名。t と名前を使えない場所では null。 */
@@ -129,19 +136,23 @@ interface NodeEntry {
   through?: ReadonlySet<string>;
 }
 
-/** 部品の定義（SPEC 2.6）。 */
+/** 部品の定義（SPEC 2.6 + Wave 18 ネスト・複数出力対応）。 */
 interface PartDef {
   name: string;
   path: string;
-  /** 部品を使うノードを調べるための、仮のノード定義。入力と調整値を持つ。描画には使わない。 */
+  /** 部品を使うノードを調べるための、仮のノード定義。入力・出力・調整値を持つ。描画には使わない。 */
   def: NodeDef;
   /** 調整値と、その既定値。 */
   params: Map<string, GraphParam>;
   inputs: string[];
   /** 中のノード。path は `parts.<名前>.nodes.<ID>`。 */
   nodes: NodeEntry[];
-  /** 出力にする、中のノードの ID。 */
+  /** 主出力にする、中のノードの ID（または子部品の出力参照）。 */
   out: string | null;
+  /** 名前付き出力マップ（出力名 → 中のノード ID）。`outputs` を書いたときに複数出力を持つ。 */
+  outputs: Record<string, string>;
+  /** `outputs` を明示宣言しているか。 */
+  hasNamedOutputs: boolean;
   /** 定義にエラーがなく、使えるか。 */
   usable: boolean;
   /** 定義を、既定値で調べたときに出た問題（コードと場所）。使う側で、同じ問題を重ねて報告しないために覚えておく。 */
@@ -169,11 +180,18 @@ function partParamDef(param: GraphParam, raw: JsonValue, doc: string): ParamDef 
   if (param.type === "number" && typeof value === "number") return { kind: "number", default: value, animatable: false, doc, ...range };
   if (param.type === "int" && typeof value === "number") return { kind: "int", default: value, doc, ...range };
   if (param.type === "bool" && typeof value === "boolean") return { kind: "bool", default: value, doc };
-  if (param.type === "vec2" && typeof value === "object") return { kind: "vec2", default: [value[0] ?? 0, value[1] ?? 0], animatable: false, doc };
+  if (param.type === "vec2" && Array.isArray(value)) return { kind: "vec2", default: [value[0] ?? 0, value[1] ?? 0], animatable: false, doc };
   if (param.type === "color") {
     // 既定値は、ファイルに書いたのと同じ書き方で持つ（ノード定義の色と同じ）。
     const text = isObject(raw) ? raw.value : raw;
     if (typeof text === "string") return { kind: "color", default: text, animatable: false, doc };
+  }
+  if (param.type === "enum" && typeof value === "string" && param.options && param.options.length > 0) {
+    return { kind: "enum", default: value, options: [...param.options], doc };
+  }
+  if (param.type === "gradient") {
+    const rawVal = param.rawValue ?? (isObject(raw) ? raw.value : raw);
+    if (rawVal !== undefined) return { kind: "gradient", default: rawVal, doc };
   }
   return null;
 }
@@ -184,6 +202,8 @@ const WANT: Record<ParamType, string> = {
   bool: "true か false",
   vec2: "[x, y] の形の数値 2 つ",
   color: `色（${COLOR_FORMATS} のどれか）`,
+  enum: "選択肢の文字列",
+  gradient: "グラデーション（色の配列または [位置, 色] の配列）",
 };
 
 /**
@@ -309,56 +329,149 @@ class Compiler {
     const events = this.readEvents(json.events, canvas);
     const clips = this.readClips(json.clips, canvas);
     const parts = this.readParts(json.parts, canvas);
-    const top = this.readNodes(json.nodes, "nodes", parts);
+    const top = this.readNodes(json.nodes, "nodes", parts, false);
     if (!top) return null;
     const groups = this.readGroups(json.groups, "groups", new Set(top.map((entry) => entry.id)));
 
-    // 部品を使っているノードを、中のノードに展開する（SPEC 2.6）。展開した後の ID は「<ノード ID>.<中のノード ID>」。
+    // 部品を使っているノードを、中のノードへ再帰的に展開する（SPEC 2.6 + Wave 18 ネスト・複数出力対応）。
+    // 展開した後の ID は「<ノード ID>.<中のノード ID>」（ネスト時はさらにドット連結）。
     const entries: NodeEntry[] = [];
+    const byId = new Map<string, NodeEntry>();
+    /** 部品インスタンスの公開出力エイリアス（"inst" や "inst.front"）→ 展開後の実ノード ID。 */
+    const partOutputAliases = new Set<string>();
+    /** 全階層の部品インスタンス一覧（外側から内側への順）。 */
+    const allPartInstances: { entry: NodeEntry; parent: NodeEntry | null; leafIds: string[] }[] = [];
+
+    const resolveOutputLeaf = (prefix: string, part: PartDef, ref: string): string | null => {
+      const dot = ref.indexOf(".");
+      if (dot > 0) {
+        const subId = ref.slice(0, dot);
+        const subOut = ref.slice(dot + 1);
+        const subEntry = part.nodes.find((n) => n.id === subId);
+        if (subEntry?.part && subEntry.part.usable) {
+          const target = subEntry.part.outputs[subOut];
+          if (target) return resolveOutputLeaf(`${prefix}.${subId}`, subEntry.part, target);
+        }
+        return null;
+      }
+      const direct = part.nodes.find((n) => n.id === ref);
+      if (!direct) return null;
+      if (!direct.part) return `${prefix}.${direct.id}`;
+      if (direct.part.usable && direct.part.out !== null) {
+        return resolveOutputLeaf(`${prefix}.${direct.id}`, direct.part, direct.part.out);
+      }
+      return null;
+    };
+
+    const collectExpanded = (owner: NodeEntry, parent: NodeEntry | null): string[] => {
+      const part = owner.part!;
+      const leafIds: string[] = [];
+      allPartInstances.push({ entry: owner, parent, leafIds });
+      if (!part.usable) return leafIds;
+      for (const inner of part.nodes) {
+        const expandedId = `${owner.id}.${inner.id}`;
+        if (!inner.part) {
+          const leaf: NodeEntry = { ...inner, id: expandedId, owner };
+          entries.push(leaf);
+          byId.set(expandedId, leaf);
+          leafIds.push(expandedId);
+        } else if (inner.part.usable) {
+          const subOwner: NodeEntry = { ...inner, id: expandedId, owner };
+          const subLeaves = collectExpanded(subOwner, owner);
+          leafIds.push(...subLeaves);
+        }
+      }
+      return leafIds;
+    };
+
     for (const entry of top) {
       if (!entry.part) {
         entries.push(entry);
-      } else if (entry.part.usable) {
-        for (const inner of entry.part.nodes) entries.push({ ...inner, id: `${entry.id}.${inner.id}`, owner: entry });
+        byId.set(entry.id, entry);
+      } else {
+        collectExpanded(entry, null);
       }
     }
-    const byId = new Map(entries.map((entry) => [entry.id, entry]));
-    // 部品を使っているノードの ID は、その部品の出力にするノードを指す。
-    for (const entry of top) {
-      if (!entry.part) continue;
-      const out = entry.part.usable && entry.part.out !== null ? byId.get(`${entry.id}.${entry.part.out}`) : undefined;
-      byId.set(entry.id, out ?? entry);
+
+    // 部品インスタンスの ID と「<ID>.<出力名>」を、展開後の出力ノードに結び付ける。
+    for (const { entry } of allPartInstances) {
+      const part = entry.part!;
+      const primaryLeafId = part.usable && part.out !== null ? resolveOutputLeaf(entry.id, part, part.out) : null;
+      const primaryLeaf = primaryLeafId ? byId.get(primaryLeafId) : undefined;
+      byId.set(entry.id, primaryLeaf ?? entry);
+      partOutputAliases.add(entry.id);
+      if (part.usable && part.hasNamedOutputs) {
+        for (const [outName, targetRef] of Object.entries(part.outputs)) {
+          const leafId = resolveOutputLeaf(entry.id, part, targetRef);
+          const leaf = leafId ? byId.get(leafId) : undefined;
+          if (leaf) {
+            const alias = `${entry.id}.${outName}`;
+            byId.set(alias, leaf);
+            partOutputAliases.add(alias);
+          }
+        }
+      }
     }
 
-    // 使う側のノードを先に調べる。部品の調整値と、入力のつなぎ先が、ここで決まる。
+    // 使う側のノードを外側から内側へ順に調べる。部品の調整値と、入力のつなぎ先がここで決まる。
     const instances: Record<string, CompiledInstance> = {};
-    for (const entry of top) {
-      const { part } = entry;
-      if (!part) continue;
-      const before = this.issues.length;
-      const used = this.node(entry, part.def, byId, canvas);
-      if (!part.usable || part.out === null || this.issues.slice(before).some((issue) => issue.severity === "error")) continue;
-      entry.scope = new Map(
+    const buildPartScope = (part: PartDef, used: CompiledNode): Map<string, GraphParam> =>
+      new Map(
         [...part.params].map(([name, param]) => {
           const expr = used.params[name];
+          if (param.type === "enum" && expr?.kind === "const" && typeof expr.value === "number" && param.options) {
+            return [name, { ...param, value: param.options[expr.value] ?? param.value }];
+          }
+          if (param.type === "gradient" && expr?.kind === "gradient") {
+            return [name, { ...param, value: expr.gradient }];
+          }
           return [name, { ...param, value: expr?.kind === "const" ? expr.value : param.value }];
         }),
       );
+
+    for (const { entry, parent, leafIds } of allPartInstances) {
+      const part = entry.part!;
+      const before = this.issues.length;
+      let used: CompiledNode;
+      if (!parent) {
+        used = this.node(entry, part.def, byId, canvas, partOutputAliases);
+      } else {
+        if (!parent.scope) continue;
+        used = this.innerNode(entry, part.def, parent, byId, canvas, partOutputAliases);
+      }
+      if (!part.usable || part.out === null || this.issues.slice(before).some((issue) => issue.severity === "error")) continue;
+      entry.scope = buildPartScope(part, used);
       entry.wired = used.inputs;
-      instances[entry.id] = { part: part.name, out: `${entry.id}.${part.out}`, nodes: part.nodes.map((inner) => `${entry.id}.${inner.id}`) };
+      if (!parent) {
+        const primaryOut = resolveOutputLeaf(entry.id, part, part.out) ?? `${entry.id}.${part.out}`;
+        const namedOutputs: Record<string, string> = {};
+        if (part.hasNamedOutputs) {
+          for (const [outName, targetRef] of Object.entries(part.outputs)) {
+            const resolved = resolveOutputLeaf(entry.id, part, targetRef);
+            if (resolved) namedOutputs[outName] = resolved;
+          }
+        }
+        instances[entry.id] = {
+          part: part.name,
+          out: primaryOut,
+          ...(part.hasNamedOutputs ? { outputs: namedOutputs } : {}),
+          nodes: leafIds,
+        };
+      }
     }
 
     const compiled: Record<string, CompiledNode> = {};
     for (const entry of entries) {
       if (!entry.def) continue;
-      if (!entry.owner) compiled[entry.id] = this.node(entry, entry.def, byId, canvas);
-      else if (entry.owner.scope) compiled[entry.id] = this.innerNode(entry, entry.def, entry.owner, byId, canvas);
+      if (!entry.owner) compiled[entry.id] = this.node(entry, entry.def, byId, canvas, partOutputAliases);
+      else if (entry.owner.scope) compiled[entry.id] = this.innerNode(entry, entry.def, entry.owner, byId, canvas, partOutputAliases);
     }
 
     const outputs = entries.filter((entry) => entry.def?.impl.kind === "output").map((entry) => compiled[entry.id]!);
     let source: string | null = null;
     let backSource: string | null = null;
     let normalSource: string | null = null;
+    let flowSource: string | null = null;
     if (outputs.length === 0) {
       this.error("E_OUTPUT", "nodes", "出力ノードがありません。", '"out": { "type": "output.spritesheet", "in": "<最後のノードの ID>" } を足す。');
     } else {
@@ -372,7 +485,7 @@ class Compiler {
         this.error("E_OUTPUT", `nodes.${ids[1]}`, `${type} が ${ids.length} 個あります（${list}）。出力ノードは、種類ごとに 1 個までです。`);
         consistent = false;
       }
-      // どの出力ノードも、同じノードを in（と back・normal）にする。描画は 1 回で、同じ絵を別の形式で書き出す。
+      // どの出力ノードも、同じノードを in（と back・normal・flow）にする。描画は 1 回で、同じ絵を別の形式で書き出す。
       const wired = outputs.flatMap((output) => {
         const input = output.inputs.in ?? null;
         return input ? [{ id: output.id, input }] : [];
@@ -401,19 +514,30 @@ class Compiler {
         this.error("E_OUTPUT", `nodes.${otherNormal.id}.normal`, `出力ノードの normal がそろっていません（${list}）。normal を持つ出力ノードは、同じノードを normal にします。`);
         consistent = false;
       }
+      const flowOutputs = outputs.filter((output) => Object.hasOwn(this.registry.get(output.type)?.inputs ?? {}, "flow"));
+      const flows = flowOutputs.map((output) => ({ id: output.id, flow: output.inputs.flow ?? null }));
+      const firstFlow = flows[0];
+      const otherFlow = flows.find(({ flow }) => flow !== firstFlow?.flow);
+      if (otherFlow) {
+        const list = flows.map(({ id, flow }) => `"${id}" は ${flow ? `"${flow}"` : "なし"}`).join("、");
+        this.error("E_OUTPUT", `nodes.${otherFlow.id}.flow`, `出力ノードの flow がそろっていません（${list}）。flow を持つ出力ノードは、同じノードを flow にします。`);
+        consistent = false;
+      }
       if (consistent && first) {
         source = first.input;
         backSource = firstBack?.back ?? null;
         normalSource = firstNormal?.normal ?? null;
+        flowSource = firstFlow?.flow ?? null;
       }
     }
-    /** 出力ノードの in、back、normal。途中のノードを描くとき（target）も、ここは変えない。 */
+    /** 出力ノードの in、back、normal、flow。途中のノードを描くとき（target）も、ここは変えない。 */
     const outputSource = source;
     const outputBackSource = backSource;
     const outputNormalSource = normalSource;
+    const outputFlowSource = flowSource;
     const { target } = this.options;
     if (target !== undefined) {
-      // 部品を使っているノードの ID なら、その部品の出力にするノード。
+      // 部品を使っているノードの ID（または "ID.出力名"）なら、その部品の出力にするノード。
       const real = byId.get(target)?.id ?? target;
       const node = compiled[real];
       if (!node || this.registry.get(node.type)?.impl.kind === "output") {
@@ -424,6 +548,7 @@ class Compiler {
       }
       backSource = null;
       normalSource = null;
+      flowSource = null;
     }
 
     const hasCycle = this.cycles(compiled, (id) => byId.get(id)?.path ?? `nodes.${id}`);
@@ -446,13 +571,13 @@ class Compiler {
     let order: string[] = [];
     let pacers: string[] = [];
     if (source !== null && !hasCycle) {
-      const roots = [backSource, normalSource, source].filter((id): id is string => id !== null);
+      const roots = [backSource, normalSource, flowSource, source].filter((id): id is string => id !== null);
       const reached = orderFrom(roots);
       order = reached.order;
       const { visited } = reached;
-      // 出力につながる、状態を持つノード。途中のノードを描くときも、出力（in・back・normal）からたどって決める。
-      const outputRoots = [outputBackSource, outputNormalSource, outputSource].filter((id): id is string => id !== null);
-      const sameRoots = outputSource === source && outputBackSource === backSource && outputNormalSource === normalSource;
+      // 出力につながる、状態を持つノード。途中のノードを描くときも、出力（in・back・normal・flow）からたどって決める。
+      const outputRoots = [outputBackSource, outputNormalSource, outputFlowSource, outputSource].filter((id): id is string => id !== null);
+      const sameRoots = outputSource === source && outputBackSource === backSource && outputNormalSource === normalSource && outputFlowSource === flowSource;
       const toOutput = outputRoots.length === 0 ? [] : sameRoots ? order : orderFrom(outputRoots).order;
       pacers = toOutput.filter((id) => this.registry.get(compiled[id]!.type)?.stateful === true);
       // エラーがあるときは調べない。接続先の打ち間違いなどで、つながるはずのノードまで警告になる。
@@ -460,9 +585,14 @@ class Compiler {
       if (target === undefined && !this.hasErrors()) {
         for (const entry of top) {
           if (entry.def?.impl.kind === "output") continue;
-          // 部品を使っているノードは、部品の出力にするノードで調べる。
-          const id = entry.part ? instances[entry.id]?.out : entry.id;
-          if (id !== undefined && !visited.has(id)) {
+          if (entry.part) {
+            const inst = instances[entry.id];
+            if (!inst) continue;
+            const outIds = inst.outputs ? Object.values(inst.outputs) : [inst.out];
+            if (!outIds.some((id) => visited.has(id))) {
+              this.warn("W_UNREACHABLE", entry.path, `ノード "${entry.id}" は出力につながっていません。描画には使われません。`);
+            }
+          } else if (!visited.has(entry.id)) {
             this.warn("W_UNREACHABLE", entry.path, `ノード "${entry.id}" は出力につながっていません。描画には使われません。`);
           }
         }
@@ -475,8 +605,15 @@ class Compiler {
     for (const name of this.params.keys()) {
       if (!used.has(name)) this.warn("W_UNUSED_PARAM", `params.${name}`, `params の "${name}" は、どのノードからも参照されていません。`);
     }
+    const usedParts = new Set<PartDef>();
+    const markUsedPart = (part: PartDef): void => {
+      if (usedParts.has(part)) return;
+      usedParts.add(part);
+      for (const inner of part.nodes) if (inner.part) markUsedPart(inner.part);
+    };
+    for (const entry of top) if (entry.part) markUsedPart(entry.part);
     for (const part of parts.values()) {
-      if (!top.some((entry) => entry.part === part)) {
+      if (!usedParts.has(part)) {
         this.warn("W_UNUSED_PART", part.path, `部品 "${part.name}" は、どのノードからも使われていません。`, `"type": "${PART_PREFIX}${part.name}" のノードを足すか、部品を消す。`);
       }
     }
@@ -487,7 +624,7 @@ class Compiler {
     }
 
     if (!canvas || source === null || this.hasErrors()) return null;
-    return { canvas, nodes: compiled, order, outputs, source, backSource, normalSource, pacers, instances, events, clips, variants, groups };
+    return { canvas, nodes: compiled, order, outputs, source, backSource, normalSource, flowSource, pacers, instances, events, clips, variants, groups };
   }
 
   // ---- 部品（SPEC 2.6） ----
@@ -513,6 +650,9 @@ class Compiler {
       this.error("E_STRUCTURE", "parts", `parts は { "部品の名前": { "nodes": ..., "out": ... } } の形で書きます（実際は ${show(raw)}）。`);
       return parts;
     }
+
+    // パス 1: 各部品の枠組み（名前・入力・調整値・出力名）を先に集める（部品どうしのネスト参照を許すため）。
+    const rawEntries: { name: string; value: JsonObject; part: PartDef; before: number }[] = [];
     for (const [name, value] of Object.entries(raw)) {
       const path = `parts.${name}`;
       if (!NAME.test(name)) {
@@ -577,22 +717,11 @@ class Compiler {
         }
       }
 
-      const nodes = this.readNodes(value.nodes, `${path}.nodes`, null) ?? [];
-      for (const entry of nodes) {
-        if (inputs.includes(entry.id)) this.error("E_PART", entry.path, `部品 "${name}" の "${entry.id}" が、入力と、中のノードの両方にあります。`);
-      }
-      this.readGroups(value.groups, `${path}.groups`, new Set(nodes.map((entry) => entry.id)));
-
-      let out: string | null = null;
-      if (typeof value.out !== "string") {
-        const last = nodes[nodes.length - 1]?.id;
-        const message = value.out === undefined ? `部品 "${name}" に out がありません。` : `out には、中のノードの ID を文字列で書きます（実際は ${show(value.out)}）。`;
-        this.error("E_PART", `${path}.out`, `${message}out は、部品の出力にするノードです。`, last ? `"out": "${last}" を足す。` : undefined);
-      } else if (!nodes.some((entry) => entry.id === value.out)) {
-        const near = suggest(value.out, nodes.map((entry) => entry.id));
-        this.error("E_BAD_REF", `${path}.out`, `out が指す "${value.out}" というノードは、部品 "${name}" の中にありません。`, near ? `"${near}" を使う。` : undefined);
-      } else {
-        out = value.out;
+      const declaredOutNames: string[] = [];
+      if (isObject(value.outputs)) {
+        for (const outName of Object.keys(value.outputs)) {
+          if (NAME.test(outName)) declaredOutNames.push(outName);
+        }
       }
 
       const label = typeof value.label === "string" ? value.label : name;
@@ -601,18 +730,135 @@ class Compiler {
         category: "part",
         summary: label,
         inputs: Object.fromEntries(inputs.map((input) => [input, PART_INPUT])),
+        ...(declaredOutNames.length > 0 ? { outputs: declaredOutNames } : {}),
         params: paramDefs,
         impl: { kind: "fragment", fragment: "" },
         stateful: false,
         guides: false,
       };
-      const part: PartDef = { name, path, def, params, inputs, nodes, out, usable: false, issueKeys: new Set() };
-      this.checkPart(part, canvas);
-      const found = this.issues.slice(before);
-      part.usable = out !== null && !found.some((issue) => issue.severity === "error");
-      part.issueKeys = new Set(found.map((issue) => `${issue.code} ${issue.path}`));
+      const part: PartDef = {
+        name,
+        path,
+        def,
+        params,
+        inputs,
+        nodes: [],
+        out: null,
+        outputs: {},
+        hasNamedOutputs: value.outputs !== undefined,
+        usable: false,
+        issueKeys: new Set(),
+      };
       parts.set(name, part);
       this.partDefs.set(name, def);
+      rawEntries.push({ name, value, part, before });
+    }
+
+    // パス 2: 中の nodes・out・outputs を読む（ネスト部品の参照も解決）。
+    for (const { name, value, part } of rawEntries) {
+      const path = part.path;
+      const nodes = this.readNodes(value.nodes, `${path}.nodes`, parts, true) ?? [];
+      part.nodes = nodes;
+      for (const entry of nodes) {
+        if (part.inputs.includes(entry.id)) this.error("E_PART", entry.path, `部品 "${name}" の "${entry.id}" が、入力と、中のノードの両方にあります。`);
+      }
+      this.readGroups(value.groups, `${path}.groups`, new Set(nodes.map((entry) => entry.id)));
+
+      const validInnerRef = (ref: string): boolean => {
+        if (nodes.some((entry) => entry.id === ref)) return true;
+        const dot = ref.indexOf(".");
+        if (dot > 0) {
+          const subId = ref.slice(0, dot);
+          const subOut = ref.slice(dot + 1);
+          const sub = nodes.find((entry) => entry.id === subId);
+          if (sub?.part && sub.part.def.outputs?.includes(subOut)) return true;
+        }
+        return false;
+      };
+
+      const outputs: Record<string, string> = {};
+      if (value.outputs !== undefined) {
+        if (!isObject(value.outputs) || Object.keys(value.outputs).length === 0) {
+          this.error("E_PART", `${path}.outputs`, `outputs は { "出力名": "中のノード ID" } を 1 つ以上持つオブジェクトで書きます（実際は ${show(value.outputs)}）。`);
+        } else {
+          for (const [outName, targetRef] of Object.entries(value.outputs)) {
+            const outPath = `${path}.outputs.${outName}`;
+            if (!NAME.test(outName)) {
+              this.nameError(outPath, "部品の出力名", outName);
+              continue;
+            }
+            if (typeof targetRef !== "string") {
+              this.error("E_PART", outPath, `outputs.${outName} には中のノード ID を文字列で書きます（実際は ${show(targetRef)}）。`);
+              continue;
+            }
+            if (!validInnerRef(targetRef)) {
+              const near = suggest(targetRef, nodes.map((entry) => entry.id));
+              this.error("E_BAD_REF", outPath, `outputs.${outName} が指す "${targetRef}" というノードは、部品 "${name}" の中にありません。`, near ? `"${near}" を使う。` : undefined);
+              continue;
+            }
+            outputs[outName] = targetRef;
+          }
+        }
+      }
+      part.outputs = outputs;
+
+      let out: string | null = null;
+      if (value.out === undefined && Object.keys(outputs).length > 0) {
+        out = Object.values(outputs)[0]!;
+      } else if (typeof value.out !== "string") {
+        const last = nodes[nodes.length - 1]?.id;
+        const message = value.out === undefined ? `部品 "${name}" に out がありません。` : `out には、中のノードの ID を文字列で書きます（実際は ${show(value.out)}）。`;
+        this.error("E_PART", `${path}.out`, `${message}out は、部品の出力にするノードです。`, last ? `"out": "${last}" を足す。` : undefined);
+      } else if (!validInnerRef(value.out)) {
+        const near = suggest(value.out, nodes.map((entry) => entry.id));
+        this.error("E_BAD_REF", `${path}.out`, `out が指す "${value.out}" というノードは、部品 "${name}" の中にありません。`, near ? `"${near}" を使う。` : undefined);
+      } else {
+        out = value.out;
+      }
+      part.out = out;
+    }
+
+    // パス 3: 部品どうしの循環参照を検出し、依存のない葉の部品から順に検証する。
+    const cyclic = new Set<string>();
+    const visitState = new Map<string, "visiting" | "done">();
+    const sortedNames: string[] = [];
+    const visitPart = (name: string, trail: string[]): void => {
+      const state = visitState.get(name);
+      if (state === "done") return;
+      if (state === "visiting") {
+        const start = trail.indexOf(name);
+        const loop = [...trail.slice(start), name].join(" → ");
+        if (!cyclic.has(name)) {
+          this.error("E_CYCLE", `parts.${name}`, `部品の参照に循環があります（${loop}）。部品どうしが互いに参照しないようにします。`);
+        }
+        for (const member of trail.slice(start)) cyclic.add(member);
+        return;
+      }
+      visitState.set(name, "visiting");
+      const part = parts.get(name);
+      if (part) {
+        for (const inner of part.nodes) {
+          if (inner.part) visitPart(inner.part.name, [...trail, name]);
+        }
+      }
+      visitState.set(name, "done");
+      sortedNames.push(name);
+    };
+    for (const { name } of rawEntries) visitPart(name, []);
+
+    const byName = new Map(rawEntries.map((item) => [item.name, item]));
+    for (const name of sortedNames) {
+      const item = byName.get(name);
+      if (!item) continue;
+      const { part, before } = item;
+      if (cyclic.has(name)) {
+        part.usable = false;
+        continue;
+      }
+      this.checkPart(part, canvas);
+      const found = this.issues.slice(before);
+      part.usable = part.out !== null && !found.some((issue) => issue.severity === "error");
+      part.issueKeys = new Set(found.map((issue) => `${issue.code} ${issue.path}`));
     }
     return parts;
   }
@@ -621,24 +867,38 @@ class Compiler {
   private checkPart(part: PartDef, canvas: CompiledCanvas | null): void {
     const before = this.issues.length;
     const local = new Map(part.nodes.map((entry) => [entry.id, entry]));
+    const localAliases = new Set<string>();
+    for (const entry of part.nodes) {
+      if (entry.part?.hasNamedOutputs) {
+        for (const outName of Object.keys(entry.part.outputs)) {
+          const alias = `${entry.id}.${outName}`;
+          local.set(alias, entry);
+          localAliases.add(alias);
+        }
+      }
+    }
     for (const input of part.inputs) {
       if (!local.has(input)) local.set(input, { id: input, path: `${part.path}.inputs`, raw: {}, def: PART_INPUT_DEF, part: null });
     }
     const compiled: Record<string, CompiledNode> = {};
     this.withScope(part.params, () => {
-      for (const entry of part.nodes) if (entry.def) compiled[entry.id] = this.node(entry, entry.def, local, canvas);
+      for (const entry of part.nodes) if (entry.def) compiled[entry.id] = this.node(entry, entry.def, local, canvas, localAliases);
     });
     this.cycles(compiled, (id) => `${part.path}.nodes.${id}`);
 
-    // 部品の出力につながらない、中のノード。
-    if (part.out !== null) {
+    // 部品の出力（out および outputs のいずれか）につながらない、中のノード。
+    const outTargets = new Set<string>();
+    if (part.out !== null) outTargets.add(part.out.split(".")[0]!);
+    for (const targetRef of Object.values(part.outputs)) outTargets.add(targetRef.split(".")[0]!);
+    if (outTargets.size > 0) {
       const visited = new Set<string>();
       const visit = (id: string): void => {
-        if (visited.has(id)) return;
-        visited.add(id);
-        for (const input of Object.values(compiled[id]?.inputs ?? {})) if (input) visit(input);
+        const base = id.split(".")[0]!;
+        if (visited.has(base)) return;
+        visited.add(base);
+        for (const input of Object.values(compiled[base]?.inputs ?? {})) if (input) visit(input);
       };
-      visit(part.out);
+      for (const targetId of outTargets) visit(targetId);
       for (const entry of part.nodes) {
         if (!visited.has(entry.id)) this.warn("W_UNREACHABLE", entry.path, `部品 "${part.name}" の中のノード "${entry.id}" は、部品の出力（out）につながっていません。`);
       }
@@ -653,7 +913,7 @@ class Compiler {
     }
     if (!this.issues.slice(before).some((issue) => issue.severity === "error")) {
       this.withScope(part.params, () => {
-        for (const entry of part.nodes) if (entry.def) this.sliderEnds(entry, entry.def, local, canvas);
+        for (const entry of part.nodes) if (entry.def) this.sliderEnds(entry, entry.def, local, canvas, localAliases);
       });
     }
   }
@@ -662,10 +922,17 @@ class Compiler {
    * 部品の中のノードを、使っているノード（owner）の調整値と、入力のつなぎ先で調べる。
    * 定義は、既定値で調べて、エラーがないことを確かめてある。ここで出る問題は、このノードに書いた値のときだけ起きるもの。
    */
-  private innerNode(entry: NodeEntry, def: NodeDef, owner: NodeEntry, byId: Map<string, NodeEntry>, canvas: CompiledCanvas | null): CompiledNode {
+  private innerNode(
+    entry: NodeEntry,
+    def: NodeDef,
+    owner: NodeEntry,
+    byId: Map<string, NodeEntry>,
+    canvas: CompiledCanvas | null,
+    partOutputAliases: ReadonlySet<string>,
+  ): CompiledNode {
     const part = owner.part!;
     const raw: JsonObject = { ...entry.raw };
-    // 入力の書き換え。中のノードの ID は、展開した後の ID に。部品の入力の名前は、使っているノードがつないだ先に。
+    // 入力の書き換え。中のノードの ID（子部品の "sub.out" 含む）は展開後の ID に。部品の入力の名前は使っているノードがつないだ先に。
     const through = new Set<string>();
     for (const name of Object.keys(def.inputs)) {
       const value = raw[name];
@@ -684,7 +951,7 @@ class Compiler {
     }
     const outer = this.issues;
     this.issues = [];
-    const node = this.withScope(owner.scope ?? new Map(), () => this.node({ ...entry, raw, through }, def, byId, canvas));
+    const node = this.withScope(owner.scope ?? new Map(), () => this.node({ ...entry, raw, through }, def, byId, canvas, partOutputAliases));
     const found = this.issues;
     this.issues = outer;
     const prefix = `${part.path}.nodes.`;
@@ -696,7 +963,10 @@ class Compiler {
       this.issues.push({ severity: issue.severity, code: issue.code, path: owner.path, message, ...(issue.hint ? { hint: issue.hint } : {}) });
     }
     const ownerDisabled = owner.raw.disabled === true || this.options.disabledNodes?.has(owner.id) === true;
-    if (ownerDisabled && part.out !== null && entry.id === `${owner.id}.${part.out}`) {
+    const isPartOut =
+      (part.out !== null && entry.id === `${owner.id}.${part.out}`) ||
+      Object.values(part.outputs).some((targetRef) => entry.id === `${owner.id}.${targetRef}`);
+    if (ownerDisabled && isPartOut) {
       const primary = owner.wired?.in ?? Object.values(owner.wired ?? {}).find((v) => v !== null) ?? null;
       return { ...node, inputs: primary ? { in: primary } : {}, disabled: true };
     }
@@ -708,7 +978,13 @@ class Compiler {
    * 既定値でしか調べないと、人間がスライダーを動かしたときに初めてエラーになる。
    * 調べるのは端の組み合わせだけなので、途中の値でだけ外れる式は見つけられない。
    */
-  private sliderEnds(entry: NodeEntry, def: NodeDef, byId: Map<string, NodeEntry>, canvas: CompiledCanvas | null): void {
+  private sliderEnds(
+    entry: NodeEntry,
+    def: NodeDef,
+    byId: Map<string, NodeEntry>,
+    canvas: CompiledCanvas | null,
+    partOutputAliases: ReadonlySet<string> = new Set(),
+  ): void {
     const refs = new Set<string>();
     collectRefs(entry.raw, refs);
     type End = { name: string; value: number; label: string };
@@ -738,7 +1014,7 @@ class Compiler {
       for (const { name, value } of setting) this.params.set(name, { ...this.params.get(name)!, value });
       const outer = this.issues;
       this.issues = [];
-      this.node(entry, def, byId, canvas);
+      this.node(entry, def, byId, canvas, partOutputAliases);
       const errors = this.issues.filter((issue) => issue.severity === "error");
       this.issues = outer;
       for (const [name, param] of saved) this.params.set(name, param);
@@ -987,6 +1263,26 @@ class Compiler {
           }
           continue;
         }
+        if (def.type === "enum") {
+          const opts = def.options ?? [];
+          if (typeof paramVal !== "string" || !opts.includes(paramVal)) {
+            const near = typeof paramVal === "string" ? suggest(paramVal, opts) : null;
+            this.error(
+              "E_TYPE",
+              paramPath,
+              `"${paramName}" に書けるのは ${opts.map((o) => `"${o}"`).join("、")} です（実際は ${show(paramVal)}）。`,
+              near ? `"${near}" を使う。` : undefined,
+            );
+          } else {
+            checked[paramName] = paramVal;
+          }
+          continue;
+        }
+        if (def.type === "gradient") {
+          const grad = this.gradient(paramVal, paramPath, paramName, false);
+          if (grad !== null) checked[paramName] = paramVal;
+          continue;
+        }
         const parsed = this.constant(def.type, paramVal, paramPath, false, paramName);
         if (parsed !== null) checked[paramName] = paramVal;
       }
@@ -1123,6 +1419,38 @@ class Compiler {
       this.error("E_TYPE", `${path}.value`, "value がありません。");
       return null;
     }
+    if (type === "enum") {
+      if (!Array.isArray(raw.options) || raw.options.length === 0 || !raw.options.every((item): item is string => typeof item === "string" && item.length > 0)) {
+        this.error("E_TYPE", `${path}.options`, `enum の params には、文字列を 1 個以上並べた options 配列が必要です（実際は ${show(raw.options)}）。`);
+        return null;
+      }
+      const options = [...new Set(raw.options)];
+      if (typeof raw.value !== "string" || !options.includes(raw.value)) {
+        const near = typeof raw.value === "string" ? suggest(raw.value, options) : null;
+        this.error(
+          "E_TYPE",
+          `${path}.value`,
+          `value は options（${options.map((o) => `"${o}"`).join("、")}）のどれかにします（実際は ${show(raw.value)}）。`,
+          near ? `"${near}" を使う。` : undefined,
+        );
+        return null;
+      }
+      if (raw.label !== undefined && typeof raw.label !== "string") {
+        this.error("E_TYPE", `${path}.label`, `label には文字列が必要です（実際は ${show(raw.label)}）。`);
+        ok = false;
+      }
+      if (!ok) return null;
+      return { type: "enum", value: raw.value, options };
+    }
+    if (type === "gradient") {
+      const gradExpr = this.gradient(raw.value, `${path}.value`, "value", false);
+      if (raw.label !== undefined && typeof raw.label !== "string") {
+        this.error("E_TYPE", `${path}.label`, `label には文字列が必要です（実際は ${show(raw.label)}）。`);
+        ok = false;
+      }
+      if (!gradExpr || gradExpr.kind !== "gradient" || !ok) return null;
+      return { type: "gradient", value: gradExpr.gradient, rawValue: raw.value };
+    }
     const value = this.constant(type as ParamType, raw.value, `${path}.value`, false);
     for (const key of ["min", "max"] as const) {
       if (raw[key] !== undefined && typeof raw[key] !== "number") {
@@ -1147,9 +1475,9 @@ class Compiler {
 
   /**
    * nodes を読む。base は、場所の先頭（グラフの nodes なら "nodes"、部品の中なら "parts.<名前>.nodes"）。
-   * parts は、使える部品。部品の中のノードを読むときは null（部品の中では、部品も、出力ノードも使えない）。
+   * parts は、使える部品。inPart が true のときは出力ノードを置けない（部品のネスト利用は許可）。
    */
-  private readNodes(raw: JsonValue | undefined, base: string, parts: ReadonlyMap<string, PartDef> | null): NodeEntry[] | null {
+  private readNodes(raw: JsonValue | undefined, base: string, parts: ReadonlyMap<string, PartDef> | null, inPart = false): NodeEntry[] | null {
     if (raw === undefined) {
       this.error("E_STRUCTURE", base, "nodes がありません。");
       return null;
@@ -1176,7 +1504,7 @@ class Compiler {
         const message = type === undefined ? `ノード "${id}" に type がありません。` : `type には、ノードの種類を文字列で書きます（実際は ${show(type)}）。`;
         this.error("E_UNKNOWN_TYPE", `${path}.type`, message, "`fxgraph nodes` で使える種類を確かめる。");
       } else if (type.startsWith(PART_PREFIX)) {
-        // 部品を使うノード（SPEC 2.6）。
+        // 部品を使うノード（SPEC 2.6 + Wave 18 ネスト対応）。
         const name = type.slice(PART_PREFIX.length);
         if (parts === null) {
           this.error("E_PART", `${path}.type`, `部品の中では、部品（"${type}"）を使えません。`, "使いたい部品の中のノードを、この部品に書く。");
@@ -1209,7 +1537,7 @@ class Compiler {
           }
         }
       }
-      if (parts === null && def?.impl.kind === "output") {
+      if ((inPart || parts === null) && def?.impl.kind === "output") {
         this.error("E_PART", `${path}.type`, `部品の中に、出力ノード（"${def.type}"）は置けません。`, "出力ノードは、グラフの nodes に書く。");
         def = null;
       }
@@ -1218,7 +1546,13 @@ class Compiler {
     return entries;
   }
 
-  private node(entry: NodeEntry, def: NodeDef, byId: Map<string, NodeEntry>, canvas: CompiledCanvas | null): CompiledNode {
+  private node(
+    entry: NodeEntry,
+    def: NodeDef,
+    byId: Map<string, NodeEntry>,
+    canvas: CompiledCanvas | null,
+    partOutputAliases: ReadonlySet<string> = new Set(),
+  ): CompiledNode {
     const { id, path, raw } = entry;
     const canDisable = def.impl.kind !== "output";
     const allowed = [...Object.keys(def.inputs), ...Object.keys(def.params), "comment", ...(canDisable ? ["disabled"] : [])];
@@ -1267,8 +1601,11 @@ class Compiler {
         this.error("E_BAD_REF", inputPath, `"${value}" は出力ノードなので、ほかのノードの入力にはできません。`);
         continue;
       }
-      if (target.owner && target.owner !== entry.owner && value !== target.owner.id && !entry.through?.has(value)) {
-        this.error("E_BAD_REF", inputPath, `"${value}" は、部品の中のノードなので、外からはつなげません。`, `"${target.owner.id}" を使う（部品の出力につながる）。`);
+      if (target.owner && target.owner !== entry.owner && !partOutputAliases.has(value) && !entry.through?.has(value)) {
+        // 親部品の内部から子部品の公開出力を参照していないか、外側から内部ノードを直参照したかを判別する。
+        let rootOwner = target.owner;
+        while (rootOwner.owner) rootOwner = rootOwner.owner;
+        this.error("E_BAD_REF", inputPath, `"${value}" は、部品の中のノードなので、外からはつなげません。`, `"${rootOwner.id}" を使う（部品の出力につながる）。`);
         continue;
       }
       // 直した後の名前で参照されていた場合も、実際の ID でつなぐ。
@@ -1441,7 +1778,7 @@ class Compiler {
           return "op" in result ? { kind: "colorExpr", color: result } : { kind: "const", value: result };
         }
         const value = this.constant(def.kind, raw, path, true, name);
-        if (value === null) return null;
+        if (value === null || typeof value === "string" || (typeof value === "object" && !Array.isArray(value))) return null;
         this.range(def, value, path, name);
         return { kind: "const", value };
       }
@@ -1452,27 +1789,60 @@ class Compiler {
           return null;
         }
         const value = this.constant(def.kind, raw, path, true, name);
-        if (value === null) return null;
+        if (value === null || typeof value === "string" || (typeof value === "object" && !Array.isArray(value))) return null;
         this.range(def, value, path, name);
         return { kind: "const", value };
       }
       case "enum": {
-        if (typeof raw !== "string" || !def.options.includes(raw)) {
+        let resolved: JsonValue = raw;
+        if (typeof raw === "string" && raw.startsWith("$")) {
+          if (!PLAIN_REF.test(raw)) {
+            this.error("E_TYPE", path, `enum の場所に式は書けません。書けるのは "$名前" だけです（実際は ${show(raw)}）。`);
+            return null;
+          }
+          const refName = raw.slice(1);
+          const refVal = this.reference("enum", refName, path);
+          if (refVal === null || typeof refVal !== "string") return null;
+          // params 側で宣言した全選択肢のうち、このノードで無効なものがあれば警告する。
+          const paramInfo = this.params.get(refName);
+          if (paramInfo?.options) {
+            const badOpts = paramInfo.options.filter((opt) => !def.options.includes(opt));
+            if (badOpts.length > 0 && def.options.includes(refVal)) {
+              this.warn(
+                "W_PARAM_RANGE",
+                path,
+                `params.${refName} の選択肢に、"${name}" で使えない値（${badOpts.map((o) => `"${o}"`).join("、")}）が含まれています。`,
+              );
+            }
+          }
+          resolved = refVal;
+        }
+        if (typeof resolved !== "string" || !def.options.includes(resolved)) {
           const options = def.options.map((option) => `"${option}"`).join("、");
-          const near = typeof raw === "string" ? suggest(raw, def.options) : null;
-          this.error("E_TYPE", path, `"${name}" に書けるのは ${options} です（実際は ${show(raw)}）。`, near ? `"${near}" を使う。` : undefined);
+          const near = typeof resolved === "string" ? suggest(resolved, def.options) : null;
+          this.error("E_TYPE", path, `"${name}" に書けるのは ${options} です（実際は ${show(resolved)}）。`, near ? `"${near}" を使う。` : undefined);
           return null;
         }
-        return { kind: "const", value: def.options.indexOf(raw) };
+        return { kind: "const", value: def.options.indexOf(resolved) };
       }
-      case "gradient":
-        return this.gradient(raw, path, name);
+      case "gradient": {
+        if (typeof raw === "string" && raw.startsWith("$")) {
+          if (!PLAIN_REF.test(raw)) {
+            this.error("E_TYPE", path, `gradient の場所に式は書けません。書けるのは "$名前" だけです（実際は ${show(raw)}）。`);
+            return null;
+          }
+          const refVal = this.reference("gradient", raw.slice(1), path);
+          if (refVal === null || typeof refVal !== "object" || !("stops" in refVal)) return null;
+          return { kind: "gradient", gradient: refVal };
+        }
+        return this.gradient(raw, path, name, true);
+      }
       case "file":
         return this.file(raw, path, name);
     }
   }
 
-  /** 画像のパス（SPEC 3.5）。グラフファイルのあるフォルダからの相対パスで、PNG だけ。 */
+  /** 画像のパス（SPEC 3.5 + Wave 18: PNG / APNG / GIF / WebP 対応）。グラフファイルのあるフォルダからの相対パス。 */
   private file(raw: JsonValue, path: string, name: string): ValueExpr | null {
     if (typeof raw !== "string" || raw === "") {
       this.error("E_TYPE", path, `"${name}" には、画像のパスを文字列で書きます（実際は ${show(raw)}）。`);
@@ -1487,8 +1857,8 @@ class Compiler {
       this.error("E_IMAGE", path, `画像のパスは、グラフファイルのあるフォルダからの相対パスで、区切りは "/" にします。絶対パスと URL は書けません（実際は ${show(raw)}）。`, hint);
       return null;
     }
-    if (!/\.png$/i.test(raw)) {
-      this.error("E_IMAGE", path, `読み込めるのは PNG だけです（実際は ${show(raw)}）。`, "画像を PNG に変換する。");
+    if (!/\.(png|apng|gif|webp)$/i.test(raw)) {
+      this.error("E_IMAGE", path, `読み込めるのは PNG・APNG・GIF・WebP です（実際は ${show(raw)}）。`, "画像を PNG / GIF / WebP / APNG に変換する。");
       return null;
     }
     const info = this.options.image ? this.options.image(raw) : { width: 0, height: 0 };
@@ -1496,7 +1866,15 @@ class Compiler {
       this.error("E_IMAGE", path, info.error, info.hint);
       return null;
     }
-    return { kind: "file", file: { path: raw, width: info.width, height: info.height } };
+    return {
+      kind: "file",
+      file: {
+        path: raw,
+        width: info.width,
+        height: info.height,
+        ...(info.frames !== undefined && info.frames > 1 ? { frames: info.frames } : {}),
+      },
+    };
   }
 
   /**
@@ -1551,7 +1929,7 @@ class Compiler {
         const problem = wrongType(refName, "color");
         if (problem) return problem;
         const value = this.reference("color", refName, path);
-        return value !== null && typeof value === "object" ? toRgba(value) : null;
+        return value !== null && Array.isArray(value) ? toRgba(value) : null;
       },
       isParam: (refName) => this.params.has(refName),
       locals,
@@ -1605,7 +1983,7 @@ class Compiler {
 
   private lerpable(def: NumberParam | Vec2Param | ColorParam, raw: JsonValue, path: string, name: string): Lerpable | null {
     const value = this.constant(def.kind, raw, path, true, name);
-    if (value === null || typeof value === "boolean") return null;
+    if (value === null || typeof value === "boolean" || typeof value === "string" || (typeof value === "object" && !Array.isArray(value))) return null;
     this.range(def, value, path, name);
     return value;
   }
@@ -1715,7 +2093,7 @@ class Compiler {
     return { kind: "tween", from, to, start, end, ease: easeName };
   }
 
-  private gradient(raw: JsonValue, path: string, name: string): ValueExpr | null {
+  private gradient(raw: JsonValue, path: string, name: string, allowRef = true): ValueExpr | null {
     if (!Array.isArray(raw) || raw.length < 2) {
       this.error("E_TYPE", path, `"${name}" は、色を 2 個以上並べた配列で書きます（実際は ${show(raw)}）。`);
       return null;
@@ -1739,7 +2117,7 @@ class Compiler {
           ok = false;
           return;
         }
-        const position = this.position(entry[0], `${colorPath}[0]`);
+        const position = allowRef ? this.position(entry[0], `${colorPath}[0]`) : typeof entry[0] === "number" && entry[0] >= 0 && entry[0] <= 1 ? entry[0] : (this.error("E_TYPE", `${colorPath}[0]`, `位置は 0〜1 の数値です（実際は ${show(entry[0])}）。`), null);
         if (position === null) {
           ok = false;
           return;
@@ -1754,12 +2132,12 @@ class Compiler {
         colorRaw = entry[1]!;
         colorPath = `${colorPath}[1]`;
       }
-      const color = this.constant("color", colorRaw, colorPath, true, name);
-      if (color === null || typeof color !== "object") {
+      const color = this.constant("color", colorRaw, colorPath, allowRef, name);
+      if (color === null || !Array.isArray(color)) {
         ok = false;
         return;
       }
-      stops.push({ pos, color: color as Rgba });
+      stops.push({ pos, color: toRgba(color) });
     });
     return ok ? { kind: "gradient", gradient: { stops } } : null;
   }
@@ -1836,6 +2214,13 @@ class Compiler {
           }
         }
         break;
+      case "enum":
+        if (typeof raw === "string") return raw;
+        break;
+      case "gradient": {
+        const g = this.gradient(raw, path, name, allowRef);
+        return g && g.kind === "gradient" ? g.gradient : null;
+      }
     }
     const subject = name === "" ? "ここには" : `"${name}" には`;
     this.error("E_TYPE", path, `${subject}${WANT[kind]}が必要です（実際は ${show(raw)}）。`, typeHint(kind, raw));

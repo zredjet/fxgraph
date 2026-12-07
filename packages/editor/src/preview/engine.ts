@@ -11,6 +11,7 @@ import {
   registry,
   renderWarnings,
   type CompiledGraph,
+  type EncodedImage,
   type FrameStats,
   type RenderWarning,
 } from "@fxgraph/core";
@@ -305,4 +306,51 @@ export function decodeBase64(text: string): Uint8Array {
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
   return bytes;
+}
+
+/**
+ * サーバーから受け取った EncodedImage を SourceImage へ変換する。
+ * 静止/アニメ WebP（webpFrames あり）の場合はブラウザの createImageBitmap で横一列ストリップへ合成する。
+ */
+export async function decodeEncodedImage(image: EncodedImage): Promise<SourceImage> {
+  if (!image.webpFrames || image.webpFrames.length === 0) {
+    return {
+      width: image.width,
+      height: image.height,
+      data: decodeBase64(image.data),
+      ...(image.frames !== undefined ? { frames: image.frames } : {}),
+    };
+  }
+  const frameW = Math.max(1, Math.round(image.width / Math.max(1, image.frames ?? image.webpFrames.length)));
+  const frameH = image.height;
+  const count = image.webpFrames.length;
+  const strip = document.createElement("canvas");
+  strip.width = frameW * count;
+  strip.height = frameH;
+  const sctx = strip.getContext("2d");
+  if (!sctx) throw new Error("Canvas 2D context unavailable for WebP decode.");
+  const comp = document.createElement("canvas");
+  comp.width = frameW;
+  comp.height = frameH;
+  const cctx = comp.getContext("2d");
+  if (!cctx) throw new Error("Canvas 2D context unavailable for WebP composition.");
+  cctx.clearRect(0, 0, frameW, frameH);
+  for (let i = 0; i < count; i++) {
+    const f = image.webpFrames[i]!;
+    const bytes = decodeBase64(f.data);
+    const blob = new Blob([bytes.buffer as ArrayBuffer], { type: "image/webp" });
+    const bmp = await createImageBitmap(blob);
+    if (!f.blend) cctx.clearRect(f.x, f.y, f.width, f.height);
+    cctx.drawImage(bmp, f.x, f.y);
+    bmp.close();
+    sctx.drawImage(comp, i * frameW, 0);
+    if (f.dispose) cctx.clearRect(f.x, f.y, f.width, f.height);
+  }
+  const pixels = sctx.getImageData(0, 0, strip.width, strip.height).data;
+  return {
+    width: strip.width,
+    height: strip.height,
+    data: new Uint8Array(pixels.buffer, pixels.byteOffset, pixels.byteLength),
+    frames: count,
+  };
 }
