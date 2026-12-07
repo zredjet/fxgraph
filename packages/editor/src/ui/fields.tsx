@@ -26,7 +26,7 @@ import { CURVE_BOX, KEYS_ORDER, curvePath, curveX, curveY, sampleCurve, timeOf, 
 import { colorKind, moveStop, readGradient, removeStop, toPairs } from "../model/gradient";
 import { editScope, type ParamView } from "../model/graph";
 import { ordinal, shortLabel } from "../model/labels";
-import { addParamOp, addPartParamOp, nodeValueOp } from "../model/ops";
+import { addParamOp, addPartParamOp, nodeValueOp, promoteNodeParamOp } from "../model/ops";
 import {
   KIND_LABELS,
   KIND_MENU,
@@ -47,7 +47,7 @@ import {
   sliderStep,
   type ValueKind,
 } from "../model/values";
-import { CommitField, Disclosure, FieldHead, Layer, useLayer } from "./common";
+import { CommitField, Disclosure, FieldHead, Layer, useLayer, type ScrubConfig } from "./common";
 import { ColorKeysBand, ColorTweenBand } from "./ColorTimeline";
 import { EaseField, KeysCurve, SnapHint, TweenCurve, rawKeys, scaleOf } from "./CurveEditor";
 import { atTime, number2, useField } from "./field-context";
@@ -106,24 +106,64 @@ export function ParamField({ name, def }: { name: string; def: ParamDef }): Reac
     );
   }
 
+  // 定数の数値・整数はラベルの左右ドラッグでスクラブできる（Wave 15）。
+  let scrub: ScrubConfig | undefined;
+  if (kind === "const" && (def.kind === "number" || def.kind === "int")) {
+    const numVal = typeof raw === "number" ? raw : def.default;
+    const [minR, maxR] = sliderRange(def, numVal);
+    const integer = def.kind === "int";
+    scrub = {
+      value: numVal,
+      step: integer ? 1 : sliderStep(minR, maxR, false),
+      min: def.hardMin,
+      max: def.hardMax,
+      integer,
+      disabled: !editable,
+      onPreview: (next) => draft(next),
+      onCommit: (next) => commit(next),
+    };
+  }
+
+  // 非出力ノードの直書き定数パラメータは 1 クリックでトップレベル $param へ昇格できる（Wave 15）。
+  const canPromote =
+    editable &&
+    view.part === null &&
+    !view.isOutput &&
+    kind === "const" &&
+    (def.kind === "number" || def.kind === "int" || def.kind === "vec2" || def.kind === "color" || def.kind === "bool");
+
   return (
     <div className="fx-field" data-field={name}>
-      <FieldHead label={label} name={name} htmlFor={id} doc={def.doc}>
-        {kinds.length > 0 && (
-          <KindMenu
-            def={def}
-            name={name}
-            label={label}
-            raw={raw}
-            kind={kind}
-            kinds={kinds}
-            current={resolved?.[name]}
-            onPick={(next, value) => {
-              setForced(next === "expr" ? "expr" : null);
-              write(value);
-            }}
-          />
-        )}
+      <FieldHead label={label} name={name} htmlFor={id} doc={def.doc} scrub={scrub}>
+        <span className="fx-field__tools">
+          {canPromote && (
+            <button
+              type="button"
+              className="fx-promote-btn"
+              data-testid={`promote-param-${name}`}
+              title="この値を調整値（$param）へ昇格（1 Undo）"
+              aria-label={`${label}を $param へ昇格`}
+              onClick={() => void edit(promoteNodeParamOp(view.id, name, label, scope))}
+            >
+              $↑
+            </button>
+          )}
+          {kinds.length > 0 && (
+            <KindMenu
+              def={def}
+              name={name}
+              label={label}
+              raw={raw}
+              kind={kind}
+              kinds={kinds}
+              current={resolved?.[name]}
+              onPick={(next, value) => {
+                setForced(next === "expr" ? "expr" : null);
+                write(value);
+              }}
+            />
+          )}
+        </span>
       </FieldHead>
       <ParamBody name={name} def={def} raw={raw} kind={kind} label={label} id={id} write={write} commit={commit} preview={draft} />
     </div>

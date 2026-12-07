@@ -1,0 +1,90 @@
+{
+  "version": 1,
+  "description": "闇の粒子再構成チャージ。散った闇粒が目標シルエット（targetMask）の螺旋紋へ収束し、ピークでピクセルソート崩壊して解放される。召喚・チャージ・吸収。サンプル集の「収束 × 闇」",
+  "canvas": { "size": [128, 128], "frames": 14, "fps": 20, "loop": false },
+  "params": {
+    "voidColor": { "type": "color", "value": "#9c48ff", "label": "闇紋の色" },
+    "sparkColor": { "type": "color", "value": "#48d8ff", "label": "収束粒の色" },
+    "arms": { "type": "int", "value": 3, "min": 2, "max": 6, "label": "螺旋の腕数" }
+  },
+  "variants": {
+    "abyss": { "voidColor": "#e03b8b", "sparkColor": "#a85cff" },
+    "spectral": { "voidColor": "#3bf0c8", "sparkColor": "#7298ff" }
+  },
+  "events": [
+    { "frame": 6, "name": "gather_lock", "comment": "闇粒が紋章へ収束完了した瞬間" }
+  ],
+  "nodes": {
+    "spiral": {
+      "type": "shape.spiral",
+      "center": [0.5, 0.5],
+      "arms": "$arms",
+      "turns": 1.4,
+      "innerRadius": 0.04,
+      "outerRadius": 0.3,
+      "width": 0.036,
+      "taper": 0.72,
+      "rotation": { "from": -45, "to": 135, "ease": "outCubic" },
+      "logarithmic": 0.25,
+      "softness": 0.008
+    },
+    "spiralRamp": {
+      "type": "color.ramp",
+      "in": "spiral",
+      "stops": [[0, "#00000000"], [0.22, "darken($voidColor, 0.65)"], [0.7, "$voidColor"], [0.95, "#f0dcff"], [1, "#ffffff"]]
+    },
+    "spiralFade": {
+      "type": "color.opacity",
+      "in": "spiralRamp",
+      "opacity": { "keys": [[0, 0.08], [0.44, 0.96, "outCubic"], [0.78, 0.88], [1, 0, "inQuad"]] }
+    },
+    "dot": { "type": "shape.circle", "center": [0.5, 0.5], "radius": 0.028, "softness": 0.008 },
+    "dotCol": { "type": "color.fill", "in": "dot", "color": "$sparkColor" },
+    "swarm": {
+      "type": "particle.simulate",
+      "in": "dotCol",
+      "targetMask": "spiral",
+      "targetStrength": 4.4,
+      "targetDamping": 0.92,
+      "count": 56,
+      "origin": [0.5, 0.5],
+      "area": [0.68, 0.68],
+      "emitShape": "ring",
+      "radial": true,
+      "direction": 100,
+      "spread": 30,
+      "speed": 0.28,
+      "speedJitter": 0.25,
+      "life": 0.95,
+      "stagger": 0.05,
+      "scaleStart": 0.85,
+      "scalePeak": 0.95,
+      "scaleEnd": 0.22,
+      "fadeIn": 0.08,
+      "fadeOut": 0.28,
+      "edgeFade": 0.1,
+      "colorOverLife": [[0, "$sparkColor"], [0.55, "$voidColor"], [1, "#ffffff"]],
+      "mode": "add",
+      "seed": 17
+    },
+    "merged": { "type": "composite.blend", "a": "spiralFade", "b": "swarm", "mode": "add" },
+    "sorted": {
+      "type": "filter.pixelSort",
+      "in": "merged",
+      "direction": "up",
+      "minLuma": 0.16,
+      "maxLuma": 0.95,
+      "lengthPx": 22,
+      "strength": { "keys": [[0, 0], [0.6, 0], [0.78, 0.88, "outQuad"], [1, 1]] },
+      "seed": 9
+    },
+    "mapped": { "type": "color.tonemap", "in": "sorted", "mode": "aces", "exposure": 1.04 },
+    "endFade": {
+      "type": "color.opacity",
+      "in": "mapped",
+      "opacity": { "keys": [[0, 1], [0.82, 0.9], [1, 0, "inQuad"]] }
+    },
+    "sheet": { "type": "output.spritesheet", "in": "endFade" },
+    "gif": { "type": "output.gif", "in": "endFade" }
+  }
+}

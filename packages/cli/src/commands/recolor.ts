@@ -6,7 +6,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { parseArgs } from "node:util";
 import { parseColor, registry, validateText, type JsonObject, type JsonValue } from "@fxgraph/core";
-import { setGraphParamValue, setNodeValue, setVariant } from "@fxgraph/core/edit";
+import { RECOLOR_THEMES, recolorGraphText, type RecolorChange } from "@fxgraph/core/edit";
 import { CliError } from "../errors";
 import { countIssues, formatIssue, formatTable, readGraphFile } from "../format";
 import { decodeGif, isGifBytes } from "../gif-decode";
@@ -14,65 +14,16 @@ import { ImageStore } from "../images";
 import { decodePng } from "../png";
 import { extractPalette } from "./analyze";
 
+export { RECOLOR_THEMES, type RecolorChange };
+
 const USAGE =
   "`fxgraph recolor <file> (--theme <fire|ice|thunder|poison|light|dark|wind|earth|water|cyber> | --palette <#hex,...> | --from-image <png|gif>) [--variant <名前>] [--out <file>] [--write] [--json]` の形で実行する。";
-
-/** 組み込み 10 属性テーマ（暗 → 中 → 明 → ハイライトの 4 段階パレット）。 */
-export const RECOLOR_THEMES: Readonly<Record<string, readonly [string, string, string, string]>> = {
-  fire: ["#3a0b04", "#d93814", "#ff8c24", "#fff5c4"],
-  ice: ["#0b2242", "#2278d4", "#66d8ff", "#eefaff"],
-  thunder: ["#2b1a04", "#d49a10", "#ffea47", "#fffff0"],
-  poison: ["#1c0829", "#7b22b8", "#78e030", "#e6ffb8"],
-  light: ["#3d2c08", "#d6a428", "#ffe47a", "#ffffff"],
-  dark: ["#0b0514", "#4a177a", "#9e3df5", "#ead4ff"],
-  wind: ["#082b24", "#1ea37c", "#74f2be", "#ecfff6"],
-  earth: ["#26160a", "#8a5226", "#d49c59", "#f5e3c6"],
-  water: ["#061c3d", "#1462c4", "#44c2ff", "#e0f7ff"],
-  cyber: ["#0b0d24", "#00b4d8", "#ff2a9d", "#d8f8ff"],
-};
-
-interface RgbColor {
-  r: number;
-  g: number;
-  b: number;
-  a: number;
-  luma: number;
-}
-
-function parseHexRgba(text: string): RgbColor | null {
-  const parsed = parseColor(text);
-  if (!parsed) return null;
-  const [r, g, b, a] = parsed;
-  return { r, g, b, a, luma: 0.2126 * r + 0.7152 * g + 0.0722 * b };
-}
-
-function formatHexRgba(r: number, g: number, b: number, a: number): string {
-  const hex = (v: number) => Math.max(0, Math.min(255, Math.round(v * 255))).toString(16).padStart(2, "0");
-  if (a < 0.996) return `#${hex(r)}${hex(g)}${hex(b)}${hex(a)}`;
-  return `#${hex(r)}${hex(g)}${hex(b)}`;
-}
-
-/** ターゲットパレット（明度昇順）から正規化位置 u（0〜1）の色を線形補間して返す。 */
-function samplePalette(palette: readonly RgbColor[], u: number, alpha: number): string {
-  const clamped = Math.max(0, Math.min(1, u));
-  if (palette.length === 1) {
-    const c = palette[0]!;
-    return formatHexRgba(c.r, c.g, c.b, alpha);
-  }
-  const scaled = clamped * (palette.length - 1);
-  const lo = Math.floor(scaled);
-  const hi = Math.min(palette.length - 1, lo + 1);
-  const f = scaled - lo;
-  const a = palette[lo]!;
-  const b = palette[hi]!;
-  return formatHexRgba(a.r + (b.r - a.r) * f, a.g + (b.g - a.g) * f, a.b + (b.b - a.b) * f, alpha);
-}
 
 function isObject(value: JsonValue | undefined): value is JsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function resolveTargetPalette(options: { theme?: string; palette?: string; fromImage?: string }): { label: string; colors: RgbColor[] } {
+function resolveTargetPalette(options: { theme?: string; palette?: string; fromImage?: string }): { label: string; hexes: string[] } {
   const modes = [options.theme !== undefined, options.palette !== undefined, options.fromImage !== undefined].filter(Boolean).length;
   if (modes !== 1) {
     throw new CliError("E_ARGS", "recolor", "--theme、--palette、--from-image のいずれか 1 つを指定してください。", USAGE);
@@ -87,8 +38,7 @@ function resolveTargetPalette(options: { theme?: string; palette?: string; fromI
         `未知のテーマ "${options.theme}" です。使えるのは ${Object.keys(RECOLOR_THEMES).join("、")} です。`,
       );
     }
-    const colors = raw.map((hex) => parseHexRgba(hex)!).sort((a, b) => a.luma - b.luma);
-    return { label: `theme:${key}`, colors };
+    return { label: `theme:${key}`, hexes: [...raw] };
   }
   if (options.palette !== undefined) {
     const parts = options.palette
@@ -98,14 +48,10 @@ function resolveTargetPalette(options: { theme?: string; palette?: string; fromI
     if (parts.length < 2) {
       throw new CliError("E_ARGS", "--palette", "--palette にはカンマ区切りで 2 色以上を指定してください。", '`--palette "#101830,#38bdf8,#ffffff"` のように書く。');
     }
-    const colors: RgbColor[] = [];
     for (const part of parts) {
-      const parsed = parseHexRgba(part);
-      if (!parsed) throw new CliError("E_ARGS", "--palette", `色 "${part}" の形式が正しくありません。`, "#rrggbb の形式で書く。");
-      colors.push(parsed);
+      if (!parseColor(part)) throw new CliError("E_ARGS", "--palette", `色 "${part}" の形式が正しくありません。`, "#rrggbb の形式で書く。");
     }
-    colors.sort((a, b) => a.luma - b.luma);
-    return { label: `palette(${parts.length})`, colors };
+    return { label: `palette(${parts.length})`, hexes: parts };
   }
   // --from-image <png|gif>
   const imgPath = options.fromImage!;
@@ -125,20 +71,7 @@ function resolveTargetPalette(options: { theme?: string; palette?: string; fromI
   if (extracted.length === 0) {
     throw new CliError("E_IMAGE", "--from-image", `画像 "${imgPath}" から有効な色を抽出できませんでした。`);
   }
-  const colors = extracted.map((c) => parseHexRgba(c.hex)!).sort((a, b) => a.luma - b.luma);
-  return { label: `image:${imgPath}`, colors };
-}
-
-function mapColorByLuma(color: RgbColor, minLuma: number, maxLuma: number, palette: readonly RgbColor[]): string {
-  const span = maxLuma - minLuma;
-  const u = span > 0.05 ? (color.luma - minLuma) / span : color.luma;
-  return samplePalette(palette, u, color.a);
-}
-
-export interface RecolorChange {
-  target: string;
-  before: string;
-  after: string;
+  return { label: `image:${imgPath}`, hexes: extracted.map((c) => c.hex) };
 }
 
 export async function runRecolor(args: string[]): Promise<number> {
@@ -186,109 +119,20 @@ export async function runRecolor(args: string[]): Promise<number> {
 
   const root = isObject(validated.json) ? validated.json : {};
   const rawParams = isObject(root.params) ? root.params : {};
-  const rawNodes = isObject(root.nodes) ? root.nodes : {};
-
-  // 1. params 内の color 型パラメータを収集
-  const colorParams: { name: string; hex: string; parsed: RgbColor }[] = [];
-  for (const [name, raw] of Object.entries(rawParams)) {
+  const hasColorParam = Object.values(rawParams).some((raw) => {
     const val = isObject(raw) ? raw.value : raw;
-    if (typeof val === "string") {
-      const parsed = parseHexRgba(val);
-      if (parsed) colorParams.push({ name, hex: val, parsed });
-    }
+    return typeof val === "string" && parseColor(val) !== null;
+  });
+  if (variantName && !hasColorParam) {
+    throw new CliError(
+      "E_ARGS",
+      "--variant",
+      `"${file}" には color 型の params がないためバリアントを作成できません。`,
+      "別ファイルとして色替えするには --variant を外して `--out <新ファイル>` を使う。",
+    );
   }
 
-  const changes: RecolorChange[] = [];
-  let nextText = originalText;
-
-  if (variantName) {
-    if (colorParams.length === 0) {
-      throw new CliError(
-        "E_ARGS",
-        "--variant",
-        `"${file}" には color 型の params がないためバリアントを作成できません。`,
-        "別ファイルとして色替えするには --variant を外して `--out <新ファイル>` を使う。",
-      );
-    }
-    const minL = Math.min(...colorParams.map((p) => p.parsed.luma));
-    const maxL = Math.max(...colorParams.map((p) => p.parsed.luma));
-    const overrides: Record<string, JsonValue> = {};
-    for (const cp of colorParams) {
-      const nextHex = mapColorByLuma(cp.parsed, minL, maxL, targetPalette.colors);
-      overrides[cp.name] = nextHex;
-      changes.push({ target: `variants.${variantName}.${cp.name}`, before: cp.hex, after: nextHex });
-    }
-    nextText = setVariant(nextText, variantName, overrides);
-  } else {
-    // 直接リカラー：params に色があれば params を置換、さらにノード内の直書き色（$param 参照以外）も明度順で置換。
-    const allColorLumas: number[] = colorParams.map((p) => p.parsed.luma);
-    const nodeColorTargets: { nodeId: string; paramName: string; kind: "color" | "gradient"; raw: JsonValue }[] = [];
-    for (const [nodeId, rawNode] of Object.entries(rawNodes)) {
-      if (!isObject(rawNode) || typeof rawNode.type !== "string") continue;
-      const def = registry.get(rawNode.type);
-      if (!def) continue;
-      for (const [paramName, paramDef] of Object.entries(def.params)) {
-        const val = rawNode[paramName];
-        if (val === undefined) continue;
-        if (paramDef.kind === "color" && typeof val === "string" && !val.startsWith("$")) {
-          const parsed = parseHexRgba(val);
-          if (parsed) {
-            allColorLumas.push(parsed.luma);
-            nodeColorTargets.push({ nodeId, paramName, kind: "color", raw: val });
-          }
-        } else if (paramDef.kind === "gradient" && Array.isArray(val)) {
-          let hasLiteral = false;
-          for (const stop of val) {
-            const hex = typeof stop === "string" ? stop : Array.isArray(stop) && typeof stop[1] === "string" ? stop[1] : null;
-            if (hex && !hex.startsWith("$")) {
-              const parsed = parseHexRgba(hex);
-              if (parsed) {
-                allColorLumas.push(parsed.luma);
-                hasLiteral = true;
-              }
-            }
-          }
-          if (hasLiteral) nodeColorTargets.push({ nodeId, paramName, kind: "gradient", raw: val });
-        }
-      }
-    }
-
-    const minL = allColorLumas.length > 0 ? Math.min(...allColorLumas) : 0;
-    const maxL = allColorLumas.length > 0 ? Math.max(...allColorLumas) : 1;
-
-    for (const cp of colorParams) {
-      const nextHex = mapColorByLuma(cp.parsed, minL, maxL, targetPalette.colors);
-      nextText = setGraphParamValue(nextText, cp.name, nextHex);
-      changes.push({ target: `params.${cp.name}`, before: cp.hex, after: nextHex });
-    }
-    for (const nt of nodeColorTargets) {
-      if (nt.kind === "color" && typeof nt.raw === "string") {
-        const parsed = parseHexRgba(nt.raw)!;
-        const nextHex = mapColorByLuma(parsed, minL, maxL, targetPalette.colors);
-        nextText = setNodeValue(nextText, registry, nt.nodeId, nt.paramName, nextHex);
-        changes.push({ target: `nodes.${nt.nodeId}.${nt.paramName}`, before: nt.raw, after: nextHex });
-      } else if (nt.kind === "gradient" && Array.isArray(nt.raw)) {
-        const nextStops: JsonValue[] = nt.raw.map((stop) => {
-          if (typeof stop === "string" && !stop.startsWith("$")) {
-            const parsed = parseHexRgba(stop);
-            if (!parsed) return stop;
-            const nextHex = mapColorByLuma(parsed, minL, maxL, targetPalette.colors);
-            changes.push({ target: `nodes.${nt.nodeId}.${nt.paramName}`, before: stop, after: nextHex });
-            return nextHex;
-          }
-          if (Array.isArray(stop) && stop.length === 2 && typeof stop[1] === "string" && !stop[1].startsWith("$")) {
-            const parsed = parseHexRgba(stop[1]);
-            if (!parsed) return stop;
-            const nextHex = mapColorByLuma(parsed, minL, maxL, targetPalette.colors);
-            changes.push({ target: `nodes.${nt.nodeId}.${nt.paramName}[${String(stop[0])}]`, before: stop[1], after: nextHex });
-            return [stop[0]!, nextHex];
-          }
-          return stop;
-        });
-        nextText = setNodeValue(nextText, registry, nt.nodeId, nt.paramName, nextStops);
-      }
-    }
-  }
+  const { text: nextText, changes } = recolorGraphText(originalText, registry, targetPalette.hexes, variantName);
 
   let savedTo: string | null = null;
   const dest = outPath ?? (doWrite ? file : null);

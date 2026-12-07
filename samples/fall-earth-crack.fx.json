@@ -1,0 +1,101 @@
+{
+  "version": 1,
+  "description": "巨岩の叩きつけ地割れ。上空から落下した岩塊が着弾し、放射状の亀裂（shape.crack）と衝撃集中線（pattern.speedlines）が走る。強攻撃・ボス踏みつけ。サンプル集の「落下 × 土」",
+  "canvas": { "size": [128, 128], "frames": 14, "fps": 22, "loop": false },
+  "params": {
+    "rockColor": { "type": "color", "value": "#c88644", "label": "岩と土の色" },
+    "magmaColor": { "type": "color", "value": "#ff7a2e", "label": "亀裂の発光色" },
+    "branches": { "type": "int", "value": 7, "min": 4, "max": 12, "label": "亀裂の本数" }
+  },
+  "variants": {
+    "obsidian": { "rockColor": "#7a6a92", "magmaColor": "#b85cff" },
+    "glacier": { "rockColor": "#58a8d8", "magmaColor": "#9ae8ff" }
+  },
+  "events": [
+    { "frame": 3, "name": "rock_impact", "comment": "巨岩が地面へ着弾して地割れが走る瞬間" }
+  ],
+  "nodes": {
+    "rock": {
+      "type": "shape.polygon",
+      "center": { "keys": [[0, [0.5, 0.18]], [0.22, [0.5, 0.56], "inCubic"], [1, [0.5, 0.56]]] },
+      "sides": 7,
+      "radius": { "keys": [[0, 0.08], [0.22, 0.13], [0.36, 0.04, "outQuad"], [1, 0.01]] },
+      "rotate": { "from": -35, "to": 20, "end": 0.25 },
+      "jitter": 0.45,
+      "softness": 0.006,
+      "seed": 4
+    },
+    "rockFill": { "type": "color.fill", "in": "rock", "color": "$rockColor" },
+    "rockShaded": { "type": "filter.shade", "in": "rockFill", "lightAngle": -135, "bevelPx": 5, "steps": 3 },
+    "rockFade": {
+      "type": "color.opacity",
+      "in": "rockShaded",
+      "opacity": { "keys": [[0, 0.9], [0.24, 1], [0.42, 0, "inQuad"], [1, 0]] }
+    },
+    "crack": {
+      "type": "shape.crack",
+      "center": [0.5, 0.58],
+      "branches": "$branches",
+      "forks": 2,
+      "length": 0.34,
+      "width": { "keys": [[0, 0.02], [0.28, 0.024], [1, 0.012]] },
+      "jag": 0.048,
+      "progress": { "keys": [[0, 0], [0.18, 0], [0.42, 1, "outExpo"], [1, 1]] },
+      "taper": 0.88,
+      "softness": 0.005,
+      "seed": 11
+    },
+    "crackFlat": {
+      "type": "transform.affine",
+      "in": "crack",
+      "stretch": [1.0, 0.72],
+      "translate": [0, 0.06]
+    },
+    "crackRamp": {
+      "type": "color.ramp",
+      "in": "crackFlat",
+      "stops": [[0, "#00000000"], [0.28, "darken($rockColor, 0.62)"], [0.68, "$magmaColor"], [0.96, "#ffecc2"], [1, "#ffffff"]]
+    },
+    "crackInk": {
+      "type": "filter.outline",
+      "in": "crackRamp",
+      "widthPx": 1,
+      "color": "darken($rockColor, 0.78)",
+      "shape": "round"
+    },
+    "speed": {
+      "type": "pattern.speedlines",
+      "mode": "radial",
+      "center": [0.5, 0.56],
+      "density": 38,
+      "innerRadius": { "keys": [[0, 0.14], [0.24, 0.18], [0.58, 0.34, "outQuad"], [1, 0.36]] },
+      "lengthJitter": 0.55,
+      "thickness": 0.34,
+      "phase": "floor(t * 7)",
+      "softness": 0.05,
+      "seed": 5
+    },
+    "speedMask": { "type": "shape.circle", "center": [0.5, 0.54], "radius": 0.42, "softness": 0.06 },
+    "speedMasked": { "type": "composite.mask", "in": "speed", "mask": "speedMask" },
+    "speedCol": { "type": "color.fill", "in": "speedMasked", "color": "lighten($magmaColor, 0.45)" },
+    "speedFade": {
+      "type": "color.opacity",
+      "in": "speedCol",
+      "opacity": { "keys": [[0, 0], [0.18, 0], [0.24, 0.9, "outExpo"], [0.56, 0.12, "inQuad"], [0.68, 0], [1, 0]] }
+    },
+    "merged": {
+      "type": "composite.layers",
+      "in1": "crackInk",
+      "in2": "speedFade",
+      "in3": "rockFade",
+      "mode": "normal"
+    },
+    "endFade": {
+      "type": "color.opacity",
+      "in": "merged",
+      "opacity": { "keys": [[0, 1], [0.78, 0.92], [1, 0, "inQuad"]] }
+    },
+    "sheet": { "type": "output.spritesheet", "in": "endFade" },
+    "gif": { "type": "output.gif", "in": "endFade" }
+  }
+}

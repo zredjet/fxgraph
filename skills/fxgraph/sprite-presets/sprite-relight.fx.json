@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "description": "スプライト・2D 動的ポイントライト加工。キャラの法線マップ（filter.normalMap）に周回する点光源（filter.relight）を当て、リアルタイム風の立体ハイライトとリム光を焼き込む",
+  "canvas": { "size": [24, 24], "frames": 12, "fps": 16, "loop": true },
+  "params": {
+    "lightColor": { "type": "color", "value": "#ffe7a8", "label": "点光源の色" },
+    "intensity": { "type": "number", "value": 1.6, "min": 0.4, "max": 3, "label": "ライトの強さ" },
+    "specular": { "type": "number", "value": 0.9, "min": 0, "max": 2, "label": "鏡面ハイライト" }
+  },
+  "nodes": {
+    "sprite": { "type": "image.load", "path": "assets/slime.png" },
+    "norm": {
+      "type": "filter.normalMap",
+      "in": "sprite",
+      "bevelPx": 3,
+      "strength": 1.8,
+      "channel": "alpha",
+      "keepAlpha": true
+    },
+    "lit": {
+      "type": "filter.relight",
+      "in": "sprite",
+      "normal": "norm",
+      "lightPos": ["0.5 + 0.34 * cos(TAU * t)", "0.5 + 0.34 * sin(TAU * t)"],
+      "lightZ": 0.28,
+      "lightColor": "$lightColor",
+      "intensity": "$intensity",
+      "radius": 0.9,
+      "specular": "$specular",
+      "shininess": 28,
+      "ambient": 0.42,
+      "rim": 0.55
+    },
+    "out": { "type": "output.spritesheet", "in": "lit" }
+  }
+}

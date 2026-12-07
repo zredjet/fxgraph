@@ -287,6 +287,39 @@ describe("開いているファイルと、その編集", () => {
     expect(doc.getState().beforeExternalText).toBeNull();
     await doc.settled();
   });
+
+  it("Wave 16: undoLabels / redoLabels と jumpHistory で複数段の Undo/Redo を一括ジャンプできる", async () => {
+    const { server, doc } = await open();
+    doc.edit(nodeValueOp("glow", "radiusPx", "ぼかしの半径", 10));
+    doc.edit(nodeValueOp("glow", "strength", "にじみの強さ", 2));
+    doc.edit(nodeValueOp("ring", "softness", "ぼかし幅", 0.05));
+    await doc.settled();
+    expect(doc.getState().undoLabels).toHaveLength(3);
+    expect(doc.getState().redoLabels).toEqual([]);
+    const afterThree = doc.getState().text;
+
+    // 2 段まとめて戻る → 1 回目の編集直後の状態へ。
+    doc.jumpHistory(-2);
+    await doc.settled();
+    expect(doc.getState().undoLabels).toHaveLength(1);
+    expect(doc.getState().redoLabels).toHaveLength(2);
+    expect(server.text).toContain('"radiusPx": 10');
+    expect(server.text).not.toContain('"softness": 0.05');
+
+    // 2 段まとめてやり直す → 3 回目の編集後へ完全復元。
+    doc.jumpHistory(2);
+    await doc.settled();
+    expect(doc.getState().undoLabels).toHaveLength(3);
+    expect(doc.getState().redoLabels).toEqual([]);
+    expect(server.text).toBe(afterThree);
+
+    // 3 段まとめて戻る → 元のファイルと 1 バイトも違わない。
+    doc.jumpHistory(-3);
+    await doc.settled();
+    expect(server.text).toBe(shockwave);
+    expect(doc.getState().canUndo).toBe(false);
+    expect(doc.getState().redoLabels).toHaveLength(3);
+  });
 });
 
 describe("まとめて行う操作", () => {

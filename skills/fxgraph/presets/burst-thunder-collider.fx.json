@@ -1,0 +1,111 @@
+{
+  "version": 1,
+  "description": "障壁跳ね返り電撃バースト。カールノイズ流体場に乗った雷粒が結界シルエットに衝突・反射し、衝撃点から子火花を散らす。ガード・パリィ・放電。サンプル集の「放射 × 雷」",
+  "canvas": { "size": [128, 128], "frames": 14, "fps": 20, "loop": false },
+  "params": {
+    "sparkColor": { "type": "color", "value": "#ffe14d", "label": "電撃の色" },
+    "shieldColor": { "type": "color", "value": "#48d8ff", "label": "障壁の色" },
+    "bounce": { "type": "number", "value": 0.78, "min": 0, "max": 1, "label": "跳ね返り率" }
+  },
+  "variants": {
+    "overcharge": { "sparkColor": "#a85cff", "shieldColor": "#58f5c8" },
+    "solar": { "sparkColor": "#ff7a3b", "shieldColor": "#ffe478" }
+  },
+  "events": [
+    { "frame": 3, "name": "shield_deflect", "comment": "雷粒が障壁で弾かれる瞬間" }
+  ],
+  "nodes": {
+    "curlField": {
+      "type": "noise.curl",
+      "scale": 3.4,
+      "octaves": 3,
+      "evolution": { "from": 0, "to": 1 },
+      "loopPeriod": 2,
+      "strength": 1.4,
+      "mode": "vector",
+      "seed": 15
+    },
+    "barrierBody": {
+      "type": "shape.circle",
+      "center": [0.58, 0.5],
+      "radius": 0.16,
+      "softness": 0.012
+    },
+    "barrierRing": {
+      "type": "shape.ring",
+      "center": [0.58, 0.5],
+      "radius": 0.16,
+      "width": 0.032,
+      "softness": 0.012
+    },
+    "barrierFill": { "type": "color.fill", "in": "barrierRing", "color": "$shieldColor" },
+    "barrierGlow": { "type": "filter.glow", "in": "barrierFill", "radiusPx": 5, "strength": 0.85, "color": "$shieldColor", "mode": "behind" },
+    "barrierFade": {
+      "type": "color.opacity",
+      "in": "barrierGlow",
+      "opacity": { "keys": [[0, 0.45], [0.22, 0.92, "outQuad"], [0.8, 0.75], [1, 0, "inQuad"]] }
+    },
+    "sparkDot": {
+      "type": "shape.circle",
+      "center": [0.5, 0.5],
+      "radius": 0.032,
+      "softness": 0.01
+    },
+    "sparkTint": { "type": "color.fill", "in": "sparkDot", "color": "$sparkColor" },
+    "subDot": {
+      "type": "shape.star",
+      "center": [0.5, 0.5],
+      "points": 4,
+      "outerRadius": 0.058,
+      "innerRadius": 0.018,
+      "softness": 0.01
+    },
+    "subTint": { "type": "color.fill", "in": "subDot", "color": "$shieldColor" },
+    "sim": {
+      "type": "particle.simulate",
+      "in": "sparkTint",
+      "subIn": "subTint",
+      "forceMap": "curlField",
+      "forceStrength": 1.4,
+      "forceMode": "direction",
+      "colliderMask": "barrierBody",
+      "colliderBounce": "$bounce",
+      "count": 36,
+      "origin": [0.26, 0.5],
+      "area": [0.08, 0.24],
+      "direction": 0,
+      "spread": 40,
+      "speed": 0.95,
+      "speedJitter": 0.25,
+      "life": 0.78,
+      "stagger": 0.35,
+      "drag": 0.9,
+      "scaleStart": 0.65,
+      "scalePeak": 0.72,
+      "scaleEnd": 0.16,
+      "fadeIn": 0.08,
+      "fadeOut": 0.32,
+      "edgeFade": 0.12,
+      "align": true,
+      "velocityStretch": 1.65,
+      "colorOverLife": [[0, "#ffffff"], [0.45, "$sparkColor"], [1, "$shieldColor"]],
+      "subTrigger": "collide",
+      "subCount": 3,
+      "subSpeed": 0.48,
+      "subLife": 0.28,
+      "subScaleStart": 0.9,
+      "subScaleEnd": 0.15,
+      "mode": "add",
+      "seed": 23
+    },
+    "merged": { "type": "composite.blend", "a": "barrierFade", "b": "sim", "mode": "add" },
+    "mapped": { "type": "color.tonemap", "in": "merged", "mode": "aces", "exposure": 1.05 },
+    "endFade": {
+      "type": "color.opacity",
+      "in": "mapped",
+      "opacity": { "keys": [[0, 1], [0.85, 1], [1, 0, "inQuad"]] }
+    },
+    "sheet": { "type": "output.spritesheet", "in": "endFade" },
+    "gif": { "type": "output.gif", "in": "endFade" }
+  }
+}

@@ -4,6 +4,7 @@ import { parseArgs } from "node:util";
 import {
   compileGraph,
   constParams,
+  extractAllHitboxes,
   frameTrimBox,
   packTrimmedSheet,
   parseColor,
@@ -23,7 +24,7 @@ import {
   type ValidateResult,
 } from "@fxgraph/core";
 import { encodeApng } from "../apng";
-import { RenderSession } from "../browser";
+import { RenderSession, parseJobsOption, runParallel, type RenderWorker } from "../browser";
 import { frameSliceHash } from "../cache";
 import { defaultCodegenFileName, generateCatalogCode, parseCodegen, type CodegenTarget } from "../codegen";
 import {
@@ -44,6 +45,7 @@ import {
   EXPORT_FORMATS,
   exportFiles,
   findGodotProject,
+  hitboxesJson,
   manifestEntry,
   manifestJson,
   sheetJson,
@@ -56,7 +58,7 @@ import { encodeGif } from "../gif";
 import { ImageStore } from "../images";
 import { parseOverrides, type Override } from "../overrides";
 import { parseVariants, type VariantSpec } from "../variants";
-import { encodePng, pngSize } from "../png";
+import { encodeIndexedPng, encodePng, pngSize } from "../png";
 import { formatStatsJson, frameStats, loopSeam, renderWarnings, type LoopSeam, type RenderWarning } from "../stats";
 import {
   MAX_SWEEP_SHEET_ROWS,
@@ -75,6 +77,24 @@ export function parseScale(text: string | undefined): number | undefined {
     throw new CliError("E_ARGS", "--scale", `--scale は 1〜64 の整数です（実際は ${text}）。`);
   }
   return scale;
+}
+
+export function parseQuantizeOption(text: string | undefined): number | undefined {
+  if (text === undefined) return undefined;
+  const n = Number(text);
+  if (!Number.isInteger(n) || n < 16 || n > 256) {
+    throw new CliError("E_ARGS", "--quantize", `--quantize は 16〜256 の整数（パレット色数）です（実際は ${text}）。`);
+  }
+  return n;
+}
+
+export function parseHitboxThreshold(text: string | undefined): number {
+  if (text === undefined) return 0.2;
+  const n = Number(text);
+  if (!Number.isFinite(n) || n < 0 || n > 1) {
+    throw new CliError("E_ARGS", "--hitbox-threshold", `--hitbox-threshold は 0〜1 の数値です（実際は ${text}）。`);
+  }
+  return n;
 }
 
 export function parseBackground(text: string | undefined): [number, number, number] | undefined {
@@ -276,16 +296,32 @@ export function buildSheet({
   events,
   clips,
   name,
-}: Pick<OutputContext, "params" | "frames" | "normalFrames" | "canvas" | "events" | "clips" | "name">): BuiltSheetResult {
+  quantize,
+  hitboxes,
+  hitboxThreshold,
+}: Pick<OutputContext, "params" | "frames" | "normalFrames" | "canvas" | "events" | "clips" | "name"> & {
+  quantize?: number;
+  hitboxes?: boolean;
+  hitboxThreshold?: number;
+}): BuiltSheetResult {
   const premultiplied = params.premultiplied === true;
   const additive = params.additive === true;
   const trimmed = params.trim === true;
   const deduped = params.dedupe === true;
   const options = sheetOptions(params);
+  const encodeSheetPng = (w: number, h: number, data: Uint8Array): Buffer =>
+    quantize !== undefined ? encodeIndexedPng(w, h, data, quantize) : encodePng(w, h, data);
+  const hitboxExtra = hitboxes
+    ? {
+        hitboxes: extractAllHitboxes(frames, canvas.width, canvas.height, canvas.anchor, hitboxThreshold ?? 0.2),
+        hitboxThreshold: hitboxThreshold ?? 0.2,
+      }
+    : {};
   const metaExtra = {
     ...(canvas.frameDurations && canvas.frameDurations.length > 0 ? { frameDurations: canvas.frameDurations } : {}),
     ...(events && events.length > 0 ? { events: events.map((e) => ({ frame: e.frame, name: e.name })) } : {}),
     ...(clips && clips.length > 0 ? { clips: clips.map((c) => ({ name: c.name, from: c.from, to: c.to, loop: c.loop })) } : {}),
+    ...hitboxExtra,
   };
 
   if (trimmed || deduped) {
@@ -333,7 +369,7 @@ export function buildSheet({
         rgba: sheetImg.data,
         sheet: {
           name,
-          png: encodePng(sheetImg.width, sheetImg.height, sheetImg.data),
+          png: encodeSheetPng(sheetImg.width, sheetImg.height, sheetImg.data),
           ...(normalPng ? { normalPng } : {}),
           width: sheetImg.width,
           height: sheetImg.height,
@@ -361,7 +397,7 @@ export function buildSheet({
       rgba: sheetImg.data,
       sheet: {
         name,
-        png: encodePng(sheetImg.width, sheetImg.height, sheetImg.data),
+        png: encodeSheetPng(sheetImg.width, sheetImg.height, sheetImg.data),
         ...(normalPng ? { normalPng } : {}),
         width: sheetImg.width,
         height: sheetImg.height,
@@ -387,7 +423,7 @@ export function buildSheet({
     rgba: sheetImg.data,
     sheet: {
       name,
-      png: encodePng(sheetImg.width, sheetImg.height, sheetImg.data),
+      png: encodeSheetPng(sheetImg.width, sheetImg.height, sheetImg.data),
       ...(normalPng ? { normalPng } : {}),
       width: sheetImg.width,
       height: sheetImg.height,
@@ -416,6 +452,9 @@ function writeSpritesheet(context: OutputContext): Written[] {
   if (normalName && sheet.normalPng) writeFileSync(join(outDir, normalName), sheet.normalPng);
   if (sheet.webp) writeFileSync(join(outDir, `${name}.sheet.webp`), sheet.webp);
   writeFileSync(jsonPath, sheetJson(sheet, basename(pngPath), source, normalName));
+  if (sheet.hitboxes && sheet.hitboxes.length > 0) {
+    writeFileSync(join(outDir, `${name}.hitboxes.json`), hitboxesJson(sheet, source));
+  }
 
   const options = [
     layout.scale > 1 ? `${layout.scale} 倍` : "",
@@ -668,7 +707,7 @@ class Sessions {
 
 /** output.webp。フルカラー・フルアルファのアニメーション WebP（Wave 12）。 */
 async function writeAnimatedWebp(
-  session: RenderSession,
+  session: RenderWorker,
   { node, params, frames, canvas, outDir, name }: OutputContext,
 ): Promise<Written[]> {
   const scale = int(params, "scale", 1);
@@ -716,6 +755,12 @@ interface RenderOptions {
   diagnose: boolean;
   /** --webp。WebP 版シート画像もあわせて書き出す。 */
   webp: boolean;
+  /** --quantize。PNG パレット減色の色数（16〜256）。 */
+  quantize?: number;
+  /** --hitboxes。フレーム別タイト当たり判定 JSON＆カタログ同梱を有効にする。 */
+  hitboxes?: boolean;
+  /** --hitbox-threshold。当たり判定抽出のアルファしきい値（0〜1）。 */
+  hitboxThreshold?: number;
   /** --image-node。画像を差し替える image.load のノード ID。 */
   imageNode: string | undefined;
   /** 見張っているとき。標準出力を、1 回の描き直しにつき数行に縮める。 */
@@ -762,7 +807,7 @@ export interface DiagnoseEntry {
 
 /** 警告の根本原因ノードを、警告フレームの上流ノード評価結果から自動特定する（`--diagnose` / `fxgraph fix`）。 */
 export async function diagnoseWarnings(
-  session: RenderSession,
+  session: RenderWorker,
   graph: CompiledGraph,
   stats: readonly ReturnType<typeof frameStats>[],
   warnings: readonly RenderWarning[],
@@ -896,6 +941,7 @@ async function renderGraph(
   job: Job,
   options: RenderOptions,
   sessions: Sessions,
+  workerOverride?: RenderWorker,
 ): Promise<{ code: number; images: string[]; exported: ExportManifestEntry[] }> {
   const { file, name } = job;
   const label = jobLabel(job);
@@ -923,7 +969,8 @@ async function renderGraph(
 
   // 2. 描画。全フレームを RGBA のバイト列で受け取る。--node があれば、そのノードの出力を描く。
   const launchStarted = performance.now();
-  const { session, launched } = await sessions.get();
+  const acquired = workerOverride ? { session: workerOverride, launched: false } : await sessions.get();
+  const { session, launched } = acquired;
   const passes: { node: string | null; frames: Uint8Array[]; backFrames: Uint8Array[] | null; normalFrames: Uint8Array[] | null }[] = [];
   let rendererName = "";
   let floatTargets = true;
@@ -1046,13 +1093,17 @@ async function renderGraph(
           return { ...built.sheet, webp };
         };
 
+        const sheetExtra = {
+          ...(options.quantize !== undefined ? { quantize: options.quantize } : {}),
+          ...(options.hitboxes ? { hitboxes: true, hitboxThreshold: options.hitboxThreshold ?? 0.2 } : {}),
+        };
         const exportedSheets: { sheet: ExportSheet; layer?: "front" | "back" }[] = [];
         if (backFrames) {
           const frontSheet = sheetParams
-            ? await attachWebp(buildSheet({ params: sheetParams, frames, normalFrames, canvas, events: graph.events, clips: graph.clips, name: `${name}-front` }))
+            ? await attachWebp(buildSheet({ params: sheetParams, frames, normalFrames, canvas, events: graph.events, clips: graph.clips, name: `${name}-front`, ...sheetExtra }))
             : null;
           const backSheet = sheetParams
-            ? await attachWebp(buildSheet({ params: sheetParams, frames: backFrames, canvas, events: graph.events, clips: graph.clips, name: `${name}-back` }))
+            ? await attachWebp(buildSheet({ params: sheetParams, frames: backFrames, canvas, events: graph.events, clips: graph.clips, name: `${name}-back`, ...sheetExtra }))
             : null;
           if (frontSheet && backSheet) exportedSheets.push({ sheet: frontSheet, layer: "front" }, { sheet: backSheet, layer: "back" });
           for (const output of graph.outputs) {
@@ -1097,7 +1148,7 @@ async function renderGraph(
           }
         } else {
           const sheet = sheetParams
-            ? await attachWebp(buildSheet({ params: sheetParams, frames, normalFrames, canvas, events: graph.events, clips: graph.clips, name }))
+            ? await attachWebp(buildSheet({ params: sheetParams, frames, normalFrames, canvas, events: graph.events, clips: graph.clips, name, ...sheetExtra }))
             : null;
           if (sheet) exportedSheets.push({ sheet });
           for (const output of graph.outputs) {
@@ -1630,12 +1681,16 @@ export async function runRender(args: string[]): Promise<number> {
       "show-anchor": { type: "boolean" },
       "show-events": { type: "boolean" },
       webp: { type: "boolean" },
+      quantize: { type: "string" },
+      hitboxes: { type: "boolean" },
+      "hitbox-threshold": { type: "string" },
       export: { type: "string" },
       format: { type: "string" },
       manifest: { type: "string" },
       codegen: { type: "string" },
       "codegen-out": { type: "string" },
       watch: { type: "boolean" },
+      jobs: { type: "string" },
       image: { type: "string", multiple: true },
       "image-node": { type: "string" },
     },
@@ -1689,9 +1744,13 @@ export async function runRender(args: string[]): Promise<number> {
     disabledNodes,
     diagnose: values.diagnose === true,
     webp: values.webp === true,
+    quantize: parseQuantizeOption(values.quantize),
+    hitboxes: values.hitboxes === true,
+    hitboxThreshold: parseHitboxThreshold(values["hitbox-threshold"]),
     imageNode: values["image-node"],
     compact: watch,
   };
+  const parallelJobs = parseJobsOption(values.jobs);
   const imageInputs = values.image ?? [];
   if (options.imageNode !== undefined && imageInputs.length === 0) {
     throw new CliError("E_ARGS", "--image-node", "--image-node は、--image と一緒に使います。", "`--image <PNG か、フォルダ> --image-node <ノード ID>` のように書く。");
@@ -1734,20 +1793,39 @@ export async function runRender(args: string[]): Promise<number> {
     let code = 0;
     let failed = 0;
     const allExported: ExportManifestEntry[] = [];
-    for (const [index, job] of jobs.entries()) {
-      if (index > 0) console.log("");
-      let result = 0;
-      try {
-        const rendered = await renderGraph(job, options, sessions);
-        result = rendered.code;
-        allExported.push(...rendered.exported);
-      } catch (error) {
-        if (!(error instanceof CliError)) throw error;
-        printError(error);
-        result = error.exitCode;
+    if (parallelJobs > 1 && jobs.length > 1) {
+      const { session } = await sessions.get();
+      const outcomes = await runParallel(session, jobs, parallelJobs, async (worker, job) => {
+        try {
+          const rendered = await renderGraph(job, options, sessions, worker);
+          return { code: rendered.code, exported: rendered.exported, error: null as CliError | null };
+        } catch (error) {
+          if (!(error instanceof CliError)) throw error;
+          return { code: error.exitCode, exported: [] as ExportManifestEntry[], error };
+        }
+      });
+      for (const outcome of outcomes) {
+        if (outcome.error) printError(outcome.error);
+        allExported.push(...outcome.exported);
+        if (outcome.code !== 0) failed++;
+        code = Math.max(code, outcome.code);
       }
-      if (result !== 0) failed++;
-      code = Math.max(code, result);
+    } else {
+      for (const [index, job] of jobs.entries()) {
+        if (index > 0) console.log("");
+        let result = 0;
+        try {
+          const rendered = await renderGraph(job, options, sessions);
+          result = rendered.code;
+          allExported.push(...rendered.exported);
+        } catch (error) {
+          if (!(error instanceof CliError)) throw error;
+          printError(error);
+          result = error.exitCode;
+        }
+        if (result !== 0) failed++;
+        code = Math.max(code, result);
+      }
     }
     if (options.manifest && options.exportTo && allExported.length > 0) {
       writeManifest(options.manifest, allExported, options.exportTo.format);

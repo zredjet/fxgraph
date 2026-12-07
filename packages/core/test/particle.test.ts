@@ -1,7 +1,7 @@
 // 粒の計算（SPEC 8.5）。particle.simulate が使う。ブラウザ不要。
 
 import { describe, expect, it } from "vitest";
-import { EMPTY_STATE, advance, childSprites, gradientNoise, hash, sampleForceField, sprites, type SimSettings, type SimState } from "../src/nodes/particle/physics";
+import { EMPTY_STATE, advance, childSprites, gradientNoise, hash, plexusLinks, ribbons, sampleCollider, sampleForceField, sprites, type SimSettings, type SimState } from "../src/nodes/particle/physics";
 
 const base: SimSettings = {
   count: 1,
@@ -593,5 +593,168 @@ describe("Wave 3 サブエミッタ（消滅・着弾・バウンドからの子
     const [gx, gy] = sampleForceField(0.5, 0.5, gradField, "gradient");
     expect(gx).toBeGreaterThan(0.15);
     expect(Math.abs(gy)).toBeLessThan(0.01);
+  });
+
+  it("Wave 14 colliderMask: 障害物シルエットで反射し、subTrigger: collide で子粒を発火する", () => {
+    // 右半分（x >= 0.5）が壁（alpha = 255、外向き法線 nx = -1, ny = 0）の 8×8 コライダ。
+    const width = 8;
+    const height = 8;
+    const alpha = new Uint8Array(width * height);
+    const nx = new Float32Array(width * height);
+    const ny = new Float32Array(width * height);
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const i = y * width + x;
+        if (x >= 4) {
+          alpha[i] = 255;
+          nx[i] = -1;
+          ny[i] = 0;
+        }
+      }
+    }
+    const collider = { width, height, unitSize: [1, 1] as const, alpha, nx, ny };
+    const [aIn, nInX] = sampleCollider(0.75, 0.5, collider);
+    expect(aIn).toBeGreaterThan(0.9);
+    expect(nInX).toBeCloseTo(-1, 3);
+    const [aOut] = sampleCollider(0.2, 0.5, collider);
+    expect(aOut).toBeLessThan(0.05);
+
+    const bounced = run(
+      {
+        ...base,
+        origin: [0.3, 0.5],
+        direction: 0,
+        spread: 0,
+        speed: 1.0,
+        life: 1,
+        stagger: 0,
+        collider,
+        colliderBounce: 0.8,
+        subCount: 2,
+        subTrigger: "collide",
+        subSpeed: 0.3,
+        subLife: 0.4,
+        seed: 3,
+      },
+      21,
+      8,
+    );
+    // 壁に当たって跳ね返るため x < 0.55 にとどまり、速度は負（左向き）に反転する。
+    expect(bounced.particles[0]!.x).toBeLessThan(0.55);
+    expect(bounced.particles[0]!.vx).toBeLessThan(-0.3);
+    // 衝突イベントにより子粒が発火している。
+    expect(bounced.children.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("Wave 15 targetPoints: バネ・ダンパで目標シルエット点へ収束し、targetStrength=0 なら完全同一", () => {
+    const targetPoints: readonly (readonly [number, number])[] = [
+      [0.78, 0.25],
+      [0.82, 0.28],
+    ];
+    const common: SimSettings = {
+      ...base,
+      count: 16,
+      origin: [0.22, 0.78],
+      area: [0.18, 0.18],
+      speed: 0.2,
+      spread: 360,
+      life: 1,
+      stagger: 0,
+      seed: 11,
+    };
+    const withoutTarget = run(common, 21, 18);
+    const disabledTarget = run({ ...common, targetPoints, targetStrength: 0, targetDamping: 0.9 }, 21, 18);
+    expect(disabledTarget).toEqual(withoutTarget);
+
+    const morphed = run({ ...common, targetPoints, targetStrength: 8, targetDamping: 0.95 }, 21, 18);
+    expect(morphed.particles).toHaveLength(16);
+    const avgDist = (state: SimState): number =>
+      state.particles.reduce((acc, pt) => acc + Math.hypot(pt.x - 0.8, pt.y - 0.265), 0) / state.particles.length;
+    expect(avgDist(morphed)).toBeLessThan(0.05);
+    expect(avgDist(withoutTarget)).toBeGreaterThan(0.5);
+    // 同じ設定なら完全に決定的。
+    expect(run({ ...common, targetPoints, targetStrength: 8, targetDamping: 0.95 }, 21, 18)).toEqual(morphed);
+  });
+
+  it("Wave 16 trailSteps / ribbons: 軌跡履歴を記録しテーパー付きリボン線分を生成、trailSteps=0 は完全後方互換", () => {
+    const common: SimSettings = {
+      ...base,
+      count: 4,
+      origin: [0.3, 0.5],
+      direction: -30,
+      spread: 20,
+      speed: 0.6,
+      gravity: [0, 1.5],
+      life: 1,
+      stagger: 0,
+      seed: 7,
+    };
+    const noTrail = run(common, 16, 8);
+    const zeroTrail = run({ ...common, trailSteps: 0 }, 16, 8);
+    expect(zeroTrail).toEqual(noTrail);
+    expect(zeroTrail.particles[0]!.trail).toBeUndefined();
+
+    const withTrail = run({ ...common, trailSteps: 5 }, 16, 8);
+    expect(withTrail.particles[0]!.trail).toBeDefined();
+    expect(withTrail.particles[0]!.trail!.length).toBeGreaterThanOrEqual(5);
+
+    const draw = {
+      scaleStart: 1,
+      scaleEnd: 0.5,
+      scaleJitter: 0,
+      fadeIn: 0,
+      fadeOut: 0,
+      align: false,
+      angleJitter: 0,
+      spin: 0,
+      seed: 7,
+    };
+    const segs = ribbons(withTrail, draw, 0.02, 0.8);
+    expect(segs.length).toBeGreaterThanOrEqual(16);
+    // 同じ粒の先端線分は末尾線分より太く、不透明度も高い（taper=0.8）。
+    const p0 = segs.filter((s) => s.group === 0);
+    expect(p0.length).toBeGreaterThanOrEqual(4);
+    expect(p0[0]!.widthA).toBeGreaterThan(p0[p0.length - 1]!.widthB);
+    expect(p0[0]!.opacityA).toBeGreaterThan(p0[p0.length - 1]!.opacityB);
+  });
+
+  it("Wave 17 plexusLinks: 近接パーティクル同士を距離しきい値＆linkMax 内で決定的に連結し、linkDistance=0 は空を返す", () => {
+    const mk = (index: number, x: number, y: number, opacity = 1) => ({
+      index,
+      born: 0,
+      x,
+      y,
+      size: 1,
+      stretch: 1,
+      angle: 0,
+      heading: 0,
+      opacity,
+      hueShift: 0,
+      brightness: 1,
+      tint: [1, 1, 1, 1] as const,
+      cell: 0,
+    });
+    const drawn = [mk(0, 0.2, 0.5), mk(1, 0.3, 0.5), mk(2, 0.25, 0.6), mk(3, 0.85, 0.5)];
+    expect(plexusLinks(drawn, 0, 0.01, 3, 0.8)).toEqual([]);
+
+    const links = plexusLinks(drawn, 0.2, 0.012, 2, 0.9);
+    // 左側クラスタ 3 点（距離 ~0.10〜0.112）が相互に連結され、離れた点 3（x=0.85）は繋がらない。
+    expect(links).toHaveLength(3);
+    for (const seg of links) {
+      expect(seg.ax).toBeLessThan(0.5);
+      expect(seg.bx).toBeLessThan(0.5);
+      expect(seg.widthA).toBeGreaterThan(0);
+      expect(seg.widthA).toBeLessThanOrEqual(0.006);
+      expect(seg.opacityA).toBeGreaterThan(0);
+    }
+    // 最短距離ペア（0.10）は少し遠いペア（~0.112）より太く・濃い。
+    expect(links[0]!.widthA).toBeGreaterThan(links[1]!.widthA);
+    expect(links[0]!.opacityA).toBeGreaterThan(links[1]!.opacityA);
+
+    // linkMax=1 に絞ると、各粒子あたり最大 1 本の最近接ペアのみ連結される。
+    const capped = plexusLinks(drawn, 0.2, 0.01, 1, 0.9);
+    expect(capped).toHaveLength(1);
+    // 同じ入力なら 100% 決定的。
+    expect(plexusLinks(drawn, 0.2, 0.012, 2, 0.9)).toEqual(links);
   });
 });

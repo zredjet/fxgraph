@@ -1,0 +1,122 @@
+{
+  "version": 1,
+  "description": "アーチ曲げ変形（distort.bend）の電撃斬弧に、近接粒を自動放電連結する Plexus パーティクル（particle.simulate.linkDistance）と多層クロス閃光（pattern.sparkle）を合わせた見本",
+  "canvas": { "size": [128, 128], "frames": 14, "fps": 24, "loop": false },
+  "params": {
+    "arcColor": { "type": "color", "value": "#38d8ff", "label": "電弧の色" },
+    "sparkColor": { "type": "color", "value": "#ffe666", "label": "放電網の色" },
+    "bendAmount": { "type": "number", "value": 0.85, "min": 0.2, "max": 0.9, "label": "弧の反り量" }
+  },
+  "events": [
+    { "frame": 3, "name": "discharge", "comment": "電撃弧が最大化する瞬間" },
+    { "frame": 9, "name": "fade", "comment": "余韻の収束" }
+  ],
+  "variants": {
+    "crimson": { "arcColor": "#ff4d6d", "sparkColor": "#ffd166" },
+    "cyber": { "arcColor": "#42f5a8", "sparkColor": "#7ce8ff" }
+  },
+  "nodes": {
+    "bar": {
+      "type": "shape.rect",
+      "center": [0.5, 0.5],
+      "width": { "keys": [[0, 0.08], [0.24, 0.68, "outExpo"], [0.72, 0.42, "inQuad"], [1, 0.08]] },
+      "height": { "keys": [[0, 0.025], [0.22, 0.11, "outExpo"], [0.75, 0.035, "inQuad"], [1, 0.02]] },
+      "cornerRadius": 0.04,
+      "softness": 0.01
+    },
+    "barCol": {
+      "type": "color.ramp",
+      "in": "bar",
+      "stops": [[0, "#00000000"], [0.22, "darken($arcColor, 0.52)"], [0.68, "$arcColor"], [1, "#ffffff"]]
+    },
+    "bent": {
+      "type": "distort.bend",
+      "in": "barCol",
+      "mode": "arc",
+      "amount": "0.28 + $bendAmount * sin(PI * t)",
+      "angle": -22,
+      "pivot": [0.5, 0.55],
+      "taper": 0.42
+    },
+    "bentRim": {
+      "type": "filter.outline",
+      "in": "bent",
+      "widthPx": 1.5,
+      "color": "darken($arcColor, 0.72)"
+    },
+    "bentFade": {
+      "type": "color.opacity",
+      "in": "bentRim",
+      "opacity": { "keys": [[0, 0], [0.1, 1, "outQuad"], [0.65, 0.88], [0.92, 0, "inCubic"], [1, 0]] }
+    },
+    "nodeDot": { "type": "shape.circle", "center": [0.5, 0.5], "radius": 0.02, "softness": 0.008 },
+    "nodeCol": { "type": "color.fill", "in": "nodeDot", "color": "$sparkColor" },
+    "plexus": {
+      "type": "particle.simulate",
+      "in": "nodeCol",
+      "count": 20,
+      "origin": [0.5, 0.5],
+      "area": [0.18, 0.18],
+      "emitShape": "circle",
+      "radial": true,
+      "direction": 0,
+      "spread": 360,
+      "speed": 0.42,
+      "speedJitter": 0.45,
+      "start": 0.08,
+      "life": 0.62,
+      "lifeJitter": 0.2,
+      "stagger": 0.22,
+      "drag": 2.2,
+      "scaleStart": 0.95,
+      "scaleEnd": 0.25,
+      "fadeIn": 0.1,
+      "fadeOut": 0.4,
+      "edgeFade": 0.1,
+      "linkDistance": 0.25,
+      "linkWidth": 0.011,
+      "linkMax": 3,
+      "linkOpacity": 0.95,
+      "colorOverLife": ["#ffffff", "$sparkColor", "$arcColor"],
+      "mode": "normal",
+      "seed": 5
+    },
+    "plexusRim": {
+      "type": "filter.outline",
+      "in": "plexus",
+      "widthPx": 1,
+      "color": "darken($arcColor, 0.72)"
+    },
+    "sparkleRaw": {
+      "type": "pattern.sparkle",
+      "density": 6,
+      "starSize": 0.52,
+      "points": 4,
+      "sharpness": 3.4,
+      "layers": 2,
+      "twinkle": 0.85,
+      "phase": "t * 1.5",
+      "seed": 4
+    },
+    "sparkleMask": { "type": "shape.circle", "center": [0.5, 0.5], "radius": 0.36, "softness": 0.08 },
+    "sparkleClip": { "type": "composite.mask", "in": "sparkleRaw", "mask": "sparkleMask" },
+    "sparkleCol": {
+      "type": "color.ramp",
+      "in": "sparkleClip",
+      "stops": [[0, "#00000000"], [0.35, "$sparkColor"], [0.85, "#ffffff"]]
+    },
+    "sparkleFade": {
+      "type": "color.opacity",
+      "in": "sparkleCol",
+      "opacity": { "keys": [[0, 0], [0.18, 0.95, "outExpo"], [0.68, 0.55], [0.92, 0, "inCubic"], [1, 0]] }
+    },
+    "merged": {
+      "type": "composite.layers",
+      "in1": "bentFade",
+      "in2": "plexusRim",
+      "in3": "sparkleFade",
+      "mode": "normal"
+    },
+    "out": { "type": "output.spritesheet", "in": "merged" }
+  }
+}

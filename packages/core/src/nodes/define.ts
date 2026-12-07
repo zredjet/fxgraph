@@ -128,6 +128,20 @@ export interface ForceFieldData {
   readonly data: Uint8Array;
 }
 
+/** 障害物シルエットテクスチャから抽出した CPU 衝突判定グリッド（particle.simulate の colliderMask 用）。 */
+export interface ColliderData {
+  readonly width: number;
+  readonly height: number;
+  /** キャンバスの短辺基準サイズ（[width/short, height/short]）。 */
+  readonly unitSize: Vec2;
+  /** 各セルの不透明度 0〜255（幅×高さ）。 */
+  readonly alpha: Uint8Array;
+  /** 外向き単位法線 X（幅×高さ）。 */
+  readonly nx: Float32Array;
+  /** 外向き単位法線 Y（幅×高さ）。 */
+  readonly ny: Float32Array;
+}
+
 export interface PassInput {
   tex: Tex;
   wrap?: Wrap;
@@ -206,6 +220,16 @@ export interface RenderContext<
    */
   readonly forceField?: ForceFieldData | null;
   /**
+   * colliderInput を宣言したノードで、その入力が接続されているときにレンダラが抽出した障害物シルエットデータ。
+   * 未接続のときは null。
+   */
+  readonly collider?: ColliderData | null;
+  /**
+   * targetInput を宣言したノードで、その入力が接続されているときにレンダラが抽出した目標シルエット UV 点群。
+   * 未接続のときは null。
+   */
+  readonly targetPoints?: readonly Vec2[] | null;
+  /**
    * 状態を持つノードだけが使う。定義に `advance` があれば、このフレームの状態（`advance` の結果）。
    * なければ、前のフレームの終わりに `setState` で渡した値（最初のフレームでは、定義の `state()` の値）。
    */
@@ -250,6 +274,10 @@ export interface StepContext<P extends Record<string, ParamDef> = Record<string,
   readonly maskPoints?: readonly Vec2[] | null;
   /** forceInput が接続されているときにレンダラが抽出したフォース場データ。絵を描かない補助線計算では null。 */
   readonly forceField?: ForceFieldData | null;
+  /** colliderInput が接続されているときにレンダラが抽出した障害物データ。絵を描かない補助線計算では null。 */
+  readonly collider?: ColliderData | null;
+  /** targetInput が接続されているときにレンダラが抽出した目標シルエット UV 点群。絵を描かない補助線計算では null。 */
+  readonly targetPoints?: readonly Vec2[] | null;
 }
 
 /** 補助線に使う点 1 つ（SPEC 14.4）。粒 1 つの、今の位置と向き。 */
@@ -286,6 +314,10 @@ export type NodeImpl =
       maskInput: string | null;
       /** 外部フォース場を抽出して step.forceField へ渡す任意入力の名前（particle.simulate の forceMap 用）。 */
       forceInput: string | null;
+      /** 障害物シルエットを抽出して step.collider へ渡す任意入力の名前（particle.simulate の colliderMask 用）。 */
+      colliderInput: string | null;
+      /** 目標シルエット UV 点群を抽出して step.targetPoints へ渡す任意入力の名前（particle.simulate の targetMask 用）。 */
+      targetInput: string | null;
       /** 状態を 1 回ぶん進める、純粋な計算。あれば、レンダラは render の前に呼び、結果を ctx.state として渡す。 */
       advance: ((state: unknown, step: StepContext) => unknown) | null;
       /** 今の状態から、補助線に使う点を作る。 */
@@ -348,6 +380,10 @@ export type NodeSpec<I extends Record<string, InputSpec>, P extends Record<strin
         maskInput?: keyof I & string;
         /** 外部フォース場を抽出して `step.forceField` へ渡す任意入力の名前。 */
         forceInput?: keyof I & string;
+        /** 障害物シルエットを抽出して `step.collider` へ渡す任意入力の名前。 */
+        colliderInput?: keyof I & string;
+        /** 目標シルエット UV 点群を抽出して `step.targetPoints` へ渡す任意入力の名前。 */
+        targetInput?: keyof I & string;
         /**
          * 状態を、1 回ぶん進める（SPEC 14.2）。WebGL を使わない、純粋な計算として書く。`stateful` のノードだけが書ける。
          * 書いてあれば、レンダラは、`render` の前にこれを呼び、結果を `ctx.state` として渡す（`render` で `setState` を呼ばない）。
@@ -428,6 +464,12 @@ export function defineNode<const I extends Record<string, InputSpec>, const P ex
     if (spec.forceInput !== undefined && !(spec.forceInput in inputs)) {
       fail(type, `forceInput "${spec.forceInput}" が inputs にありません。`);
     }
+    if (spec.colliderInput !== undefined && !(spec.colliderInput in inputs)) {
+      fail(type, `colliderInput "${spec.colliderInput}" が inputs にありません。`);
+    }
+    if (spec.targetInput !== undefined && !(spec.targetInput in inputs)) {
+      fail(type, `targetInput "${spec.targetInput}" が inputs にありません。`);
+    }
     impl = {
       kind: "render",
       render: spec.render as unknown as (ctx: RenderContext) => Tex,
@@ -438,6 +480,8 @@ export function defineNode<const I extends Record<string, InputSpec>, const P ex
       historyFrames: (spec.historyFrames as unknown as ((params: Record<string, ResolvedValue>) => number) | undefined) ?? null,
       maskInput: spec.maskInput ?? null,
       forceInput: spec.forceInput ?? null,
+      colliderInput: spec.colliderInput ?? null,
+      targetInput: spec.targetInput ?? null,
       advance: (spec.advance as unknown as ((state: unknown, step: StepContext) => unknown) | undefined) ?? null,
       guides: (spec.guides as unknown as ((state: unknown, step: StepContext) => GuidePoint[]) | undefined) ?? null,
     };

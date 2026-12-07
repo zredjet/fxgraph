@@ -1,0 +1,71 @@
+{
+  "version": 1,
+  "description": "有機アメーバ塊（shape.blob）2 層を Smooth Boolean SDF（composite.sdf）で液状メタボール融合し、ドット絵クリーンアップ＆色トレス（filter.pixelClean）で仕上げるシームレスループ見本",
+  "canvas": { "size": [128, 128], "frames": 12, "fps": 14, "loop": true },
+  "params": {
+    "slimeColor": { "type": "color", "value": "#38e884", "label": "主色" },
+    "coreColor": { "type": "color", "value": "#2cb8ff", "label": "融合体の色" },
+    "pixelSize": { "type": "number", "value": 2, "min": 1, "max": 6, "label": "ドット粗さ（px）" }
+  },
+  "variants": {
+    "magma": { "slimeColor": "#ff6a2b", "coreColor": "#ffd147" },
+    "venom": { "slimeColor": "#a854ff", "coreColor": "#38f098" }
+  },
+  "nodes": {
+    "blobA": {
+      "type": "shape.blob",
+      "center": ["0.48 + 0.05 * cos(TAU * t)", "0.52 + 0.03 * sin(TAU * t)"],
+      "radius": 0.19,
+      "lobes": 5,
+      "wobble": 0.2,
+      "harmonics": 3,
+      "phase": "t",
+      "softness": 0.012,
+      "seed": 2
+    },
+    "blobB": {
+      "type": "shape.blob",
+      "center": ["0.5 - 0.24 * cos(TAU * t)", "0.48 - 0.18 * sin(TAU * t)"],
+      "radius": 0.12,
+      "lobes": 4,
+      "wobble": 0.16,
+      "harmonics": 2,
+      "phase": "1 - t",
+      "softness": 0.012,
+      "seed": 7
+    },
+    "colA": { "type": "color.fill", "in": "blobA", "color": "$slimeColor" },
+    "colB": { "type": "color.fill", "in": "blobB", "color": "$coreColor" },
+    "fused": {
+      "type": "composite.sdf",
+      "a": "colA",
+      "b": "colB",
+      "op": "union",
+      "smoothness": 0.42,
+      "threshold": 0.45,
+      "softness": 0.02,
+      "radiusPx": 14
+    },
+    "shaded": {
+      "type": "filter.shade",
+      "in": "fused",
+      "steps": 3,
+      "bevelPx": 7,
+      "lightAngle": -45,
+      "shadow": 0.45,
+      "highlight": 0.42
+    },
+    "pix": { "type": "filter.pixelate", "in": "shaded", "sizePx": "$pixelSize" },
+    "quant": { "type": "color.quantize", "in": "pix", "levels": 6 },
+    "cleaned": {
+      "type": "filter.pixelClean",
+      "in": "quant",
+      "alphaCut": 0.45,
+      "outlineMode": "4way",
+      "outlineStyle": "selective",
+      "outlineDarken": 0.68,
+      "removeOrphans": true
+    },
+    "out": { "type": "output.spritesheet", "in": "cleaned" }
+  }
+}

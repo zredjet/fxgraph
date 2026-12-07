@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "description": "スプライト・玉ボケ煌めきオーラ加工。キャラ輪郭エッジ（emitMaskMode: edge）から浮かぶ光粒に六角玉ボケ（filter.bokeh）を掛けて幻想的に包むループ演出",
+  "canvas": { "size": [36, 36], "frames": 12, "fps": 16, "loop": true },
+  "params": {
+    "orbColor": { "type": "color", "value": "#ffd866", "label": "光粒の色" },
+    "bokehPx": { "type": "number", "value": 3.5, "min": 1.5, "max": 8, "label": "玉ボケ半径（px）" }
+  },
+  "nodes": {
+    "sprite": { "type": "image.load", "path": "assets/slime.png", "fit": "none" },
+    "dot": { "type": "shape.circle", "center": [0.5, 0.5], "radius": 0.032, "softness": 0.015 },
+    "dotCol": { "type": "color.fill", "in": "dot", "color": "$orbColor" },
+    "sparks": {
+      "type": "particle.simulate",
+      "in": "dotCol",
+      "emitMask": "sprite",
+      "emitMaskMode": "edge",
+      "count": 16,
+      "direction": -90,
+      "spread": 220,
+      "speed": 0.16,
+      "speedJitter": 0.4,
+      "life": 0.65,
+      "lifeJitter": 0.25,
+      "stagger": 1,
+      "drag": 1.5,
+      "scaleStart": 0.9,
+      "scaleEnd": 0.25,
+      "fadeIn": 0.15,
+      "fadeOut": 0.45,
+      "edgeFade": 0.15,
+      "colorOverLife": ["#ffffff", "$orbColor"],
+      "mode": "add",
+      "seed": 5
+    },
+    "bokeh": {
+      "type": "filter.bokeh",
+      "in": "sparks",
+      "radiusPx": "$bokehPx",
+      "blades": 6,
+      "rotation": "60 * t",
+      "threshold": 0.25,
+      "boost": 1.8,
+      "rings": 3
+    },
+    "bokehDim": { "type": "color.opacity", "in": "bokeh", "opacity": 0.78 },
+    "merged": {
+      "type": "composite.layers",
+      "in1": "bokehDim",
+      "in2": "sprite",
+      "in3": "sparks",
+      "mode": "normal"
+    },
+    "out": { "type": "output.spritesheet", "in": "merged" }
+  }
+}

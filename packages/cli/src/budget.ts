@@ -11,6 +11,8 @@ export interface BudgetSpec {
   maxVramMb?: number;
   /** 1 ファイルあたりの最大バイトサイズ（KB）。 */
   maxFileKb?: number;
+  /** 1 ファイルあたりの厳密最大バイト数（bytes・Wave 16）。 */
+  maxFileBytes?: number;
   /** 1 グラフあたりの最大フレーム数。 */
   maxFrames?: number;
   /** 1 グラフあたりの推定フィルレート上限（平均不透明被覆率 × フレーム数）。 */
@@ -48,12 +50,13 @@ export function hasBudget(spec: BudgetSpec | undefined): spec is BudgetSpec {
     spec.maxTextureSize !== undefined ||
     spec.maxVramMb !== undefined ||
     spec.maxFileKb !== undefined ||
+    spec.maxFileBytes !== undefined ||
     spec.maxFrames !== undefined ||
     spec.maxFillRate !== undefined
   );
 }
 
-/** CLI の `--budget maxTextureSize=1024,maxVramMb=8,maxFileKb=256` 等を解析する。 */
+/** CLI の `--budget maxTextureSize=1024,maxVramMb=8,maxFileKb=256,max-bytes=200KB` 等を解析する。 */
 export function parseBudgetText(text: string): BudgetSpec {
   const trimmed = text.trim();
   if (trimmed === "") return {};
@@ -84,6 +87,11 @@ export function parseBudgetText(text: string): BudgetSpec {
     "max-file-kb": "maxFileKb",
     fileKb: "maxFileKb",
     kb: "maxFileKb",
+    maxFileBytes: "maxFileBytes",
+    "max-bytes": "maxFileBytes",
+    "max-file-bytes": "maxFileBytes",
+    maxBytes: "maxFileBytes",
+    bytes: "maxFileBytes",
     maxFrames: "maxFrames",
     "max-frames": "maxFrames",
     frames: "maxFrames",
@@ -103,30 +111,37 @@ export function parseBudgetText(text: string): BudgetSpec {
     const rawKey = piece.slice(0, eq).trim();
     const key = aliases[rawKey];
     if (!key) {
-      throw new CliError("E_ARGS", "--budget", `未知の予算項目 "${rawKey}" です。`, "maxTextureSize、maxVramMb、maxFileKb、maxFrames、maxFillRate を使う。");
+      throw new CliError("E_ARGS", "--budget", `未知の予算項目 "${rawKey}" です。`, "maxTextureSize、maxVramMb、maxFileKb、maxFileBytes、maxFrames、maxFillRate を使う。");
     }
-    const rawVal = piece.slice(eq + 1).trim().replace(/(mb|kb|px)$/i, "");
-    const num = Number(rawVal);
+    const valStr = piece.slice(eq + 1).trim();
+    const unitMatch = valStr.match(/^([0-9]+(?:\.[0-9]+)?)\s*(mb|kb|px|b)?$/i);
+    const num = unitMatch ? Number(unitMatch[1]) : Number.NaN;
+    const unit = (unitMatch?.[2] ?? "").toLowerCase();
     if (!Number.isFinite(num) || num <= 0) {
-      throw new CliError("E_ARGS", `--budget:${rawKey}`, `${rawKey} は正の数値です（実際は "${piece.slice(eq + 1)}"）。`);
+      throw new CliError("E_ARGS", `--budget:${rawKey}`, `${rawKey} は正の数値です（実際は "${valStr}"）。`);
     }
-    spec[key] = num;
+    if (key === "maxFileBytes") {
+      spec.maxFileBytes = unit === "mb" ? Math.round(num * 1024 * 1024) : unit === "kb" ? Math.round(num * 1024) : Math.round(num);
+    } else {
+      spec[key] = num;
+    }
   }
   return spec;
 }
 
 /** `fxgraph.config.json` 内の `budget` オブジェクトを検証・解析する。 */
 export function parseBudgetObject(raw: JsonObject, path: string): BudgetSpec {
-  const allowed: (keyof BudgetSpec)[] = ["maxTextureSize", "maxVramMb", "maxFileKb", "maxFrames", "maxFillRate"];
+  const allowed: (keyof BudgetSpec)[] = ["maxTextureSize", "maxVramMb", "maxFileKb", "maxFileBytes", "maxFrames", "maxFillRate"];
   const spec: BudgetSpec = {};
   for (const [k, v] of Object.entries(raw)) {
-    if (!allowed.includes(k as keyof BudgetSpec)) {
+    const mapped: keyof BudgetSpec | undefined = k === "maxBytes" ? "maxFileBytes" : allowed.includes(k as keyof BudgetSpec) ? (k as keyof BudgetSpec) : undefined;
+    if (!mapped) {
       throw new CliError("E_ARGS", `${path}.${k}`, `budget に "${k}" というキーはありません。使えるのは ${allowed.join("、")} です。`);
     }
     if (typeof v !== "number" || !Number.isFinite(v) || v <= 0) {
       throw new CliError("E_ARGS", `${path}.${k}`, `${k} は正の数値です（実際は ${JSON.stringify(v)}）。`);
     }
-    spec[k as keyof BudgetSpec] = v;
+    spec[mapped] = v;
   }
   return spec;
 }
@@ -163,6 +178,15 @@ export function evaluateBudget(subjects: readonly BudgetSubject[], spec: BudgetS
           message: `${s.name}: ファイル容量 ${kb.toFixed(1)} KB が上限 ${spec.maxFileKb} KB を超えています`,
         });
       }
+    }
+    if (spec.maxFileBytes !== undefined && s.fileBytes !== undefined && s.fileBytes > spec.maxFileBytes) {
+      violations.push({
+        subject: s.name,
+        metric: "maxFileBytes",
+        actual: s.fileBytes,
+        limit: spec.maxFileBytes,
+        message: `${s.name}: ファイル容量 ${s.fileBytes} bytes が上限 ${spec.maxFileBytes} bytes を超えています`,
+      });
     }
     if (spec.maxFrames !== undefined && s.frames !== undefined && s.frames > spec.maxFrames) {
       violations.push({

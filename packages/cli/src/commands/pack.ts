@@ -4,6 +4,8 @@ import { parseArgs } from "node:util";
 import {
   MAX_SHEET_SIZE,
   compileGraph,
+  extractAllHitboxes,
+  extrudeRectPixels,
   frameTrimBox,
   packAtlasRects,
   parseJson,
@@ -12,8 +14,9 @@ import {
   validateText,
   type CompiledGraph,
   type JsonValue,
+  type SheetPacker,
 } from "@fxgraph/core";
-import { RenderSession } from "../browser";
+import { RenderSession, parseJobsOption, runParallel } from "../browser";
 import { frameSliceHash } from "../cache";
 import { defaultCodegenFileName, generateCatalogCode, parseCodegen, type CodegenTarget } from "../codegen";
 import { CliError } from "../errors";
@@ -29,12 +32,18 @@ import {
 } from "../export";
 import { countIssues, formatIssue, formatTable, readGraphFile } from "../format";
 import { ImageStore } from "../images";
-import { encodePng } from "../png";
+import { encodeIndexedPng, encodePng } from "../png";
 import { parseVariants, type VariantSpec } from "../variants";
-import { applyOverrides, expandPaths, extractGraphVariants, graphName, parseScale } from "./render";
+import { applyOverrides, expandPaths, extractGraphVariants, graphName, parseHitboxThreshold, parseQuantizeOption, parseScale } from "./render";
 
 const USAGE =
-  "`fxgraph pack <file または フォルダ>... --out <dir> [--name <atlas>] [--format sheet|texturepacker|godot|aseprite] [--variant <名前>:<k>=<v>,...]... [--all-variants] [--trim] [--dedupe] [--webp] [--max-size <n>] [--padding <n>] [--margin <n>] [--pot] [--scale <n>] [--manifest <file>] [--codegen ts|gd [--codegen-out <file>]]` の形で実行する。";
+  "`fxgraph pack <file または フォルダ>... --out <dir> [--name <atlas>] [--format sheet|texturepacker|godot|aseprite|unity] [--variant <名前>:<k>=<v>,...]... [--all-variants] [--trim] [--dedupe] [--webp] [--packer shelf|maxrects] [--extrude <px>] [--max-size <n>] [--padding <n>] [--margin <n>] [--pot] [--scale <n>] [--jobs <n>] [--manifest <file>] [--codegen ts|gd [--codegen-out <file>]]` の形で実行する。";
+
+export function parsePackerOption(text: string | undefined): SheetPacker {
+  if (text === undefined || text === "shelf") return "shelf";
+  if (text === "maxrects") return "maxrects";
+  throw new CliError("E_ARGS", "--packer", `--packer に "${text}" という詰め方はありません。使えるのは shelf、maxrects です。`);
+}
 
 function parseNonNegInt(text: string | undefined, flag: string, fallback: number, max = 64): number {
   if (text === undefined) return fallback;
@@ -114,8 +123,13 @@ export interface PackWriteOptions {
   maxSize: number;
   padding: number;
   margin: number;
+  extrude?: number;
+  packer?: SheetPacker;
   powerOfTwo: boolean;
   scale: number;
+  quantize?: number;
+  hitboxes?: boolean;
+  hitboxThreshold?: number;
   manifest?: string;
   codegen: CodegenTarget | null;
   codegenOut?: string;
@@ -133,9 +147,22 @@ interface BuiltPage {
 function buildAtlasPage(
   pageName: string,
   pageEntries: readonly RawPackEntry[],
-  opts: { trim: boolean; dedupe: boolean; padding: number; margin: number; powerOfTwo: boolean; scale: number; maxSize: number },
+  opts: {
+    trim: boolean;
+    dedupe: boolean;
+    padding: number;
+    margin: number;
+    extrude: number;
+    packer: SheetPacker;
+    powerOfTwo: boolean;
+    scale: number;
+    maxSize: number;
+    quantize?: number;
+    hitboxes?: boolean;
+    hitboxThreshold?: number;
+  },
 ): BuiltPage | null {
-  const { trim, dedupe, padding, margin, powerOfTwo, scale, maxSize } = opts;
+  const { trim, dedupe, padding, margin, extrude, packer, powerOfTwo, scale, maxSize, quantize, hitboxes, hitboxThreshold } = opts;
   const hasAnyNormal = pageEntries.some((e) => e.normalFrames && e.normalFrames.length === e.frames.length);
 
   const allSlices: FrameSlice[] = [];
@@ -170,14 +197,14 @@ function buildAtlasPage(
   });
 
   const packSizes: [number, number][] = uniqueSlices.map((s) => [s.srcW * scale, s.srcH * scale]);
-  const packed = packAtlasRects(packSizes, { padding, margin, powerOfTwo });
+  const packed = packAtlasRects(packSizes, { padding, margin, extrude, packer, powerOfTwo });
   if (packed.width > maxSize || packed.height > maxSize) return null;
 
   const pixels = new Uint8Array(packed.width * packed.height * 4);
   const normalPixels = hasAnyNormal ? new Uint8Array(packed.width * packed.height * 4) : null;
 
   uniqueSlices.forEach((slice, uid) => {
-    const [dstX, dstY] = packed.rects[uid]!;
+    const [dstX, dstY, dstW, dstH] = packed.rects[uid]!;
     for (let y = 0; y < slice.srcH; y++) {
       for (let x = 0; x < slice.srcW; x++) {
         const si = ((slice.srcY + y) * slice.srcWidth + (slice.srcX + x)) * 4;
@@ -207,6 +234,10 @@ function buildAtlasPage(
         }
       }
     }
+    if (extrude > 0) {
+      extrudeRectPixels(pixels, packed.width, packed.height, dstX, dstY, dstW, dstH, extrude);
+      if (normalPixels) extrudeRectPixels(normalPixels, packed.width, packed.height, dstX, dstY, dstW, dstH, extrude);
+    }
   });
 
   const perEntryRects: [number, number, number, number][][] = pageEntries.map((e) => new Array(e.frames.length));
@@ -232,12 +263,15 @@ function buildAtlasPage(
     sourceRects: perEntrySourceRects[idx]!,
     ...(entry.events && entry.events.length > 0 ? { events: entry.events } : {}),
     ...(entry.clips && entry.clips.length > 0 ? { clips: entry.clips } : {}),
+    ...(hitboxes
+      ? { hitboxes: extractAllHitboxes(entry.frames, entry.width, entry.height, [entry.anchor[0], entry.anchor[1]], hitboxThreshold ?? 0.2) }
+      : {}),
     ...(entry.layer ? { layer: entry.layer } : {}),
   }));
 
   const atlas: PackedAtlas = {
     name: pageName,
-    png: encodePng(packed.width, packed.height, pixels),
+    png: quantize !== undefined ? encodeIndexedPng(packed.width, packed.height, pixels, quantize) : encodePng(packed.width, packed.height, pixels),
     ...(normalPixels ? { normalPng: encodePng(packed.width, packed.height, normalPixels) } : {}),
     width: packed.width,
     height: packed.height,
@@ -255,8 +289,22 @@ export async function writePackedAtlases(
   rawEntries: readonly RawPackEntry[],
   options: PackWriteOptions,
 ): Promise<{ rows: string[][]; manifestEntries: ExportManifestEntry[]; pages: BuiltPage[]; totalFrames: number; uniqueFrames: number }> {
-  const { outDir, atlasName, format, resDir, trim, dedupe, webp, maxSize, padding, margin, powerOfTwo, scale } = options;
-  const pageOpts = { trim, dedupe, padding, margin, powerOfTwo, scale, maxSize };
+  const { outDir, atlasName, format, resDir, trim, dedupe, webp, maxSize, padding, margin, powerOfTwo, scale, quantize, hitboxes, hitboxThreshold } = options;
+  const extrude = Math.max(0, Math.trunc(options.extrude ?? 0));
+  const packer: SheetPacker = options.packer ?? "shelf";
+  const pageOpts = {
+    trim,
+    dedupe,
+    padding,
+    margin,
+    extrude,
+    packer,
+    powerOfTwo,
+    scale,
+    maxSize,
+    ...(quantize !== undefined ? { quantize } : {}),
+    ...(hitboxes ? { hitboxes, hitboxThreshold: hitboxThreshold ?? 0.2 } : {}),
+  };
 
   // まず全エントリを 1 ページで試す。収まれば既存と完全互換の単一ページ。
   const single = buildAtlasPage(atlasName, rawEntries, pageOpts);
@@ -317,7 +365,7 @@ export async function writePackedAtlases(
       }
       const imageFile = exportedFiles.find((f) => f.name.endsWith(".png") && !f.name.endsWith("-normal.png") && !f.name.endsWith("-normal.sheet.png"))!.name;
       const normalImage = exportedFiles.find((f) => f.name.endsWith("-normal.png") || f.name.endsWith("-normal.sheet.png"))?.name;
-      const dataFile = exportedFiles.find((f) => f.name.endsWith(".json") || f.name.endsWith(".tres"))!.name;
+      const dataFile = exportedFiles.find((f) => (f.name.endsWith(".json") && !f.name.endsWith(".hitboxes.json")) || f.name.endsWith(".tres") || f.name.endsWith(".tpsheet"))!.name;
       for (const entry of page.atlas.entries) {
         manifestEntries.push({
           name: entry.name,
@@ -337,6 +385,7 @@ export async function writePackedAtlases(
           additive: false,
           ...(entry.events && entry.events.length > 0 ? { events: entry.events } : {}),
           ...(entry.clips && entry.clips.length > 0 ? { clips: entry.clips } : {}),
+          ...(entry.hitboxes && entry.hitboxes.length > 0 ? { hitboxes: entry.hitboxes } : {}),
           ...(entry.layer ? { layer: entry.layer } : {}),
         });
       }
@@ -379,8 +428,14 @@ export async function runPack(args: string[]): Promise<number> {
       "max-size": { type: "string" },
       padding: { type: "string" },
       margin: { type: "string" },
+      extrude: { type: "string" },
+      packer: { type: "string" },
+      jobs: { type: "string" },
       pot: { type: "boolean" },
       scale: { type: "string" },
+      quantize: { type: "string" },
+      hitboxes: { type: "boolean" },
+      "hitbox-threshold": { type: "string" },
       manifest: { type: "string" },
       variant: { type: "string", multiple: true },
       "all-variants": { type: "boolean" },
@@ -423,6 +478,9 @@ export async function runPack(args: string[]): Promise<number> {
   const maxSize = parseMaxSize(values["max-size"]);
   const padding = parseNonNegInt(values.padding, "--padding", 1);
   const margin = parseNonNegInt(values.margin, "--margin", 0);
+  const extrude = parseNonNegInt(values.extrude, "--extrude", 0, 8);
+  const packer = parsePackerOption(values.packer);
+  const parallelJobs = parseJobsOption(values.jobs);
   const powerOfTwo = values.pot === true;
   const scale = parseScale(values.scale) ?? 1;
   const cliVariants = parseVariants(values.variant ?? []);
@@ -502,74 +560,79 @@ export async function runPack(args: string[]): Promise<number> {
   let packResult: Awaited<ReturnType<typeof writePackedAtlases>>;
   try {
     drawStarted = performance.now();
-    for (const job of jobs) {
+    const jobEntries = await runParallel(session, jobs, parallelJobs, async (worker, job) => {
       const { width, height, frames: frameCount, fps, frameDurations, loop, anchor } = job.graph.canvas;
-      const opened = await session.open(job.json, { images: job.images.encoded() });
-      rendererName = opened.renderer;
+      const opened = await worker.open(job.json, { images: job.images.encoded() });
       const frontFrames: Uint8Array[] = [];
       const backFrames: Uint8Array[] | null = opened.hasBack ? [] : null;
       const normalFrames: Uint8Array[] | null = opened.hasNormal ? [] : null;
       for (let i = 0; i < frameCount; i++) {
         if (backFrames !== null || normalFrames !== null) {
-          const layers = await session.renderLayers(i);
+          const layers = await worker.renderLayers(i);
           frontFrames.push(layers.front);
           if (backFrames !== null) backFrames.push(layers.back!);
           if (normalFrames !== null) normalFrames.push(layers.normal!);
         } else {
-          frontFrames.push(await session.renderFrame(i));
+          frontFrames.push(await worker.renderFrame(i));
         }
       }
       const source = basename(job.file);
       const events = job.graph.events.length > 0 ? job.graph.events.map((e) => ({ frame: e.frame, name: e.name })) : undefined;
       const clips = job.graph.clips.length > 0 ? job.graph.clips.map((c) => ({ name: c.name, from: c.from, to: c.to, loop: c.loop })) : undefined;
-      if (backFrames !== null) {
-        rawEntries.push(
-          {
-            name: `${job.name}-front`,
-            source,
-            width,
-            height,
-            fps,
-            ...(frameDurations ? { frameDurations } : {}),
-            loop,
-            anchor,
-            ...(events ? { events } : {}),
-            ...(clips ? { clips } : {}),
-            frames: frontFrames,
-            normalFrames,
-            layer: "front",
-          },
-          {
-            name: `${job.name}-back`,
-            source,
-            width,
-            height,
-            fps,
-            ...(frameDurations ? { frameDurations } : {}),
-            loop,
-            anchor,
-            ...(events ? { events } : {}),
-            ...(clips ? { clips } : {}),
-            frames: backFrames,
-            layer: "back",
-          },
-        );
-      } else {
-        rawEntries.push({
-          name: job.name,
-          source,
-          width,
-          height,
-          fps,
-          ...(frameDurations ? { frameDurations } : {}),
-          loop,
-          anchor,
-          ...(events ? { events } : {}),
-          ...(clips ? { clips } : {}),
-          frames: frontFrames,
-          normalFrames,
-        });
-      }
+      const entries: RawPackEntry[] =
+        backFrames !== null
+          ? [
+              {
+                name: `${job.name}-front`,
+                source,
+                width,
+                height,
+                fps,
+                ...(frameDurations ? { frameDurations } : {}),
+                loop,
+                anchor,
+                ...(events ? { events } : {}),
+                ...(clips ? { clips } : {}),
+                frames: frontFrames,
+                normalFrames,
+                layer: "front",
+              },
+              {
+                name: `${job.name}-back`,
+                source,
+                width,
+                height,
+                fps,
+                ...(frameDurations ? { frameDurations } : {}),
+                loop,
+                anchor,
+                ...(events ? { events } : {}),
+                ...(clips ? { clips } : {}),
+                frames: backFrames,
+                layer: "back",
+              },
+            ]
+          : [
+              {
+                name: job.name,
+                source,
+                width,
+                height,
+                fps,
+                ...(frameDurations ? { frameDurations } : {}),
+                loop,
+                anchor,
+                ...(events ? { events } : {}),
+                ...(clips ? { clips } : {}),
+                frames: frontFrames,
+                normalFrames,
+              },
+            ];
+      return { renderer: opened.renderer, entries };
+    });
+    for (const r of jobEntries) {
+      if (!rendererName) rendererName = r.renderer;
+      rawEntries.push(...r.entries);
     }
     drawEnded = performance.now();
 
@@ -584,8 +647,13 @@ export async function runPack(args: string[]): Promise<number> {
       maxSize,
       padding,
       margin,
+      extrude,
+      packer,
       powerOfTwo,
       scale,
+      quantize: parseQuantizeOption(values.quantize),
+      hitboxes: values.hitboxes === true,
+      hitboxThreshold: parseHitboxThreshold(values["hitbox-threshold"]),
       manifest: values.manifest,
       codegen,
       codegenOut: values["codegen-out"],

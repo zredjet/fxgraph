@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compileGraph, registry, validateText, type Issue, type JsonObject, type JsonValue } from "../src/index";
+import { compileGraph, extractAllHitboxes, extractFrameHitbox, lintGraphText, registry, validateText, type Issue, type JsonObject, type JsonValue } from "../src/index";
 
 /** 問題のない最小のグラフ。各テストはこれを 1 か所だけ壊す。 */
 function base(): { version: number; canvas: JsonObject; params: JsonObject; nodes: Record<string, JsonObject> } {
@@ -418,8 +418,8 @@ describe("メッセージだけで直せるようにする", () => {
 
   it("未知の type に近い候補がなければ、同じカテゴリの種類を出す", () => {
     const graph = base();
-    graph.nodes.circle = { type: "shape.cloud" };
-    expect(find(check(graph), "E_UNKNOWN_TYPE").message).toBe('"shape.cloud" というノードの種類はありません。"shape." で始まる種類は shape.circle、shape.ring、shape.arc、shape.rect、shape.polygon、shape.star、shape.line、shape.bolt、shape.curve です。');
+    graph.nodes.circle = { type: "shape.trapezoid" };
+    expect(find(check(graph), "E_UNKNOWN_TYPE").message).toBe('"shape.trapezoid" というノードの種類はありません。"shape." で始まる種類は shape.circle、shape.ring、shape.arc、shape.crescent、shape.rect、shape.polygon、shape.star、shape.line、shape.bolt、shape.curve、shape.crack、shape.spiral、shape.drop、shape.gear、shape.blob です。');
   });
 
   it("途中までしか書いていない type にも候補を示す。出力ノードがないとは重ねて言わない", () => {
@@ -717,5 +717,97 @@ describe("メッセージだけで直せるようにする", () => {
         registry,
       ).issues.map((i) => i.code),
     ).toContain("E_ANIM");
+  });
+});
+
+describe("Wave 16: ヒットボックス抽出＆静的リント", () => {
+  it("extractFrameHitbox / extractAllHitboxes が空フレーム・矩形・アンカー相対座標・重心・輝度を正確に算出する", () => {
+    const empty = new Uint8Array(16 * 16 * 4);
+    const emptyBox = extractFrameHitbox(empty, 16, 16, [0.5, 0.5], 0, 0.2);
+    expect(emptyBox.empty).toBe(true);
+    expect([emptyBox.w, emptyBox.h, emptyBox.coverage, emptyBox.peakLuma]).toEqual([0, 0, 0, 0]);
+
+    const rgba = new Uint8Array(16 * 16 * 4);
+    // (4,2)〜(9,5) に明るい矩形（幅 6 × 高さ 4）を描く。
+    for (let y = 2; y <= 5; y++) {
+      for (let x = 4; x <= 9; x++) {
+        const o = (y * 16 + x) * 4;
+        rgba[o] = 255;
+        rgba[o + 1] = 200;
+        rgba[o + 2] = 100;
+        rgba[o + 3] = 255;
+      }
+    }
+    const hb = extractFrameHitbox(rgba, 16, 16, [0.5, 0.5], 1, 0.2);
+    expect(hb.empty).toBe(false);
+    expect([hb.x, hb.y, hb.w, hb.h]).toEqual([4, 2, 6, 4]);
+    // anchor=(8,8) 基準のオフセット: (4-8, 2-8) = (-4, -6)
+    expect([hb.relX, hb.relY]).toEqual([-4, -6]);
+    expect(hb.cx).toBeCloseTo(7, 4);
+    expect(hb.cy).toBeCloseTo(4, 4);
+    expect(hb.coverage).toBeCloseTo(24 / 256, 4);
+    expect(hb.peakLuma).toBeGreaterThan(0.75);
+
+    const all = extractAllHitboxes([empty, rgba], 16, 16, [0.5, 0.5], 0.2);
+    expect(all).toHaveLength(2);
+    expect(all[0]!.empty).toBe(true);
+    expect(all[1]!.w).toBe(6);
+  });
+
+  it("lintGraphText がループ非周期式・params 範囲欠落・直書き色・未使用要素・空バリアントを検出する", () => {
+    const messy = JSON.stringify({
+      version: 1,
+      canvas: { size: [64, 64], frames: 8, loop: true },
+      params: {
+        power: { type: "number", value: 1 },
+        unusedNum: { type: "number", value: 2, min: 0, max: 4 },
+      },
+      parts: {
+        deadPart: { nodes: { c: { type: "shape.circle" } }, out: "c" },
+      },
+      variants: {
+        emptyVar: {},
+        badVar: { ghost: 1 },
+      },
+      nodes: {
+        c: { type: "shape.circle", radius: "0.1 + 0.3 * t" },
+        r: {
+          type: "color.ramp",
+          in: "c",
+          stops: [[0, "#00000000"], [0.3, "#ff3344"], [0.6, "#33ccff"], [1, "#ffee44"]],
+        },
+        g: { type: "filter.glow", in: "r", strength: "$power" },
+        out: { type: "output.spritesheet", in: "g" },
+      },
+    });
+    const rep = lintGraphText(messy, registry);
+    const codes = rep.issues.map((i) => i.code);
+    expect(codes).toContain("L_LOOP_NON_PERIODIC");
+    expect(codes).toContain("L_PARAM_NO_RANGE");
+    expect(codes).toContain("L_UNUSED_PARAM");
+    expect(codes).toContain("L_HARDCODED_COLORS");
+    expect(codes).toContain("L_UNUSED_PART");
+    expect(codes).toContain("L_EMPTY_VARIANT");
+    expect(codes).toContain("L_UNKNOWN_VARIANT_PARAM");
+    expect(rep.warnings).toBeGreaterThan(0);
+
+    // クリーンなループグラフでは警告 0 件。
+    const clean = JSON.stringify({
+      version: 1,
+      canvas: { size: [64, 64], frames: 8, loop: true },
+      params: {
+        tint: { type: "color", value: "#38d8ff", label: "色" },
+        rad: { type: "number", value: 0.25, min: 0.1, max: 0.4, label: "半径" },
+      },
+      nodes: {
+        c: { type: "shape.circle", radius: "$rad + 0.02 * sin(TAU * t)" },
+        f: { type: "color.fill", in: "c", color: "$tint" },
+        out: { type: "output.spritesheet", in: "f" },
+      },
+    });
+    const cleanRep = lintGraphText(clean, registry);
+    expect(cleanRep.ok).toBe(true);
+    expect(cleanRep.errors).toBe(0);
+    expect(cleanRep.warnings).toBe(0);
   });
 });

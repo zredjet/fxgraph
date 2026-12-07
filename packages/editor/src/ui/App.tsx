@@ -1,11 +1,12 @@
 // 画面の全体（SPEC 14.1「画面の設計」）。上部のバーで、「調整」と「グラフ」の 2 画面を切り替える。
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import type { ImageEntry, Issue } from "@fxgraph/core";
-import { setGraphParamValue } from "@fxgraph/core/edit";
+import { lintGraphText, registry, type ImageEntry, type Issue, type LintIssue } from "@fxgraph/core";
+import { parametrizeGraph, setGraphParamValue } from "@fxgraph/core/edit";
 import type { SourceImage } from "@fxgraph/core/render";
 import { Alert, Badge, Button, Icon } from "../aizome/components";
 import { buildModel, issueInner, issueNode, issuePart, type GraphModel, type ShadowGraph } from "../model/graph";
+import { cleanGraphOp, parametrizeGraphOp } from "../model/ops";
 import { shadowText } from "../model/parts";
 import { decodeBase64 } from "../preview/engine";
 import type { DocState, EditOp, Notice } from "../sync/document";
@@ -223,9 +224,24 @@ function TopBar({ doc, model, transport }: { doc: DocState; model: GraphModel | 
   const warnings = model ? model.issues.length - model.errors.length : 0;
   const errors = model?.errors.length ?? 0;
   const problems = useLayer();
+  const lintMenu = useLayer();
   const fileMenu = useLayer();
+  const historyMenu = useLayer();
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [galleryOpen, setGalleryOpen] = useState(false);
+  const lintIssues = useMemo<LintIssue[]>(
+    () => (doc.text && model ? lintGraphText(doc.text, registry).issues.filter((i) => i.code.startsWith("L_")) : []),
+    [doc.text, model],
+  );
+  const lintWarnCount = useMemo(() => lintIssues.filter((i) => i.severity === "warning" || i.severity === "error").length, [lintIssues]);
+  const canParametrize = useMemo(() => {
+    if (!doc.text || !doc.editable || errors > 0) return false;
+    try {
+      return parametrizeGraph(doc.text, registry).promoted.length > 0;
+    } catch {
+      return false;
+    }
+  }, [doc.text, doc.editable, errors]);
 
   // 元に戻す、やり直すのキー。入力欄の中では、欄の中の文字を戻す（ブラウザの動き）。
   // あわせてプレビュー再生のショートカット（Space で再生/停止、←/→ または ,/. でコマ送り、Home/End で先頭/末尾）。
@@ -329,7 +345,7 @@ function TopBar({ doc, model, transport }: { doc: DocState; model: GraphModel | 
                     onClick={() => {
                       fileMenu.setOpen(false);
                       if (name === doc.name) return;
-                      ui.set({ selection: [], openPart: null, graphView: null, frame: 0, compareBefore: false, activeVariant: null, activeClip: null, variantMatrix: false });
+                      ui.set({ selection: [], openPart: null, graphView: null, frame: 0, compareBefore: false, activeVariant: null, activeClip: null, variantMatrix: false, playtest: false, pinnedNode: null, seamCheck: false, tileCheck: false });
                       void store.switchFile(name);
                     }}
                   >
@@ -366,7 +382,72 @@ function TopBar({ doc, model, transport }: { doc: DocState; model: GraphModel | 
         <button type="button" className="fx-bar__icon" aria-label="やり直す" disabled={!doc.canRedo || !doc.editable} onClick={() => store.redo()}>
           <Icon name="redo" size={18} />
         </button>
+        <button
+          type="button"
+          ref={historyMenu.setAnchor}
+          className="fx-bar__history"
+          data-testid="history-toggle"
+          aria-label="操作履歴"
+          aria-haspopup="dialog"
+          aria-expanded={historyMenu.open}
+          disabled={(!doc.canUndo && !doc.canRedo) || !doc.editable}
+          title="操作履歴から任意の時点へジャンプ"
+          onClick={() => historyMenu.setOpen(!historyMenu.open)}
+        >
+          <span>履歴</span>
+          {doc.undoLabels.length > 0 && <span className="fx-bar__history-count fx-tabular">{doc.undoLabels.length}</span>}
+        </button>
       </div>
+      {historyMenu.open && (
+        <Layer anchor={historyMenu.anchor} align="end" onClose={() => historyMenu.setOpen(false)}>
+          <div className="fx-pop fx-history-pop" role="dialog" aria-label="操作履歴" data-testid="history-popover">
+            <h3 className="fx-pop__title">操作履歴</h3>
+            {doc.redoLabels.length > 0 && (
+              <div className="fx-history__sec">
+                <span className="fx-history__sec-label">やり直し（クリックで進む）</span>
+                {doc.redoLabels.map((label, idx) => (
+                  <button
+                    key={`redo-${idx}`}
+                    type="button"
+                    className="fx-history__item fx-history__item--redo"
+                    data-testid={`history-redo-${idx}`}
+                    onClick={() => {
+                      store.jumpHistory(idx + 1);
+                      historyMenu.setOpen(false);
+                    }}
+                  >
+                    <span className="fx-history__step fx-mono">+{idx + 1}</span>
+                    <span className="fx-history__label">{label}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className="fx-history__current" data-testid="history-current">
+              ● 現在の状態
+            </div>
+            {doc.undoLabels.length > 0 && (
+              <div className="fx-history__sec">
+                <span className="fx-history__sec-label">過去の操作（クリックで直前へ戻す）</span>
+                {doc.undoLabels.map((label, idx) => (
+                  <button
+                    key={`undo-${idx}`}
+                    type="button"
+                    className="fx-history__item"
+                    data-testid={`history-undo-${idx}`}
+                    onClick={() => {
+                      store.jumpHistory(-(idx + 1));
+                      historyMenu.setOpen(false);
+                    }}
+                  >
+                    <span className="fx-history__step fx-mono">-{idx + 1}</span>
+                    <span className="fx-history__label">{label}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </Layer>
+      )}
       {model && errors + warnings > 0 ? (
         <button
           type="button"
@@ -389,6 +470,41 @@ function TopBar({ doc, model, transport }: { doc: DocState; model: GraphModel | 
       {problems.open && model && (
         <Layer anchor={problems.anchor} align="end" onClose={() => problems.setOpen(false)}>
           <Problems issues={model.issues} model={model} onOpen={() => problems.setOpen(false)} />
+        </Layer>
+      )}
+      {model && (
+        <button
+          type="button"
+          ref={lintMenu.setAnchor}
+          className={`fx-bar__lint${lintWarnCount > 0 ? " fx-bar__lint--warn" : ""}`}
+          data-testid="lint-toggle"
+          aria-label="静的リント診断"
+          aria-haspopup="dialog"
+          aria-expanded={lintMenu.open}
+          title="ループ周期性・params 範囲・未使用要素・直書き色の静的リント"
+          onClick={() => lintMenu.setOpen(!lintMenu.open)}
+        >
+          <span>リント</span>
+          {lintIssues.length > 0 && <span className="fx-bar__lint-count fx-tabular">{lintIssues.length}</span>}
+        </button>
+      )}
+      {lintMenu.open && model && (
+        <Layer anchor={lintMenu.anchor} align="end" onClose={() => lintMenu.setOpen(false)}>
+          <LintPopover
+            issues={lintIssues}
+            model={model}
+            editable={doc.editable}
+            canParametrize={canParametrize}
+            onClean={() => {
+              store.edit(cleanGraphOp());
+              lintMenu.setOpen(false);
+            }}
+            onParametrize={() => {
+              store.edit(parametrizeGraphOp());
+              lintMenu.setOpen(false);
+            }}
+            onClose={() => lintMenu.setOpen(false)}
+          />
         </Layer>
       )}
       <span className="fx-bar__status" data-testid="sync">
@@ -419,13 +535,13 @@ function TopBar({ doc, model, transport }: { doc: DocState; model: GraphModel | 
           transport={transport}
           onPick={(name) => {
             if (name === doc.name) return;
-            ui.set({ selection: [], openPart: null, graphView: null, frame: 0, compareBefore: false, activeVariant: null, activeClip: null, variantMatrix: false });
+            ui.set({ selection: [], openPart: null, graphView: null, frame: 0, compareBefore: false, activeVariant: null, activeClip: null, variantMatrix: false, playtest: false, pinnedNode: null, seamCheck: false, tileCheck: false });
             void store.switchFile(name);
           }}
           onCreate={async (req) => {
             const error = await store.createFile(req);
             if (error === null) {
-              ui.set({ selection: [], openPart: null, graphView: null, frame: 0, compareBefore: false, activeVariant: null, activeClip: null, variantMatrix: false });
+              ui.set({ selection: [], openPart: null, graphView: null, frame: 0, compareBefore: false, activeVariant: null, activeClip: null, variantMatrix: false, playtest: false, pinnedNode: null, seamCheck: false, tileCheck: false });
             }
             return error;
           }}
@@ -576,6 +692,91 @@ function Problems({ issues, model, onOpen }: { issues: Issue[]; model: GraphMode
             </div>
           );
         })}
+      </div>
+    </div>
+  );
+}
+
+/** 静的リント診断ポップオーバー（Wave 17: @fxgraph/core lintGraphText 連動＋1 クリック修正）。 */
+function LintPopover({
+  issues,
+  model,
+  editable,
+  canParametrize,
+  onClean,
+  onParametrize,
+  onClose,
+}: {
+  issues: readonly LintIssue[];
+  model: GraphModel;
+  editable: boolean;
+  canParametrize: boolean;
+  onClean: () => void;
+  onParametrize: () => void;
+  onClose: () => void;
+}): ReactNode {
+  const { ui } = useEditor();
+  const nodeIds = new Set(model.nodes.map((n) => n.id));
+  const hasCleanable = issues.some((i) => i.code === "L_UNUSED_PARAM" || i.code === "L_UNUSED_PART");
+  const nodeFromPath = (path: string): string | null => {
+    const m = /^nodes\.([a-zA-Z0-9_]+)/.exec(path);
+    return m && nodeIds.has(m[1]!) ? m[1]! : null;
+  };
+  return (
+    <div className="fx-problems fx-lint-pop" role="dialog" aria-label="静的リント診断" data-testid="lint-popover">
+      <div className="fx-problems__head">
+        <span>静的リント（fxgraph lint）</span>
+        <span className="fx-caption">{issues.length} 件</span>
+      </div>
+      {editable && (hasCleanable || canParametrize) && (
+        <div className="fx-lint-pop__actions">
+          {hasCleanable && (
+            <Button variant="secondary" size="sm" data-testid="lint-fix-clean" onClick={onClean}>
+              未使用を整理
+            </Button>
+          )}
+          {canParametrize && (
+            <Button variant="secondary" size="sm" data-testid="lint-fix-parametrize" onClick={onParametrize}>
+              主要値を $param へ昇格
+            </Button>
+          )}
+        </div>
+      )}
+      <div className="fx-problems__list">
+        {issues.length === 0 ? (
+          <p className="fx-caption fx-lint-pop__empty">静的リントの指摘はありません。</p>
+        ) : (
+          issues.map((issue, idx) => {
+            const targetNode = nodeFromPath(issue.path);
+            return (
+              <div key={idx} className="fx-problem" data-testid={`lint-item-${issue.code}`}>
+                <div className="fx-problem__code">
+                  <Badge tone={issue.severity === "error" ? "danger" : "neutral"} dot={issue.severity === "error"}>
+                    {issue.severity === "error" ? "エラー" : issue.severity === "warning" ? "警告" : "提案"}
+                  </Badge>
+                  <span>{issue.code}</span>
+                </div>
+                <span className="fx-problem__path">{issue.path}</span>
+                <p>{issue.message}</p>
+                {issue.hint && <p className="fx-problem__hint">ヒント: {issue.hint}</p>}
+                {targetNode && (
+                  <div className="fx-problem__open">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        ui.set({ screen: "graph", openPart: null, selection: [targetNode] });
+                        onClose();
+                      }}
+                    >
+                      {targetNode} を開く
+                    </Button>
+                  </div>
+                )}
+              </div>
+            );
+          })
+        )}
       </div>
     </div>
   );

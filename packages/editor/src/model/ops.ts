@@ -11,6 +11,7 @@ import {
   addNode,
   addPartInput,
   addPartParam,
+  applyQuickFixes,
   cleanGraphCst,
   clearLayout,
   connectInput,
@@ -20,7 +21,10 @@ import {
   importPart,
   inlineGraphParam,
   insertNodeOnEdge,
+  parametrizeGraph,
   pasteNodes,
+  promoteNodeParamToGraphParam,
+  recolorGraphText,
   removeGraphParam,
   removeGroup,
   removeNode,
@@ -32,6 +36,8 @@ import {
   renameNode,
   renamePartInput,
   renamePartParam,
+  replaceHexAcrossGraph,
+  replaceNodeType,
   setCanvasValue,
   setClips,
   setDescription,
@@ -405,5 +411,85 @@ export function spliceExistingNodeOnEdgeOp(
       next = connectInput(next, registryFor(next), edgeTarget, edgeTargetInput, nodeId, scope);
       return setLayout(next, { [nodeId]: position }, scope);
     },
+  };
+}
+
+// ---- Wave 14: GUI リカラー・パレット一括置換・品質自動修正 ----
+
+/** テーマまたは任意パレットでグラフ全体をリカラー（またはバリアント保存）する（1 回の Undo）。 */
+export function recolorGraphOp(paletteHexes: readonly string[], label: string, variantName?: string): EditOp {
+  return {
+    label,
+    apply: (current) => recolorGraphText(current, registryFor(current), paletteHexes, variantName).text,
+  };
+}
+
+/** グラフ内の特定 HEX 色をすべての参照箇所（params・ノード・グラデーション）で一括置換する（1 回の Undo）。 */
+export function replaceHexOp(fromHex: string, toHex: string): EditOp {
+  return {
+    label: `色 ${fromHex} → ${toHex} の一括置換`,
+    apply: (current) => replaceHexAcrossGraph(current, registryFor(current), fromHex, toHex).text,
+  };
+}
+
+/** 描画警告（W_CLIPPED / W_BLOWN_OUT / W_ENDS_VISIBLE）に対する安全な CST 自動修正を一括適用する（1 回の Undo）。 */
+export function autoFixOp(warningCodes: readonly string[]): EditOp {
+  return {
+    label: "描画警告の自動修正",
+    apply: (current) => applyQuickFixes(current, registryFor(current), warningCodes).text,
+  };
+}
+
+// ---- Wave 15: インスペクタからの $param 昇格 ----
+
+/** ノードの直書き定数パラメータをトップレベル `params` へ昇格し `$param` 参照へ切り替える（1 回の Undo）。 */
+export function promoteNodeParamOp(nodeId: string, paramName: string, label: string, scope?: EditScope): EditOp {
+  return {
+    label: `${label}を $param へ昇格`,
+    node: nodeId,
+    apply: (current) => promoteNodeParamToGraphParam(current, registryFor(current), nodeId, paramName, scope).text,
+  };
+}
+
+// ---- Wave 16: エッジ空白ドロップからのノード追加＆自動配線 ----
+
+/** 指定ノードの出力から新しいノードを追加して自動接続する（1 回の Undo）。 */
+export function addNodeConnectedOp(
+  type: string,
+  sourceId: string,
+  inputName: string,
+  position?: readonly [number, number],
+  scope?: EditScope,
+  onCreated?: (id: string) => void,
+): EditOp {
+  return {
+    label: `${type} を追加して接続`,
+    apply: (current) => {
+      const reg = registryFor(current);
+      const added = addNode(current, reg, type, {}, scope);
+      let next = connectInput(added.text, registryFor(added.text), added.id, inputName, sourceId, scope);
+      if (position) next = setLayout(next, { [added.id]: position }, scope);
+      onCreated?.(added.id);
+      return next;
+    },
+  };
+}
+
+// ---- Wave 17: ノード種別差し替え＆静的リントからの一括 $param 昇格 ----
+
+/** 既存ノードの ID・位置・下流配線を保ったまま別ノード種別へ差し替える（1 回の Undo）。 */
+export function replaceNodeTypeOp(nodeId: string, newType: string, scope?: EditScope): EditOp {
+  return {
+    label: `${nodeId} を ${newType} へ差し替え`,
+    node: nodeId,
+    apply: (current) => replaceNodeType(current, registryFor(current), nodeId, newType, scope),
+  };
+}
+
+/** グラフ内の直書き色・主要数値・シードをまとめてトップレベル `params` へ昇格する（1 回の Undo）。 */
+export function parametrizeGraphOp(): EditOp {
+  return {
+    label: "主要パラメータを $params へ自動昇格",
+    apply: (current) => parametrizeGraph(current, registryFor(current)).text,
   };
 }

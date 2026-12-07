@@ -1,0 +1,101 @@
+{
+  "version": 1,
+  "description": "聖光の時計歯車陣。16 歯の外輪と 6 本スポークの内輪が逆回転し、金属ベベル＋薄膜干渉の虹光沢と多層クロス閃光が瞬くループ素材。用途は、時間魔法・聖域バフ・詠唱陣。サンプル集の「回転 × 光」",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 16, "loop": true },
+  "params": {
+    "goldColor": { "type": "color", "value": "#d89c32", "label": "魔法陣の色" },
+    "accentColor": { "type": "color", "value": "#389cd8", "label": "内輪の色" },
+    "iridStrength": { "type": "number", "value": 0.85, "min": 0.1, "max": 1.4, "label": "虹光沢の強さ" }
+  },
+  "variants": {
+    "arcane": { "goldColor": "#8654cc", "accentColor": "#32a8d8" },
+    "holy": { "goldColor": "#d8aa3c", "accentColor": "#cc6438" }
+  },
+  "nodes": {
+    "outerGear": {
+      "type": "shape.gear",
+      "center": [0.5, 0.5],
+      "teeth": 16,
+      "outerRadius": 0.38,
+      "innerRadius": 0.27,
+      "toothDepth": 0.045,
+      "toothWidth": 0.45,
+      "bevel": 0.35,
+      "spokes": 0,
+      "rotation": "22.5 * t",
+      "softness": 0.008
+    },
+    "innerGear": {
+      "type": "shape.gear",
+      "center": [0.5, 0.5],
+      "teeth": 6,
+      "outerRadius": 0.23,
+      "innerRadius": 0.13,
+      "toothDepth": 0.036,
+      "toothWidth": 0.42,
+      "bevel": 0.3,
+      "spokes": 6,
+      "spokeWidth": 0.02,
+      "rotation": "-60 * t",
+      "softness": 0.008
+    },
+    "outerCol": { "type": "color.fill", "in": "outerGear", "color": "$goldColor" },
+    "innerCol": { "type": "color.fill", "in": "innerGear", "color": "$accentColor" },
+    "gears": { "type": "composite.layers", "in1": "outerCol", "in2": "innerCol", "mode": "normal" },
+    "gearShaded": {
+      "type": "filter.shade",
+      "in": "gears",
+      "steps": 4,
+      "bevelPx": 5,
+      "lightAngle": -35,
+      "shadow": 0.4,
+      "highlight": 0.34
+    },
+    "gearNorm": {
+      "type": "filter.normalMap",
+      "in": "gears",
+      "bevelPx": 6,
+      "strength": 2.0,
+      "channel": "alpha",
+      "keepAlpha": true
+    },
+    "irid": {
+      "type": "filter.iridescence",
+      "in": "gearShaded",
+      "normal": "gearNorm",
+      "strength": "$iridStrength",
+      "thickness": 2.2,
+      "shift": "t",
+      "fresnel": 0.85,
+      "saturation": 1.2,
+      "mode": "overlay"
+    },
+    "gearsRim": {
+      "type": "filter.outline",
+      "in": "irid",
+      "widthPx": 1.5,
+      "color": "darken($goldColor, 0.68)"
+    },
+    "sparkRaw": {
+      "type": "pattern.sparkle",
+      "density": 5,
+      "starSize": 0.48,
+      "points": 4,
+      "sharpness": 3.5,
+      "layers": 2,
+      "twinkle": 0.9,
+      "phase": "t",
+      "seed": 5
+    },
+    "sparkMask": { "type": "shape.circle", "center": [0.5, 0.5], "radius": 0.37, "softness": 0.08 },
+    "sparkClip": { "type": "composite.mask", "in": "sparkRaw", "mask": "sparkMask" },
+    "sparkCol": {
+      "type": "color.ramp",
+      "in": "sparkClip",
+      "stops": [[0, "#00000000"], [0.32, "lighten($goldColor, 0.35)"], [0.85, "#ffffff"]]
+    },
+    "merged": { "type": "composite.layers", "in1": "gearsRim", "in2": "sparkCol", "mode": "normal" },
+    "out": { "type": "output.spritesheet", "in": "merged" },
+    "preview": { "type": "output.gif", "in": "merged", "scale": 2 }
+  }
+}

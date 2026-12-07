@@ -2,7 +2,7 @@
 // Canvas 2D は使わない。フレーム番号も埋め込みのビットマップフォントで描くので、
 // 出力はフォント環境によらず、バイト単位で決まる。
 
-import { sheetCell, type SheetLayout, type TrimmedSheetLayout } from "@fxgraph/core";
+import { extrudeRectPixels, sheetCell, type SheetLayout, type TrimmedSheetLayout } from "@fxgraph/core";
 
 export interface Image {
   width: number;
@@ -70,6 +70,9 @@ export function composeSheet(frames: readonly Uint8Array[], frameWidth: number, 
     for (let y = 0; y < layout.cellHeight; y++) {
       data.set(pixels.subarray(y * stride, (y + 1) * stride), ((top + y) * layout.width + left) * 4);
     }
+    if (layout.extrude && layout.extrude > 0) {
+      extrudeRectPixels(data, layout.width, layout.height, left, top, layout.cellWidth, layout.cellHeight, layout.extrude);
+    }
   });
   return { width: layout.width, height: layout.height, data };
 }
@@ -117,6 +120,9 @@ export function composeTrimmedSheet(
           }
         }
       }
+    }
+    if (packed.extrude && packed.extrude > 0) {
+      extrudeRectPixels(data, packed.width, packed.height, dstX, dstY, srcW * scale, srcH * scale, packed.extrude);
     }
   });
   return { width: packed.width, height: packed.height, data };

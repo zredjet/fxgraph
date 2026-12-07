@@ -1,7 +1,7 @@
 // エディタ向けのパレット抽出・ノード整列・エッジ上ドロップ判定（Wave 13）。
 // ブラウザ API に依存しない純粋な TypeScript として実装し、単体テストで直接検証する。
 
-import { parseColor, registry } from "@fxgraph/core";
+import { parseColor, registry, type JsonValue } from "@fxgraph/core";
 import type { GraphModel } from "./graph";
 
 export interface PaletteSwatch {
@@ -195,4 +195,62 @@ export function findDroppedEdgeTarget(
     }
   }
   return best;
+}
+
+// ---- Wave 14: パイプライン工程帯（上流チェーン追跡）＆ $param 参照ノード抽出 ----
+
+/**
+ * 指定ノード（null なら最初の出力ノード）へ至る主上流チェーンを「上流 → 下流」の順で返す。
+ * 複数の入力がある場合は `in` → `a` → 最初の接続入力の優先順でたどり、循環を安全に防ぐ。
+ */
+export function traceUpstreamChain(model: GraphModel, targetId: string | null): string[] {
+  const byId = new Map(model.nodes.map((n) => [n.id, n]));
+  let cursor: string | null = targetId;
+  if (!cursor || !byId.has(cursor)) {
+    cursor = model.nodes.find((n) => n.isOutput)?.id ?? model.nodes[model.nodes.length - 1]?.id ?? null;
+  }
+  if (!cursor) return [];
+  const chain: string[] = [];
+  const visited = new Set<string>();
+  while (cursor && !visited.has(cursor)) {
+    visited.add(cursor);
+    chain.push(cursor);
+    const node = byId.get(cursor);
+    if (!node) break;
+    const nextSrc =
+      node.inputs.in ??
+      node.inputs.a ??
+      Object.values(node.inputs).find((src): src is string => src !== null && byId.has(src)) ??
+      null;
+    cursor = nextSrc && byId.has(nextSrc) ? nextSrc : null;
+  }
+  return chain.reverse();
+}
+
+function valueUsesParam(value: JsonValue | undefined, pattern: RegExp): boolean {
+  if (typeof value === "string") return pattern.test(value);
+  if (Array.isArray(value)) return value.some((item) => valueUsesParam(item, pattern));
+  if (value && typeof value === "object") {
+    return Object.values(value).some((item) => valueUsesParam(item, pattern));
+  }
+  return false;
+}
+
+/** グラフ内の全ノードから `$paramName` を参照しているノード ID の集合を返す。 */
+export function findParamConsumerNodes(model: GraphModel, paramName: string): Set<string> {
+  const hits = new Set<string>();
+  if (!paramName) return hits;
+  const escaped = paramName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const pattern = new RegExp(`\\$${escaped}(?![a-zA-Z0-9_])`);
+  for (const node of model.nodes) {
+    if (node.kind !== "node") continue;
+    for (const [key, rawVal] of Object.entries(node.raw)) {
+      if (key === "type" || key === "inputs") continue;
+      if (valueUsesParam(rawVal, pattern)) {
+        hits.add(node.id);
+        break;
+      }
+    }
+  }
+  return hits;
 }

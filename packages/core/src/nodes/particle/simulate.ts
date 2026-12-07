@@ -1,6 +1,6 @@
 import { defineNode, p, type Tex } from "../define";
 import type { Vec2 } from "../../graph/types";
-import { EMPTY_STATE, advance, childSprites, sprites, type CellMode, type DrawSettings, type EmitShape, type ForceMode, type SimState, type Sprite, type SubTrigger } from "./physics";
+import { EMPTY_STATE, advance, childSprites, plexusLinks, ribbons, sprites, type CellMode, type DrawSettings, type EmitShape, type ForceMode, type RibbonSegment, type SimState, type Sprite, type SubTrigger } from "./physics";
 
 // 粒を出して、重力、抵抗、乱流、引力、回転力、地面バウンド、サブエミッタ、外部フォース場で動かす（SPEC 8.5）。
 // 状態を持つ（SPEC 14.2）。粒の位置と速さを、フレームをまたいで持つ。フレーム 0 から順に計算する。
@@ -8,7 +8,9 @@ import { EMPTY_STATE, advance, childSprites, sprites, type CellMode, type DrawSe
 
 /** 粒の数の上限。シェーダーのループの回数と、数値の表の幅。 */
 const MAX_PARTICLES = 256;
-const SUB_TRIGGERS: readonly SubTrigger[] = ["death", "floor", "bounce"];
+/** 軌跡リボン区間の最大数（Wave 16）。 */
+const MAX_RIBBONS = 512;
+const SUB_TRIGGERS: readonly SubTrigger[] = ["death", "floor", "bounce", "collide"];
 const EMIT_SHAPES: readonly EmitShape[] = ["rect", "ring", "circle"];
 const CELL_MODES: readonly CellMode[] = ["random", "life", "index"];
 const FORCE_MODES: readonly ForceMode[] = ["direction", "gradient"];
@@ -25,6 +27,107 @@ vec4 node(vec2 uv) {
   if (u_mode == 1) return a + b;
   if (u_mode == 2) return max(a, b);
   return b + a * (1.0 - clamp(b.a, 0.0, 1.0));
+}
+`;
+
+// 粒ごとのカーブ軌跡リボンを滑らかなテーパーカプセル SDF で描く（Wave 16）。
+// 同一粒内の重なる関節は max 合成で継ぎ目の玉を防ぎ、粒どうしは u_mode で合成する。
+const DRAW_RIBBONS = /* glsl */ `
+uniform sampler2D u_src;
+uniform sampler2D u_ribbons;
+uniform int u_count;
+uniform int u_mode;
+uniform float u_edgeFade;
+
+vec3 rib_sampleBaseColor() {
+  vec4 acc = vec4(0.0);
+  vec2 offsets[5] = vec2[5](vec2(0.0, 0.0), vec2(0.1, 0.0), vec2(-0.1, 0.0), vec2(0.0, 0.1), vec2(0.0, -0.1));
+  for (int i = 0; i < 5; i++) {
+    vec4 s = texture(u_src, vec2(0.5) + offsets[i]);
+    if (s.a > 0.02) {
+      acc.rgb += fx_straight(s) * s.a;
+      acc.a += s.a;
+    }
+  }
+  return acc.a > 0.01 ? (acc.rgb / acc.a) : vec3(1.0);
+}
+
+vec3 rib_rgbToHsv(vec3 c) {
+  float high = max(c.r, max(c.g, c.b));
+  float low = min(c.r, min(c.g, c.b));
+  float delta = high - low;
+  float h = 0.0;
+  if (delta > 0.0) {
+    if (high == c.r) h = mod((c.g - c.b) / delta, 6.0);
+    else if (high == c.g) h = (c.b - c.r) / delta + 2.0;
+    else h = (c.r - c.g) / delta + 4.0;
+  }
+  return vec3(h / 6.0, high > 0.0 ? delta / high : 0.0, high);
+}
+
+vec3 rib_hsvToRgb(vec3 c) {
+  vec3 k = mod(vec3(5.0, 3.0, 1.0) + c.x * 6.0, 6.0);
+  return c.z - c.z * c.y * clamp(min(k, 4.0 - k), 0.0, 1.0);
+}
+
+vec4 rib_blend(vec4 dst, vec4 src, int mode) {
+  if (mode == 1) return dst + src;
+  if (mode == 2) return max(dst, src);
+  return src + dst * (1.0 - clamp(src.a, 0.0, 1.0));
+}
+
+vec4 node(vec2 uv) {
+  vec2 p = fx_unit(uv);
+  vec3 baseRgb = rib_sampleBaseColor();
+  float px = 1.0 / fx_shortSide();
+  vec4 result = vec4(0.0);
+  vec4 groupCol = vec4(0.0);
+  float curGroup = -1.0;
+
+  for (int i = 0; i < ${MAX_RIBBONS}; i++) {
+    if (i >= u_count) break;
+    vec4 pts = texelFetch(u_ribbons, ivec2(i, 0), 0);
+    vec4 prof = texelFetch(u_ribbons, ivec2(i, 1), 0);
+    vec4 tint = texelFetch(u_ribbons, ivec2(i, 2), 0);
+    vec4 meta = texelFetch(u_ribbons, ivec2(i, 3), 0);
+
+    if (curGroup >= 0.0 && abs(meta.x - curGroup) > 0.5) {
+      if (groupCol.a > 1e-5) result = rib_blend(result, groupCol, u_mode);
+      groupCol = vec4(0.0);
+    }
+    curGroup = meta.x;
+
+    vec2 a = pts.xy;
+    vec2 b = pts.zw;
+    vec2 ab = b - a;
+    float len2 = dot(ab, ab);
+    float h = len2 > 1e-8 ? clamp(dot(p - a, ab) / len2, 0.0, 1.0) : 0.0;
+    float dist = length(p - (a + ab * h));
+    float halfW = max(mix(prof.x, prof.y, h), px * 0.5);
+    float aa = max(px * 1.4, halfW * 0.42);
+    float cov = 1.0 - smoothstep(max(0.0, halfW - aa * 0.5), halfW + aa * 0.5, dist);
+    if (cov <= 1e-4) continue;
+
+    float op = mix(prof.z, prof.w, h) * cov;
+    vec3 col = baseRgb * (tint.a > 1e-4 ? (tint.rgb / tint.a) : vec3(1.0));
+    if (meta.y != 0.0) {
+      vec3 hsv = rib_rgbToHsv(col);
+      hsv.x = fract(hsv.x + meta.y);
+      col = rib_hsvToRgb(hsv);
+    }
+    col *= meta.z;
+    float aOut = op * tint.a;
+    vec4 seg = vec4(col * aOut, aOut);
+    groupCol = max(groupCol, seg);
+  }
+  if (groupCol.a > 1e-5) result = rib_blend(result, groupCol, u_mode);
+
+  if (u_edgeFade > 0.0) {
+    vec2 unitSize = u_size / fx_shortSide();
+    float margin = min(min(p.x, unitSize.x - p.x), min(p.y, unitSize.y - p.y)) - 0.5 / fx_shortSide();
+    result *= smoothstep(0.0, u_edgeFade, margin);
+  }
+  return result;
 }
 `;
 
@@ -150,6 +253,20 @@ function packSprites(drawn: readonly Sprite[]): Float32Array {
   return table;
 }
 
+/** 軌跡リボン区間の並びを、シェーダーへ渡す 512×4 の数値の表にする（Wave 16）。 */
+function packRibbons(segs: readonly RibbonSegment[]): Float32Array {
+  const table = new Float32Array(MAX_RIBBONS * 4 * 4);
+  const limit = Math.min(segs.length, MAX_RIBBONS);
+  for (let i = 0; i < limit; i++) {
+    const s = segs[i]!;
+    table.set([s.ax, s.ay, s.bx, s.by], i * 4);
+    table.set([s.widthA, s.widthB, s.opacityA, s.opacityB], (MAX_RIBBONS + i) * 4);
+    table.set(s.tint, (MAX_RIBBONS * 2 + i) * 4);
+    table.set([s.group, s.hueShift, s.brightness, 0], (MAX_RIBBONS * 3 + i) * 4);
+  }
+  return table;
+}
+
 export default defineNode({
   type: "particle.simulate",
   summary:
@@ -168,6 +285,14 @@ export default defineNode({
       optional: true,
       doc: "外部フォース場画像（任意）。法線マップやフローマップ（R=横・G=縦、0.5 が無風）または明暗勾配をつなぐと、粒がその流れに沿って加速する",
     },
+    colliderMask: {
+      optional: true,
+      doc: "障害物マスク（任意）。不透明な輪郭に粒が当たると法線方向へ跳ね返り、subTrigger: collide で子粒を出せる",
+    },
+    targetMask: {
+      optional: true,
+      doc: "目標マスク（任意）。つなぐと粒がこの画像の不透明な輪郭へ収束し、紋章・文字・キャラ形状へ集合する",
+    },
   },
   params: {
     count: p.int({ default: 24, hardMin: 1, hardMax: MAX_PARTICLES, doc: "粒の数。loop: true の素材では、1 周の間に、この数の粒が 1 回ずつ出る" }),
@@ -180,6 +305,11 @@ export default defineNode({
       default: "rect",
       options: ["rect", "ring", "circle"],
       doc: "粒が出る範囲の形。rect は area の長方形、ring は area の楕円の縁（魔法陣や輪から出す）、circle は楕円の内側",
+    }),
+    emitMaskMode: p.enum({
+      default: "fill",
+      options: ["fill", "edge"],
+      doc: "放出マスク位置。fill は内側全体、edge は輪郭線上のみから粒を放出する（emitMask 接続時）",
     }),
     radial: p.bool({
       default: false,
@@ -234,6 +364,9 @@ export default defineNode({
     }),
     bounce: p.number({ default: 0, hardMin: 0, hardMax: 1, doc: "地面で跳ね返る強さ。0 で跳ねない（床を素通り）。0.5 で半分の速さで跳ね返り、1 で勢いを保って跳ねる。跳ねる石、火花、しぶきに使う" }),
     floorY: p.number({ default: 0.85, hardMin: 0, hardMax: 1, doc: "跳ね返る地面の高さ（UV の y）。0 が上端、1 が下端。bounce が 0 より大きいときに効く" }),
+    colliderBounce: p.number({ default: 0.5, hardMin: 0, hardMax: 1, doc: "障害物バウンド。colliderMask に衝突したときの反発係数。0 で停止、1 で勢いを保って跳ね返る" }),
+    targetStrength: p.number({ default: 0, hardMin: 0, hardMax: 12, min: 0, max: 6, doc: "目標への吸着強さ。targetMask のシルエットへ粒を引き寄せる強さ（0 で無効）" }),
+    targetDamping: p.number({ default: 0.85, hardMin: 0, hardMax: 2, min: 0.2, max: 1.5, doc: "目標の減衰。吸着時の揺り戻しを抑える減衰係数（1 でほぼ振動なし）" }),
     scaleStart: p.number({ default: 1, hardMin: 0, min: 0, max: 4, doc: "出るときの大きさ（in の絵に対する倍率）" }),
     scaleEnd: p.number({ default: 1, hardMin: 0, min: 0, max: 4, doc: "消えるときの大きさ。scaleStart から、一生をかけて一定の速さで変わる。0 にすると、縮んで消える。大きくすると、広がりながら消える（煙）" }),
     scalePeak: p.number({ default: 0, hardMin: 0, min: 0, max: 4, doc: "途中のふくらみ（in の絵に対する倍率）。粒の一生の中ほど（年齢 0.5）で最大になる山なりの大きさを、scaleStart〜scaleEnd に足す。scaleStart と scaleEnd を 0 にしてこれを上げると、ふくらんでしぼむ" }),
@@ -269,8 +402,8 @@ export default defineNode({
     subCount: p.int({ default: 0, hardMin: 0, hardMax: 32, doc: "子粒の数（1 回の発火あたり）。0 で子粒を出さない。親粒が消えた所や床へ当たった所から、この数だけ子粒が出る（全体で最大 256 個まで）" }),
     subTrigger: p.enum({
       default: "death",
-      options: ["death", "floor", "bounce"],
-      doc: "子粒を出すきっかけ。death は親粒の寿命が尽きた瞬間（花火、はじける泡）。floor は親粒が floorY の床へ当たった瞬間（親粒はそこで消える。雨のしぶき、着弾の波紋）。bounce は bounce > 0 で床へ跳ね返った瞬間（親粒は跳ね続け、跳ねるたびに子粒を出す）",
+      options: ["death", "floor", "bounce", "collide"],
+      doc: "子粒を出すきっかけ。death は寿命終了、floor は floorY 着弾（親消滅）、bounce は床バウンド、collide は colliderMask 障害物へ衝突した瞬間",
     }),
     subDirection: p.number({ default: -90, unit: "deg", doc: "子粒が飛び出す向き。0 が右、時計回りが正。上は −90（床からのしぶき）。subSpread が 360 なら全方向へ散る" }),
     subSpread: p.number({ default: 360, hardMin: 0, hardMax: 360, unit: "deg", doc: "子粒の向きの広がり。360 で全方向（花火、破裂）。90〜140 で上向きに扇状に跳ねる（雨のしぶき、着弾の火花）" }),
@@ -297,6 +430,60 @@ export default defineNode({
       options: ["normal", "add", "max"],
       doc: "粒どうしの重ね方。normal は上書き（番号が後の粒が上）。add は加算（重なった所が明るくなる）。max は明るいほうを採る（重なっても明るさが変わらない。白い図形の粒を、後で color.ramp で色付けするときに向く）",
     }),
+    trailSteps: p.int({
+      default: 0,
+      hardMin: 0,
+      hardMax: 16,
+      min: 0,
+      max: 12,
+      doc: "軌跡リボン長。0 でオフ、上げると粒の直近の軌跡を滑らかな曲線帯で描く",
+    }),
+    trailWidth: p.number({
+      default: 0.014,
+      hardMin: 0.002,
+      hardMax: 0.1,
+      min: 0.004,
+      max: 0.05,
+      doc: "軌跡の太さ。リボン先頭の太さ（短辺比）",
+    }),
+    trailTaper: p.number({
+      default: 0.85,
+      hardMin: 0,
+      hardMax: 1,
+      doc: "軌跡の細り。1 で尻尾が細く尖りながら消える",
+    }),
+    linkDistance: p.number({
+      default: 0,
+      hardMin: 0,
+      hardMax: 0.8,
+      min: 0,
+      max: 0.35,
+      doc: "連結の距離。0 でオフ、上げると近い粒同士を光線で結ぶ（Plexus）",
+    }),
+    linkWidth: p.number({
+      default: 0.008,
+      hardMin: 0.001,
+      hardMax: 0.06,
+      min: 0.003,
+      max: 0.025,
+      doc: "連結線の太さ。粒同士を結ぶ線の太さ（短辺比）",
+    }),
+    linkMax: p.int({
+      default: 3,
+      hardMin: 1,
+      hardMax: 8,
+      min: 1,
+      max: 5,
+      doc: "最大連結数。1 粒から伸ばす連結線の上限本数",
+    }),
+    linkOpacity: p.number({
+      default: 0.85,
+      hardMin: 0,
+      hardMax: 2,
+      min: 0.1,
+      max: 1.5,
+      doc: "連結線の濃さ。近い粒同士の線の明るさ倍率",
+    }),
     seed: p.int({ default: 0, doc: "乱数の種。変えると、粒ごとの時刻、位置、向き、速さ、大きさと、乱流の模様が変わる" }),
   },
   example: { count: 32, origin: [0.5, 0.7], spread: 50, speed: 1.4, speedJitter: 0.5, life: 0.6, stagger: 0.3, gravity: [0, 3], drag: 1, scaleEnd: 0.3, align: true, mode: "max", seed: 5 },
@@ -308,11 +495,14 @@ export default defineNode({
   stateful: true,
   maskInput: "emitMask",
   forceInput: "forceMap",
+  colliderInput: "colliderMask",
+  targetInput: "targetMask",
   state: (): SimState => EMPTY_STATE,
   // 状態（粒の位置と速さ）を進める。WebGL を使わないので、絵を描かずに、粒の位置だけを求めるとき（補助線。SPEC 14.4）にも使う。
   advance(state, step) {
     const params = step.params;
     const maskPoints = step.maskPoints && step.maskPoints.length > 0 ? step.maskPoints.map((pt) => toUnit(pt, step.size)) : null;
+    const targetPoints = step.targetPoints && step.targetPoints.length > 0 ? step.targetPoints.map((pt) => toUnit(pt, step.size)) : null;
     return advance(
       state,
       {
@@ -351,6 +541,12 @@ export default defineNode({
         forceField: step.forceField ?? null,
         forceStrength: params.forceStrength,
         forceMode: FORCE_MODES[params.forceMode] ?? "direction",
+        collider: step.collider ?? null,
+        colliderBounce: params.colliderBounce,
+        targetPoints,
+        targetStrength: params.targetStrength,
+        targetDamping: params.targetDamping,
+        trailSteps: params.trailSteps,
         seed: params.seed,
         loop: step.loop,
       },
@@ -384,9 +580,17 @@ export default defineNode({
   },
   render(ctx) {
     // ctx.state は、advance で進めた後の、このフレームの状態。
-    const drawn = sprites(ctx.state, drawSettings(ctx.params));
+    const dSettings = drawSettings(ctx.params);
+    const drawn = sprites(ctx.state, dSettings);
+    const trailSegs =
+      ctx.params.trailSteps > 0 ? ribbons(ctx.state, dSettings, ctx.params.trailWidth, ctx.params.trailTaper, MAX_RIBBONS) : [];
+    const linkSegs =
+      ctx.params.linkDistance > 0
+        ? plexusLinks(drawn, ctx.params.linkDistance, ctx.params.linkWidth, ctx.params.linkMax, ctx.params.linkOpacity, Math.max(0, MAX_RIBBONS - trailSegs.length))
+        : [];
+    const ribbonSegs = linkSegs.length > 0 ? [...trailSegs, ...linkSegs] : trailSegs;
     const subDraw: DrawSettings = {
-      ...drawSettings(ctx.params),
+      ...dSettings,
       scaleStart: ctx.params.subScaleStart,
       scaleEnd: ctx.params.subScaleEnd,
       align: ctx.params.subAlign,
@@ -401,12 +605,21 @@ export default defineNode({
         { u_alive: Math.min(layer.length, MAX_PARTICLES), u_mode: ctx.params.mode, u_edgeFade: ctx.params.edgeFade, u_cellCols: cellCols, u_cellRows: cellRows },
         { u_src: src, u_particles: ctx.data(packSprites(layer), MAX_PARTICLES, 4) },
       );
-    if (subDrawn.length === 0) return drawLayer(drawn, ctx.inputs.in, ctx.params.cellCols, ctx.params.cellRows);
+
+    let parentTex = drawLayer(drawn, ctx.inputs.in, ctx.params.cellCols, ctx.params.cellRows);
+    if (ribbonSegs.length > 0) {
+      const ribbonTex = ctx.pass(
+        DRAW_RIBBONS,
+        { u_count: Math.min(ribbonSegs.length, MAX_RIBBONS), u_mode: ctx.params.mode, u_edgeFade: ctx.params.edgeFade },
+        { u_src: ctx.inputs.in, u_ribbons: ctx.data(packRibbons(ribbonSegs), MAX_RIBBONS, 4) },
+      );
+      parentTex = ctx.pass(MERGE, { u_mode: ctx.params.mode }, { u_a: ribbonTex, u_b: parentTex });
+    }
+    if (subDrawn.length === 0) return parentTex;
     const subSrc = ctx.inputs.subIn ?? ctx.inputs.in;
     const subCols = ctx.inputs.subIn ? 1 : ctx.params.cellCols;
     const subRows = ctx.inputs.subIn ? 1 : ctx.params.cellRows;
-    if (drawn.length === 0) return drawLayer(subDrawn, subSrc, subCols, subRows);
-    const parentTex = drawLayer(drawn, ctx.inputs.in, ctx.params.cellCols, ctx.params.cellRows);
+    if (drawn.length === 0 && ribbonSegs.length === 0) return drawLayer(subDrawn, subSrc, subCols, subRows);
     const subTex = drawLayer(subDrawn, subSrc, subCols, subRows);
     return ctx.pass(MERGE, { u_mode: ctx.params.mode }, { u_a: parentTex, u_b: subTex });
   },

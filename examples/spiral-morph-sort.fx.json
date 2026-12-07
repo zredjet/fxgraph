@@ -1,0 +1,95 @@
+{
+  "version": 1,
+  "description": "粒子群が目標シルエット（targetMask）の多腕螺旋紋（shape.spiral）へ収束し、終盤でピクセルソート（filter.pixelSort）崩壊する見本",
+  "canvas": { "size": [128, 128], "frames": 14, "fps": 20, "loop": false },
+  "params": {
+    "spiralColor": { "type": "color", "value": "#48d8ff", "label": "螺旋の色" },
+    "sparkColor": { "type": "color", "value": "#d266ff", "label": "収束粒の色" },
+    "arms": { "type": "int", "value": 3, "min": 2, "max": 6, "label": "螺旋の腕数" }
+  },
+  "variants": {
+    "crimson": { "spiralColor": "#ff4875", "sparkColor": "#ffbe42" },
+    "jade": { "spiralColor": "#38f0b8", "sparkColor": "#70d0ff" }
+  },
+  "events": [
+    { "frame": 6, "name": "morph_lock", "comment": "粒子群が螺旋紋へ収束完了した瞬間" },
+    { "frame": 9, "name": "pixel_dissolve", "comment": "ピクセルソート崩壊の開始" }
+  ],
+  "nodes": {
+    "spiral": {
+      "type": "shape.spiral",
+      "center": [0.5, 0.5],
+      "arms": "$arms",
+      "turns": 1.4,
+      "innerRadius": 0.04,
+      "outerRadius": 0.31,
+      "width": 0.036,
+      "taper": 0.72,
+      "rotation": { "from": -40, "to": 140, "ease": "outCubic" },
+      "logarithmic": 0.25,
+      "softness": 0.008
+    },
+    "spiralRamp": {
+      "type": "color.ramp",
+      "in": "spiral",
+      "stops": [[0, "#00000000"], [0.25, "darken($spiralColor, 0.45)"], [0.7, "$spiralColor"], [0.96, "#eefaff"], [1, "#ffffff"]]
+    },
+    "spiralFade": {
+      "type": "color.opacity",
+      "in": "spiralRamp",
+      "opacity": { "keys": [[0, 0.08], [0.42, 0.95, "outCubic"], [0.76, 0.9], [1, 0, "inQuad"]] }
+    },
+    "dot": {
+      "type": "shape.circle",
+      "center": [0.5, 0.5],
+      "radius": 0.028,
+      "softness": 0.008
+    },
+    "dotCol": { "type": "color.fill", "in": "dot", "color": "$sparkColor" },
+    "swarm": {
+      "type": "particle.simulate",
+      "in": "dotCol",
+      "targetMask": "spiral",
+      "targetStrength": 4.2,
+      "targetDamping": 0.9,
+      "count": 56,
+      "origin": [0.5, 0.5],
+      "area": [0.68, 0.68],
+      "emitShape": "ring",
+      "radial": true,
+      "direction": 100,
+      "spread": 30,
+      "speed": 0.28,
+      "speedJitter": 0.25,
+      "life": 0.95,
+      "stagger": 0.05,
+      "scaleStart": 0.85,
+      "scalePeak": 0.95,
+      "scaleEnd": 0.25,
+      "fadeIn": 0.08,
+      "fadeOut": 0.28,
+      "edgeFade": 0.1,
+      "colorOverLife": [[0, "$sparkColor"], [0.55, "$spiralColor"], [1, "#ffffff"]],
+      "mode": "add",
+      "seed": 11
+    },
+    "merged": { "type": "composite.blend", "a": "spiralFade", "b": "swarm", "mode": "add" },
+    "sorted": {
+      "type": "filter.pixelSort",
+      "in": "merged",
+      "direction": "right",
+      "minLuma": 0.18,
+      "maxLuma": 0.96,
+      "lengthPx": 22,
+      "strength": { "keys": [[0, 0], [0.58, 0], [0.75, 0.85, "outQuad"], [1, 1]] },
+      "seed": 5
+    },
+    "mapped": { "type": "color.tonemap", "in": "sorted", "mode": "aces", "exposure": 1.04 },
+    "endFade": {
+      "type": "color.opacity",
+      "in": "mapped",
+      "opacity": { "keys": [[0, 1], [0.82, 0.9], [1, 0, "inQuad"]] }
+    },
+    "out": { "type": "output.spritesheet", "in": "endFade" }
+  }
+}

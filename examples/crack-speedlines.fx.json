@@ -1,0 +1,110 @@
+{
+  "version": 1,
+  "description": "着弾点から枝分かれする地割れ亀裂（shape.crack）とアニメ調集中線（pattern.speedlines）が弾ける衝撃見本",
+  "canvas": { "size": [128, 128], "frames": 14, "fps": 22, "loop": false },
+  "params": {
+    "crackColor": { "type": "color", "value": "#ff8833", "label": "亀裂の灼熱色" },
+    "lineColor": { "type": "color", "value": "#ffe699", "label": "集中線の色" },
+    "branches": { "type": "int", "value": 7, "min": 4, "max": 12, "label": "主亀裂の本数" }
+  },
+  "variants": {
+    "frost": { "crackColor": "#48d8ff", "lineColor": "#d2f6ff" },
+    "void": { "crackColor": "#b45aff", "lineColor": "#f0c8ff" }
+  },
+  "events": [
+    { "frame": 2, "name": "ground_slam", "comment": "着弾・集中線最大と亀裂進展の瞬間" }
+  ],
+  "clips": [
+    { "name": "impact", "from": 0, "to": 4 },
+    { "name": "afterglow", "from": 5, "to": 13 }
+  ],
+  "nodes": {
+    "crack": {
+      "type": "shape.crack",
+      "center": [0.5, 0.5],
+      "branches": "$branches",
+      "forks": 2,
+      "length": 0.36,
+      "width": { "keys": [[0, 0.022], [0.22, 0.024], [1, 0.012]] },
+      "jag": 0.048,
+      "progress": { "keys": [[0, 0.08], [0.24, 1, "outExpo"], [1, 1]] },
+      "taper": 0.9,
+      "softness": 0.005,
+      "seed": 6
+    },
+    "crackRamp": {
+      "type": "color.ramp",
+      "in": "crack",
+      "stops": [[0, "#00000000"], [0.28, "darken($crackColor, 0.58)"], [0.7, "$crackColor"], [0.95, "#fff2c8"], [1, "#ffffff"]]
+    },
+    "crackInk": {
+      "type": "filter.outline",
+      "in": "crackRamp",
+      "widthPx": 1,
+      "color": "darken($crackColor, 0.78)",
+      "shape": "round"
+    },
+    "crackGlow": {
+      "type": "filter.glow",
+      "in": "crackInk",
+      "radiusPx": 5,
+      "strength": { "keys": [[0, 0.4], [0.22, 1.15, "outExpo"], [0.85, 0.25], [1, 0]] },
+      "color": "$crackColor",
+      "mode": "behind"
+    },
+    "speed": {
+      "type": "pattern.speedlines",
+      "mode": "radial",
+      "center": [0.5, 0.5],
+      "density": 42,
+      "innerRadius": { "keys": [[0, 0.14], [0.22, 0.22, "outExpo"], [0.65, 0.34]] },
+      "lengthJitter": 0.55,
+      "thickness": 0.36,
+      "phase": "floor(t * 7)",
+      "softness": 0.05,
+      "seed": 9
+    },
+    "speedMask": {
+      "type": "shape.circle",
+      "center": [0.5, 0.5],
+      "radius": 0.43,
+      "softness": 0.06
+    },
+    "speedMasked": { "type": "composite.mask", "in": "speed", "mask": "speedMask" },
+    "speedColor": { "type": "color.fill", "in": "speedMasked", "color": "$lineColor" },
+    "speedFade": {
+      "type": "color.opacity",
+      "in": "speedColor",
+      "opacity": { "keys": [[0, 0.15], [0.18, 0.92, "outExpo"], [0.5, 0.15, "inQuad"], [0.65, 0], [1, 0]] }
+    },
+    "flash": {
+      "type": "shape.star",
+      "center": [0.5, 0.5],
+      "points": 4,
+      "outerRadius": { "keys": [[0, 0.04], [0.18, 0.22, "outExpo"], [0.45, 0.03, "inQuad"], [1, 0.01]] },
+      "innerRadius": { "keys": [[0, 0.01], [0.18, 0.055, "outExpo"], [0.45, 0.01], [1, 0.002]] },
+      "sharpness": 0.55,
+      "softness": 0.01
+    },
+    "flashFill": { "type": "color.fill", "in": "flash", "color": "$lineColor" },
+    "flashFade": {
+      "type": "color.opacity",
+      "in": "flashFill",
+      "opacity": { "keys": [[0, 0.2], [0.18, 0.95, "outQuad"], [0.5, 0], [1, 0]] }
+    },
+    "merged": {
+      "type": "composite.layers",
+      "in1": "speedFade",
+      "in2": "crackGlow",
+      "in3": "flashFade",
+      "mode": "add"
+    },
+    "mapped": { "type": "color.tonemap", "in": "merged", "mode": "aces", "exposure": 1.04 },
+    "endFade": {
+      "type": "color.opacity",
+      "in": "mapped",
+      "opacity": { "keys": [[0, 1], [0.76, 0.9], [1, 0, "inQuad"]] }
+    },
+    "out": { "type": "output.spritesheet", "in": "endFade" }
+  }
+}

@@ -5,7 +5,7 @@
 // 状態（SimState）は書き換えない。1 フレーム進めるたびに、新しい状態を作る（SPEC 14.2）。
 
 import type { Gradient, Rgba, Vec2 } from "../../graph/types";
-import type { ForceFieldData } from "../define";
+import type { ColliderData, ForceFieldData } from "../define";
 
 /** 粒 1 つ。位置と速さは、短辺を 1.0 とする座標（原点は左上、y は下向き）。 */
 export interface Particle {
@@ -24,6 +24,8 @@ export interface Particle {
   readonly heading: number;
   /** 床で跳ね返って子粒を出した回数（subTrigger が bounce のとき）。 */
   readonly hits?: number;
+  /** 軌跡リボン用の直近座標履歴（先頭が最新、trailSteps > 0 のときのみ保持・Wave 16）。 */
+  readonly trail?: readonly Vec2[];
 }
 
 export interface SimState {
@@ -40,7 +42,7 @@ export interface SimState {
 export const EMPTY_STATE: SimState = { time: null, origin: null, particles: [], children: [] };
 
 /** 子粒を出すきっかけ。 */
-export type SubTrigger = "death" | "floor" | "bounce";
+export type SubTrigger = "death" | "floor" | "bounce" | "collide";
 /** 粒が出る範囲の形。 */
 export type EmitShape = "rect" | "ring" | "circle";
 /** 外部フォース場の解釈方法。 */
@@ -98,6 +100,18 @@ export interface SimSettings {
   forceStrength?: number;
   /** 外部フォース場の解釈方法（direction: RG 方向ベクトル、gradient: 輝度勾配）。 */
   forceMode?: ForceMode;
+  /** 障害物シルエット衝突データ（colliderMask 入力）。 */
+  collider?: ColliderData | null;
+  /** 障害物衝突時の反発係数（0〜1）。 */
+  colliderBounce?: number;
+  /** 目標シルエット吸着の候補座標（短辺を 1.0 とする座標の配列。targetMask 入力）。 */
+  targetPoints?: readonly Vec2[] | null;
+  /** 目標シルエットへ粒を引き寄せるばね強さ（0 で無効）。 */
+  targetStrength?: number;
+  /** 目標吸着時の減衰係数（0〜2。1 でほぼ振動なし）。 */
+  targetDamping?: number;
+  /** 粒ごとの軌跡リボンに保持するステップ数（0 で保持しない・Wave 16）。 */
+  trailSteps?: number;
   seed: number;
   loop: boolean;
 }
@@ -277,6 +291,34 @@ interface SubEvent {
   readonly vy: number;
 }
 
+/** 障害物シルエットの指定座標におけるアルファ（0〜1）と外向き法線 (nx, ny) を双線形補間で取得する。 */
+export function sampleCollider(x: number, y: number, col: ColliderData): [number, number, number] {
+  const u = x / Math.max(col.unitSize[0], 1e-6);
+  const v = y / Math.max(col.unitSize[1], 1e-6);
+  if (u < 0 || u > 1 || v < 0 || v > 1) return [0, 0, -1];
+  const gx = Math.max(0, Math.min(col.width - 1, u * col.width - 0.5));
+  const gy = Math.max(0, Math.min(col.height - 1, v * col.height - 0.5));
+  const x0 = Math.floor(gx);
+  const y0 = Math.floor(gy);
+  const x1 = Math.min(col.width - 1, x0 + 1);
+  const y1 = Math.min(col.height - 1, y0 + 1);
+  const tx = gx - x0;
+  const ty = gy - y0;
+  const w00 = (1 - tx) * (1 - ty);
+  const w10 = tx * (1 - ty);
+  const w01 = (1 - tx) * ty;
+  const w11 = tx * ty;
+  const i00 = y0 * col.width + x0;
+  const i10 = y0 * col.width + x1;
+  const i01 = y1 * col.width + x0;
+  const i11 = y1 * col.width + x1;
+  const a = (col.alpha[i00]! * w00 + col.alpha[i10]! * w10 + col.alpha[i01]! * w01 + col.alpha[i11]! * w11) / 255;
+  const nxRaw = col.nx[i00]! * w00 + col.nx[i10]! * w10 + col.nx[i01]! * w01 + col.nx[i11]! * w11;
+  const nyRaw = col.ny[i00]! * w00 + col.ny[i10]! * w10 + col.ny[i01]! * w01 + col.ny[i11]! * w11;
+  const len = Math.hypot(nxRaw, nyRaw);
+  return len > 1e-4 ? [a, nxRaw / len, nyRaw / len] : [a, 0, -1];
+}
+
 /**
  * 親粒を、時刻 from から to まで動かす。
  * 重力と抵抗による動きは、式で正確に求める（重力と抵抗が一定なら、区切りの数に依らない。同じ道筋になる）。
@@ -304,7 +346,19 @@ function move(particle: Particle, from: number, to: number, settings: SimSetting
   const forceStrength = settings.forceStrength ?? 0;
   const forceMode = settings.forceMode ?? "direction";
   const hasForce = forceField !== null && forceStrength !== 0;
-  const hasExtra = attract !== 0 || vortex !== 0 || bounce > 0 || floorKill || hasForce;
+  const collider = settings.collider ?? null;
+  const colliderBounce = settings.colliderBounce ?? 0.5;
+  const collideEmit = subCount > 0 && subTrigger === "collide" && collider !== null;
+  const targetPoints = settings.targetPoints ?? null;
+  const targetStrength = settings.targetStrength ?? 0;
+  const targetDamping = settings.targetDamping ?? 0.85;
+  const hasTarget = targetPoints !== null && targetPoints.length > 0 && targetStrength > 0;
+  const targetPos = hasTarget
+    ? targetPoints[hash(particle.index + hash(settings.seed + 0x51a7f3)) % targetPoints.length]!
+    : null;
+  const targetK = hasTarget ? targetStrength * 24 : 0;
+  const effDrag = hasTarget ? drag + targetDamping * 2 * Math.sqrt(targetK) : drag;
+  const hasExtra = attract !== 0 || vortex !== 0 || bounce > 0 || floorKill || hasForce || collider !== null || hasTarget;
   let { x, y, vx, vy, heading } = particle;
   let hits = particle.hits ?? 0;
   for (let k = 0; k < steps; k++) {
@@ -342,14 +396,20 @@ function move(particle: Particle, from: number, to: number, settings: SimSetting
       axEff += ffx * forceStrength;
       ayEff += ffy * forceStrength;
     }
+    if (targetPos !== null) {
+      const xm = x + vx * d * 0.5;
+      const ym = y + vy * d * 0.5;
+      axEff += (targetPos[0] - xm) * targetK;
+      ayEff += (targetPos[1] - ym) * targetK;
+    }
     let dx: number;
     let dy: number;
-    if (drag > 1e-9) {
+    if (effDrag > 1e-9) {
       // 抵抗があると、速さは、加速度 ÷ 抵抗（落ち着く先の速さ）へ、指数的に近づく。
-      const decay = Math.exp(-drag * d);
-      const reach = (1 - decay) / drag;
-      const tx = axEff / drag;
-      const ty = ayEff / drag;
+      const decay = Math.exp(-effDrag * d);
+      const reach = (1 - decay) / effDrag;
+      const tx = axEff / effDrag;
+      const ty = ayEff / effDrag;
       dx = tx * d + (vx - tx) * reach;
       dy = ty * d + (vy - ty) * reach;
       vx = tx + (vx - tx) * decay;
@@ -391,9 +451,42 @@ function move(particle: Particle, from: number, to: number, settings: SimSetting
         hits++;
       }
     }
+    if (collider !== null) {
+      const [hitA, cnx, cny] = sampleCollider(x, y, collider);
+      if (hitA >= 0.35) {
+        const vn = vx * cnx + vy * cny;
+        const speedMag = Math.hypot(vx, vy);
+        // 障害物内部へ進入したとき、外向き法線に沿って反射・押し戻しする。
+        const cellStep = Math.max(collider.unitSize[0] / collider.width, collider.unitSize[1] / collider.height);
+        if (vn < 0) {
+          const tx = vx - vn * cnx;
+          const ty = vy - vn * cny;
+          const damp = 0.5 + 0.5 * colliderBounce;
+          vx = tx * damp - vn * colliderBounce * cnx;
+          vy = ty * damp - vn * colliderBounce * cny;
+        } else {
+          vx *= colliderBounce;
+          vy *= colliderBounce;
+        }
+        x = prevX + cnx * cellStep * 0.65;
+        y = prevY + cny * cellStep * 0.65;
+        if (collideEmit && speedMag > MIN_BOUNCE_TRIGGER_VY && hits < MAX_BOUNCE_HITS) {
+          events.push({ parentIndex: particle.index, hitNum: hits, time: t0 + d * 0.5, x, y, vx, vy });
+          hits++;
+        }
+      }
+    }
     const ux = hasExtra ? vx + fx - (y - ay) * omega : vx + fx;
     const uy = hasExtra ? vy + fy + (x - ax) * omega : vy + fy;
     if (ux * ux + uy * uy > 1e-12) heading = (Math.atan2(uy, ux) * 180) / Math.PI;
+  }
+  const trailMax = Math.max(0, Math.min(16, Math.trunc(settings.trailSteps ?? 0)));
+  if (trailMax > 0) {
+    const prevTrail = particle.trail ?? [[particle.x, particle.y]];
+    const nextTrail: Vec2[] = [[x, y], ...prevTrail.slice(0, trailMax)];
+    return hits !== (particle.hits ?? 0)
+      ? { ...particle, x, y, vx, vy, heading, hits, trail: nextTrail }
+      : { ...particle, x, y, vx, vy, heading, trail: nextTrail };
   }
   return hits !== (particle.hits ?? 0) ? { ...particle, x, y, vx, vy, heading, hits } : { ...particle, x, y, vx, vy, heading };
 }
@@ -581,6 +674,7 @@ export function advance(state: SimState, settings: SimSettings, clock: Clock): S
         const angle = radialBase + settings.direction + settings.spread * (turn - 0.5);
         const radians = (angle * Math.PI) / 180;
         const speed = settings.speed * (1 - settings.speedJitter * random(h, 5));
+        const trailMax = Math.max(0, Math.min(16, Math.trunc(settings.trailSteps ?? 0)));
         const fresh: Particle = {
           index: i,
           born,
@@ -590,6 +684,7 @@ export function advance(state: SimState, settings: SimSettings, clock: Clock): S
           vx: Math.cos(radians) * speed,
           vy: Math.sin(radians) * speed,
           heading: angle,
+          ...(trailMax > 0 ? { trail: [[spawnX, spawnY]] } : {}),
         };
         if (deathTime <= now + EPSILON) {
           if (subCount > 0) {
@@ -769,4 +864,155 @@ export function childSprites(state: SimState, draw: DrawSettings): Sprite[] {
     result.push({ index: child.index, born: child.born, heading: child.heading, x: child.x, y: child.y, size, opacity, angle, tint, hueShift, brightness, cell, stretch });
   }
   return result;
+}
+
+/** 軌跡リボンの 1 区間（Wave 16）。a が先頭寄り、b が尻尾寄り。 */
+export interface RibbonSegment {
+  group: number;
+  ax: number;
+  ay: number;
+  bx: number;
+  by: number;
+  widthA: number;
+  widthB: number;
+  opacityA: number;
+  opacityB: number;
+  tint: Rgba;
+  hueShift: number;
+  brightness: number;
+}
+
+/** 各粒の直近座標履歴から滑らかなテーパー付き軌跡リボン区間列を作る（Wave 16）。 */
+export function ribbons(
+  state: SimState,
+  draw: DrawSettings,
+  width: number,
+  taper: number,
+  maxSegments = 512,
+): RibbonSegment[] {
+  const now = state.time;
+  if (now === null || width <= 0) return [];
+  const seedHash = hash(draw.seed);
+  const scalePeak = draw.scalePeak ?? 0;
+  const twinkle = draw.twinkle ?? 0;
+  const hueJitter = draw.hueJitter ?? 0;
+  const valueJitter = draw.valueJitter ?? 0;
+  const out: RibbonSegment[] = [];
+
+  for (let gi = 0; gi < state.particles.length; gi++) {
+    const particle = state.particles[gi]!;
+    const pts = particle.trail;
+    if (!pts || pts.length < 2) continue;
+    const h = hash(particle.index + seedHash);
+    const elapsed = now - particle.born;
+    const age = elapsed / particle.life;
+    if (age < 0 || age >= 1 - EPSILON) continue;
+    const baseFade = Math.min(draw.fadeIn > 0 ? age / draw.fadeIn : 1, draw.fadeOut > 0 ? (1 - age) / draw.fadeOut : 1, 1);
+    const twinkleFactor = twinkle > 0 ? 1 - twinkle * 0.5 * (1 - Math.cos(Math.PI * 2 * (2 * age + random(h, 9)))) : 1;
+    const opacity = baseFade * twinkleFactor;
+    const baseScale = mix(draw.scaleStart, draw.scaleEnd, age) + (scalePeak > 0 ? scalePeak * Math.sin(Math.PI * age) : 0);
+    const size = baseScale * (1 - draw.scaleJitter * random(h, 1));
+    if (opacity <= 0 || size <= 0) continue;
+
+    const tint = draw.colorOverLife ? sampleGradient(draw.colorOverLife, age) : WHITE;
+    const hueShift = hueJitter > 0 ? ((random(h, 10) * 2 - 1) * hueJitter) / 360 : 0;
+    const brightness = valueJitter > 0 ? 1 - valueJitter * random(h, 11) : 1;
+    const headHalfW = width * 0.5 * Math.min(2.5, Math.max(0.25, size));
+    const segCount = pts.length - 1;
+
+    for (let k = 0; k < segCount; k++) {
+      if (out.length >= maxSegments) return out;
+      const a = pts[k]!;
+      const b = pts[k + 1]!;
+      const uA = k / segCount;
+      const uB = (k + 1) / segCount;
+      const wScaleA = 1 - taper * uA;
+      const wScaleB = 1 - taper * uB;
+      out.push({
+        group: gi,
+        ax: a[0],
+        ay: a[1],
+        bx: b[0],
+        by: b[1],
+        widthA: Math.max(0.0005, headHalfW * wScaleA),
+        widthB: Math.max(0.0005, headHalfW * wScaleB),
+        opacityA: opacity * (1 - uA * (0.35 + 0.65 * taper)),
+        opacityB: opacity * (1 - uB * (0.35 + 0.65 * taper)),
+        tint,
+        hueShift,
+        brightness,
+      });
+    }
+  }
+  return out;
+}
+
+/**
+ * 近接する粒同士を結ぶ Plexus / 放電ネットワーク線分を決定的に抽出する（Wave 17）。
+ * 距離が linkDistance 未満の粒ペアを距離昇順に結び、1 粒あたりの最大接続数を linkMax で抑える。
+ */
+export function plexusLinks(
+  drawn: readonly Sprite[],
+  linkDistance: number,
+  linkWidth: number,
+  linkMax: number,
+  linkOpacity: number,
+  maxSegments = 512,
+): RibbonSegment[] {
+  if (linkDistance <= 0 || linkWidth <= 0 || linkMax <= 0 || linkOpacity <= 0 || drawn.length < 2) return [];
+  const maxDistSq = linkDistance * linkDistance;
+  interface Pair {
+    i: number;
+    j: number;
+    dist: number;
+  }
+  const pairs: Pair[] = [];
+  for (let i = 0; i < drawn.length; i++) {
+    const a = drawn[i]!;
+    for (let j = i + 1; j < drawn.length; j++) {
+      const b = drawn[j]!;
+      const dx = a.x - b.x;
+      const dy = a.y - b.y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 > 1e-10 && d2 < maxDistSq) {
+        pairs.push({ i, j, dist: Math.sqrt(d2) });
+      }
+    }
+  }
+  pairs.sort((p1, p2) => p1.dist - p2.dist || p1.i - p2.i || p1.j - p2.j);
+  const degree = new Int32Array(drawn.length);
+  const out: RibbonSegment[] = [];
+  for (const pair of pairs) {
+    if (out.length >= maxSegments) break;
+    if (degree[pair.i]! >= linkMax || degree[pair.j]! >= linkMax) continue;
+    degree[pair.i]!++;
+    degree[pair.j]!++;
+    const a = drawn[pair.i]!;
+    const b = drawn[pair.j]!;
+    const proximity = Math.max(0, 1 - pair.dist / linkDistance);
+    const halfW = Math.max(0.0005, linkWidth * 0.5 * (0.35 + 0.65 * proximity));
+    const op = Math.min(a.opacity, b.opacity) * proximity * linkOpacity;
+    if (op <= 1e-4) continue;
+    const tint: readonly [number, number, number, number] = [
+      (a.tint[0] + b.tint[0]) * 0.5,
+      (a.tint[1] + b.tint[1]) * 0.5,
+      (a.tint[2] + b.tint[2]) * 0.5,
+      (a.tint[3] + b.tint[3]) * 0.5,
+    ];
+    out.push({
+      group: 10000 + out.length,
+      ax: a.x,
+      ay: a.y,
+      bx: b.x,
+      by: b.y,
+      widthA: halfW,
+      widthB: halfW,
+      opacityA: op,
+      opacityB: op,
+      tint,
+      hueShift: (a.hueShift + b.hueShift) * 0.5,
+      brightness: (a.brightness + b.brightness) * 0.5,
+    });
+  }
+  return out;
 }

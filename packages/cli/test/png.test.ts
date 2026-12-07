@@ -1,6 +1,6 @@
 import { crc32, deflateSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
-import { decodePng, encodePng, pngSize } from "../src/png";
+import { decodePng, encodeIndexedPng, encodePng, pngSize } from "../src/png";
 
 /** 再現できる適当な画素データ。 */
 function pattern(width: number, height: number): Uint8Array {
@@ -479,5 +479,65 @@ describe("PNG の読み込み: 壊れたファイル", () => {
     expect(() => decodePng(makePng({ bitDepth: 8, colorType: 3, palette: [1, 2, 3], transparency: [0, 0], rows: [[0]] }))).toThrow("PNG: tRNS チャンクの長さ 2 が、パレットの色数 1 を超えています。");
     expect(() => decodePng(makePng({ bitDepth: 8, colorType: 0, transparency: [0], rows: [[0]] }))).toThrow("PNG: tRNS チャンクの長さ 1 は不正です（カラータイプ 0 では 2）。");
     expect(() => decodePng(makePng({ bitDepth: 8, colorType: 2, transparency: [0, 0], rows: [[0, 0, 0]] }))).toThrow("PNG: tRNS チャンクの長さ 2 は不正です（カラータイプ 2 では 6）。");
+  });
+});
+
+describe("Wave 16: 決定的 4D メディアンカット索引色 PNG (encodeIndexedPng)", () => {
+  it("少数パレットはロスレスで往復でき、透明画素のアルファも保たれる", () => {
+    const w = 8;
+    const h = 4;
+    const rgba = new Uint8Array(w * h * 4);
+    const palette: [number, number, number, number][] = [
+      [0, 0, 0, 0],
+      [255, 80, 30, 255],
+      [40, 210, 255, 255],
+      [255, 255, 160, 128],
+    ];
+    for (let i = 0; i < w * h; i++) {
+      const c = palette[i % palette.length]!;
+      rgba[i * 4] = c[0];
+      rgba[i * 4 + 1] = c[1];
+      rgba[i * 4 + 2] = c[2];
+      rgba[i * 4 + 3] = c[3];
+    }
+    const png = encodeIndexedPng(w, h, rgba, 16);
+    // colorType=3（索引色）、PLTE と tRNS を含む。
+    expect(png[25]).toBe(3);
+    expect(png.includes(Buffer.from("PLTE", "latin1"))).toBe(true);
+    expect(png.includes(Buffer.from("tRNS", "latin1"))).toBe(true);
+    const decoded = decodePng(png);
+    expect([decoded.width, decoded.height]).toEqual([w, h]);
+    expect(Buffer.from(decoded.data).equals(Buffer.from(rgba))).toBe(true);
+  });
+
+  it("多色グラデーションを減色すると決定的かつ RGBA8 より小さくなる", () => {
+    const w = 64;
+    const h = 64;
+    const rgba = new Uint8Array(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const o = (y * w + x) * 4;
+        const dx = (x - 32) / 30;
+        const dy = (y - 32) / 30;
+        const r = Math.hypot(dx, dy);
+        if (r > 1) {
+          rgba[o + 3] = 0;
+        } else {
+          rgba[o] = Math.round(255 * (1 - r * 0.6));
+          rgba[o + 1] = Math.round(60 + 180 * (x / w));
+          rgba[o + 2] = Math.round(40 + 200 * (y / h));
+          rgba[o + 3] = Math.round(255 * (1 - r * 0.5));
+        }
+      }
+    }
+    const rgbaPng = encodePng(w, h, rgba);
+    const idxPng1 = encodeIndexedPng(w, h, rgba, 32);
+    const idxPng2 = encodeIndexedPng(w, h, rgba, 32);
+    expect(idxPng1.equals(idxPng2)).toBe(true);
+    expect(idxPng1.length).toBeLessThan(rgbaPng.length);
+    const decoded = decodePng(idxPng1);
+    expect([decoded.width, decoded.height]).toEqual([w, h]);
+    // 角の完全透明画素は透明（alpha=0）のまま保たれる。
+    expect(decoded.data[3]).toBe(0);
   });
 });

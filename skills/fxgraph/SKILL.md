@@ -19,8 +19,8 @@ fxgraph は、ノードグラフを書いた JSON（`*.fx.json`）から、ス�
 | `recipes/*.fx.json` | そのまま描画できるレシピ（爆発、斬撃、ヒット、煙、オーラ、魔法陣、砕ける結晶）。作り方の見本 |
 | `presets.md` | プリセットの一覧。動きの型（放射、収束、線、上昇、落下、回転、滞留）と、属性（火、水、氷、雷、風、土、毒、光、闇、無）の組み合わせで並べてある |
 | `presets/*.fx.json` | プリセット。仕上がったエフェクト。写して、直して使う |
-| `sprite-presets/*.fx.json` | スプライト加工プリセット 9 種（凍結・石化・毒・ホログラム・ディゾルブ・リム＋法線・破片飛散・コミック線画・CRT グリッチ）。`fxgraph new out.fx.json --from sprite-freeze --image hero.png` でそのまま適用できる |
-| `parts/common.fx.json` | 再利用可能な共通部品ライブラリ（`glowCore`・`shockRing`・`bloomFinish`・`celShade`・`silhouetteRim`）。`fxgraph part import` で取り込んで使う |
+| `sprite-presets/*.fx.json` | スプライト加工プリセット 18 種（凍結・石化・毒・ホログラム・ディゾルブ・リム＋法線・破片飛散・コミック線画・CRT グリッチ・SDF 同心オーラ・ピクセルソート崩壊・集中線ヒット・動的ポイントライト・高速ダッシュスメア・玉ボケ煌めきオーラ・玉虫プリズム薄膜干渉・ドット絵色トレス整理・旗なびき曲げ揺れ）。`fxgraph new out.fx.json --from sprite-iridescence --image hero.png` でそのまま適用できる |
+| `parts/common.fx.json` | 再利用可能な共通部品ライブラリ 20 種（`glowCore`・`shockRing`・`bloomFinish`・`celShade`・`silhouetteRim`・`lensFlareFinish`・`crtHologram`・`comicInk`・`curlFlow`・`godRayBacklight`・`sdfAura`・`relightRim`・`warpMist`・`bokehSparkle`・`crackImpact`・`gearSeal`・`iridescentRim`・`sparkleField`・`pixelCleanFinish`・`plexusSparks`）。`fxgraph part import` で取り込んで使う |
 
 ## コマンド
 
@@ -44,18 +44,24 @@ fxgraph は、ノードグラフを書いた JSON（`*.fx.json`）から、ス�
 | `fxgraph render <file> --set <名前>=<値>` | params を一時的に変えて描く。ファイルは変えない。何度でも付けられる（`--set size=0.2 --set 'color=#ff4040'`） |
 | `fxgraph render <file> --sweep <bounds \| 名前=値…>` | params の境界（`bounds`）や範囲（`seed=0..9`、`size=0.2..0.4:0.05` など）を 1 回で一括検証し、警告一覧表と比較コンタクトシート（`*.sweep.contact.png`）を出す（`--strict` 併用可） |
 | `fxgraph diff <before> <after>` / `<file> --set ...` | 2 つのグラフ（または `--set` 適用前後）を並べて比較し、ヒートマップ付き差分シート（`diff.contact.png`）と統計（`diff.json`）を出す（`--structure` でブラウザ不要の意味構造差分、`--json` 可） |
-| `fxgraph score <file\|フォルダ>... [--min-score <0-100>] [--json]` | 明暗対比・時間リズム・輪郭明瞭度・構図収まり・連続性の 5 軸 100 点でエフェクト品質を定量採点し、S〜D グレードと改善提案を出力する（`--min-score` 未満で終了コード 1） |
+| `fxgraph score <file\|フォルダ>... [--min-score <0-100>] [--jobs <1-8>] [--json]` | 明暗対比・時間リズム・輪郭明瞭度・構図収まり・連続性の 5 軸 100 点でエフェクト品質を定量採点し、S〜D グレードと改善提案を出力する（`--min-score` 未満で終了コード 1） |
 | `fxgraph recolor <file> (--theme <名> \| --palette <#hex,...> \| --from-image <png\|gif>)` | 色パラメータ・色式・グラデーションの明度・彩度比を保って一括カラーリマッピングする（10 テーマ内蔵、`--variant <名>` でバリアント追記、`--out` / `--write` / `--json` 可） |
+| `fxgraph mutate-style <file> --style pixel\|anime\|painterly\|holo\|ink [--out <file> \| --write] [--json]` | 既存グラフの出力直前に画風変換チェーン（ドット絵色トレス・アニメセル調・油彩筆致・玉虫ホログラム・マンガ網点インク）を自動挿入・再配線して一括スタイライズする |
+| `fxgraph compose <a.fx.json> <b.fx.json>... --out <file> [--mode add] [--delay 0,3]` | 複数グラフのノード・`params`・`events` を衝突回避リネームし、遅延（フレーム）と合成モード付きで 1 つのグラフへ自動合成する（`--json` 可） |
+| `fxgraph evolve <file> [--count 6] [--mutate 0.3] [--seed 1] [--save-variants <k>]` | `params` を決定的に変異させた複数候補を自動採点ランキングし、比較コンタクトシート出力＆上位候補を `variants` へ書き戻せる（`--out` / `--jobs` / `--json` 可） |
+| `fxgraph parametrize <file> [--write \| --out <file>] [--json]` | グラフ内の直書きの色・主要数値・乱数シードを自動検出し、未定義の `params` へ安全に昇格する |
 | `fxgraph optimize <file\|フォルダ>... [--threshold <%>] [--collapse-holds] [--write] [--json]` | `trim`・`dedupe` による面積削減見込みを算出し、`--collapse-holds` で連続同一フレームを安全な範囲で `canvas.frameDurations` へ統合・圧縮する |
 | `fxgraph fix <file> [--apply] [--out <dir>] [--json]` | `render --diagnose` の結果から安全に直せる描画警告（端切れ・残り絵・白飛び）の CST 修正案を提案し、`--apply` で適用＆前後比較シートを出力する |
-| `fxgraph snapshot <file\|フォルダ>... [--dir <dir>]` | プロジェクト全体の基準スプライトシートとハッシュを保存する（視覚回帰テストの基準作成） |
-| `fxgraph verify <file\|フォルダ>... [--dir <dir>] [--budget ...] [--report <html>]` | 保存したスナップショット基準とのピクセル差分・アセット予算を一括検証し、外部 URL ゼロの HTML 差分レポートを出力する |
+| `fxgraph snapshot <file\|フォルダ>... [--dir <dir>] [--jobs <1-8>]` | プロジェクト全体の基準スプライトシートとハッシュを保存する（視覚回帰テストの基準作成） |
+| `fxgraph verify <file\|フォルダ>... [--dir <dir>] [--budget ...] [--jobs <1-8>] [--report <html>] [--markdown <md>] [--update]` | 保存したスナップショット基準とのピクセル差分・アセット予算を一括検証し、外部 URL ゼロの HTML レポート・PR コメント用 Markdown テーブルを出力する（`--update` で基準を一括更新） |
 | `fxgraph analyze <file.png\|file.gif> [--cols N --rows M] [--json]` | 参照 PNG / GIF / スプライトシートから解像度・フレーム数・有効領域・重心軌跡・k-means 代表色パレット（`color.ramp` 候補）・ピークイベント候補・ループ連続性を定量抽出する |
+| `fxgraph draft <out.fx.json> --from-ref <file.gif\|file.png> [--cols N --rows M] [--preset <名>] [--json]` | 参照 GIF / PNG / スプライトシートを解析し、最適な組み込みプリセットをベースに解像度・フレーム数・FPS・ループ・代表パレット・イベントを自動転写した `.fx.json` ドラフトを生成する |
+| `fxgraph lint <file\|フォルダ>... [--strict] [--json]` | ブラウザ不要の静的リント。検証結果に加え、ループ非周期式・`params` の `min`/`max` 欠落・直書き色過多・未使用 `params`/`parts`・空バリアントを検出する（`--strict` は警告でも終了コード 1） |
 | `fxgraph clean <file\|フォルダ>... [--write] [--no-layout] [--no-groups]` | 未接続ノード・未使用 params・孤立 `layout` / `groups` エントリを CST 編集で安全に整理する（既定はドライラン、`--write` で保存） |
-| `fxgraph render <file> --export <dir> --format <形式>` | 描画して、成果物を、ゲームの素材のフォルダへ、取り込み形式で書き出す。形式は `godot`、`texturepacker`、`aseprite`、`sheet`（`clips`・`events` 反映）。`--variant <名前>:<k>=<v>,...` で 1 グラフから複数バリエーションを量産、`--manifest <file>` で一覧 JSON、`--codegen ts\|gd`（`--codegen-out <file>` 可）で型付きカタログを自動生成できる（下の「ゲームに入れる」） |
-| `fxgraph pack <file\|フォルダ>... --out <dir>` | 複数グラフや `--variant` / `--all-variants` バリアントを統合メガアトラス PNG へ決定的に棚詰めし、4 形式（`sheet`/`texturepacker`/`aseprite`/`godot`）・`--manifest`・`--codegen ts\|gd` を書き出す（`--name`・`--trim`・`--dedupe`・`--max-size <n>` 自動マルチページ分割・`--webp`・`--pot`・`--padding`・`--margin`・`--scale`・同期法線ペア対応） |
-| `fxgraph build [fxgraph.config.json]` | プロジェクト設定に従い複数ターゲット（`export`/`pack`）を決定的フレームキャッシュ・マルチ解像度 `scales` LOD（`@2x` 等）・アセット予算ガード付きで一括ビルドする（`--target`・`--no-cache`・`--clean-cache`・`--strict`・`--watch` 対応） |
-| `fxgraph audit <file\|フォルダ>... [--bounds] [--budget ...] [--strict] [--json]` | プロジェクト全体の検証・描画警告・（`--bounds` で）params 境界チェック・（`--budget` / `--max-texture\|vram\|kb\|frames\|fill` で）アセット予算・`--trim` 削減見込を 1 回のブラウザ起動で一括監査する（`--strict` は警告・予算超過で終了コード 1） |
+| `fxgraph render <file> --export <dir> --format <形式>` | 描画して、成果物を、ゲームの素材のフォルダへ、取り込み形式で書き出す。形式は `godot`（`additive: true` 時は `.additive.tres` 同梱）、`unity`（`.tpsheet` + `.unity.json`）、`texturepacker`、`aseprite`、`sheet`（`clips`・`events` 反映）。`--variant <名前>:<k>=<v>,...` で 1 グラフから複数バリエーションを量産、`--hitboxes`（`--hitbox-threshold <0-1>`）でフレーム別タイト当たり判定 JSON、`--quantize <16-256>` で決定的 4D メディアンカット減色 PNG、`--manifest <file>` で一覧 JSON、`--codegen ts\|gd\|cs`（`--codegen-out <file>` 可）で TypeScript / Godot 4 / Unity C# 型付きカタログを自動生成、`--jobs <1-8>` で並列描画できる（下の「ゲームに入れる」） |
+| `fxgraph pack <file\|フォルダ>... --out <dir>` | 複数グラフや `--variant` / `--all-variants` バリアントを統合メガアトラス PNG へ決定的に棚詰めし、5 形式（`sheet`/`texturepacker`/`aseprite`/`godot`/`unity`）・`--hitboxes`・`--quantize <16-256>`・`--manifest`・`--codegen ts\|gd\|cs` を書き出す（`--name`・`--trim`・`--extrude <px>`・`--packer shelf\|maxrects`・`--dedupe`・`--max-size <n>` 自動マルチページ分割・`--webp`・`--pot`・`--padding`・`--margin`・`--scale`・`--jobs <1-8>`・同期法線ペア対応） |
+| `fxgraph build [fxgraph.config.json]` | プロジェクト設定に従い複数ターゲット（`export`/`pack`）を決定的フレームキャッシュ・`--jobs <1-8>` 並列描画・マルチ解像度 `scales` LOD（`@2x` 等）・アセット予算ガード付きで一括ビルドする（`--target`・`--no-cache`・`--clean-cache`・`--strict`・`--watch` 対応） |
+| `fxgraph audit <file\|フォルダ>... [--bounds] [--budget ...] [--jobs <1-8>] [--strict] [--json]` | プロジェクト全体の検証・描画警告・（`--bounds` で）params 境界チェック・（`--budget` / `--max-texture\|vram\|kb\|frames\|fill` で）アセット予算・`--trim` 削減見込を 1 回のブラウザ起動で一括監査する（`--strict` は警告・予算超過で終了コード 1） |
 | `fxgraph doctor [--json]` | Node・登録ノード・バンドル・同梱フォント・ヘッドレス Chromium WebGL2 / `RGBA16F` 対応の環境診断を行う |
 | `fxgraph preview <file\|フォルダ>... [--interactive] [--out <file.html>]` | 複数エフェクトのアニメーションを一覧・比較できる、外部 URL ゼロの自己完結 HTML ギャラリーを生成する（`--interactive` でクリック／ドラッグ試し撃ちプレイグラウンド付き、`--scale`・`--title` 対応） |
 | `fxgraph render <フォルダ>` | フォルダの直下の `*.fx.json` を、全部描く。ファイルを並べてもよい。出力先は `out/<名前>/`（`--out`、`--node`、`--set` は、グラフが 1 つのときだけ） |

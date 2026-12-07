@@ -1,0 +1,116 @@
+{
+  "version": 1,
+  "description": "放電ネットワーク炸裂。上下に対向する波打ち電撃波（distort.bend）と、近接する雷粒同士が自動で光線連結する広域 Plexus 放電網が炸裂し、クロス閃光が弾ける。用途は、電撃魔法・EMP 爆発・スタン衝撃波。サンプル集の「放射 × 雷」",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 24, "loop": false },
+  "params": {
+    "thunderColor": { "type": "color", "value": "#ffe64d", "label": "雷の主色" },
+    "arcColor": { "type": "color", "value": "#38d8ff", "label": "放電網の色" },
+    "seed": { "type": "int", "value": 8, "min": 0, "max": 99, "label": "放電のシード" }
+  },
+  "events": [
+    { "frame": 3, "name": "burst", "comment": "放電網の最大炸裂" }
+  ],
+  "clips": [
+    { "name": "charge", "from": 0, "to": 2 },
+    { "name": "discharge", "from": 3, "to": 10 },
+    { "name": "fade", "from": 11, "to": 15 }
+  ],
+  "variants": {
+    "plasma": { "thunderColor": "#c07aff", "arcColor": "#38f2ff" },
+    "crimson": { "thunderColor": "#ff6a4d", "arcColor": "#ffd866" }
+  },
+  "nodes": {
+    "ring": {
+      "type": "shape.ring",
+      "center": [0.5, 0.5],
+      "radius": { "keys": [[0, 0.06], [0.22, 0.28, "outExpo"], [0.75, 0.36, "outQuad"], [1, 0.38]] },
+      "width": { "keys": [[0, 0.02], [0.2, 0.055, "outExpo"], [0.78, 0.016, "inQuad"], [1, 0.01]] },
+      "softness": 0.012
+    },
+    "ringCol": {
+      "type": "color.ramp",
+      "in": "ring",
+      "stops": [[0, "#00000000"], [0.24, "darken($arcColor, 0.5)"], [0.68, "$arcColor"], [1, "#ffffff"]]
+    },
+    "waveRing": {
+      "type": "distort.bend",
+      "in": "ringCol",
+      "mode": "wave",
+      "amount": 0.16,
+      "angle": 18,
+      "frequency": 2.4,
+      "phase": "t * 2.5"
+    },
+    "arcRim": { "type": "filter.outline", "in": "waveRing", "widthPx": 1.5, "color": "darken($arcColor, 0.72)" },
+    "arcFade": {
+      "type": "color.opacity",
+      "in": "arcRim",
+      "opacity": { "keys": [[0, 0], [0.1, 1, "outQuad"], [0.58, 0.82], [0.88, 0, "inCubic"], [1, 0]] }
+    },
+    "dot": { "type": "shape.circle", "center": [0.5, 0.5], "radius": 0.02, "softness": 0.006 },
+    "dotCol": { "type": "color.fill", "in": "dot", "color": "$thunderColor" },
+    "plexus": {
+      "type": "particle.simulate",
+      "in": "dotCol",
+      "count": 26,
+      "origin": [0.5, 0.5],
+      "area": [0.18, 0.18],
+      "emitShape": "circle",
+      "radial": true,
+      "direction": 0,
+      "spread": 360,
+      "speed": 0.56,
+      "speedJitter": 0.4,
+      "start": 0.06,
+      "life": 0.64,
+      "lifeJitter": 0.2,
+      "stagger": 0.18,
+      "drag": 2.4,
+      "scaleStart": 0.95,
+      "scaleEnd": 0.25,
+      "fadeIn": 0.08,
+      "fadeOut": 0.42,
+      "edgeFade": 0.12,
+      "linkDistance": 0.27,
+      "linkWidth": 0.011,
+      "linkMax": 3,
+      "linkOpacity": 0.95,
+      "colorOverLife": ["#ffffff", "$thunderColor", "$arcColor"],
+      "mode": "normal",
+      "seed": "$seed"
+    },
+    "plexusRim": { "type": "filter.outline", "in": "plexus", "widthPx": 1, "color": "darken($arcColor, 0.72)" },
+    "glint": {
+      "type": "pattern.sparkle",
+      "density": 6,
+      "starSize": 0.48,
+      "points": 4,
+      "sharpness": 3.6,
+      "layers": 2,
+      "twinkle": 0.88,
+      "phase": "t * 1.5",
+      "seed": "$seed"
+    },
+    "glintMask": { "type": "shape.circle", "center": [0.5, 0.5], "radius": 0.36, "softness": 0.08 },
+    "glintClip": { "type": "composite.mask", "in": "glint", "mask": "glintMask" },
+    "glintCol": {
+      "type": "color.ramp",
+      "in": "glintClip",
+      "stops": [[0, "#00000000"], [0.35, "$thunderColor"], [0.85, "#ffffff"]]
+    },
+    "glintFade": {
+      "type": "color.opacity",
+      "in": "glintCol",
+      "opacity": { "keys": [[0, 0], [0.16, 0.95, "outExpo"], [0.64, 0.5], [0.9, 0, "inCubic"], [1, 0]] }
+    },
+    "merged": {
+      "type": "composite.layers",
+      "in1": "arcFade",
+      "in2": "plexusRim",
+      "in3": "glintFade",
+      "mode": "normal"
+    },
+    "out": { "type": "output.spritesheet", "in": "merged" },
+    "preview": { "type": "output.gif", "in": "merged", "scale": 2 }
+  }
+}

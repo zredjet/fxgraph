@@ -2,24 +2,37 @@ import { describe, expect, it } from "vitest";
 import { registry, resolveParams, timeAt, validateText, type NodeDef } from "../src/index";
 import {
   EditError,
+  RECOLOR_THEMES,
+  STYLE_PRESET_NAMES,
   addGraphParam,
   addNode,
   addPartInput,
   addPartParam,
+  applyQuickFixes,
   cleanGraphCst,
+  collectMutableParams,
+  composeGraphs,
   createPart,
   dissolvePart,
   duplicateNodes,
+  generateEvolveCandidates,
   importPart,
   insertNodeOnEdge,
+  mutateStyleGraphText,
+  parametrizeGraph,
   partPlan,
   partUses,
   pasteNodes,
+  promoteNodeParamToGraphParam,
+  proposeQuickFixes,
+  recolorGraphText,
   removePart,
   removePartInput,
   removePartParam,
   renamePartInput,
   renamePartParam,
+  replaceHexAcrossGraph,
+  replaceNodeType,
   setClips,
   setFrameDurations,
   setPartMeta,
@@ -269,7 +282,7 @@ describe("addNode、removeNode、renameNode", () => {
   });
 
   it("ない種類、使えない名前、使われている名前、定義にないキーは断る", () => {
-    expectEditError(() => addNode(SHOCKWAVE, registry, "shape.blob"), "E_EDIT_TARGET");
+    expectEditError(() => addNode(SHOCKWAVE, registry, "shape.nonexistent"), "E_EDIT_TARGET");
     expectEditError(() => addNode(SHOCKWAVE, registry, "shape.ring", { id: "Ring" }), "E_EDIT_NAME");
     expectEditError(() => addNode(SHOCKWAVE, registry, "shape.ring", { id: "glow" }), "E_EDIT_NAME");
     expectEditError(() => addNode(SHOCKWAVE, registry, "shape.ring", { values: { size: 1 } }), "E_EDIT_TARGET");
@@ -1310,5 +1323,249 @@ describe("ノードの複製・線の間への挿入・別ファイル部品の�
     expect(errorsOf(cleaned.text)).toEqual([]);
     const parsedClean = JSON.parse(cleaned.text) as { variants: Record<string, Record<string, unknown>> };
     expect(parsedClean.variants).toEqual({ mixed: { usedColor: "#00ccff" } });
+  });
+
+  it("Wave 14: recolorGraphText / replaceHexAcrossGraph / proposeQuickFixes / composeGraphs / parametrizeGraph", () => {
+    // 1. recolorGraphText（テーマ切替とバリアント追記）
+    const icePalette = RECOLOR_THEMES.ice!;
+    const recolored = recolorGraphText(SHOCKWAVE, registry, icePalette);
+    expect(recolored.changes.length).toBeGreaterThan(0);
+    expect(errorsOf(recolored.text)).toEqual([]);
+    const asVariant = recolorGraphText(SHOCKWAVE, registry, icePalette, "ice");
+    expect(errorsOf(asVariant.text)).toEqual([]);
+    expect((JSON.parse(asVariant.text) as { variants: Record<string, unknown> }).variants.ice).toBeDefined();
+
+    // 2. replaceHexAcrossGraph（グラフ全体の色一括置換）
+    const replaced = replaceHexAcrossGraph(SHOCKWAVE, registry, "#ffb347", "#22ccff");
+    expect(replaced.changes.length).toBeGreaterThan(0);
+    expect(replaced.text).toContain("#22ccff");
+    expect(errorsOf(replaced.text)).toEqual([]);
+
+    // 3. proposeQuickFixes & applyQuickFixes（警告ワンクリック自動修正）
+    const clippedGraph = `{
+  "version": 1,
+  "canvas": { "size": [64, 64], "frames": 8, "fps": 16, "loop": false },
+  "nodes": {
+    "disc": { "type": "shape.circle", "center": [0.5, 0.5], "radius": 0.48 },
+    "fill": { "type": "color.fill", "in": "disc", "color": "#ffffff" },
+    "out": { "type": "output.spritesheet", "in": "fill" }
+  }
+}`;
+    const proposals = proposeQuickFixes(clippedGraph, registry, ["W_CLIPPED", "W_BLOWN_OUT", "W_ENDS_VISIBLE"]);
+    expect(proposals.map((p) => p.code)).toEqual(["W_CLIPPED", "W_BLOWN_OUT", "W_ENDS_VISIBLE"]);
+    const fixed = applyQuickFixes(clippedGraph, registry, ["W_CLIPPED", "W_BLOWN_OUT", "W_ENDS_VISIBLE"]);
+    expect(fixed.applied).toHaveLength(3);
+    expect(errorsOf(fixed.text)).toEqual([]);
+    const parsedFixed = JSON.parse(fixed.text) as { nodes: Record<string, { type: string; radius?: number }> };
+    expect(parsedFixed.nodes.disc!.radius!).toBeLessThan(0.45);
+    expect(Object.values(parsedFixed.nodes).some((n) => n.type === "color.tonemap")).toBe(true);
+    expect(Object.values(parsedFixed.nodes).some((n) => n.type === "color.opacity")).toBe(true);
+
+    // 4. composeGraphs（複数グラフを遅延・合成モード付きで安全合成）
+    const gA = `{
+  "version": 1,
+  "canvas": { "size": [64, 64], "frames": 8, "fps": 20, "loop": false },
+  "params": { "color": { "type": "color", "value": "#ff6600" } },
+  "events": [{ "frame": 2, "name": "hit_a" }],
+  "nodes": {
+    "c": { "type": "shape.circle", "radius": { "from": 0.05, "to": 0.3 } },
+    "f": { "type": "color.fill", "in": "c", "color": "$color" },
+    "out": { "type": "output.spritesheet", "in": "f" }
+  }
+}`;
+    const gB = `{
+  "version": 1,
+  "canvas": { "size": [64, 64], "frames": 8, "fps": 20, "loop": false },
+  "params": { "color": { "type": "color", "value": "#33bbff" } },
+  "events": [{ "frame": 1, "name": "hit_b" }],
+  "nodes": {
+    "c": { "type": "shape.ring", "radius": { "from": 0.1, "to": 0.35 } },
+    "f": { "type": "color.fill", "in": "c", "color": "$color" },
+    "out": { "type": "output.spritesheet", "in": "f" }
+  }
+}`;
+    const composed = composeGraphs(
+      [
+        { name: "flash", text: gA, delay: 0 },
+        { name: "ring", text: gB, delay: 4 },
+      ],
+      registry,
+      { mode: "add" },
+    );
+    expect(errorsOf(composed.text)).toEqual([]);
+    expect(composed.frames).toBe(12);
+    const parsedComp = JSON.parse(composed.text) as {
+      params: Record<string, unknown>;
+      events: { frame: number; name: string }[];
+      nodes: Record<string, { type: string }>;
+    };
+    expect(Object.keys(parsedComp.params).length).toBe(2);
+    expect(parsedComp.events).toEqual([
+      { frame: 2, name: "hit_a" },
+      { frame: 5, name: "hit_b" },
+    ]);
+    expect(Object.values(parsedComp.nodes).some((n) => n.type === "composite.layers" || n.type === "composite.blend")).toBe(true);
+
+    // 5. parametrizeGraph（直書きの色・数値・シードを params へ昇格）
+    const hardcoded = `{
+  "version": 1,
+  "canvas": { "size": [64, 64], "frames": 8 },
+  "nodes": {
+    "n": { "type": "noise.fbm", "scale": 4, "seed": 7 },
+    "c": { "type": "shape.circle", "radius": 0.3 },
+    "fill": { "type": "color.fill", "in": "c", "color": "#ff5500" },
+    "out": { "type": "output.spritesheet", "in": "fill" }
+  }
+}`;
+    const promoted = parametrizeGraph(hardcoded, registry);
+    expect(promoted.promoted.length).toBeGreaterThanOrEqual(2);
+    expect(errorsOf(promoted.text)).toEqual([]);
+    expect(promoted.text).toContain('"$');
+    const parsedProm = JSON.parse(promoted.text) as { params: Record<string, unknown> };
+    expect(Object.keys(parsedProm.params).length).toBe(promoted.promoted.length);
+  });
+
+  it("Wave 15: generateEvolveCandidates の決定性・範囲拘束と promoteNodeParamToGraphParam の単発 $param 昇格", () => {
+    // 1. collectMutableParams & generateEvolveCandidates
+    const root = JSON.parse(SHOCKWAVE) as Record<string, unknown>;
+    const specs = collectMutableParams(root as never);
+    expect(specs.map((s) => s.name)).toEqual(["color", "power"]);
+    const candA = generateEvolveCandidates(root as never, { count: 6, mutate: 0.35, seed: 3 });
+    const candB = generateEvolveCandidates(root as never, { count: 6, mutate: 0.35, seed: 3 });
+    expect(candA).toHaveLength(6);
+    expect(candA).toEqual(candB);
+    for (const c of candA) {
+      expect(typeof c.overrides.color).toBe("string");
+      expect(String(c.overrides.color)).toMatch(/^#[0-9a-f]{6}([0-9a-f]{2})?$/i);
+      const pw = c.overrides.power as number;
+      expect(pw).toBeGreaterThanOrEqual(0);
+      expect(pw).toBeLessThanOrEqual(3);
+    }
+    const candDifferentSeed = generateEvolveCandidates(root as never, { count: 6, mutate: 0.35, seed: 4 });
+    expect(candDifferentSeed).not.toEqual(candA);
+
+    // 2. promoteNodeParamToGraphParam（直書き number / int / color / vec2 / bool を params へ昇格）
+    const pNum = promoteNodeParamToGraphParam(SHOCKWAVE, registry, "ring", "softness");
+    expect(pNum.paramName).toBe("softness");
+    expect(pNum.value).toBe(0.02);
+    expect(errorsOf(pNum.text)).toEqual([]);
+    const parsedNum = JSON.parse(pNum.text) as { params: Record<string, { value: unknown }>; nodes: { ring: { softness: string } } };
+    expect(parsedNum.params.softness?.value).toBe(0.02);
+    expect(parsedNum.nodes.ring.softness).toBe("$softness");
+
+    // 既に同名 param がある場合は nodeId_paramName に衝突回避する。
+    const pSeed = promoteNodeParamToGraphParam(pNum.text, registry, "noise", "seed");
+    expect(pSeed.paramName).toBe("seed");
+    expect(errorsOf(pSeed.text)).toEqual([]);
+
+    // 非定数（式や $param 参照やトゥイーン）は昇格を拒否する。
+    expect(() => promoteNodeParamToGraphParam(SHOCKWAVE, registry, "ring", "radius")).toThrow();
+    expect(() => promoteNodeParamToGraphParam(pNum.text, registry, "ring", "softness")).toThrow();
+
+    // 部品内ノードの昇格では、部品の params と同名になってシャドーイングしないよう回避する。
+    const pPart = promoteNodeParamToGraphParam(
+      `{
+  "version": 1,
+  "canvas": { "size": [64, 64], "frames": 4 },
+  "parts": {
+    "orb": {
+      "params": { "radius": 0.2 },
+      "nodes": {
+        "dot": { "type": "shape.circle", "radius": 0.15 }
+      },
+      "out": "dot"
+    }
+  },
+  "nodes": {
+    "o": { "type": "part.orb" },
+    "out": { "type": "output.spritesheet", "in": "o" }
+  }
+}`,
+      registry,
+      "dot",
+      "radius",
+      { part: "orb" },
+    );
+    expect(pPart.paramName).toBe("dot_radius");
+    expect(errorsOf(pPart.text)).toEqual([]);
+  });
+});
+
+describe("Wave 17: replaceNodeType と mutateStyleGraphText", () => {
+  it("replaceNodeType は ID・下流配線・互換入力・同種共通パラメータ・comment/disabled を維持しつつ種別を差し替える", () => {
+    const src = `{
+  "version": 1,
+  "canvas": { "size": [64, 64], "frames": 6 },
+  "nodes": {
+    "base": { "type": "shape.circle", "center": [0.45, 0.55], "radius": 0.25, "softness": 0.02, "comment": "主形" },
+    "fx": { "type": "filter.glow", "in": "base", "radiusPx": 6, "strength": 1.4, "disabled": true },
+    "out": { "type": "output.spritesheet", "in": "fx" }
+  },
+  "layout": {
+    "base": [40, 80],
+    "fx": [280, 80],
+    "out": [520, 80]
+  }
+}
+`;
+    // shape.circle -> shape.blob: center / radius / softness / comment と layout・下流接続を維持。
+    const swappedShape = replaceNodeType(src, registry, "base", "shape.blob");
+    expect(errorsOf(swappedShape)).toEqual([]);
+    const parsedShape = JSON.parse(swappedShape) as {
+      nodes: { base: Record<string, unknown>; fx: { in: string } };
+      layout: Record<string, [number, number]>;
+    };
+    expect(parsedShape.nodes.base.type).toBe("shape.blob");
+    expect(parsedShape.nodes.base.center).toEqual([0.45, 0.55]);
+    expect(parsedShape.nodes.base.radius).toBe(0.25);
+    expect(parsedShape.nodes.base.softness).toBe(0.02);
+    expect(parsedShape.nodes.base.comment).toBe("主形");
+    expect(parsedShape.nodes.fx.in).toBe("base");
+    expect(parsedShape.layout.base).toEqual([40, 80]);
+
+    // filter.glow -> filter.blur: in と radiusPx と disabled を維持し、非互換 strength はドロップ。
+    const swappedFilter = replaceNodeType(swappedShape, registry, "fx", "filter.blur");
+    expect(errorsOf(swappedFilter)).toEqual([]);
+    const parsedFilter = JSON.parse(swappedFilter) as { nodes: { fx: Record<string, unknown> } };
+    expect(parsedFilter.nodes.fx.type).toBe("filter.blur");
+    expect(parsedFilter.nodes.fx.in).toBe("base");
+    expect(parsedFilter.nodes.fx.radiusPx).toBe(6);
+    expect(parsedFilter.nodes.fx.disabled).toBe(true);
+    expect(parsedFilter.nodes.fx.strength).toBeUndefined();
+
+    // 出力ノードは差し替えを拒否する。
+    expectEditError(() => replaceNodeType(src, registry, "out", "filter.blur"), "E_EDIT_TARGET");
+    expectEditError(() => replaceNodeType(src, registry, "base", "output.spritesheet"), "E_EDIT_TARGET");
+  });
+
+  it("mutateStyleGraphText は 5 スタイルすべてで検証を通る変換グラフを返し、複数出力をまとめて再配線する", () => {
+    const dualOut = `{
+  "version": 1,
+  "canvas": { "size": [64, 64], "frames": 6 },
+  "nodes": {
+    "c": { "type": "shape.circle", "radius": 0.25 },
+    "col": { "type": "color.fill", "in": "c", "color": "#55c8ff" },
+    "out": { "type": "output.spritesheet", "in": "col" },
+    "gif": { "type": "output.gif", "in": "col" }
+  }
+}
+`;
+    expect(STYLE_PRESET_NAMES).toEqual(["pixel", "anime", "painterly", "holo", "ink"]);
+    for (const style of STYLE_PRESET_NAMES) {
+      const res = mutateStyleGraphText(dualOut, registry, style);
+      expect(errorsOf(res.text), style).toEqual([]);
+      expect(res.addedNodes.length, style).toBeGreaterThanOrEqual(2);
+      expect(res.rewiredOutputs, style).toEqual(["out", "gif"]);
+      const parsed = JSON.parse(res.text) as { nodes: Record<string, { in?: string }> };
+      const lastId = res.addedNodes[res.addedNodes.length - 1]!;
+      expect(parsed.nodes.out?.in).toBe(lastId);
+      expect(parsed.nodes.gif?.in).toBe(lastId);
+    }
+
+    // 連続適用しても ID 衝突せず検証を通る。
+    const once = mutateStyleGraphText(dualOut, registry, "pixel");
+    const twice = mutateStyleGraphText(once.text, registry, "pixel");
+    expect(errorsOf(twice.text)).toEqual([]);
+    expect(twice.addedNodes[0]).not.toBe(once.addedNodes[0]);
   });
 });

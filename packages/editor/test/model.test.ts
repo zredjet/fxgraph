@@ -2,11 +2,11 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { EASE_NAMES, evalExpr, gradientLut, isAnimatable, registry, timeAt, validateText, type GuidePoint, type JsonValue, type ParamDef } from "@fxgraph/core";
-import { setNodeValue } from "@fxgraph/core/edit";
+import { RECOLOR_THEMES, setNodeValue } from "@fxgraph/core/edit";
 import { tokensToCss } from "../../../scripts/aizome-tokens.mjs";
 import { DEFAULT_NORMAL_LIGHT, shadeNormalMapImage } from "../src/model/normalLight";
-import { alignNodePositions, extractGraphPalette, findDroppedEdgeTarget } from "../src/model/palette";
-import { cleanGraphOp, spliceExistingNodeOnEdgeOp } from "../src/model/ops";
+import { alignNodePositions, extractGraphPalette, findDroppedEdgeTarget, findParamConsumerNodes, traceUpstreamChain } from "../src/model/palette";
+import { addNodeConnectedOp, autoFixOp, cleanGraphOp, parametrizeGraphOp, promoteNodeParamOp, recolorGraphOp, replaceHexOp, replaceNodeTypeOp, spliceExistingNodeOnEdgeOp } from "../src/model/ops";
 import { formatUvArray, samplePixel } from "../src/model/probe";
 import { applyTweenTiming, extractTimelineTracks, frameToNormTime, moveTimelineKey, normTimeToFrame, shiftParticleStart, shiftTimelineSpan } from "../src/model/timeline";
 import {
@@ -1358,5 +1358,117 @@ describe("Wave 13: パレット抽出・ノード整列・エッジ上ドロッ�
     const parsed = JSON.parse(cleaned) as { nodes: Record<string, unknown>; params?: unknown };
     expect("dead" in parsed.nodes).toBe(false);
     expect(parsed.params).toBeUndefined();
+  });
+});
+
+describe("Wave 14: 工程帯チェーン・$param 参照特定・リカラー／色置換／自動修正操作", () => {
+  it("traceUpstreamChain は選択ノードまでの主要上流チェーンを上流→下流の順で返す", () => {
+    const src = readFileSync(`${root}examples/shockwave.fx.json`, "utf8");
+    const model = buildModel(src)!;
+    expect(traceUpstreamChain(model, "glow")).toEqual(["ring", "warp", "tint", "glow"]);
+    expect(traceUpstreamChain(model, null)).toEqual(["ring", "warp", "tint", "glow", "fade", "out"]);
+  });
+
+  it("findParamConsumerNodes は指定 $param を参照しているノード集合を正確に返す", () => {
+    const src = readFileSync(`${root}examples/shockwave.fx.json`, "utf8");
+    const model = buildModel(src)!;
+    expect([...findParamConsumerNodes(model, "color")]).toEqual(["tint"]);
+    expect([...findParamConsumerNodes(model, "power")]).toEqual(["glow"]);
+    expect([...findParamConsumerNodes(model, "unknown")]).toEqual([]);
+  });
+
+  it("recolorGraphOp・replaceHexOp・autoFixOp が有効な CST 編集として 1 Undo で適用できる", () => {
+    const src = readFileSync(`${root}examples/shockwave.fx.json`, "utf8");
+    const themed = recolorGraphOp(RECOLOR_THEMES.ice!, "氷テーマ適用").apply(src);
+    expect(validateText(themed, registry).ok).toBe(true);
+    expect(themed).not.toBe(src);
+
+    const variantSaved = recolorGraphOp(RECOLOR_THEMES.fire!, "炎バリアント保存", "blaze").apply(src);
+    expect(validateText(variantSaved, registry).ok).toBe(true);
+    expect(buildModel(variantSaved)!.variants.some((v) => v.name === "blaze")).toBe(true);
+
+    const replaced = replaceHexOp("#ffb347", "#38e8ff").apply(src);
+    expect(validateText(replaced, registry).ok).toBe(true);
+    expect(replaced).toContain("#38e8ff");
+
+    const clipped = `{
+  "version": 1,
+  "canvas": { "size": [64, 64], "frames": 6, "fps": 16, "loop": false },
+  "nodes": {
+    "c": { "type": "shape.circle", "radius": 0.48 },
+    "f": { "type": "color.fill", "in": "c", "color": "#ffffff" },
+    "out": { "type": "output.spritesheet", "in": "f" }
+  }
+}`;
+    const fixed = autoFixOp(["W_CLIPPED", "W_ENDS_VISIBLE"]).apply(clipped);
+    expect(validateText(fixed, registry).ok).toBe(true);
+    expect(fixed).not.toBe(clipped);
+  });
+});
+
+describe("Wave 15: $param ワンクリック昇格操作", () => {
+  it("promoteNodeParamOp は直書き定数をトップレベル params へ昇格し 1 回の CST 編集で完結する", () => {
+    const src = readFileSync(`${root}examples/sdf-shock-aura.fx.json`, "utf8");
+    const promoted = promoteNodeParamOp("ripples", "levels", "等高線の本数").apply(src);
+    expect(validateText(promoted, registry).ok).toBe(true);
+    const parsed = JSON.parse(promoted) as {
+      params: Record<string, { type: string; value: number }>;
+      nodes: { ripples: { levels: string } };
+    };
+    expect(parsed.params.levels).toBeDefined();
+    expect(parsed.params.levels?.type).toBe("number");
+    expect(parsed.params.levels?.value).toBe(4);
+    expect(parsed.nodes.ripples.levels).toBe("$levels");
+  });
+});
+
+describe("Wave 16: エッジ空白ドロップ自動接続追加 (addNodeConnectedOp)", () => {
+  it("addNodeConnectedOp は 1 回の CST 編集でノード追加・自動配線・座標保存を行う", () => {
+    const src = readFileSync(`${root}examples/smear-slash.fx.json`, "utf8");
+    let createdId = "";
+    const op = addNodeConnectedOp("filter.glow", "blade", "in", [340, 180], undefined, (id) => {
+      createdId = id;
+    });
+    const next = op.apply(src);
+    expect(createdId).toBe("glow");
+    expect(validateText(next, registry).ok).toBe(true);
+    const parsed = JSON.parse(next) as {
+      nodes: Record<string, { type: string; in?: string }>;
+      layout?: Record<string, [number, number]>;
+    };
+    expect(parsed.nodes[createdId]).toEqual({ type: "filter.glow", in: "blade" });
+    expect(parsed.layout?.[createdId]).toEqual([340, 180]);
+  });
+});
+
+describe("Wave 17: ノード種別差し替え＆リント一括昇格操作", () => {
+  it("replaceNodeTypeOp は 1 回の CST 編集で種別を差し替え入出力配線を維持し、parametrizeGraphOp は主要直書き値を params へ昇格する", () => {
+    const src = readFileSync(`${root}examples/gear-iridescence.fx.json`, "utf8");
+    const swapped = replaceNodeTypeOp("irid", "filter.relight").apply(src);
+    expect(validateText(swapped, registry).ok).toBe(true);
+    const parsed = JSON.parse(swapped) as {
+      nodes: { irid: { type: string; in: string; normal?: string }; gearsRim: { in: string } };
+    };
+    expect(parsed.nodes.irid.type).toBe("filter.relight");
+    expect(parsed.nodes.irid.in).toBe("gearShaded");
+    expect(parsed.nodes.irid.normal).toBe("gearNorm");
+    expect(parsed.nodes.gearsRim.in).toBe("irid");
+
+    const raw = `{
+  "version": 1,
+  "canvas": { "size": [64, 64], "frames": 6 },
+  "nodes": {
+    "a": { "type": "shape.circle", "radius": 0.25 },
+    "ca": { "type": "color.fill", "in": "a", "color": "#ff4466" },
+    "b": { "type": "shape.ring", "radius": 0.35 },
+    "cb": { "type": "color.fill", "in": "b", "color": "#44aaff" },
+    "m": { "type": "composite.layers", "in1": "ca", "in2": "cb", "mode": "normal" },
+    "out": { "type": "output.spritesheet", "in": "m" }
+  }
+}`;
+    const promoted = parametrizeGraphOp().apply(raw);
+    expect(validateText(promoted, registry).ok).toBe(true);
+    const pJson = JSON.parse(promoted) as { params?: Record<string, unknown> };
+    expect(Object.keys(pJson.params ?? {}).length).toBeGreaterThanOrEqual(2);
   });
 });

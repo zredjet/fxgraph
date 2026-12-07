@@ -1,0 +1,123 @@
+{
+  "version": 1,
+  "description": "聖域の玉ボケオーラ。ドメインワープした光の霧と輪郭エッジ放出の粒子が六角玉ボケを纏って静かに漂うループ素材。用途は、回復エリアや聖なる待機オーラ。サンプル集の「滞留 × 光」",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 16, "loop": true },
+  "params": {
+    "lightColor": { "type": "color", "value": "#ffd866", "label": "オーラ主色" },
+    "mistColor": { "type": "color", "value": "#ff8f40", "label": "霧の副色" },
+    "bokehPx": { "type": "number", "value": 7, "min": 2, "max": 12, "label": "玉ボケ半径（px）" }
+  },
+  "variants": {
+    "celestial": { "lightColor": "#7ee8ff", "mistColor": "#5c7cfa" },
+    "blossom": { "lightColor": "#ff9ad5", "mistColor": "#ff5e99" }
+  },
+  "nodes": {
+    "warp": {
+      "type": "noise.warp",
+      "scale": 2.6,
+      "octaves": 3,
+      "stages": 2,
+      "warpStrength": 1.25,
+      "evolution": "t",
+      "loopPeriod": 2,
+      "seed": 9
+    },
+    "haloMask": {
+      "type": "shape.circle",
+      "center": [0.5, 0.5],
+      "radius": "0.33 + 0.015 * sin(TAU * t)",
+      "softness": 0.14
+    },
+    "mistClip": { "type": "composite.mask", "in": "warp", "mask": "haloMask" },
+    "mistCol": {
+      "type": "color.ramp",
+      "in": "mistClip",
+      "stops": [
+        [0, "#00000000"],
+        [0.2, "darken($mistColor, 0.55)"],
+        [0.55, "$mistColor"],
+        [0.86, "$lightColor"],
+        [1, "#fffdf0"]
+      ]
+    },
+    "mistSoft": { "type": "color.opacity", "in": "mistCol", "opacity": 0.58 },
+    "ring": {
+      "type": "shape.ring",
+      "center": [0.5, 0.5],
+      "radius": "0.22 + 0.012 * sin(TAU * t)",
+      "width": 0.036,
+      "softness": 0.012
+    },
+    "ringCol": {
+      "type": "color.ramp",
+      "in": "ring",
+      "stops": [
+        [0, "#00000000"],
+        [0.25, "darken($mistColor, 0.45)"],
+        [0.65, "$lightColor"],
+        [1, "#ffffff"]
+      ]
+    },
+    "ringRim": {
+      "type": "filter.outline",
+      "in": "ringCol",
+      "widthPx": 1.5,
+      "color": "darken($mistColor, 0.65)"
+    },
+    "mote": { "type": "shape.circle", "center": [0.5, 0.5], "radius": 0.022, "softness": 0.008 },
+    "moteCol": { "type": "color.fill", "in": "mote", "color": "$lightColor" },
+    "edgeMotes": {
+      "type": "particle.simulate",
+      "in": "moteCol",
+      "emitMask": "ring",
+      "emitMaskMode": "edge",
+      "count": 26,
+      "direction": -90,
+      "spread": 360,
+      "speed": 0.22,
+      "speedJitter": 0.45,
+      "life": 0.65,
+      "lifeJitter": 0.25,
+      "stagger": 1,
+      "attractor": [0.5, 0.5],
+      "attract": 0.12,
+      "vortex": 105,
+      "drag": 1.25,
+      "scaleStart": 1.0,
+      "scaleEnd": 0.3,
+      "fadeIn": 0.16,
+      "fadeOut": 0.42,
+      "edgeFade": 0.12,
+      "colorOverLife": ["#ffffff", "$lightColor", "$mistColor"],
+      "mode": "normal",
+      "seed": 17
+    },
+    "bokeh": {
+      "type": "filter.bokeh",
+      "in": "edgeMotes",
+      "radiusPx": "$bokehPx",
+      "blades": 6,
+      "rotation": "60 * t",
+      "threshold": 0.18,
+      "boost": 2.9,
+      "rings": 4
+    },
+    "bokehDim": { "type": "color.opacity", "in": "bokeh", "opacity": 0.92 },
+    "motesRim": {
+      "type": "filter.outline",
+      "in": "edgeMotes",
+      "widthPx": 1,
+      "color": "darken($mistColor, 0.6)"
+    },
+    "merged": {
+      "type": "composite.layers",
+      "in1": "mistSoft",
+      "in2": "bokehDim",
+      "in3": "ringRim",
+      "in4": "motesRim",
+      "mode": "normal"
+    },
+    "out": { "type": "output.spritesheet", "in": "merged" },
+    "preview": { "type": "output.gif", "in": "merged", "scale": 2 }
+  }
+}

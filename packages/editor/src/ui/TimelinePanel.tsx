@@ -3,6 +3,7 @@
 // ノードへジャンプ・tween の start/end、keys のひし形、particle の start ドラッグ編集を行う。
 
 import { useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { extractAllHitboxes, type FrameHitbox } from "@fxgraph/core";
 import { Button } from "../aizome/components";
 import { nodeValueOp, setClipsOp, setEventsOp, setFrameDurationsOp } from "../model/ops";
 import {
@@ -16,7 +17,7 @@ import {
   type TimelineDragMode,
   type TimelineTrack,
 } from "../model/timeline";
-import { useEditor, useSession, useUi } from "./state";
+import { useEditor, usePreviewVersion, useSession, useUi } from "./state";
 
 const RULER_TICKS = [0, 0.25, 0.5, 0.75, 1] as const;
 const DURATION_PRESETS = [0.5, 1, 1.5, 2, 3] as const;
@@ -28,10 +29,23 @@ type ActiveDrag =
   | { kind: "event"; eventIndex: number; frame: number };
 
 export function TimelinePanel(): ReactNode {
-  const { ui } = useEditor();
+  const { ui, engine } = useEditor();
   const { frame, activeClip } = useUi();
   const { model, editable, edit, preview } = useSession();
+  const previewVersion = usePreviewVersion();
   const tracks = useMemo(() => extractTimelineTracks(model), [model]);
+  const energyMetrics = useMemo<FrameHitbox[]>(() => {
+    void previewVersion;
+    const info = engine.info;
+    if (!info || info.frames <= 0) return [];
+    const frames: Uint8ClampedArray[] = [];
+    for (let i = 0; i < info.frames; i++) {
+      const img = engine.frame(i);
+      if (!img) return [];
+      frames.push(img.data);
+    }
+    return extractAllHitboxes(frames, info.width, info.height, info.anchor, 0.15);
+  }, [engine, previewVersion]);
   const [drag, setDrag] = useState<ActiveDrag | null>(null);
   const [editingEvent, setEditingEvent] = useState<{ index: number | null; name: string; comment: string; frame: number } | null>(null);
   const [editingClip, setEditingClip] = useState<{ index: number | null; name: string; from: string; to: string; loop: boolean } | null>(null);
@@ -377,6 +391,43 @@ export function TimelinePanel(): ReactNode {
           <span className="fx-tl__playhead" style={{ left: playheadPct }} aria-hidden="true" />
         </div>
       </div>
+
+      {energyMetrics.length > 0 && (() => {
+        const n = energyMetrics.length;
+        const maxCov = Math.max(0.05, ...energyMetrics.map((m) => m.coverage));
+        const maxLum = Math.max(0.1, ...energyMetrics.map((m) => m.peakLuma));
+        const xOf = (idx: number): number => (n <= 1 ? 50 : (idx / (n - 1)) * 100);
+        const covPts = energyMetrics.map((m, i) => `${xOf(i).toFixed(2)},${(22 - (m.coverage / maxCov) * 19).toFixed(2)}`).join(" ");
+        const areaPts = `0,22 ${covPts} 100,22`;
+        const lumPts = energyMetrics.map((m, i) => `${xOf(i).toFixed(2)},${(22 - (m.peakLuma / maxLum) * 19).toFixed(2)}`).join(" ");
+        const cur = energyMetrics[Math.min(n - 1, Math.max(0, frame))];
+        return (
+          <div className="fx-tl__spark-row" data-testid="timeline-sparkline">
+            <div className="fx-tl__spark-label" title="フレーム別の可視面積（面）と最大輝度（線）">
+              <span>エネルギー</span>
+              {cur && (
+                <span className="fx-mono fx-tl__spark-val">
+                  {Math.round(cur.coverage * 100)}%
+                </span>
+              )}
+            </div>
+            <div
+              className="fx-tl__spark-track"
+              onPointerDown={(e) => {
+                if (e.button !== 0) return;
+                scrubAt(e.currentTarget, e.clientX);
+              }}
+            >
+              <svg className="fx-tl__spark-svg" viewBox="0 0 100 24" preserveAspectRatio="none" aria-label="フレーム別エネルギー波形">
+                <polygon className="fx-tl__spark-area" points={areaPts} />
+                <polyline className="fx-tl__spark-cov" points={covPts} />
+                <polyline className="fx-tl__spark-lum" points={lumPts} />
+              </svg>
+              <span className="fx-tl__playhead" style={{ left: playheadPct }} aria-hidden="true" />
+            </div>
+          </div>
+        );
+      })()}
 
       <div className="fx-tl__subbar" data-testid="tl-clips-durations">
         <div className="fx-tl__subgroup" role="group" aria-label="クリップ区間">

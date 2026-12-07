@@ -102,7 +102,7 @@ describe("fxgraph nodes", () => {
     expect(result.status).toBe(0);
     const types = result.stdout.split("\n").map((line) => line.split(/\s+/)[0]).filter((word) => word?.includes("."));
     expect(types).toEqual([...registry.keys()]);
-    expect(types).toHaveLength(75);
+    expect(types).toHaveLength(100);
   });
 
   it("type を指定すると、入力、パラメータ、使用例を出す", () => {
@@ -795,5 +795,62 @@ describe("fxgraph info（Wave 9）", () => {
     expect(runCli("score").status).toBe(1);
     expect(runCli("recolor").status).toBe(1);
     expect(runCli("recolor", recolorSrc, "--theme", "unknownTheme").status).toBe(1);
+  });
+
+  it("Wave 14: compose / parametrize（ブラウザ不要）と --packer / --jobs / evolve 引数検証", () => {
+    // 1. compose: 2 グラフを遅延・合成モード付きで 1 グラフへ合成し validate を通す
+    const merged = join(temp, "composed.fx.json");
+    const compRes = runCli(
+      "compose",
+      "examples/shockwave.fx.json",
+      "examples/painterly-crescent.fx.json",
+      "--out",
+      merged,
+      "--mode",
+      "add",
+      "--delay",
+      "0,4",
+      "--json",
+    );
+    expect(compRes.status, compRes.stderr).toBe(0);
+    const compJson = JSON.parse(compRes.stdout) as { out: string; frames: number; groups: string[]; nodeCount: number };
+    expect(compJson.frames).toBe(18);
+    expect(compJson.groups).toHaveLength(2);
+    expect(compJson.nodeCount).toBeGreaterThanOrEqual(10);
+    expect(runCli("validate", merged).status).toBe(0);
+
+    // 2. parametrize: 直書きパラメータを未定義 params へ自動昇格
+    const rawFile = write(
+      "raw-hardcoded.fx.json",
+      JSON.stringify(
+        {
+          version: 1,
+          canvas: { size: [64, 64], frames: 8 },
+          nodes: {
+            n: { type: "noise.fbm", scale: 5, seed: 3 },
+            c: { type: "shape.circle", radius: 0.32 },
+            fill: { type: "color.fill", in: "c", color: "#ff6a2b" },
+            out: { type: "output.spritesheet", in: "fill" },
+          },
+        },
+        null,
+        2,
+      ),
+    );
+    const paramOut = join(temp, "parametrized.fx.json");
+    const paramRes = runCli("parametrize", rawFile, "--out", paramOut, "--json");
+    expect(paramRes.status, paramRes.stderr).toBe(0);
+    const paramJson = JSON.parse(paramRes.stdout) as { promoted: { param: string }[] };
+    expect(paramJson.promoted.length).toBeGreaterThanOrEqual(2);
+    expect(runCli("validate", paramOut).status).toBe(0);
+    const parsedParam = JSON.parse(readFileSync(paramOut, "utf8")) as { params: Record<string, unknown> };
+    expect(Object.keys(parsedParam.params).length).toBe(paramJson.promoted.length);
+
+    // 3. 引数エラー検証
+    expect(runCli("compose", "examples/shockwave.fx.json", "--out", merged).status).toBe(1);
+    expect(runCli("evolve").status).toBe(1);
+    expect(runCli("parametrize").status).toBe(1);
+    expect(runCli("pack", "examples/shockwave.fx.json", "--out", join(temp, "bad-p"), "--packer", "invalid").status).toBe(1);
+    expect(runCli("render", "examples/shockwave.fx.json", "--jobs", "99").status).toBe(1);
   });
 });

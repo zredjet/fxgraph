@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "description": "スプライト・玉虫プリズム薄膜干渉加工。法線マップ（filter.normalMap）に薄膜干渉（filter.iridescence）を掛け、無敵状態・虹色バリアの艶やかな光沢をシームレスループで付与する",
+  "canvas": { "size": [24, 24], "frames": 12, "fps": 16, "loop": true },
+  "params": {
+    "strength": { "type": "number", "value": 0.9, "min": 0.2, "max": 1.5, "label": "虹光の強さ" },
+    "thickness": { "type": "number", "value": 2.2, "min": 0.6, "max": 4, "label": "薄膜の厚み" }
+  },
+  "nodes": {
+    "sprite": { "type": "image.load", "path": "assets/slime.png" },
+    "norm": {
+      "type": "filter.normalMap",
+      "in": "sprite",
+      "bevelPx": 3,
+      "strength": 1.8,
+      "channel": "alpha",
+      "keepAlpha": true
+    },
+    "irid": {
+      "type": "filter.iridescence",
+      "in": "sprite",
+      "normal": "norm",
+      "strength": "$strength",
+      "thickness": "$thickness",
+      "shift": "t",
+      "fresnel": 1.4,
+      "saturation": 1.2,
+      "mode": "overlay"
+    },
+    "out": { "type": "output.spritesheet", "in": "irid" }
+  }
+}

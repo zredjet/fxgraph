@@ -1,0 +1,146 @@
+{
+  "version": 1,
+  "description": "水柱と干渉波紋の湧き上がり。足元に多重干渉波紋が広がり、しずく型の水柱とカーブ軌跡リボンしぶきが動的ライトに照らされて立ち上る。用途は、水魔法の詠唱や湧水の治癒演出。サンプル集の「上昇 × 水」",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 20, "loop": false, "anchor": [0.5, 0.8] },
+  "params": {
+    "waterColor": { "type": "color", "value": "#1da8ff", "label": "水の色" },
+    "lightColor": { "type": "color", "value": "#e8fbff", "label": "光沢の色" },
+    "seed": { "type": "int", "value": 11, "min": 0, "max": 99, "label": "模様のシード" }
+  },
+  "events": [
+    { "frame": 3, "name": "surge", "comment": "水柱が立ち上る瞬間" },
+    { "frame": 11, "name": "fade", "comment": "水しぶきの収束" }
+  ],
+  "variants": {
+    "heal": { "waterColor": "#2ee6a6", "lightColor": "#e6fff7" },
+    "abyss": { "waterColor": "#4c66ff", "lightColor": "#d6e0ff" }
+  },
+  "nodes": {
+    "rippleRaw": {
+      "type": "pattern.ripple",
+      "center": [0.5, 0.5],
+      "sources": 3,
+      "spread": 0.12,
+      "frequency": 10,
+      "phase": "t * 1.5",
+      "decay": 3.2,
+      "contrast": 1.6,
+      "seed": "$seed"
+    },
+    "poolMask": {
+      "type": "shape.circle",
+      "center": [0.5, 0.5],
+      "radius": { "keys": [[0, 0.04], [0.28, 0.34, "outExpo"], [0.78, 0.36], [1, 0.12, "inQuad"]] },
+      "softness": 0.09
+    },
+    "poolClip": { "type": "composite.mask", "in": "rippleRaw", "mask": "poolMask" },
+    "poolCol": {
+      "type": "color.ramp",
+      "in": "poolClip",
+      "stops": [
+        [0, "#00000000"],
+        [0.18, "darken($waterColor, 0.58)"],
+        [0.55, "$waterColor"],
+        [0.9, "lighten($waterColor, 0.55)"],
+        [1, "#ffffff"]
+      ]
+    },
+    "poolTilt": { "type": "distort.perspective", "in": "poolCol", "tiltX": 58, "fov": 1.35, "scale": 0.92 },
+    "poolPlace": { "type": "transform.affine", "in": "poolTilt", "translate": [0, 0.24] },
+    "poolFade": {
+      "type": "color.opacity",
+      "in": "poolPlace",
+      "opacity": { "keys": [[0, 0], [0.14, 0.95, "outQuad"], [0.7, 0.85], [0.95, 0, "inCubic"], [1, 0]] }
+    },
+    "column": {
+      "type": "shape.drop",
+      "center": { "keys": [[0, [0.5, 0.82]], [0.35, [0.5, 0.52], "outExpo"], [0.85, [0.5, 0.36], "outQuad"], [1, [0.5, 0.32]]] },
+      "length": { "keys": [[0, 0.08], [0.32, 0.44, "outExpo"], [0.76, 0.34, "inOutQuad"], [1, 0.08, "inQuad"]] },
+      "width": { "keys": [[0, 0.04], [0.28, 0.2, "outExpo"], [0.78, 0.1, "inQuad"], [1, 0.04]] },
+      "taper": 0.72,
+      "bend": "0.14 * sin(TAU * t * 1.5)",
+      "softness": 0.01
+    },
+    "colFill": {
+      "type": "color.ramp",
+      "in": "column",
+      "stops": [
+        [0, "#00000000"],
+        [0.2, "darken($waterColor, 0.48)"],
+        [0.58, "$waterColor"],
+        [0.92, "$lightColor"],
+        [1, "#ffffff"]
+      ]
+    },
+    "colLit": {
+      "type": "filter.relight",
+      "in": "colFill",
+      "lightPos": ["0.34 + 0.32 * t", "0.24 + 0.1 * sin(TAU * t)"],
+      "lightZ": 0.28,
+      "lightColor": "$lightColor",
+      "intensity": 1.65,
+      "radius": 0.85,
+      "specular": 1.1,
+      "shininess": 36,
+      "ambient": 0.38,
+      "rim": 0.65,
+      "smoothPx": 4
+    },
+    "colOutline": {
+      "type": "filter.outline",
+      "in": "colLit",
+      "widthPx": 1.5,
+      "color": "darken($waterColor, 0.72)"
+    },
+    "colFade": {
+      "type": "color.opacity",
+      "in": "colOutline",
+      "opacity": { "keys": [[0, 0], [0.12, 1, "outQuad"], [0.72, 0.92], [0.94, 0, "inCubic"], [1, 0]] }
+    },
+    "dropDot": { "type": "shape.circle", "center": [0.5, 0.5], "radius": 0.018, "softness": 0.006 },
+    "dropDotCol": { "type": "color.fill", "in": "dropDot", "color": "$lightColor" },
+    "splash": {
+      "type": "particle.simulate",
+      "in": "dropDotCol",
+      "count": 18,
+      "origin": [0.5, 0.74],
+      "area": [0.22, 0.08],
+      "direction": -90,
+      "spread": 56,
+      "speed": 0.72,
+      "speedJitter": 0.4,
+      "start": 0.08,
+      "life": 0.62,
+      "lifeJitter": 0.25,
+      "stagger": 0.28,
+      "gravity": [0, 1.15],
+      "drag": 1.2,
+      "scaleStart": 0.95,
+      "scaleEnd": 0.2,
+      "fadeIn": 0.08,
+      "fadeOut": 0.42,
+      "edgeFade": 0.1,
+      "trailSteps": 5,
+      "trailWidth": 0.011,
+      "trailTaper": 0.9,
+      "colorOverLife": ["#ffffff", "$lightColor", "$waterColor"],
+      "mode": "normal",
+      "seed": "$seed"
+    },
+    "splashRim": {
+      "type": "filter.outline",
+      "in": "splash",
+      "widthPx": 1,
+      "color": "darken($waterColor, 0.68)"
+    },
+    "merged": {
+      "type": "composite.layers",
+      "in1": "poolFade",
+      "in2": "colFade",
+      "in3": "splashRim",
+      "mode": "normal"
+    },
+    "out": { "type": "output.spritesheet", "in": "merged" },
+    "preview": { "type": "output.gif", "in": "merged", "scale": 2 }
+  }
+}

@@ -37,6 +37,210 @@ export function encodePng(width: number, height: number, rgba: Uint8Array): Buff
   return Buffer.concat([SIGNATURE, chunk("IHDR", header), chunk("IDAT", deflateSync(raw, { level: 9 })), chunk("IEND", Buffer.alloc(0))]);
 }
 
+interface ColorEntry {
+  r: number;
+  g: number;
+  b: number;
+  a: number;
+  count: number;
+}
+
+/**
+ * 決定的メディアンカット 4D（RGBA）パレット減色による 8 ビットインデックス PNG（PLTE + tRNS）エンコーダ（Wave 16）。
+ * 完全透明画素は常にスロット 0 `[0,0,0,0]` へ集約し、色数が maxColors 以下ならロスレスのままインデックス化する。
+ */
+export function encodeIndexedPng(width: number, height: number, rgba: Uint8Array, maxColors = 256): Buffer {
+  if (rgba.length !== width * height * 4) throw new Error(`PNG: 画素データの長さが ${width}×${height} と合いません。`);
+  const limit = Math.max(2, Math.min(256, Math.trunc(maxColors)));
+  const pixels = width * height;
+
+  // 1. ヒストグラム集計（キーは 32bit RGBA、完全透明はすべて 0 へ統一）。
+  const hist = new Map<number, number>();
+  let hasTransparent = false;
+  for (let i = 0; i < rgba.length; i += 4) {
+    const a = rgba[i + 3]!;
+    if (a === 0) {
+      hasTransparent = true;
+      continue;
+    }
+    const key = (((rgba[i]! << 24) >>> 0) | (rgba[i + 1]! << 16) | (rgba[i + 2]! << 8) | a) >>> 0;
+    hist.set(key, (hist.get(key) ?? 0) + 1);
+  }
+
+  const entries: ColorEntry[] = [];
+  for (const [key, count] of hist) {
+    entries.push({
+      r: (key >>> 24) & 0xff,
+      g: (key >>> 16) & 0xff,
+      b: (key >>> 8) & 0xff,
+      a: key & 0xff,
+      count,
+    });
+  }
+  // 決定的な順序へ固定。
+  entries.sort((a, b) => a.a - b.a || a.r - b.r || a.g - b.g || a.b - b.b);
+
+  const palette: [number, number, number, number][] = [];
+  if (hasTransparent) palette.push([0, 0, 0, 0]);
+  const colorSlots = Math.max(1, limit - palette.length);
+
+  if (entries.length <= colorSlots) {
+    for (const e of entries) palette.push([e.r, e.g, e.b, e.a]);
+  } else {
+    // 4D メディアンカット（重み付き分散が最大のボックスを最長軸で二分割）。
+    interface Box {
+      items: ColorEntry[];
+      range: number;
+      axis: 0 | 1 | 2 | 3;
+      weight: number;
+    }
+    const makeBox = (items: ColorEntry[]): Box => {
+      let minR = 255, maxR = 0, minG = 255, maxG = 0, minB = 255, maxB = 0, minA = 255, maxA = 0;
+      let weight = 0;
+      for (const it of items) {
+        if (it.r < minR) minR = it.r;
+        if (it.r > maxR) maxR = it.r;
+        if (it.g < minG) minG = it.g;
+        if (it.g > maxG) maxG = it.g;
+        if (it.b < minB) minB = it.b;
+        if (it.b > maxB) maxB = it.b;
+        if (it.a < minA) minA = it.a;
+        if (it.a > maxA) maxA = it.a;
+        weight += it.count;
+      }
+      const dR = (maxR - minR) * 1.0;
+      const dG = (maxG - minG) * 1.25;
+      const dB = (maxB - minB) * 0.85;
+      const dA = (maxA - minA) * 1.35;
+      let axis: 0 | 1 | 2 | 3 = 0;
+      let range = dR;
+      if (dG > range) { range = dG; axis = 1; }
+      if (dB > range) { range = dB; axis = 2; }
+      if (dA > range) { range = dA; axis = 3; }
+      return { items, range, axis, weight };
+    };
+
+    const boxes: Box[] = [makeBox(entries)];
+    while (boxes.length < colorSlots) {
+      let bestIdx = -1;
+      let bestScore = 0;
+      for (let i = 0; i < boxes.length; i++) {
+        const b = boxes[i]!;
+        if (b.items.length < 2 || b.range <= 0) continue;
+        const score = b.range * Math.sqrt(b.weight);
+        if (score > bestScore) {
+          bestScore = score;
+          bestIdx = i;
+        }
+      }
+      if (bestIdx < 0) break;
+      const target = boxes.splice(bestIdx, 1)[0]!;
+      const axis = target.axis;
+      const sorted = [...target.items].sort((x, y) => {
+        const dx = axis === 0 ? x.r - y.r : axis === 1 ? x.g - y.g : axis === 2 ? x.b - y.b : x.a - y.a;
+        return dx || x.r - y.r || x.g - y.g || x.b - y.b || x.a - y.a;
+      });
+      const half = target.weight / 2;
+      let acc = 0;
+      let split = 1;
+      for (let i = 0; i < sorted.length - 1; i++) {
+        acc += sorted[i]!.count;
+        split = i + 1;
+        if (acc >= half) break;
+      }
+      boxes.push(makeBox(sorted.slice(0, split)), makeBox(sorted.slice(split)));
+    }
+
+    for (const b of boxes) {
+      let sr = 0, sg = 0, sb = 0, sa = 0, w = 0;
+      for (const it of b.items) {
+        sr += it.r * it.count;
+        sg += it.g * it.count;
+        sb += it.b * it.count;
+        sa += it.a * it.count;
+        w += it.count;
+      }
+      palette.push([
+        Math.round(sr / Math.max(1, w)),
+        Math.round(sg / Math.max(1, w)),
+        Math.round(sb / Math.max(1, w)),
+        Math.round(sa / Math.max(1, w)),
+      ]);
+    }
+  }
+  if (palette.length === 0) palette.push([0, 0, 0, 0]);
+
+  // 2. 各画素を最近傍パレット番号へ写像（キー単位でキャッシュして高速化）。
+  const mapCache = new Map<number, number>();
+  const startSearch = hasTransparent ? 1 : 0;
+  const indices = new Uint8Array(pixels);
+  for (let p = 0; p < pixels; p++) {
+    const o = p * 4;
+    const a = rgba[o + 3]!;
+    if (a === 0 && hasTransparent) {
+      indices[p] = 0;
+      continue;
+    }
+    const r = rgba[o]!;
+    const g = rgba[o + 1]!;
+    const b = rgba[o + 2]!;
+    const key = (((r << 24) >>> 0) | (g << 16) | (b << 8) | a) >>> 0;
+    const cached = mapCache.get(key);
+    if (cached !== undefined) {
+      indices[p] = cached;
+      continue;
+    }
+    let best = startSearch < palette.length ? startSearch : 0;
+    let bestD = Infinity;
+    for (let i = startSearch; i < palette.length; i++) {
+      const c = palette[i]!;
+      const dr = r - c[0];
+      const dg = g - c[1];
+      const db = b - c[2];
+      const da = a - c[3];
+      const d = dr * dr + dg * dg * 1.2 + db * db * 0.8 + da * da * 1.8;
+      if (d < bestD) {
+        bestD = d;
+        best = i;
+        if (d === 0) break;
+      }
+    }
+    mapCache.set(key, best);
+    indices[p] = best;
+  }
+
+  // 3. IHDR (colorType = 3, bitDepth = 8) + PLTE + 必要なら tRNS + IDAT + IEND。
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8;
+  header[9] = 3; // パレットインデックス
+
+  const plte = Buffer.alloc(palette.length * 3);
+  let lastAlphaIdx = -1;
+  for (let i = 0; i < palette.length; i++) {
+    const c = palette[i]!;
+    plte[i * 3] = c[0];
+    plte[i * 3 + 1] = c[1];
+    plte[i * 3 + 2] = c[2];
+    if (c[3] < 255) lastAlphaIdx = i;
+  }
+
+  const chunks: Buffer[] = [SIGNATURE, chunk("IHDR", header), chunk("PLTE", plte)];
+  if (lastAlphaIdx >= 0) {
+    const trns = Buffer.alloc(lastAlphaIdx + 1);
+    for (let i = 0; i <= lastAlphaIdx; i++) trns[i] = palette[i]![3];
+    chunks.push(chunk("tRNS", trns));
+  }
+
+  const raw = Buffer.alloc((width + 1) * height);
+  for (let y = 0; y < height; y++) {
+    raw.set(indices.subarray(y * width, (y + 1) * width), y * (width + 1) + 1);
+  }
+  chunks.push(chunk("IDAT", deflateSync(raw, { level: 9 })), chunk("IEND", Buffer.alloc(0)));
+  return Buffer.concat(chunks);
+}
+
 export interface DecodedPng {
   width: number;
   height: number;

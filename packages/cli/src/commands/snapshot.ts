@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { registry, sheetLayout, validateText, type CompiledGraph, type JsonValue } from "@fxgraph/core";
-import { RenderSession } from "../browser";
+import { RenderSession, parseJobsOption, runParallel, type RenderWorker } from "../browser";
 import { evaluateBudget, hasBudget, parseBudgetText, type BudgetReport, type BudgetSpec, type BudgetSubject } from "../budget";
 import { composeDiffSheet, composeSheet, compositeOver, frameDiffStats, padFrameCenter } from "../contact";
 import { CliError } from "../errors";
@@ -19,7 +19,41 @@ import { expandPaths, graphName } from "./render";
 
 const SNAPSHOT_USAGE = "`fxgraph snapshot <file または フォルダ>... [--dir <フォルダ>] [--json]` の形で実行する。";
 const VERIFY_USAGE =
-  "`fxgraph verify <file または フォルダ>... [--dir <フォルダ>] [--out <レポート先>] [--report <file.html>] [--threshold <許容割合%>] [--budget <spec>] [--json]` の形で実行する。";
+  "`fxgraph verify <file または フォルダ>... [--dir <フォルダ>] [--out <レポート先>] [--report <file.html>] [--markdown <file.md>] [--update] [--threshold <許容割合%>] [--budget <spec>] [--json]` の形で実行する。";
+
+function buildVerifyMarkdown(
+  results: readonly VerifyEntryResult[],
+  thresholdPercent: number,
+  budget?: BudgetReport,
+  updated?: number,
+): string {
+  const passed = results.filter((r) => r.status === "pass").length;
+  const failed = results.length - passed;
+  const statusIcon = failed === 0 && (budget?.violations.length ?? 0) === 0 ? "PASS" : "FAIL";
+  const lines = [
+    `## fxgraph ビジュアル回帰検証レポート（${statusIcon}）`,
+    "",
+    `- 対象: **${results.length} 件**（合格 ${passed} / 不一致・異常 ${failed}、許容差分 ${thresholdPercent}%）`,
+    ...(updated && updated > 0 ? [`- 基準スナップショット更新: **${updated} 件**（\`--update\`）`] : []),
+    ...(budget
+      ? [
+          `- 予算計測: 推定 VRAM 合計 **${budget.totalVramMb.toFixed(2)} MB** / PNG 合計 **${budget.totalFileKb.toFixed(1)} KB**（違反 ${budget.violations.length} 件）`,
+        ]
+      : []),
+    "",
+    "| グラフ | 判定 | 差分率 | 最大差 | 警告 | 備考 |",
+    "|---|---|---:|---:|---|---|",
+    ...results.map(
+      (r) =>
+        `| \`${r.name}\` | **${r.status.toUpperCase()}** | ${r.changedPercent.toFixed(2)}% | ${r.maxDiff} | ${r.afterWarnings.join(", ") || "なし"} | ${r.reason ?? "一致"} |`,
+    ),
+  ];
+  if (budget && budget.violations.length > 0) {
+    lines.push("", "### 予算違反", "", ...budget.violations.map((v) => `- \`W_BUDGET\` ${v.message}`));
+  }
+  lines.push("");
+  return lines.join("\n");
+}
 
 export interface SnapshotManifestEntry {
   name: string;
@@ -115,7 +149,7 @@ ${budgetHtml}
 }
 
 async function renderSheetForSnapshot(
-  session: RenderSession,
+  session: RenderWorker,
   graph: CompiledGraph,
   json: JsonValue,
   images: ImageStore,
@@ -166,6 +200,7 @@ export async function runSnapshot(args: string[]): Promise<number> {
     args,
     options: {
       dir: { type: "string" },
+      jobs: { type: "string" },
       json: { type: "boolean" },
     },
     allowPositionals: true,
@@ -179,6 +214,7 @@ export async function runSnapshot(args: string[]): Promise<number> {
   }
 
   const snapDir = resolve(values.dir ?? ".fxgraph-snapshots");
+  const parallelJobs = parseJobsOption(values.jobs);
   const asJson = values.json === true;
 
   const jobs: { file: string; name: string; graph: CompiledGraph; json: JsonValue; images: ImageStore }[] = [];
@@ -208,8 +244,11 @@ export async function runSnapshot(args: string[]): Promise<number> {
   const entries: SnapshotManifestEntry[] = [];
   const session = await RenderSession.launch();
   try {
-    for (const job of jobs) {
-      const rendered = await renderSheetForSnapshot(session, job.graph, job.json, job.images);
+    const renderedList = await runParallel(session, jobs, parallelJobs, async (worker, job) => {
+      const rendered = await renderSheetForSnapshot(worker, job.graph, job.json, job.images);
+      return { job, rendered };
+    });
+    for (const { job, rendered } of renderedList) {
       const imageName = `${job.name}.snap.png`;
       writeFileSync(join(snapDir, imageName), rendered.sheetPng);
       entries.push({
@@ -260,8 +299,11 @@ export async function runVerify(args: string[]): Promise<number> {
       dir: { type: "string" },
       out: { type: "string" },
       report: { type: "string" },
+      markdown: { type: "string" },
+      update: { type: "boolean" },
       threshold: { type: "string" },
       budget: { type: "string" },
+      jobs: { type: "string" },
       json: { type: "boolean" },
     },
     allowPositionals: true,
@@ -277,6 +319,8 @@ export async function runVerify(args: string[]): Promise<number> {
 
   const snapDir = resolve(values.dir ?? ".fxgraph-snapshots");
   const reportDir = resolve(values.out ?? "out/verify");
+  const updateSnapshots = values.update === true;
+  const parallelJobs = parseJobsOption(values.jobs);
   const asJson = values.json === true;
   const thresholdPercent = values.threshold !== undefined ? Number(values.threshold) : 0.5;
   if (!Number.isFinite(thresholdPercent) || thresholdPercent < 0 || thresholdPercent > 100) {
@@ -285,36 +329,42 @@ export async function runVerify(args: string[]): Promise<number> {
   const budgetSpec: BudgetSpec | undefined = values.budget ? parseBudgetText(values.budget) : undefined;
 
   const manifestPath = join(snapDir, "manifest.json");
-  if (!existsSync(manifestPath)) {
-    throw new CliError(
-      "E_ARGS",
-      snapDir,
-      `スナップショットのマニフェスト "${manifestPath}" が見つかりません。`,
-      `先に \`fxgraph snapshot ${positionals.join(" ")} --dir ${values.dir ?? ".fxgraph-snapshots"}\` を実行して基準を保存する。`,
-    );
-  }
   let manifest: SnapshotManifest;
-  try {
-    const parsed = JSON.parse(readFileSync(manifestPath, "utf8")) as unknown;
-    if (
-      !parsed ||
-      typeof parsed !== "object" ||
-      Array.isArray(parsed) ||
-      (parsed as { version?: unknown }).version !== 1 ||
-      !Array.isArray((parsed as { entries?: unknown }).entries)
-    ) {
-      throw new Error("version: 1 と entries 配列が必要です。");
+  if (!existsSync(manifestPath)) {
+    if (!updateSnapshots) {
+      throw new CliError(
+        "E_ARGS",
+        snapDir,
+        `スナップショットのマニフェスト "${manifestPath}" が見つかりません。`,
+        `先に \`fxgraph snapshot ${positionals.join(" ")} --dir ${values.dir ?? ".fxgraph-snapshots"}\` を実行して基準を保存する。`,
+      );
     }
-    manifest = parsed as SnapshotManifest;
-  } catch (error) {
-    throw new CliError(
-      "E_STRUCTURE",
-      manifestPath,
-      `スナップショットのマニフェスト "${manifestPath}" が壊れています（${error instanceof Error ? error.message : String(error)}）。`,
-      `\`fxgraph snapshot ${positionals.join(" ")} --dir ${values.dir ?? ".fxgraph-snapshots"}\` で作り直す。`,
-    );
+    manifest = { version: 1, entries: [] };
+  } else {
+    try {
+      const parsed = JSON.parse(readFileSync(manifestPath, "utf8")) as unknown;
+      if (
+        !parsed ||
+        typeof parsed !== "object" ||
+        Array.isArray(parsed) ||
+        (parsed as { version?: unknown }).version !== 1 ||
+        !Array.isArray((parsed as { entries?: unknown }).entries)
+      ) {
+        throw new Error("version: 1 と entries 配列が必要です。");
+      }
+      manifest = parsed as SnapshotManifest;
+    } catch (error) {
+      throw new CliError(
+        "E_STRUCTURE",
+        manifestPath,
+        `スナップショットのマニフェスト "${manifestPath}" が壊れています（${error instanceof Error ? error.message : String(error)}）。`,
+        `\`fxgraph snapshot ${positionals.join(" ")} --dir ${values.dir ?? ".fxgraph-snapshots"}\` で作り直す。`,
+      );
+    }
   }
   const expectedByName = new Map(manifest.entries.map((e) => [e.name, e]));
+  const updatedEntries = new Map(manifest.entries.map((e) => [e.name, e]));
+  let updatedCount = 0;
 
   const results: VerifyEntryResult[] = [];
   const diffDataUris = new Map<string, string>();
@@ -322,12 +372,23 @@ export async function runVerify(args: string[]): Promise<number> {
 
   const session = await RenderSession.launch();
   try {
-    for (const file of files) {
+    const prepped = files.map((file) => {
       const name = graphName(file);
       const expected = expectedByName.get(name);
       const text = readGraphFile(file);
       const images = new ImageStore(file);
       const validated = validateText(text, registry, { image: images.info });
+      return { file, name, expected, images, validated };
+    });
+    const validOnes = prepped.filter((p) => p.validated.ok && p.validated.graph && p.validated.json !== undefined);
+    const renderedByFile = new Map<string, Awaited<ReturnType<typeof renderSheetForSnapshot>>>();
+    const renderedList = await runParallel(session, validOnes, parallelJobs, async (worker, item) => {
+      const rendered = await renderSheetForSnapshot(worker, item.validated.graph!, item.validated.json!, item.images);
+      return { file: item.file, rendered };
+    });
+    for (const item of renderedList) renderedByFile.set(item.file, item.rendered);
+
+    for (const { file, name, expected, validated } of prepped) {
       if (!validated.ok || !validated.graph || validated.json === undefined) {
         results.push({
           name,
@@ -342,7 +403,7 @@ export async function runVerify(args: string[]): Promise<number> {
         continue;
       }
 
-      const rendered = await renderSheetForSnapshot(session, validated.graph, validated.json, images);
+      const rendered = renderedByFile.get(file)!;
       budgetSubjects.push({
         name,
         sheetWidth: rendered.sheetWidth,
@@ -352,21 +413,43 @@ export async function runVerify(args: string[]): Promise<number> {
         avgCoverage: rendered.avgCoverage,
       });
 
+      const recordUpdate = (): void => {
+        if (!updateSnapshots) return;
+        mkdirSync(snapDir, { recursive: true });
+        const imageName = `${name}.snap.png`;
+        writeFileSync(join(snapDir, imageName), rendered.sheetPng);
+        updatedEntries.set(name, {
+          name,
+          source: basename(file),
+          image: imageName,
+          frameSize: [validated.graph!.canvas.width, validated.graph!.canvas.height],
+          frames: validated.graph!.canvas.frames,
+          sheetSize: [rendered.sheetWidth, rendered.sheetHeight],
+          warnings: rendered.warnings,
+          vramBytes: rendered.sheetWidth * rendered.sheetHeight * 4,
+          fileBytes: rendered.sheetPng.length,
+        });
+        updatedCount++;
+      };
       if (!expected || !existsSync(join(snapDir, expected.image))) {
+        recordUpdate();
         results.push({
           name,
           file,
-          status: "missing",
-          changedPercent: 100,
-          maxDiff: 255,
+          status: updateSnapshots ? "pass" : "missing",
+          changedPercent: updateSnapshots ? 0 : 100,
+          maxDiff: updateSnapshots ? 0 : 255,
           beforeWarnings: [],
           afterWarnings: rendered.warnings,
-          reason: "基準スナップショットが存在しません（fxgraph snapshot で登録してください）",
+          reason: updateSnapshots
+            ? "基準スナップショットを新規登録しました（--update）"
+            : "基準スナップショットが存在しません（fxgraph snapshot で登録してください）",
         });
         continue;
       }
 
       const baseImg = decodePng(readFileSync(join(snapDir, expected.image)));
+      recordUpdate();
       const cmpW = Math.max(baseImg.width, rendered.sheetWidth);
       const cmpH = Math.max(baseImg.height, rendered.sheetHeight);
       const beforePad = padFrameCenter(baseImg.data, baseImg.width, baseImg.height, cmpW, cmpH);
@@ -378,11 +461,15 @@ export async function runVerify(args: string[]): Promise<number> {
       let status: VerifyEntryResult["status"] = "pass";
       let reason: string | undefined;
       if (changedPercent > thresholdPercent) {
-        status = "diff";
-        reason = `ピクセル差分 ${changedPercent.toFixed(2)}% が許容値 ${thresholdPercent}% を超えています`;
+        status = updateSnapshots ? "pass" : "diff";
+        reason = updateSnapshots
+          ? `ピクセル差分 ${changedPercent.toFixed(2)}% を基準へ反映しました（--update）`
+          : `ピクセル差分 ${changedPercent.toFixed(2)}% が許容値 ${thresholdPercent}% を超えています`;
       } else if (newWarnings.length > 0) {
-        status = "warn";
-        reason = `新しい警告が発生しました: ${newWarnings.join(", ")}`;
+        status = updateSnapshots ? "pass" : "warn";
+        reason = updateSnapshots
+          ? `警告変化（${newWarnings.join(", ")}）を含め基準を更新しました（--update）`
+          : `新しい警告が発生しました: ${newWarnings.join(", ")}`;
       }
 
       let diffImagePath: string | undefined;
@@ -411,6 +498,12 @@ export async function runVerify(args: string[]): Promise<number> {
     await session.close();
   }
 
+  if (updateSnapshots && updatedCount > 0) {
+    mkdirSync(snapDir, { recursive: true });
+    const nextEntries = [...updatedEntries.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    writeFileSync(manifestPath, `${JSON.stringify({ version: 1, entries: nextEntries }, null, 2)}\n`, "utf8");
+  }
+
   const budgetReport = hasBudget(budgetSpec) ? evaluateBudget(budgetSubjects, budgetSpec) : undefined;
   const failedCount = results.filter((r) => r.status !== "pass").length;
   const budgetFailed = (budgetReport?.violations.length ?? 0) > 0;
@@ -420,6 +513,12 @@ export async function runVerify(args: string[]): Promise<number> {
     mkdirSync(dirname(reportHtmlPath), { recursive: true });
     writeFileSync(reportHtmlPath, buildVerifyHtml(results, diffDataUris, budgetReport), "utf8");
   }
+  let reportMarkdownPath: string | undefined;
+  if (values.markdown) {
+    reportMarkdownPath = resolve(values.markdown);
+    mkdirSync(dirname(reportMarkdownPath), { recursive: true });
+    writeFileSync(reportMarkdownPath, buildVerifyMarkdown(results, thresholdPercent, budgetReport, updatedCount), "utf8");
+  }
 
   const payload = {
     version: 1,
@@ -427,7 +526,9 @@ export async function runVerify(args: string[]): Promise<number> {
     thresholdPercent,
     passed: results.length - failedCount,
     failed: failedCount,
+    ...(updateSnapshots ? { updated: updatedCount } : {}),
     ...(reportHtmlPath ? { reportHtml: reportHtmlPath } : {}),
+    ...(reportMarkdownPath ? { reportMarkdown: reportMarkdownPath } : {}),
     ...(budgetReport ? { budget: budgetReport } : {}),
     results,
   };
@@ -435,7 +536,9 @@ export async function runVerify(args: string[]): Promise<number> {
   if (asJson) {
     process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`);
   } else {
-    console.log(`verify ${results.length} 件（合格 ${payload.passed} 件 / 不一致 ${failedCount} 件、許容差分 ${thresholdPercent}%）`);
+    console.log(
+      `verify ${results.length} 件（合格 ${payload.passed} 件 / 不一致 ${failedCount} 件、許容差分 ${thresholdPercent}%${updateSnapshots ? `、更新 ${updatedCount} 件` : ""}）`,
+    );
     console.log(
       formatTable([
         ["name", "status", "changed%", "maxDiff", "warnings", "note"],
@@ -455,6 +558,9 @@ export async function runVerify(args: string[]): Promise<number> {
     }
     if (reportHtmlPath) {
       console.log(`差分レポート HTML: ${reportHtmlPath}`);
+    }
+    if (reportMarkdownPath) {
+      console.log(`差分レポート Markdown: ${reportMarkdownPath}`);
     }
   }
 

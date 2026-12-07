@@ -64,10 +64,22 @@ export interface UiState {
   variantMatrix: boolean;
   /** プレビューの色覚特性シミュレーション（通常 / P型 / D型 / T型 / 明度。ファイルには書かない）。 */
   visionMode: VisionMode;
+  /** 「調整」画面のインゲーム風クリック試射（Playtest）モード（ファイルには書かない）。 */
+  playtest: boolean;
+  /** 「グラフ」画面の上流パイプライン工程サムネイル帯を表示するか（ファイルには書かない）。 */
+  pipelineStrip: boolean;
   /** 「グラフ」画面のミニマップ表示（ファイルには書かない）。 */
   showMinimap: boolean;
   /** 「グラフ」画面のノード負荷プロファイラ表示（ファイルには書かない）。 */
   showProfiler: boolean;
+  /** 「グラフ」画面の小プレビューで固定表示中のノード ID（null で未固定。ファイルには書かない・Wave 16）。 */
+  pinnedNode: string | null;
+  /** 「調整」画面プレビュー上のタイト当たり判定（ヒットボックス）オーバーレイ表示（ファイルには書かない・Wave 16）。 */
+  showHitbox: boolean;
+  /** 「調整」画面プレビューのループ継ぎ目比較ビュー（最終・先頭・差分ヒートマップ。ファイルには書かない・Wave 17）。 */
+  seamCheck: boolean;
+  /** 「調整」画面プレビューの 3×3 タイリング確認ビュー（ファイルには書かない・Wave 17）。 */
+  tileCheck: boolean;
   /** 「調整」画面の複数ノード・タイミング一覧パネルを開くか（ファイルには書かない）。 */
   timeline: boolean;
   /** 「グラフ」画面で見ていた所。まだ開いていなければ null。 */
@@ -128,8 +140,14 @@ export class UiStore {
     activeClip: null,
     variantMatrix: false,
     visionMode: "normal",
+    playtest: false,
+    pipelineStrip: false,
     showMinimap: false,
     showProfiler: false,
+    pinnedNode: null,
+    showHitbox: false,
+    seamCheck: false,
+    tileCheck: false,
     timeline: false,
     graphView: null,
     guides: storedGuides(),

@@ -353,20 +353,112 @@ export function frameCount(frame: number, frames: number): string {
   return `${Math.min(frame + 1, frames)} / ${frames}`;
 }
 
+/** 数値ラベルの左右ドラッグ・スクラブ設定（Shift で微調整、ドラッグ中はプレビュー、離すと 1 Undo 確定・Wave 15）。 */
+export interface ScrubConfig {
+  value: number;
+  step: number;
+  min?: number;
+  max?: number;
+  integer?: boolean;
+  disabled?: boolean;
+  onPreview: (next: number | null) => void;
+  onCommit: (next: number) => void;
+}
+
 /**
  * 欄の見出し。項目の名前、ファイルでのキー、右端の操作（値の種類のメニューなど）。
  * 名前とキーは、ひとまとまりで折り返す（名前が長くても、キーに押されて細い柱にならない）。右端の操作は、1 行目に置いたまま。
  */
-export function FieldHead({ label, name, htmlFor, doc, children }: { label: string; name: string; htmlFor?: string; doc?: string; children?: ReactNode }): ReactNode {
+export function FieldHead({
+  label,
+  name,
+  htmlFor,
+  doc,
+  scrub,
+  children,
+}: {
+  label: string;
+  name: string;
+  htmlFor?: string;
+  doc?: string;
+  scrub?: ScrubConfig;
+  children?: ReactNode;
+}): ReactNode {
+  const scrubRef = useRef(scrub);
+  scrubRef.current = scrub;
+  const [scrubbing, setScrubbing] = useState(false);
+
+  const canScrub = Boolean(scrub && !scrub.disabled);
+  const handleScrubDown = (event: React.PointerEvent<HTMLElement>): void => {
+    const cfg = scrubRef.current;
+    if (!cfg || cfg.disabled || event.button !== 0) return;
+    const startX = event.clientX;
+    const startVal = cfg.value;
+    let moved = false;
+    let lastVal = startVal;
+    const clampVal = (v: number): number => {
+      let next = v;
+      if (cfg.min !== undefined) next = Math.max(cfg.min, next);
+      if (cfg.max !== undefined) next = Math.min(cfg.max, next);
+      return cfg.integer ? Math.round(next) : Math.round(next * 10000) / 10000;
+    };
+    const onMove = (e: PointerEvent): void => {
+      const dx = e.clientX - startX;
+      if (!moved && Math.abs(dx) < 3) return;
+      if (!moved) {
+        moved = true;
+        setScrubbing(true);
+      }
+      const mult = e.shiftKey ? 0.1 : 1;
+      const next = clampVal(startVal + (dx / 4) * cfg.step * mult);
+      if (next !== lastVal) {
+        lastVal = next;
+        scrubRef.current?.onPreview(next);
+      }
+    };
+    const cleanup = (): void => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      setScrubbing(false);
+    };
+    const onUp = (): void => {
+      cleanup();
+      if (moved && lastVal !== startVal) {
+        scrubRef.current?.onCommit(lastVal);
+      } else if (moved) {
+        scrubRef.current?.onPreview(null);
+      }
+    };
+    const onCancel = (): void => {
+      cleanup();
+      if (moved) scrubRef.current?.onPreview(null);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+  };
+
+  const labelClass = `fx-field__label${canScrub ? " fx-field__label--scrub" : ""}${scrubbing ? " fx-field__label--scrubbing" : ""}`;
+  const labelTitle = canScrub ? `${doc ? `${doc}\n` : ""}左右ドラッグで数値スクラブ（Shift で微調整）` : doc;
+  const scrubProps = canScrub
+    ? {
+        "data-testid": `scrub-${name.replace(/^\$/, "")}`,
+        onPointerDown: handleScrubDown,
+      }
+    : {};
+
   return (
-    <div className="fx-field__head" title={doc}>
+    <div className="fx-field__head" title={labelTitle}>
       <span className="fx-field__name">
         {htmlFor ? (
-          <label className="fx-field__label" htmlFor={htmlFor}>
+          <label className={labelClass} htmlFor={htmlFor} {...scrubProps}>
             {label}
           </label>
         ) : (
-          <span className="fx-field__label">{label}</span>
+          <span className={labelClass} {...scrubProps}>
+            {label}
+          </span>
         )}
         <span className="fx-field__key">{name}</span>
       </span>

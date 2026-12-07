@@ -161,22 +161,11 @@ function parseOptionalInt(text: string | undefined, flag: string): number | unde
   return n;
 }
 
-export async function runAnalyze(args: string[]): Promise<number> {
-  const { values, positionals } = parseArgs({
-    args,
-    options: {
-      cols: { type: "string" },
-      rows: { type: "string" },
-      fps: { type: "string" },
-      json: { type: "boolean" },
-    },
-    allowPositionals: true,
-  });
-
-  if (positionals.length !== 1) {
-    throw new CliError("E_ARGS", "analyze", "解析する PNG または GIF ファイルを 1 つ指定してください。", USAGE);
-  }
-  const file = positionals[0]!;
+/** 参考 GIF / スプライトシート PNG を解析し定量レポートを返す（`analyze` と `draft` で共有）。 */
+export function analyzeReferenceFile(
+  file: string,
+  options: { cols?: number; rows?: number; fps?: number } = {},
+): AnalyzeReport {
   let bytes: Uint8Array;
   try {
     bytes = new Uint8Array(readFileSync(file));
@@ -184,10 +173,9 @@ export async function runAnalyze(args: string[]): Promise<number> {
     throw new CliError("E_IMAGE", file, `ファイル "${file}" を読めませんでした（${error instanceof Error ? error.message : String(error)}）。`);
   }
 
-  const colsOpt = parseOptionalInt(values.cols, "--cols");
-  const rowsOpt = parseOptionalInt(values.rows, "--rows");
-  const fpsOpt = parseOptionalInt(values.fps, "--fps");
-  const asJson = values.json === true;
+  const colsOpt = options.cols;
+  const rowsOpt = options.rows;
+  const fpsOpt = options.fps;
 
   let format: "gif" | "png";
   let width: number;
@@ -226,12 +214,10 @@ export async function runAnalyze(args: string[]): Promise<number> {
     let cols = colsOpt ?? 1;
     let rows = rowsOpt ?? 1;
     if (colsOpt === undefined && rowsOpt === undefined) {
-      // 横長・正方形グリッドの簡易自動推定
       if (decoded.width > decoded.height && decoded.width % decoded.height === 0 && decoded.width / decoded.height <= 64) {
         cols = decoded.width / decoded.height;
         rows = 1;
       } else if (decoded.width === decoded.height && decoded.width >= 256 && decoded.width % 64 === 0) {
-        // 1 枚絵の可能性があるため分割は明示指定時のみ
         cols = 1;
         rows = 1;
       }
@@ -250,7 +236,6 @@ export async function runAnalyze(args: string[]): Promise<number> {
     frames.length >= 3 &&
     (gifLoopHint || (seam !== null && seam.typical > 0 && seam.seam <= seam.typical * 1.6 && stats[0]!.coverage > 0.01 && stats[stats.length - 1]!.coverage > 0.01));
 
-  // ピークフレーム・アクティブ区間・全体 bbox
   let peakFrame = 0;
   let peakScore = -1;
   let firstActive = -1;
@@ -325,7 +310,7 @@ export async function runAnalyze(args: string[]): Promise<number> {
     }
   }
 
-  const report: AnalyzeReport = {
+  return {
     version: 1,
     file: basename(file),
     format,
@@ -353,11 +338,41 @@ export async function runAnalyze(args: string[]): Promise<number> {
       meanLuma: extra[i]!.meanLuma,
     })),
   };
+}
+
+export async function runAnalyze(args: string[]): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args,
+    options: {
+      cols: { type: "string" },
+      rows: { type: "string" },
+      fps: { type: "string" },
+      json: { type: "boolean" },
+    },
+    allowPositionals: true,
+  });
+
+  if (positionals.length !== 1) {
+    throw new CliError("E_ARGS", "analyze", "解析する PNG または GIF ファイルを 1 つ指定してください。", USAGE);
+  }
+  const file = positionals[0]!;
+  const colsOpt = parseOptionalInt(values.cols, "--cols");
+  const rowsOpt = parseOptionalInt(values.rows, "--rows");
+  const fpsOpt = parseOptionalInt(values.fps, "--fps");
+  const asJson = values.json === true;
+
+  const report = analyzeReferenceFile(file, {
+    ...(colsOpt !== undefined ? { cols: colsOpt } : {}),
+    ...(rowsOpt !== undefined ? { rows: rowsOpt } : {}),
+    ...(fpsOpt !== undefined ? { fps: fpsOpt } : {}),
+  });
+  const [width, height] = report.frameSize;
+  const { format, fps, loopLikely, motionKind, peakFrame, activeRange, overallBbox, palette, suggestedRamp, suggestedEvents } = report;
 
   if (asJson) {
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
   } else {
-    console.log(`analyze ${basename(file)}（${format.toUpperCase()}、${width}×${height}、${frames.length} フレーム、推定 ${fps} fps）`);
+    console.log(`analyze ${basename(file)}（${format.toUpperCase()}、${width}×${height}、${report.frames} フレーム、推定 ${fps} fps）`);
     console.log(
       formatTable([
         ["項目", "値"],

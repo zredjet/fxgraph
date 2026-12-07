@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "description": "スプライト・ピクセルソート崩壊加工。輝度帯に応じたピクセルソート（filter.pixelSort）でデジタル分解・ワープ消失させる演出",
+  "canvas": { "size": [28, 28], "frames": 12, "fps": 18, "loop": false },
+  "params": {
+    "lengthPx": { "type": "int", "value": 10, "min": 4, "max": 24, "label": "ソート幅（px）" },
+    "tintColor": { "type": "color", "value": "#48e8ff", "label": "ワープ発光色" }
+  },
+  "nodes": {
+    "sprite": { "type": "image.load", "path": "assets/slime.png" },
+    "sorted": {
+      "type": "filter.pixelSort",
+      "in": "sprite",
+      "direction": "up",
+      "minLuma": { "keys": [[0, 0.58], [0.2, 0.35], [0.55, 0.12], [1, 0.02]] },
+      "maxLuma": 0.99,
+      "lengthPx": "$lengthPx",
+      "strength": { "keys": [[0, 0], [0.12, 0.35], [0.45, 0.95], [1, 1]] },
+      "seed": 3
+    },
+    "glow": {
+      "type": "filter.glow",
+      "in": "sorted",
+      "radiusPx": 2,
+      "strength": { "keys": [[0, 0], [0.5, 0.9], [1, 0]] },
+      "color": "$tintColor",
+      "mode": "behind"
+    },
+    "fade": {
+      "type": "color.opacity",
+      "in": "glow",
+      "opacity": { "keys": [[0, 1], [0.68, 0.9], [1, 0, "inQuad"]] }
+    },
+    "out": { "type": "output.spritesheet", "in": "fade" }
+  }
+}

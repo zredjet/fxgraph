@@ -28,6 +28,7 @@ export { MAX_SLICES, PREROLL_LAPS, frameMoments, frameSlices, frameStep, type Mo
 export { traceGuides, type GuideTrace } from "./graph/trace";
 export {
   MAX_SHEET_SIZE,
+  extrudeRectPixels,
   frameTrimBox,
   packAtlasPages,
   packAtlasRects,
@@ -42,8 +43,18 @@ export {
   type PackedAtlasPages,
   type SheetLayout,
   type SheetOptions,
+  type SheetPacker,
   type TrimmedSheetLayout,
 } from "./graph/sheet";
+export {
+  evaluateVisualScore,
+  gradeOfScore,
+  type QualityBreakdown,
+  type QualityGrade,
+  type VisualScoreResult,
+} from "./graph/score";
+export { extractAllHitboxes, extractFrameHitbox, type FrameHitbox } from "./graph/hitbox";
+export { lintGraphText, type LintIssue, type LintReport, type LintSeverity } from "./graph/lint";
 export {
   formatFrameRanges,
   frameDifference,
@@ -57,6 +68,7 @@ export {
 export { suggest } from "./graph/suggest";
 export { constParams, defineNode, isAnimatable, p } from "./nodes/define";
 export type {
+  ColliderData,
   Filter,
   ForceFieldData,
   GizmoDef,

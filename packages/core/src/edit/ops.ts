@@ -1564,3 +1564,84 @@ export function cleanGraphCst(text: string, registry: Registry, options: CleanGr
   }
   return { text: result, removedNodes, removedParams, removedLayout, prunedGroups };
 }
+
+/**
+ * 既存ノードの ID・位置・下流配線を保ったまま、別のノード種類へ差し替える（Wave 17）。
+ * 入力配線は同名入力（見つからなければ最初の接続済み入力を新しい主入力）へ自動マッピングし、
+ * 同名かつ同型のパラメータ・comment・disabled も可能な限り引き継ぐ。
+ */
+export function replaceNodeType(
+  text: string,
+  registry: Registry,
+  nodeId: string,
+  newType: string,
+  scope?: EditScope,
+): string {
+  const member = nodeMember(text, nodeId, scope);
+  const oldType = stringAt(text, findMember(member.value, "type")?.value);
+  if (isOutputType(oldType)) {
+    throw new EditError("E_EDIT_TARGET", `出力ノード "${nodeId}" は別種別へ差し替えできません。`);
+  }
+  if (isOutputType(newType)) {
+    throw new EditError("E_EDIT_TARGET", `出力ノード "${newType}" へは差し替えできません。`);
+  }
+  if (scope?.part !== undefined && newType.startsWith(PART_PREFIX)) {
+    throw new EditError("E_EDIT_TARGET", "部品の中では別の部品へ差し替えできません。");
+  }
+  const newDef = registry.get(newType);
+  if (!newDef) {
+    throw new EditError("E_EDIT_TARGET", `ノード種類 "${newType}" が見つかりません。`);
+  }
+  if (oldType === newType) return text;
+
+  const oldDef = defOf(text, registry, member.value);
+  const oldInputs = Object.keys(oldDef?.inputs ?? {});
+  const newInputs = Object.keys(newDef.inputs);
+
+  // 既存ノードの接続済み入力を集める。
+  const connectedInputs = new Map<string, string>();
+  for (const key of oldInputs) {
+    const ref = stringAt(text, findMember(member.value, key)?.value);
+    if (ref !== undefined) connectedInputs.set(key, ref);
+  }
+  const firstConnected = [...connectedInputs.values()][0];
+
+  const nextObj: Record<string, JsonValue> = { type: newType };
+
+  // 1. 入力配線の引き継ぎ（同名優先、なければ最初の接続済み入力を主入力へ）
+  let mappedAny = false;
+  for (const key of newInputs) {
+    const exact = connectedInputs.get(key);
+    if (exact !== undefined) {
+      nextObj[key] = exact;
+      mappedAny = true;
+    }
+  }
+  if (!mappedAny && firstConnected !== undefined && newInputs.length > 0) {
+    const primary = newInputs.includes("in") ? "in" : newInputs[0]!;
+    nextObj[primary] = firstConnected;
+  }
+
+  // 2. 同名・同型パラメータの引き継ぎ
+  const oldParams = oldDef?.params ?? {};
+  for (const [key, newParam] of Object.entries(newDef.params)) {
+    const oldParam = oldParams[key];
+    if (!oldParam || oldParam.kind !== newParam.kind) continue;
+    const rawMember = findMember(member.value, key);
+    if (!rawMember) continue;
+    const rawVal = valueOf(text, rawMember.value) as JsonValue;
+    if (newParam.kind === "enum") {
+      if (typeof rawVal === "string" && newParam.options.includes(rawVal)) nextObj[key] = rawVal;
+      continue;
+    }
+    nextObj[key] = rawVal;
+  }
+
+  // 3. comment / disabled の引き継ぎ
+  const commentVal = findMember(member.value, "comment");
+  if (commentVal) nextObj.comment = valueOf(text, commentVal.value) as JsonValue;
+  const disabledVal = findMember(member.value, "disabled");
+  if (disabledVal) nextObj.disabled = valueOf(text, disabledVal.value) as JsonValue;
+
+  return replaceValue(text, member.value, nextObj);
+}

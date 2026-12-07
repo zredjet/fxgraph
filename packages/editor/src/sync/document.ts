@@ -47,6 +47,10 @@ export interface DocState {
   sync: "synced" | "saving" | "offline";
   canUndo: boolean;
   canRedo: boolean;
+  /** 過去の操作履歴ラベル一覧（直近が先頭・UI 表示専用・Wave 16）。 */
+  undoLabels: readonly string[];
+  /** やり直し可能な操作履歴ラベル一覧（次が先頭・UI 表示専用・Wave 16）。 */
+  redoLabels: readonly string[];
   notices: Notice[];
   /** 外部の変更で変わったノード（「変更」の印を付ける）。 */
   changedNodes: readonly string[];
@@ -90,6 +94,8 @@ export class DocumentStore {
     sync: "synced",
     canUndo: false,
     canRedo: false,
+    undoLabels: [],
+    redoLabels: [],
     notices: [],
     changedNodes: [],
     ref: null,
@@ -234,6 +240,34 @@ export class DocumentStore {
     this.restore("やり直す操作", entry.before, entry.after);
   }
 
+  /** 操作履歴を複数ステップ一括で巻き戻し（delta < 0）またはやり直し（delta > 0）する（Wave 16）。 */
+  jumpHistory(delta: number): void {
+    if (!this.state.editable || delta === 0) return;
+    if (delta < 0) {
+      const steps = Math.min(-Math.trunc(delta), this.past.length);
+      if (steps <= 0) return;
+      const fromText = this.text;
+      let targetText = fromText;
+      for (let i = 0; i < steps; i++) {
+        const entry = this.past.pop()!;
+        this.future.push(entry);
+        targetText = entry.before;
+      }
+      this.restore(`${steps} 件前へ戻す操作`, fromText, targetText);
+    } else {
+      const steps = Math.min(Math.trunc(delta), this.future.length);
+      if (steps <= 0) return;
+      const fromText = this.text;
+      let targetText = fromText;
+      for (let i = 0; i < steps; i++) {
+        const entry = this.future.pop()!;
+        this.past.push({ ...entry, mergeKey: undefined });
+        targetText = entry.after;
+      }
+      this.restore(`${steps} 件先へやり直す操作`, fromText, targetText);
+    }
+  }
+
   dismissNotice(id: number): void {
     const notice = this.state.notices.find((candidate) => candidate.id === id);
     if (!notice) return;
@@ -285,6 +319,8 @@ export class DocumentStore {
       sync: this.offline ? "offline" : this.writing || this.pending.length > 0 ? "saving" : "synced",
       canUndo: this.past.length > 0,
       canRedo: this.future.length > 0,
+      undoLabels: this.past.slice(-30).reverse().map((e) => e.label),
+      redoLabels: this.future.slice(-30).reverse().map((e) => e.label),
     };
     this.emit();
     if (!this.writing) wake(this.writeWaiters);

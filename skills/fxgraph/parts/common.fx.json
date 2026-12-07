@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "description": "再利用できる共通部品ライブラリ。`fxgraph part list` / `fxgraph part import` で別グラフへ取り込んで使う",
+  "description": "再利用できる共通部品ライブラリ（20 部品）。`fxgraph part list` / `fxgraph part import` で別グラフへ取り込んで使う",
   "canvas": { "size": [128, 128], "frames": 16, "fps": 24, "loop": false },
   "params": {
     "color": { "type": "color", "value": "#ff9e3d", "label": "主色" }
@@ -104,15 +104,331 @@
         "glow": { "type": "filter.glow", "in": "rim", "radiusPx": "$glowPx", "strength": 0.9, "color": "$color", "mode": "behind" }
       },
       "out": "glow"
+    },
+    "lensFlareFinish": {
+      "label": "光学フレア＋トーンマップ仕上げ",
+      "comment": "高輝度部分へアナモルフィック光条とゴーストを足し、ACES で白飛びを抑えるシネマ仕上げ",
+      "inputs": ["in"],
+      "params": {
+        "intensity": { "type": "number", "value": 0.9, "min": 0.1, "max": 2.5, "label": "フレアの強さ" },
+        "streakLength": { "type": "number", "value": 0.24, "min": 0.05, "max": 0.6, "label": "光条の長さ" }
+      },
+      "nodes": {
+        "flare": {
+          "type": "filter.lensFlare",
+          "in": "in",
+          "threshold": 0.5,
+          "intensity": "$intensity",
+          "streakLength": "$streakLength",
+          "rays": 4,
+          "ghosts": 2,
+          "ghostSpread": 0.55,
+          "tint": "$color"
+        },
+        "mapped": {
+          "type": "color.tonemap",
+          "in": "flare",
+          "mode": "aces",
+          "exposure": 1.05
+        }
+      },
+      "out": "mapped"
+    },
+    "crtHologram": {
+      "label": "CRT ホログラム仕上げ",
+      "comment": "走査線・色ずれ・微弱フリッカーで SF 通信やサイバー結界風へ変換する仕上げ",
+      "inputs": ["in"],
+      "params": {
+        "scanlines": { "type": "number", "value": 0.45, "min": 0, "max": 1, "label": "走査線の濃さ" },
+        "chromatic": { "type": "number", "value": 1.6, "min": 0, "max": 6, "label": "色ずれ（px）" }
+      },
+      "nodes": {
+        "crt": {
+          "type": "filter.crt",
+          "in": "in",
+          "scanlines": "$scanlines",
+          "lineDensity": 0.8,
+          "curvature": 0.08,
+          "chromatic": "$chromatic",
+          "vignette": 0.12,
+          "flicker": 0.08,
+          "phase": "t"
+        },
+        "alpha": {
+          "type": "color.opacity",
+          "in": "crt",
+          "opacity": 0.92
+        }
+      },
+      "out": "alpha"
+    },
+    "comicInk": {
+      "label": "絵画筆致＋インク輪郭仕上げ",
+      "comment": "Kuwahara 絵画調ブラシで色面をまとめ、濃いインク輪郭を添える手描きアニメ／コミック仕上げ",
+      "inputs": ["in"],
+      "params": {
+        "radiusPx": { "type": "int", "value": 2, "min": 1, "max": 5, "label": "筆の大きさ（px）" },
+        "outlinePx": { "type": "int", "value": 2, "min": 1, "max": 4, "label": "インク輪郭（px）" }
+      },
+      "nodes": {
+        "paint": {
+          "type": "filter.painterly",
+          "in": "in",
+          "radiusPx": "$radiusPx",
+          "sharpness": 7,
+          "mix": 0.95
+        },
+        "ink": {
+          "type": "filter.outline",
+          "in": "paint",
+          "widthPx": "$outlinePx",
+          "color": "darken($color, 0.78)",
+          "shape": "round"
+        }
+      },
+      "out": "ink"
+    },
+    "curlFlow": {
+      "label": "カール渦流体ゆらぎ",
+      "comment": "発散ゼロの 2D カールノイズ場で入力画像を滑らかに渦流し続けるシームレスループ変形",
+      "inputs": ["in"],
+      "params": {
+        "scale": { "type": "number", "value": 3, "min": 1, "max": 10, "label": "渦の細かさ" },
+        "strength": { "type": "number", "value": 0.06, "min": 0, "max": 0.25, "label": "ゆらぎの強さ" }
+      },
+      "nodes": {
+        "curl": {
+          "type": "noise.curl",
+          "scale": "$scale",
+          "octaves": 3,
+          "evolution": "t",
+          "loopPeriod": 2,
+          "strength": 1.2,
+          "mode": "vector",
+          "seed": 4
+        },
+        "flow": {
+          "type": "distort.flow",
+          "in": "in",
+          "map": "curl",
+          "mapMode": "rg",
+          "strength": "$strength",
+          "phase": "t",
+          "speed": 1
+        }
+      },
+      "out": "flow"
+    },
+    "godRayBacklight": {
+      "label": "ゴッドレイ逆光仕上げ",
+      "comment": "中心から高輝度部分を貫く放射光柱を重ね、神聖・昇華・必殺技の逆光を 1 部品で追加する",
+      "inputs": ["in"],
+      "params": {
+        "weight": { "type": "number", "value": 1.1, "min": 0, "max": 3, "label": "光柱の強さ" },
+        "density": { "type": "number", "value": 0.55, "min": 0.1, "max": 1.2, "label": "光柱の長さ" }
+      },
+      "nodes": {
+        "rays": {
+          "type": "filter.godRays",
+          "in": "in",
+          "center": [0.5, 0.5],
+          "threshold": 0.36,
+          "density": "$density",
+          "decay": 0.93,
+          "weight": "$weight",
+          "samples": 24,
+          "tint": "$color"
+        },
+        "mapped": {
+          "type": "color.tonemap",
+          "in": "rays",
+          "mode": "aces",
+          "exposure": 1.05
+        }
+      },
+      "out": "mapped"
+    },
+    "sdfAura": {
+      "label": "SDF 同心波紋オーラ",
+      "comment": "入力シルエットの厳密距離場（filter.sdf）から外向き等高線オーラを抽出して重ねる部品",
+      "inputs": ["in"],
+      "params": {
+        "reachPx": { "type": "number", "value": 16, "min": 4, "max": 48, "label": "波紋の幅（px）" },
+        "levels": { "type": "number", "value": 3, "min": 1, "max": 8, "label": "波紋の本数" }
+      },
+      "nodes": {
+        "sdf": { "type": "filter.sdf", "in": "in", "mode": "outside", "maxDistancePx": "$reachPx", "threshold": 0.45, "falloff": 1.1 },
+        "ripples": { "type": "filter.contour", "in": "sdf", "source": "luma", "levels": "$levels", "thickness": 0.18, "phase": "-t", "softness": 0.06, "color": "$color", "opacity": 0.85, "only": true },
+        "outside": { "type": "composite.mask", "in": "ripples", "mask": "in", "invert": true },
+        "merged": { "type": "composite.layers", "in1": "outside", "in2": "in", "mode": "add" }
+      },
+      "out": "merged"
+    },
+    "relightRim": {
+      "label": "2D 動的ライティング仕上げ",
+      "comment": "法線マップ自動生成＋回転 2D 点光源（filter.relight）で立体ハイライトとリム光を焼き込む部品",
+      "inputs": ["in"],
+      "params": {
+        "intensity": { "type": "number", "value": 1.45, "min": 0.3, "max": 3.0, "label": "光の強さ" },
+        "specular": { "type": "number", "value": 0.55, "min": 0, "max": 1.8, "label": "鏡面ハイライト" }
+      },
+      "nodes": {
+        "norm": { "type": "filter.normalMap", "in": "in", "bevelPx": 4, "strength": 1.8, "channel": "alpha" },
+        "lit": {
+          "type": "filter.relight",
+          "in": "in",
+          "normal": "norm",
+          "lightPos": ["0.5 + 0.3 * cos(TAU * t)", "0.5 + 0.3 * sin(TAU * t)"],
+          "lightZ": 0.32,
+          "lightColor": "lighten($color, 0.45)",
+          "intensity": "$intensity",
+          "specular": "$specular",
+          "shininess": 28,
+          "ambient": 0.35,
+          "rim": 0.45
+        }
+      },
+      "out": "lit"
+    },
+    "warpMist": {
+      "label": "ドメインワープ魔力霧",
+      "comment": "多段ドメインワープノイズ（noise.warp）を柔らかい円形マスクへ収めたシームレス霧・オーラ素材",
+      "params": {
+        "scale": { "type": "number", "value": 3, "min": 1, "max": 8, "label": "模様の細かさ" },
+        "radius": { "type": "number", "value": 0.34, "min": 0.12, "max": 0.44, "label": "霧の半径" }
+      },
+      "nodes": {
+        "warp": { "type": "noise.warp", "scale": "$scale", "octaves": 3, "stages": 2, "warpStrength": 1.25, "evolution": "t", "loopPeriod": 2, "seed": 3 },
+        "mask": { "type": "shape.circle", "center": [0.5, 0.5], "radius": "$radius", "softness": 0.14 },
+        "clipped": { "type": "composite.mask", "in": "warp", "mask": "mask" },
+        "colored": { "type": "color.ramp", "in": "clipped", "stops": [[0, "#00000000"], [0.28, "darken($color, 0.5)"], [0.68, "$color"], [1, "lighten($color, 0.65)"]] }
+      },
+      "out": "colored"
+    },
+    "bokehSparkle": {
+      "label": "六角玉ボケグロー仕上げ",
+      "comment": "高輝度部を六角形玉ボケディスク（filter.bokeh）へ膨らませて元画像と重ねる幻想仕上げ部品",
+      "inputs": ["in"],
+      "params": {
+        "radiusPx": { "type": "number", "value": 6, "min": 2, "max": 18, "label": "ボケ半径（px）" },
+        "boost": { "type": "number", "value": 1.6, "min": 0.2, "max": 4, "label": "玉ボケ強調" }
+      },
+      "nodes": {
+        "bokeh": { "type": "filter.bokeh", "in": "in", "radiusPx": "$radiusPx", "blades": 6, "rotation": "30 * t", "threshold": 0.4, "boost": "$boost", "rings": 4 },
+        "soft": { "type": "color.opacity", "in": "bokeh", "opacity": 0.65 },
+        "merged": { "type": "composite.layers", "in1": "soft", "in2": "in", "mode": "add" }
+      },
+      "out": "merged"
+    },
+    "crackImpact": {
+      "label": "放射亀裂インパクト",
+      "comment": "中心から枝分かれして広がる地割れ（shape.crack）に主色発光を添えた打撃衝撃部品",
+      "params": {
+        "length": { "type": "number", "value": 0.34, "min": 0.12, "max": 0.44, "label": "亀裂の長さ" },
+        "branches": { "type": "int", "value": 6, "min": 3, "max": 10, "label": "主亀裂の数" }
+      },
+      "nodes": {
+        "crack": { "type": "shape.crack", "center": [0.5, 0.5], "branches": "$branches", "forks": 2, "length": "$length", "width": 0.022, "jag": 0.045, "progress": { "from": 0.15, "to": 1, "ease": "outExpo", "end": 0.45 }, "seed": 4 },
+        "colored": { "type": "color.fill", "in": "crack", "color": "$color" },
+        "fade": { "type": "color.opacity", "in": "colored", "opacity": { "keys": [[0, 0], [0.15, 1, "outQuad"], [0.7, 0.8, "linear"], [1, 0, "inCubic"]] } },
+        "lit": { "type": "filter.glow", "in": "fade", "radiusPx": 5, "strength": 0.8, "color": "$color", "mode": "behind" }
+      },
+      "out": "lit"
+    },
+    "gearSeal": {
+      "label": "回転歯車魔法陣",
+      "comment": "逆回転する歯車リング（shape.gear）へ主色グラデーションを付けた魔法陣・照準部品",
+      "params": {
+        "teeth": { "type": "int", "value": 12, "min": 4, "max": 24, "label": "歯の本数" },
+        "radius": { "type": "number", "value": 0.34, "min": 0.14, "max": 0.44, "label": "外半径" }
+      },
+      "nodes": {
+        "gear": { "type": "shape.gear", "center": [0.5, 0.5], "teeth": "$teeth", "outerRadius": "$radius", "innerRadius": "$radius * 0.62", "toothDepth": 0.045, "spokes": 4, "rotation": "30 * t", "softness": 0.008 },
+        "colored": { "type": "color.ramp", "in": "gear", "stops": [[0, "#00000000"], [0.28, "darken($color, 0.5)"], [0.7, "$color"], [1, "#ffffff"]] }
+      },
+      "out": "colored"
+    },
+    "iridescentRim": {
+      "label": "薄膜玉虫コート",
+      "comment": "入力シルエットに薄膜干渉の虹色光沢（filter.iridescence）をシームレスに焼き込む部品",
+      "inputs": ["in"],
+      "params": {
+        "strength": { "type": "number", "value": 0.8, "min": 0.1, "max": 1.5, "label": "虹光の強さ" },
+        "thickness": { "type": "number", "value": 2.0, "min": 0.5, "max": 4, "label": "薄膜の厚み" }
+      },
+      "nodes": {
+        "irid": { "type": "filter.iridescence", "in": "in", "strength": "$strength", "thickness": "$thickness", "shift": "t", "fresnel": 1.4, "mode": "overlay", "smoothPx": 4 }
+      },
+      "out": "irid"
+    },
+    "sparkleField": {
+      "label": "多層グリッター閃光",
+      "comment": "円形範囲内に多層クロス閃光（pattern.sparkle）を瞬かせる回復・聖光仕上げ部品",
+      "params": {
+        "density": { "type": "number", "value": 5, "min": 2, "max": 12, "label": "閃光の密度" },
+        "radius": { "type": "number", "value": 0.34, "min": 0.12, "max": 0.44, "label": "広がる半径" }
+      },
+      "nodes": {
+        "raw": { "type": "pattern.sparkle", "density": "$density", "starSize": 0.44, "points": 4, "sharpness": 3.4, "layers": 2, "twinkle": 0.9, "phase": "t", "seed": 3 },
+        "mask": { "type": "shape.circle", "center": [0.5, 0.5], "radius": "$radius", "softness": 0.09 },
+        "clipped": { "type": "composite.mask", "in": "raw", "mask": "mask" },
+        "colored": { "type": "color.ramp", "in": "clipped", "stops": [[0, "#00000000"], [0.35, "$color"], [0.88, "#ffffff"]] }
+      },
+      "out": "colored"
+    },
+    "pixelCleanFinish": {
+      "label": "ドット絵色トレス仕上げ",
+      "comment": "ピクセル化・減色・半透明フリンジ除去と 1px 色トレス輪郭（filter.pixelClean）を一括適用する仕上げ部品",
+      "inputs": ["in"],
+      "params": {
+        "pixelPx": { "type": "number", "value": 3, "min": 1, "max": 8, "label": "ドット粗さ（px）" },
+        "outlineDarken": { "type": "number", "value": 0.6, "min": 0.25, "max": 0.85, "label": "色トレス暗さ" }
+      },
+      "nodes": {
+        "pix": { "type": "filter.pixelate", "in": "in", "sizePx": "$pixelPx" },
+        "quant": { "type": "color.quantize", "in": "pix", "levels": 6 },
+        "clean": { "type": "filter.pixelClean", "in": "quant", "alphaCut": 0.45, "outlineMode": "4way", "outlineStyle": "selective", "outlineDarken": "$outlineDarken", "removeOrphans": true }
+      },
+      "out": "clean"
+    },
+    "plexusSparks": {
+      "label": "Plexus 放電ネットワーク粒",
+      "comment": "近接する粒同士を自動で発光連結する Plexus 放電パーティクル部品（particle.simulate.linkDistance）",
+      "params": {
+        "linkDist": { "type": "number", "value": 0.22, "min": 0.06, "max": 0.35, "label": "連結の距離" },
+        "seed": { "type": "int", "value": 5, "min": 0, "max": 99, "label": "乱数の種" }
+      },
+      "nodes": {
+        "dot": { "type": "shape.circle", "center": [0.5, 0.5], "radius": 0.018, "softness": 0.006 },
+        "dotCol": { "type": "color.fill", "in": "dot", "color": "$color" },
+        "sim": { "type": "particle.simulate", "in": "dotCol", "count": 16, "origin": [0.5, 0.5], "area": [0.16, 0.16], "emitShape": "circle", "radial": true, "spread": 360, "speed": 0.32, "life": 0.65, "stagger": 0.25, "drag": 2.0, "fadeIn": 0.1, "fadeOut": 0.4, "edgeFade": 0.1, "linkDistance": "$linkDist", "linkWidth": 0.009, "linkMax": 3, "linkOpacity": 0.9, "mode": "add", "seed": "$seed" }
+      },
+      "out": "sim"
     }
   },
   "nodes": {
     "core": { "type": "part.glowCore" },
-    "cel": { "type": "part.celShade", "in": "core", "steps": 4, "outlinePx": 1 },
-    "rim": { "type": "part.silhouetteRim", "in": "cel", "glowPx": 4 },
+    "gear": { "type": "part.gearSeal", "teeth": 12, "radius": 0.3 },
+    "mist": { "type": "part.warpMist", "scale": 3, "radius": 0.28 },
+    "cracks": { "type": "part.crackImpact", "length": 0.3, "branches": 6 },
+    "sparkle": { "type": "part.sparkleField", "density": 5, "radius": 0.3 },
+    "plexus": { "type": "part.plexusSparks", "linkDist": 0.2, "seed": 5 },
+    "flow": { "type": "part.curlFlow", "in": "core", "scale": 3, "strength": 0.03 },
+    "cel": { "type": "part.celShade", "in": "flow", "steps": 4, "outlinePx": 1 },
+    "ink": { "type": "part.comicInk", "in": "cel", "radiusPx": 2, "outlinePx": 1 },
+    "relight": { "type": "part.relightRim", "in": "ink", "intensity": 1.3, "specular": 0.5 },
+    "irid": { "type": "part.iridescentRim", "in": "relight", "strength": 0.65, "thickness": 1.8 },
+    "rim": { "type": "part.silhouetteRim", "in": "irid", "glowPx": 4 },
+    "sdf": { "type": "part.sdfAura", "in": "rim", "reachPx": 10, "levels": 2 },
     "ring": { "type": "part.shockRing" },
-    "mix": { "type": "composite.layers", "in1": "ring", "in2": "rim", "mode": "add" },
-    "finish": { "type": "part.bloomFinish", "in": "mix" },
+    "crt": { "type": "part.crtHologram", "in": "ring", "scanlines": 0.35, "chromatic": 1.2 },
+    "mixA": { "type": "composite.layers", "in1": "mist", "in2": "cracks", "in3": "gear", "in4": "crt", "mode": "add" },
+    "mixB": { "type": "composite.layers", "in1": "mixA", "in2": "sdf", "in3": "sparkle", "in4": "plexus", "mode": "add" },
+    "pix": { "type": "part.pixelCleanFinish", "in": "mixB", "pixelPx": 2, "outlineDarken": 0.55 },
+    "bokeh": { "type": "part.bokehSparkle", "in": "pix", "radiusPx": 5, "boost": 1.3 },
+    "rays": { "type": "part.godRayBacklight", "in": "bokeh", "weight": 0.65, "density": 0.45 },
+    "flare": { "type": "part.lensFlareFinish", "in": "rays", "intensity": 0.5, "streakLength": 0.2 },
+    "finish": { "type": "part.bloomFinish", "in": "flare" },
     "out": { "type": "output.spritesheet", "in": "finish" }
   }
 }

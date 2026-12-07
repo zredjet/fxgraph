@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "description": "スプライト・ドット絵色トレス＆煌めき仕上げ。filter.pixelClean で半透明フリンジを整理し隣接色を暗くした 1px 色トレス輪郭を付け、ドット化された閃光を表面に添える",
+  "canvas": { "size": [28, 28], "frames": 8, "fps": 12, "loop": true },
+  "params": {
+    "outlineDarken": { "type": "number", "value": 0.62, "min": 0.25, "max": 0.85, "label": "色トレス暗さ" },
+    "glintColor": { "type": "color", "value": "#fff6b8", "label": "閃光の色" }
+  },
+  "nodes": {
+    "sprite": { "type": "image.load", "path": "assets/slime.png", "fit": "none" },
+    "cleaned": {
+      "type": "filter.pixelClean",
+      "in": "sprite",
+      "alphaCut": 0.45,
+      "outlineMode": "4way",
+      "outlineStyle": "selective",
+      "outlineDarken": "$outlineDarken",
+      "removeOrphans": true
+    },
+    "glint": {
+      "type": "pattern.sparkle",
+      "density": 3,
+      "starSize": 0.52,
+      "points": 4,
+      "sharpness": 2.6,
+      "layers": 1,
+      "twinkle": 0.95,
+      "phase": "t",
+      "seed": 4
+    },
+    "glintClip": { "type": "composite.mask", "in": "glint", "mask": "sprite" },
+    "glintCol": { "type": "color.fill", "in": "glintClip", "color": "$glintColor" },
+    "glintClean": {
+      "type": "filter.pixelClean",
+      "in": "glintCol",
+      "alphaCut": 0.42,
+      "outlineMode": "none",
+      "removeOrphans": false
+    },
+    "merged": { "type": "composite.layers", "in1": "cleaned", "in2": "glintClean", "mode": "normal" },
+    "out": { "type": "output.spritesheet", "in": "merged" }
+  }
+}

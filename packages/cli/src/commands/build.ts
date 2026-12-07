@@ -16,8 +16,9 @@ import {
   type JsonObject,
   type JsonValue,
   type ResolvedValue,
+  type SheetPacker,
 } from "@fxgraph/core";
-import { RenderSession } from "../browser";
+import { RenderSession, parseJobsOption, runParallel } from "../browser";
 import { evaluateBudget, hasBudget, parseBudgetObject, type BudgetSpec, type BudgetSubject } from "../budget";
 import { clearRenderCache, computeRenderCacheKey, readRenderCache, writeRenderCache, type CachedFrames } from "../cache";
 import { defaultCodegenFileName, generateCatalogCode, parseCodegen, type CodegenTarget } from "../codegen";
@@ -29,10 +30,10 @@ import { ImageStore } from "../images";
 import type { Override } from "../overrides";
 import { frameStats, loopSeam, renderWarnings } from "../stats";
 import type { VariantSpec } from "../variants";
-import { parsePackFormat, writePackedAtlases, type RawPackEntry } from "./pack";
+import { parsePackFormat, parsePackerOption, writePackedAtlases, type RawPackEntry } from "./pack";
 import { applyOverrides, buildSheet, expandPaths, extractGraphVariants, graphName, type BuiltSheetResult } from "./render";
 
-const USAGE = "`fxgraph build [fxgraph.config.json] [--target <名前>]... [--no-cache] [--clean-cache] [--strict] [--watch]` の形で実行する。";
+const USAGE = "`fxgraph build [fxgraph.config.json] [--target <名前>]... [--jobs <n>] [--no-cache] [--clean-cache] [--strict] [--watch]` の形で実行する。";
 
 interface BuildTargetConfig {
   name: string;
@@ -47,9 +48,14 @@ interface BuildTargetConfig {
   maxSize: number;
   padding: number;
   margin: number;
+  extrude: number;
+  packer: SheetPacker;
   powerOfTwo: boolean;
   scale: number;
   scales: number[];
+  quantize?: number;
+  hitboxes: boolean;
+  hitboxThreshold: number;
   allVariants: boolean;
   variants: VariantSpec[];
   manifest?: string;
@@ -61,6 +67,7 @@ interface BuildConfig {
   configPath: string;
   baseDir: string;
   cacheDir: string;
+  jobs: number;
   budget?: BudgetSpec;
   targets: BuildTargetConfig[];
 }
@@ -129,6 +136,8 @@ function parseConfigFile(configPath: string): BuildConfig {
         : MAX_SHEET_SIZE;
     const padding = typeof raw.padding === "number" && Number.isInteger(raw.padding) && raw.padding >= 0 ? raw.padding : 1;
     const margin = typeof raw.margin === "number" && Number.isInteger(raw.margin) && raw.margin >= 0 ? raw.margin : 0;
+    const extrude = typeof raw.extrude === "number" && Number.isInteger(raw.extrude) && raw.extrude >= 0 && raw.extrude <= 8 ? raw.extrude : 0;
+    const packer = parsePackerOption(typeof raw.packer === "string" ? raw.packer : undefined);
     const scale = typeof raw.scale === "number" && Number.isInteger(raw.scale) && raw.scale >= 1 && raw.scale <= 16 ? raw.scale : 1;
     let scales: number[] = [scale];
     if (raw.scales !== undefined) {
@@ -151,6 +160,16 @@ function parseConfigFile(configPath: string): BuildConfig {
       }
     }
 
+    const quantize =
+      typeof raw.quantize === "number" && Number.isInteger(raw.quantize) && raw.quantize >= 16 && raw.quantize <= 256
+        ? raw.quantize
+        : undefined;
+    const hitboxes = raw.hitboxes === true;
+    const hitboxThreshold =
+      typeof raw.hitboxThreshold === "number" && Number.isFinite(raw.hitboxThreshold) && raw.hitboxThreshold >= 0 && raw.hitboxThreshold <= 1
+        ? raw.hitboxThreshold
+        : 0.2;
+
     targets.push({
       name,
       kind,
@@ -164,9 +183,14 @@ function parseConfigFile(configPath: string): BuildConfig {
       maxSize,
       padding,
       margin,
+      extrude,
+      packer,
       powerOfTwo: raw.pot === true,
       scale,
       scales,
+      ...(quantize !== undefined ? { quantize } : {}),
+      hitboxes,
+      hitboxThreshold,
       allVariants: raw.allVariants === true,
       variants,
       ...(typeof raw.manifest === "string" ? { manifest: resolveFrom(baseDir, raw.manifest) } : {}),
@@ -182,7 +206,8 @@ function parseConfigFile(configPath: string): BuildConfig {
     }
     budget = parseBudgetObject(root.budget, `${configPath}:budget`);
   }
-  return { configPath: abs, baseDir, cacheDir, ...(budget ? { budget } : {}), targets };
+  const jobs = typeof root.jobs === "number" && Number.isInteger(root.jobs) && root.jobs >= 1 && root.jobs <= 8 ? root.jobs : 1;
+  return { configPath: abs, baseDir, cacheDir, jobs, ...(budget ? { budget } : {}), targets };
 }
 
 interface BuildJob {
@@ -254,7 +279,7 @@ function prepareTargetJobs(target: BuildTargetConfig): { jobs: BuildJob[]; faile
 async function runBuildOnce(
   config: BuildConfig,
   selectedNames: readonly string[],
-  options: { useCache: boolean; strict: boolean },
+  options: { useCache: boolean; strict: boolean; jobs: number },
 ): Promise<{ code: number; watchedFiles: string[] }> {
   const started = performance.now();
   const targets = selectedNames.length > 0 ? config.targets.filter((t) => selectedNames.includes(t.name)) : config.targets;
@@ -299,41 +324,58 @@ async function runBuildOnce(
         continue;
       }
 
-      const renderedJobs: { job: BuildJob; frames: CachedFrames; avgCoverage: number }[] = [];
-      for (const job of jobs) {
+      const cachedByIndex = new Map<number, CachedFrames>();
+      const uncached: { index: number; job: BuildJob; cacheKey: string; encodedImages: ReturnType<ImageStore["encoded"]> }[] = [];
+      for (let i = 0; i < jobs.length; i++) {
+        const job = jobs[i]!;
         watchedSet.add(resolve(job.file));
         for (const imgPath of job.images.files()) watchedSet.add(imgPath);
-
         const encodedImages = job.images.encoded();
         const cacheKey = computeRenderCacheKey(job.json, encodedImages);
-        let frames = options.useCache ? readRenderCache(config.cacheDir, cacheKey) : null;
-        if (frames) {
+        const hit = options.useCache ? readRenderCache(config.cacheDir, cacheKey) : null;
+        if (hit) {
           cacheHits++;
+          cachedByIndex.set(i, hit);
         } else {
-          const s = await ensureSession();
-          const opened = await s.open(job.json, { images: encodedImages });
-          const { width, height, frames: frameCount } = job.graph.canvas;
+          uncached.push({ index: i, job, cacheKey, encodedImages });
+        }
+      }
+
+      if (uncached.length > 0) {
+        const s = await ensureSession();
+        const freshList = await runParallel(s, uncached, options.jobs, async (worker, item) => {
+          const opened = await worker.open(item.job.json, { images: item.encodedImages });
+          const { width, height, frames: frameCount } = item.job.graph.canvas;
           const front: Uint8Array[] = [];
           const back: Uint8Array[] | null = opened.hasBack ? [] : null;
           const normal: Uint8Array[] | null = opened.hasNormal ? [] : null;
           for (let f = 0; f < frameCount; f++) {
             if (back !== null || normal !== null) {
-              const layers = await s.renderLayers(f);
+              const layers = await worker.renderLayers(f);
               front.push(layers.front);
               if (back !== null) back.push(layers.back!);
               if (normal !== null) normal.push(layers.normal!);
             } else {
-              front.push(await s.renderFrame(f));
+              front.push(await worker.renderFrame(f));
             }
           }
-          frames = { width, height, front, back, normal };
-          if (options.useCache) writeRenderCache(config.cacheDir, cacheKey, frames);
+          const frames: CachedFrames = { width, height, front, back, normal };
+          if (options.useCache) writeRenderCache(config.cacheDir, item.cacheKey, frames);
+          return { index: item.index, frames };
+        });
+        for (const { index, frames } of freshList) {
+          cachedByIndex.set(index, frames);
           renderedCount++;
         }
+      }
 
+      const renderedJobs: { job: BuildJob; frames: CachedFrames; avgCoverage: number }[] = [];
+      for (let i = 0; i < jobs.length; i++) {
+        const job = jobs[i]!;
+        const frames = cachedByIndex.get(i)!;
         const { width, height, loop } = job.graph.canvas;
-        const combined = frames.back ? frames.front.map((f, i) => compositeOver(frames.back![i]!, f)) : frames.front;
-        const stats = combined.map((frame, i) => frameStats(i, frame, width, height));
+        const combined = frames.back ? frames.front.map((f, idx) => compositeOver(frames.back![idx]!, f)) : frames.front;
+        const stats = combined.map((frame, idx) => frameStats(idx, frame, width, height));
         const avgCoverage = stats.length > 0 ? stats.reduce((sum, st) => sum + st.coverage, 0) / stats.length : 0;
         const seam = loop ? loopSeam(combined) : null;
         const warns = renderWarnings(stats, loop, seam);
@@ -416,8 +458,12 @@ async function runBuildOnce(
             maxSize: target.maxSize,
             padding: target.padding,
             margin: target.margin,
+            extrude: target.extrude,
+            packer: target.packer,
             powerOfTwo: target.powerOfTwo,
             scale: s,
+            ...(target.quantize !== undefined ? { quantize: target.quantize } : {}),
+            ...(target.hitboxes ? { hitboxes: true, hitboxThreshold: target.hitboxThreshold } : {}),
             ...(multiScale ? {} : target.manifest ? { manifest: target.manifest } : {}),
             codegen: multiScale ? null : target.codegen,
             ...(multiScale ? {} : target.codegenOut ? { codegenOut: target.codegenOut } : {}),
@@ -480,6 +526,8 @@ async function runBuildOnce(
               ...baseParams,
               ...(target.trim ? { trim: true } : {}),
               ...(target.dedupe ? { dedupe: true } : {}),
+              ...(target.extrude > 0 ? { extrudePx: target.extrude } : {}),
+              ...(target.packer === "maxrects" ? { packer: 1 } : {}),
               ...(target.powerOfTwo ? { powerOfTwo: true } : {}),
               ...(s > 1 || multiScale ? { scale: s } : {}),
             };
@@ -489,6 +537,10 @@ async function runBuildOnce(
               if (!wantWebp) return built.sheet;
               const sess = await ensureSession();
               return { ...built.sheet, webp: await sess.encodeWebp(built.rgba, built.sheet.width, built.sheet.height) };
+            };
+            const sheetExtra = {
+              ...(target.quantize !== undefined ? { quantize: target.quantize } : {}),
+              ...(target.hitboxes ? { hitboxes: true, hitboxThreshold: target.hitboxThreshold } : {}),
             };
             const sheetsToExport: { sheet: ExportSheet; layer?: "front" | "back" }[] = [];
             if (frames.back) {
@@ -503,6 +555,7 @@ async function runBuildOnce(
                       events: job.graph.events,
                       clips: job.graph.clips,
                       name: `${job.name}-front${suffix}`,
+                      ...sheetExtra,
                     }),
                   ),
                   layer: "front",
@@ -516,6 +569,7 @@ async function runBuildOnce(
                       events: job.graph.events,
                       clips: job.graph.clips,
                       name: `${job.name}-back${suffix}`,
+                      ...sheetExtra,
                     }),
                   ),
                   layer: "back",
@@ -532,6 +586,7 @@ async function runBuildOnce(
                     events: job.graph.events,
                     clips: job.graph.clips,
                     name: `${job.name}${suffix}`,
+                    ...sheetExtra,
                   }),
                 ),
               });
@@ -607,6 +662,7 @@ export async function runBuild(args: string[]): Promise<number> {
     args,
     options: {
       target: { type: "string", multiple: true },
+      jobs: { type: "string" },
       "no-cache": { type: "boolean" },
       "clean-cache": { type: "boolean" },
       strict: { type: "boolean" },
@@ -625,11 +681,13 @@ export async function runBuild(args: string[]): Promise<number> {
   const watch = values.watch === true;
 
   let config = parseConfigFile(configPath);
+  const cliJobs = values.jobs !== undefined ? parseJobsOption(values.jobs) : undefined;
+  const effectiveJobs = cliJobs ?? config.jobs;
   if (values["clean-cache"] === true) {
     clearRenderCache(config.cacheDir);
   }
 
-  const first = await runBuildOnce(config, selectedTargets, { useCache, strict });
+  const first = await runBuildOnce(config, selectedTargets, { useCache, strict, jobs: effectiveJobs });
   if (!watch) return first.code;
 
   let stopping = false;
@@ -650,7 +708,7 @@ export async function runBuild(args: string[]): Promise<number> {
     if (current === lastSnapshot) continue;
     try {
       config = parseConfigFile(configPath);
-      const next = await runBuildOnce(config, selectedTargets, { useCache, strict });
+      const next = await runBuildOnce(config, selectedTargets, { useCache, strict, jobs: cliJobs ?? config.jobs });
       watched = next.watchedFiles;
       lastSnapshot = watched.map((f) => `${f}=${fileStamp(f)}`).join("\n");
     } catch (error) {

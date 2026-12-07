@@ -28,6 +28,7 @@ import { Badge, Button, Icon, TextField } from "../aizome/components";
 import { compiledId, editScope, issueInner, issueNode, issuePart, relatedNodeIds, scopeModel, type FlowHighlight, type GroupView, type NodeView, type PartView } from "../model/graph";
 import { categoryLabel, shortSummary } from "../model/labels";
 import {
+  addNodeConnectedOp,
   addNodeOp,
   cleanGraphOp,
   clearLayoutOp,
@@ -43,11 +44,20 @@ import {
   removeOp,
   removePartOp,
   renameNodeOp,
+  replaceNodeTypeOp,
   setGroupOp,
   spliceExistingNodeOnEdgeOp,
   toggleDisableOp,
 } from "../model/ops";
-import { alignNodePositions, findDroppedEdgeTarget, type AlignBox, type AlignMode, type GraphEdgeRef } from "../model/palette";
+import {
+  alignNodePositions,
+  findDroppedEdgeTarget,
+  findParamConsumerNodes,
+  traceUpstreamChain,
+  type AlignBox,
+  type AlignMode,
+  type GraphEdgeRef,
+} from "../model/palette";
 import { PART_PREFIX, registryFor } from "../model/parts";
 import {
   AnchorOverlay,
@@ -168,10 +178,18 @@ interface GraphContextValue {
   editable: boolean;
   /** ノードの無効化（バイパス）を切り替える。 */
   onToggleDisable: (id: string, nextDisabled: boolean) => void;
+  /** プレビューを固定表示しているノード ID（null で未固定・Wave 16）。 */
+  pinnedNode: string | null;
+  /** プレビュー固定を切り替える（Wave 16）。 */
+  onTogglePin: (id: string) => void;
   /** プロファイラ表示 ON 時の各コンパイル済みノードの描画時間。 */
   profiles: Readonly<Record<string, NodeProfile>> | null;
   /** ヒートマップ正規化用の最大描画時間（ms）。 */
   maxProfileMs: number;
+  /** $param 影響ハイライト中の対象ノード集合。 */
+  paramHits: ReadonlySet<string>;
+  /** $param 影響ハイライトが有効か。 */
+  hasParamHighlight: boolean;
 }
 
 const GraphContext = createContext<GraphContextValue | null>(null);
@@ -211,24 +229,29 @@ function GraphBody(): ReactNode {
   );
 }
 
-/** 押したときに出すメニューの中身。menu: 操作の一覧、rename: 名前を変える、make: 部品にする、group: グループにまとめる。 */
-type MenuMode = "menu" | "rename" | "make" | "group";
+/** 押したときに出すメニューの中身。menu: 操作の一覧、rename: 名前を変える、replace: 別種別へ差し替え、make: 部品にする、group: グループにまとめる。 */
+type MenuMode = "menu" | "rename" | "replace" | "make" | "group";
 
 function GraphStage({ selection }: { selection: readonly string[] }): ReactNode {
   const { ui, engine } = useEditor();
-  const { frame, showMinimap, showProfiler } = useUi();
+  const { frame, showMinimap, showProfiler, pipelineStrip, pinnedNode } = useUi();
   const doc = useDoc();
   const { model, editable, edit } = useSession();
   const flow = useReactFlow<CardNode>();
   const version = usePreviewVersion();
   const stage = useRef<HTMLDivElement>(null);
   const [connecting, setConnecting] = useState<string | null>(null);
+  const connectFromRef = useRef<string | null>(null);
+  const didConnectRef = useRef(false);
+  const [highlightParam, setHighlightParam] = useState<string | null>(null);
   /** ノードのメニュー。ids が 2 つ以上なら、まとめて選んだノードのメニュー。 */
   const [menu, setMenu] = useState<{ ids: string[]; x: number; y: number; mode: MenuMode } | null>(null);
   /** 線のメニュー。mode が "insert" なら、間に挟むノードの種類を選ぶ一覧を出す。 */
   const [edgeMenu, setEdgeMenu] = useState<{ source: string; target: string; input: string; x: number; y: number; mode: "menu" | "insert" } | null>(null);
   /** 空白キャンバス右クリックメニュー（貼り付け用）。 */
   const [paneMenu, setPaneMenu] = useState<{ x: number; y: number } | null>(null);
+  /** エッジ空白ドロップ時のクイックノード追加メニュー（Wave 16）。 */
+  const [dropAdd, setDropAdd] = useState<{ source: string; x: number; y: number; flowX: number; flowY: number } | null>(null);
   /** クイックノード検索ジャンプモーダル（Ctrl/Cmd+K）。 */
   const [searchOpen, setSearchOpen] = useState(false);
   /** 部品の中を見ているなら、その場所（SPEC 14.5）。編集の操作は、scope の場所を書き換える。 */
@@ -570,6 +593,26 @@ function GraphStage({ selection }: { selection: readonly string[] }): ReactNode 
     for (const p of Object.values(profiles)) if (p.ms > max) max = p.ms;
     return max;
   }, [profiles]);
+  const activeHighlightParam = useMemo(
+    () => (highlightParam && model.params.some((p) => p.name === highlightParam) ? highlightParam : null),
+    [highlightParam, model.params],
+  );
+  const paramHits = useMemo(
+    () => (activeHighlightParam ? findParamConsumerNodes(model, activeHighlightParam) : new Set<string>()),
+    [model, activeHighlightParam],
+  );
+  const pipelineChain = useMemo(
+    () => (pipelineStrip ? traceUpstreamChain(model, selection.length === 1 ? selection[0]! : null) : []),
+    [pipelineStrip, model, selection],
+  );
+
+  const onTogglePin = useCallback(
+    (id: string): void => {
+      ui.set({ pinnedNode: ui.getState().pinnedNode === id ? null : id });
+    },
+    [ui],
+  );
+
   const context = useMemo<GraphContextValue>(
     () => ({
       thumbnails,
@@ -585,10 +628,34 @@ function GraphStage({ selection }: { selection: readonly string[] }): ReactNode 
       targets,
       editable,
       onToggleDisable,
+      pinnedNode,
+      onTogglePin,
       profiles,
       maxProfileMs,
+      paramHits,
+      hasParamHighlight: activeHighlightParam !== null,
     }),
-    [thumbnails, outputs, openedPart?.out, partLabels, changed, failed, active, flowHighlight, picked.size, connecting, targets, editable, onToggleDisable, profiles, maxProfileMs],
+    [
+      thumbnails,
+      outputs,
+      openedPart?.out,
+      partLabels,
+      changed,
+      failed,
+      active,
+      flowHighlight,
+      picked.size,
+      connecting,
+      targets,
+      editable,
+      onToggleDisable,
+      pinnedNode,
+      onTogglePin,
+      profiles,
+      maxProfileMs,
+      paramHits,
+      activeHighlightParam,
+    ],
   );
 
   /** ドラッグを始めたときの位置を覚える。 */
@@ -668,6 +735,36 @@ function GraphStage({ selection }: { selection: readonly string[] }): ReactNode 
   return (
     <section className="fx-stage" aria-label="グラフ">
       <Toolbar count={model.nodes.filter((node) => node.kind === "node").length} onFit={fit} onSearch={() => setSearchOpen(true)} />
+      {inside === null && model.params.length > 0 && (
+        <div className="fx-param-strip" data-testid="graph-param-bar" role="region" aria-label="パラメータ参照ノードのハイライト">
+          <span className="fx-param-strip__label">$params</span>
+          <div className="fx-param-strip__list">
+            {model.params.map((prm) => {
+              const activeChip = activeHighlightParam === prm.name;
+              const hitCount = activeChip ? paramHits.size : findParamConsumerNodes(model, prm.name).size;
+              return (
+                <button
+                  key={prm.name}
+                  type="button"
+                  className={`fx-tl__pill${activeChip ? " fx-tl__pill--active" : ""}`}
+                  data-testid={`param-highlight-${prm.name}`}
+                  aria-pressed={activeChip}
+                  title={`$${prm.name}（${prm.label}）を参照しているノード ${hitCount} 個を強調表示`}
+                  onClick={() => setHighlightParam((cur) => (cur === prm.name ? null : prm.name))}
+                >
+                  <span className="fx-mono">${prm.name}</span>
+                  <span className="fx-param-strip__count">{hitCount}</span>
+                </button>
+              );
+            })}
+          </div>
+          {activeHighlightParam && (
+            <button type="button" className="fx-tl__pill" onClick={() => setHighlightParam(null)}>
+              解除
+            </button>
+          )}
+        </div>
+      )}
       {selectedBoxes.length >= 2 && (
         <div className="fx-align-bar" data-testid="graph-align-bar" role="toolbar" aria-label="選択ノードの整列">
           <span className="fx-align-bar__label">{selectedBoxes.length} ノード選択中</span>
@@ -737,10 +834,31 @@ function GraphStage({ selection }: { selection: readonly string[] }): ReactNode 
             // まとめて選んだノードを囲む枠をつかんで、動かしたとき。
             onSelectionDragStart={(_event, dragged) => rememberStart(dragged)}
             onSelectionDragStop={(_event, dragged) => writeMoved(dragged)}
-            onConnectStart={(_event, params) => setConnecting(params.handleType === "source" ? params.nodeId : null)}
-            onConnectEnd={() => setConnecting(null)}
+            onConnectStart={(_event, params) => {
+              const src = params.handleType === "source" ? params.nodeId : null;
+              connectFromRef.current = src;
+              didConnectRef.current = false;
+              setConnecting(src);
+            }}
+            onConnectEnd={(event) => {
+              const src = connectFromRef.current;
+              const connected = didConnectRef.current;
+              connectFromRef.current = null;
+              setConnecting(null);
+              if (!editable || !src || connected) return;
+              const el = event.target as HTMLElement | null;
+              if (!el || !el.closest(".react-flow__pane") || el.closest(".react-flow__node")) return;
+              const pt = "changedTouches" in event && event.changedTouches[0] ? event.changedTouches[0] : (event as MouseEvent);
+              if (typeof pt.clientX !== "number" || typeof pt.clientY !== "number") return;
+              const flowPos = flow.screenToFlowPosition({ x: pt.clientX, y: pt.clientY });
+              setMenu(null);
+              setEdgeMenu(null);
+              setPaneMenu(null);
+              setDropAdd({ source: src, x: pt.clientX, y: pt.clientY, flowX: Math.round(flowPos.x), flowY: Math.round(flowPos.y) });
+            }}
             isValidConnection={(connection) => connection.targetHandle != null && canConnect(connection.source, connection.target, connection.targetHandle)}
             onConnect={(connection) => {
+              didConnectRef.current = true;
               if (connection.targetHandle != null) edit(connectOp(connection.target, connection.targetHandle, connection.source, scope));
             }}
             onDelete={({ nodes: removedNodes, edges: removedEdges }) => {
@@ -827,7 +945,66 @@ function GraphStage({ selection }: { selection: readonly string[] }): ReactNode 
         </GraphContext.Provider>
         <MiniPreview selection={selection} />
       </div>
+      {pipelineStrip && pipelineChain.length > 0 && (
+        <div className="fx-pipe-strip" data-testid="pipeline-strip" role="region" aria-label="パイプライン工程帯">
+          <div className="fx-pipe-strip__head">
+            <span className="fx-pipe-strip__title">工程帯（上流 → 下流・{pipelineChain.length} 段階）</span>
+            <span className="fx-caption">クリックで該当ノードへ選択移動</span>
+            <span className="fx-grow" />
+            <button type="button" className="fx-tl__pill" onClick={() => ui.set({ pipelineStrip: false })}>
+              閉じる
+            </button>
+          </div>
+          <div className="fx-pipe-strip__items">
+            {pipelineChain.map((stageId, idx) => {
+              const nodeView = model.nodes.find((n) => n.id === stageId);
+              const thumbKey = outputs.get(stageId);
+              const isPicked = picked.has(stageId);
+              return (
+                <div key={stageId} className="fx-pipe-strip__step">
+                  {idx > 0 && (
+                    <span className="fx-pipe-strip__arrow" aria-hidden="true">
+                      →
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    className={`fx-pipe-strip__card${isPicked ? " fx-pipe-strip__card--active" : ""}`}
+                    data-testid={`pipeline-stage-${stageId}`}
+                    onClick={() => ui.set({ selection: [stageId] })}
+                  >
+                    <div className="fx-pipe-strip__thumb">
+                      <ImageCanvas image={thumbKey !== undefined ? thumbnails.get(thumbKey) : undefined} />
+                    </div>
+                    <span className="fx-pipe-strip__id fx-mono">{stageId}</span>
+                    {nodeView && <span className="fx-pipe-strip__type">{nodeView.type}</span>}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
       {searchOpen && <NodeSearchModal nodes={model.nodes} onJump={jumpToNode} onClose={() => setSearchOpen(false)} />}
+      {dropAdd && (
+        <Layer point={dropAdd} onClose={() => setDropAdd(null)}>
+          <DropAddMenu
+            sourceId={dropAdd.source}
+            inPart={inside !== null}
+            onPick={(type, inputName) => {
+              let created: string | null = null;
+              const err = edit(
+                addNodeConnectedOp(type, dropAdd.source, inputName, [dropAdd.flowX, dropAdd.flowY], scope, (newId) => {
+                  created = newId;
+                }),
+              );
+              if (err === null && created !== null) ui.set({ selection: [created] });
+              setDropAdd(null);
+            }}
+            onClose={() => setDropAdd(null)}
+          />
+        </Layer>
+      )}
       {menu && menuId !== undefined && (
         <Layer point={menu} onClose={() => setMenu(null)}>
           {menu.mode === "make" ? (
@@ -902,6 +1079,18 @@ function GraphStage({ selection }: { selection: readonly string[] }): ReactNode 
                 選んだ {menuIds.length} 個を削除する
               </button>
             </div>
+          ) : menu.mode === "replace" ? (
+            <ReplaceNodeMenu
+              nodeId={menuId}
+              currentType={model.nodes.find((n) => n.id === menuId)?.type ?? ""}
+              onPick={(targetType) => {
+                if (edit(replaceNodeTypeOp(menuId, targetType, scope)) === null) {
+                  ui.set({ selection: [menuId] });
+                }
+                setMenu(null);
+              }}
+              onClose={() => setMenu(null)}
+            />
           ) : menu.mode === "rename" ? (
             <RenameForm
               id={menuId}
@@ -934,6 +1123,17 @@ function GraphStage({ selection }: { selection: readonly string[] }): ReactNode 
               <button type="button" className="fx-menu__item" role="menuitem" onClick={() => setMenu({ ...menu, mode: "rename" })}>
                 名前を変える
               </button>
+              {!menuHasOutput && !menuPart && (
+                <button
+                  type="button"
+                  className="fx-menu__item"
+                  role="menuitem"
+                  data-testid="menu-replace-node"
+                  onClick={() => setMenu({ ...menu, mode: "replace" })}
+                >
+                  別のノードに差し替え
+                </button>
+              )}
               {!menuHasOutput && (
                 <>
                   <button
@@ -1088,6 +1288,8 @@ const Card = memo(function Card({ id, data }: NodeProps<CardNode>): ReactNode {
   const inputs = context.connecting === null ? resting : shownInputs(view, true).filter((input) => resting.includes(input) || context.targets.has(`${id}/${input}`));
   const error = context.failed.has(id);
   const thumbnail = context.outputs.get(id);
+  const paramHit = context.hasParamHighlight && context.paramHits.has(id);
+  const paramDim = context.hasParamHighlight && !paramHit;
   const flowRole = !context.hasSelection
     ? undefined
     : context.flow.upstream.has(id)
@@ -1097,7 +1299,13 @@ const Card = memo(function Card({ id, data }: NodeProps<CardNode>): ReactNode {
         : context.flow.related.has(id)
           ? "selected"
           : "dimmed";
-  const flowClass = flowRole === "dimmed" ? " fx-node--dimmed" : flowRole === "upstream" || flowRole === "downstream" ? " fx-node--flow" : "";
+  const flowClass = paramHit
+    ? " fx-node--param-hit"
+    : paramDim || flowRole === "dimmed"
+      ? " fx-node--dimmed"
+      : flowRole === "upstream" || flowRole === "downstream"
+        ? " fx-node--flow"
+        : "";
   if (view.kind === "input") {
     // 部品の入力（SPEC 14.5）。名前、「入力」、出力の口だけ。絵は、絵を出す所で、つないである絵。
     return (
@@ -1127,25 +1335,44 @@ const Card = memo(function Card({ id, data }: NodeProps<CardNode>): ReactNode {
       {...(view.part !== null ? { "data-part": view.part } : {})}
       {...(view.disabled ? { "data-disabled": "true" } : {})}
       {...(flowRole ? { "data-flow": flowRole } : {})}
+      {...(paramHit ? { "data-param-hit": "true" } : {})}
     >
       <div className="fx-node__head">
         <div className="fx-node__title-row">
           <span className="fx-node__id">{id}</span>
-          {!view.isOutput && context.editable && (
-            <button
-              type="button"
-              className={`nodrag nopan fx-node__mute${view.disabled ? " fx-node__mute--on" : ""}`}
-              data-testid={`mute-btn-${id}`}
-              aria-label={view.disabled ? `${id} を有効化` : `${id} を無効化`}
-              aria-pressed={view.disabled}
-              title={view.disabled ? "有効化（M）" : "無効化 / バイパス（M）"}
-              onClick={(event) => {
-                event.stopPropagation();
-                context.onToggleDisable(id, !view.disabled);
-              }}
-            >
-              {view.disabled ? "無効" : "M"}
-            </button>
+          {!view.isOutput && (
+            <span className="fx-node__head-btns">
+              <button
+                type="button"
+                className={`nodrag nopan fx-node__pin${context.pinnedNode === id ? " fx-node__pin--on" : ""}`}
+                data-testid={`node-pin-${id}`}
+                aria-label={context.pinnedNode === id ? `${id} のプレビュー固定を解除` : `${id} をプレビューに固定`}
+                aria-pressed={context.pinnedNode === id}
+                title={context.pinnedNode === id ? "プレビュー固定を解除" : "このノードの出力を小プレビューに固定"}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  context.onTogglePin(id);
+                }}
+              >
+                {context.pinnedNode === id ? "固定" : "P"}
+              </button>
+              {context.editable && (
+                <button
+                  type="button"
+                  className={`nodrag nopan fx-node__mute${view.disabled ? " fx-node__mute--on" : ""}`}
+                  data-testid={`mute-btn-${id}`}
+                  aria-label={view.disabled ? `${id} を有効化` : `${id} を無効化`}
+                  aria-pressed={view.disabled}
+                  title={view.disabled ? "有効化（M）" : "無効化 / バイパス（M）"}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    context.onToggleDisable(id, !view.disabled);
+                  }}
+                >
+                  {view.disabled ? "無効" : "M"}
+                </button>
+              )}
+            </span>
           )}
         </div>
         {view.part !== null ? (
@@ -1481,7 +1708,7 @@ function MakeGroupForm({ ids, onClose }: { ids: readonly string[]; onClose: () =
 
 function Toolbar({ count, onFit, onSearch }: { count: number; onFit: () => void; onSearch: () => void }): ReactNode {
   const { ui } = useEditor();
-  const { showMinimap, showProfiler } = useUi();
+  const { showMinimap, showProfiler, pipelineStrip } = useUi();
   const doc = useDoc();
   const { model, editable, edit } = useSession();
   const flow = useReactFlow();
@@ -1551,6 +1778,17 @@ function Toolbar({ count, onFit, onSearch }: { count: number; onFit: () => void;
         onClick={() => ui.set({ showProfiler: !showProfiler })}
       >
         負荷
+      </Button>
+      <Button
+        variant={pipelineStrip ? "secondary" : "ghost"}
+        size="sm"
+        className={pipelineStrip ? "fx-ref-active" : undefined}
+        aria-pressed={pipelineStrip}
+        data-testid="graph-pipeline-toggle"
+        title="選択ノードまでの上流パイプライン各段サムネイルを横並び比較"
+        onClick={() => ui.set({ pipelineStrip: !pipelineStrip })}
+      >
+        工程帯
       </Button>
       <Button
         variant="ghost"
@@ -1972,21 +2210,29 @@ const MINI_SIZE = 192;
 function MiniPreview({ selection }: { selection: readonly string[] }): ReactNode {
   const { ui, engine } = useEditor();
   const doc = useDoc();
-  const { frame, layerView, soloPreview, compareBefore, gizmos } = useUi();
+  const { frame, layerView, soloPreview, pinnedNode, compareBefore, gizmos } = useUi();
   const { model } = useSession();
   usePreviewVersion();
   const info = engine.info;
+  const resolveNodeCompiled = (view: NodeView | undefined): string | null =>
+    view
+      ? !model.scope && view.part !== null
+        ? (model.compiled?.instances[view.id]?.out ?? null)
+        : compiledId(model, view.id)
+      : null;
+  // ピン留め中のノードがあれば選択に関わらずそのノードの出力を固定表示する（Wave 16）。
+  const pinnedView = pinnedNode !== null ? model.nodes.find((node) => node.id === pinnedNode && node.kind === "node" && !node.isOutput) : undefined;
+  const pinnedCompiledId = resolveNodeCompiled(pinnedView);
+  const pinnedActive = pinnedView !== undefined && pinnedCompiledId !== null;
   // 選択ノードのソロプレビュー。出力ノード以外を 1 つ選んでいるときに、そのノードだけの出力をフル解像度で確認できる。
   const soloView = selection.length === 1 ? model.nodes.find((node) => node.id === selection[0] && node.kind === "node" && !node.isOutput) : undefined;
-  const soloCompiledId = soloView
-    ? !model.scope && soloView.part !== null
-      ? (model.compiled?.instances[soloView.id]?.out ?? null)
-      : compiledId(model, soloView.id)
-    : null;
-  const soloActive = soloPreview && soloCompiledId !== null;
+  const soloCompiledId = resolveNodeCompiled(soloView);
+  const soloActive = pinnedActive || (soloPreview && soloCompiledId !== null);
+  const shownSoloView = pinnedActive ? pinnedView : soloView;
+  const shownSoloCompiledId = pinnedActive ? pinnedCompiledId : soloCompiledId;
   const image = useFrameImage(frame);
   const backImage = useBackFrameImage(frame);
-  const soloImage = useNodeFrameImage(soloActive ? soloCompiledId : null, frame);
+  const soloImage = useNodeFrameImage(soloActive ? shownSoloCompiledId : null, frame);
   // 粒の補助線（SPEC 14.4）。粒のノードを 1 つだけ選んでいる間は、そのノードの分だけを出す。
   // 部品の中では、選んだノードを、絵を出す所で展開したノードに読み替える（SPEC 14.5）。
   const guides = useGuideView(selection.length === 1 ? compiledId(model, selection[0]!) : null);
@@ -2007,7 +2253,7 @@ function MiniPreview({ selection }: { selection: readonly string[] }): ReactNode
         {info && (
           <div className="fx-mini__frame" style={shown}>
             {soloActive ? (
-              <ImageCanvas image={soloImage} className="fx-mini__front" label={`${soloView!.id} の出力（${frame + 1} フレーム目）`} />
+              <ImageCanvas image={soloImage} className="fx-mini__front" label={`${shownSoloView!.id} の出力（${frame + 1} フレーム目）`} />
             ) : (
               <>
                 {info.hasBack && layerView !== "front" && <ImageCanvas image={backImage} className="fx-mini__back" />}
@@ -2042,18 +2288,35 @@ function MiniPreview({ selection }: { selection: readonly string[] }): ReactNode
           <GuideToggle view={guides} />
         </div>
       </div>
-      {soloView && soloCompiledId !== null && (
+      {(pinnedActive || (soloView && soloCompiledId !== null)) && (
         <div className="fx-mini__solo">
           <div className="fx-segment fx-segment--compact" role="group" aria-label="プレビュー対象">
-            <button type="button" aria-pressed={!soloActive} onClick={() => ui.set({ soloPreview: false })}>
+            <button type="button" aria-pressed={!soloActive} onClick={() => ui.set({ soloPreview: false, pinnedNode: null })}>
               最終
             </button>
-            <button type="button" aria-pressed={soloActive} onClick={() => ui.set({ soloPreview: true })}>
+            <button type="button" aria-pressed={soloActive && !pinnedActive} onClick={() => ui.set({ soloPreview: true, pinnedNode: null })}>
               選択
             </button>
           </div>
-          <span className="fx-mini__solo-name" data-testid="solo-label" title={soloActive ? `${soloView.id} の出力を表示中` : undefined}>
-            {soloActive ? `${soloView.id} の出力` : "最終出力"}
+          <button
+            type="button"
+            className={`fx-mini__pin-btn${pinnedActive ? " fx-mini__pin-btn--on" : ""}`}
+            data-testid="mini-pin-toggle"
+            aria-pressed={pinnedActive}
+            title={pinnedActive ? "プレビュー固定を解除" : "このノードを小プレビューに固定（上流を編集しながら結果を確認）"}
+            onClick={() => {
+              if (pinnedActive) ui.set({ pinnedNode: null });
+              else if (soloView) ui.set({ pinnedNode: soloView.id });
+            }}
+          >
+            {pinnedActive ? "解除" : "固定"}
+          </button>
+          <span
+            className="fx-mini__solo-name"
+            data-testid="solo-label"
+            title={pinnedActive ? `${pinnedView!.id} を固定表示中` : soloActive ? `${shownSoloView!.id} の出力を表示中` : undefined}
+          >
+            {pinnedActive ? `📌 ${pinnedView!.id}` : soloActive ? `${shownSoloView!.id} の出力` : "最終出力"}
           </span>
         </div>
       )}
@@ -2164,6 +2427,201 @@ function NodeSearchModal({ nodes, onJump, onClose }: { nodes: readonly NodeView[
             })
           )}
         </div>
+      </div>
+    </div>
+  );
+}
+
+/** エッジ空白ドロップ時に開く、入力付きノード検索＆自動接続メニュー（Wave 16）。 */
+function DropAddMenu({
+  sourceId,
+  inPart,
+  onPick,
+  onClose,
+}: {
+  sourceId: string;
+  inPart: boolean;
+  onPick: (type: string, inputName: string) => void;
+  onClose: () => void;
+}): ReactNode {
+  const [query, setQuery] = useState("");
+  const [active, setActive] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    inputRef.current?.focus();
+  }, []);
+
+  const candidates = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const list: { type: string; input: string; cat: string; summary: string }[] = [];
+    for (const def of registry.values()) {
+      if (inPart && def.type.startsWith("output.")) continue;
+      const inputKeys = Object.keys(def.inputs);
+      if (inputKeys.length === 0) continue;
+      const primary = inputKeys.includes("in") ? "in" : inputKeys[0]!;
+      const cat = categoryLabel(def.type);
+      const summary = shortSummary(def.summary);
+      if (q === "" || def.type.toLowerCase().includes(q) || cat.toLowerCase().includes(q) || summary.toLowerCase().includes(q)) {
+        list.push({ type: def.type, input: primary, cat, summary });
+      }
+    }
+    return list;
+  }, [query, inPart]);
+
+  const clamped = Math.min(active, Math.max(0, candidates.length - 1));
+
+  return (
+    <div className="fx-pop fx-drop-add" role="dialog" aria-label="ノードを追加して接続" data-testid="drop-add-menu">
+      <div className="fx-drop-add__head">
+        <span className="fx-mono">{sourceId} → 接続して追加</span>
+        <span className="fx-kbd">Esc</span>
+      </div>
+      <input
+        ref={inputRef}
+        type="search"
+        className="fx-drop-add__input"
+        data-testid="drop-add-search"
+        placeholder="filter.glow / color.ramp などを検索…"
+        value={query}
+        onChange={(e) => {
+          setQuery(e.target.value);
+          setActive(0);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            e.preventDefault();
+            onClose();
+          } else if (e.key === "ArrowDown") {
+            e.preventDefault();
+            setActive((i) => Math.min(candidates.length - 1, i + 1));
+          } else if (e.key === "ArrowUp") {
+            e.preventDefault();
+            setActive((i) => Math.max(0, i - 1));
+          } else if (e.key === "Enter" && candidates[clamped]) {
+            e.preventDefault();
+            onPick(candidates[clamped]!.type, candidates[clamped]!.input);
+          }
+        }}
+      />
+      <div className="fx-drop-add__list" role="listbox" aria-label="接続先ノード候補">
+        {candidates.length === 0 ? (
+          <p className="fx-caption">一致するノードがありません。</p>
+        ) : (
+          candidates.slice(0, 40).map((item, idx) => (
+            <button
+              key={item.type}
+              type="button"
+              role="option"
+              aria-selected={idx === clamped}
+              className={`fx-drop-add__item${idx === clamped ? " fx-drop-add__item--active" : ""}`}
+              data-testid={`drop-add-item-${item.type}`}
+              title={item.summary}
+              onMouseEnter={() => setActive(idx)}
+              onClick={() => onPick(item.type, item.input)}
+            >
+              <span className="fx-mono">{item.type}</span>
+              <span className="fx-drop-add__cat">{item.cat}</span>
+            </button>
+          ))
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** 右クリックから開く「別のノードに差し替え」検索メニュー（Wave 17）。同カテゴリ候補を先頭に並べる。 */
+function ReplaceNodeMenu({
+  nodeId,
+  currentType,
+  onPick,
+  onClose,
+}: {
+  nodeId: string;
+  currentType: string;
+  onPick: (type: string) => void;
+  onClose: () => void;
+}): ReactNode {
+  const [query, setQuery] = useState("");
+  const [active, setActive] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const curCatPrefix = currentType.includes(".") ? `${currentType.split(".")[0]!}.` : "";
+
+  useEffect(() => {
+    inputRef.current?.focus();
+  }, []);
+
+  const candidates = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const list: { type: string; cat: string; summary: string; sameCat: boolean }[] = [];
+    for (const def of registry.values()) {
+      if (def.type.startsWith("output.") || def.type === currentType) continue;
+      const cat = categoryLabel(def.type);
+      const summary = shortSummary(def.summary);
+      if (q === "" || def.type.toLowerCase().includes(q) || cat.toLowerCase().includes(q) || summary.toLowerCase().includes(q)) {
+        list.push({ type: def.type, cat, summary, sameCat: curCatPrefix !== "" && def.type.startsWith(curCatPrefix) });
+      }
+    }
+    list.sort((a, b) => Number(b.sameCat) - Number(a.sameCat));
+    return list;
+  }, [query, currentType, curCatPrefix]);
+
+  const clamped = Math.min(active, Math.max(0, candidates.length - 1));
+
+  return (
+    <div className="fx-pop fx-drop-add fx-replace-node" role="dialog" aria-label="別のノードに差し替え" data-testid="replace-node-menu">
+      <div className="fx-drop-add__head">
+        <span className="fx-mono">{nodeId} を差し替え</span>
+        <span className="fx-kbd">Esc</span>
+      </div>
+      <input
+        ref={inputRef}
+        type="search"
+        className="fx-drop-add__input"
+        data-testid="replace-node-search"
+        placeholder="差し替え先のノード種類を検索…"
+        value={query}
+        onChange={(e) => {
+          setQuery(e.target.value);
+          setActive(0);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            e.preventDefault();
+            onClose();
+          } else if (e.key === "ArrowDown") {
+            e.preventDefault();
+            setActive((i) => Math.min(candidates.length - 1, i + 1));
+          } else if (e.key === "ArrowUp") {
+            e.preventDefault();
+            setActive((i) => Math.max(0, i - 1));
+          } else if (e.key === "Enter" && candidates[clamped]) {
+            e.preventDefault();
+            onPick(candidates[clamped]!.type);
+          }
+        }}
+      />
+      <div className="fx-drop-add__list" role="listbox" aria-label="差し替え先ノード候補">
+        {candidates.length === 0 ? (
+          <p className="fx-caption">一致するノードがありません。</p>
+        ) : (
+          candidates.slice(0, 40).map((item, idx) => (
+            <button
+              key={item.type}
+              type="button"
+              role="option"
+              aria-selected={idx === clamped}
+              className={`fx-drop-add__item${idx === clamped ? " fx-drop-add__item--active" : ""}`}
+              data-testid={`replace-node-item-${item.type}`}
+              title={item.summary}
+              onMouseEnter={() => setActive(idx)}
+              onClick={() => onPick(item.type)}
+            >
+              <span className="fx-mono">{item.type}</span>
+              <span className="fx-drop-add__cat">{item.sameCat ? `★ ${item.cat}` : item.cat}</span>
+            </button>
+          ))
+        )}
       </div>
     </div>
   );

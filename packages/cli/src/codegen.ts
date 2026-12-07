@@ -1,11 +1,11 @@
-// ゲームエンジン向けの型付きカタログコード生成（Wave 10: `--codegen ts|gd`）。
+// ゲームエンジン向けの型付きカタログコード生成（Wave 10: `ts|gd`, Wave 16: `cs`＋`hitboxes`）。
 // 外部依存ゼロ・完全決定的（同じ入力ならバイト単位で一致）。
 
 import { suggest } from "@fxgraph/core";
 import { CliError } from "./errors";
 import type { ExportFormat, ExportManifestEntry } from "./export";
 
-export const CODEGEN_TARGETS = ["ts", "gd"] as const;
+export const CODEGEN_TARGETS = ["ts", "gd", "cs"] as const;
 export type CodegenTarget = (typeof CODEGEN_TARGETS)[number];
 
 export function parseCodegen(text: string | undefined): CodegenTarget | null {
@@ -17,16 +17,31 @@ export function parseCodegen(text: string | undefined): CodegenTarget | null {
     "E_ARGS",
     "--codegen",
     `--codegen に "${text}" という形式はありません。あるのは ${CODEGEN_TARGETS.join("、")} です。`,
-    near ? `--codegen ${near} と書く。` : "--codegen ts または --codegen gd と書く。",
+    near ? `--codegen ${near} と書く。` : "--codegen ts、--codegen gd、または --codegen cs と書く。",
   );
+}
+
+function toPascalIdent(name: string): string {
+  const parts = name
+    .replace(/[^a-zA-Z0-9]+/g, " ")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  const joined = parts.map((p) => p[0]!.toUpperCase() + p.slice(1)).join("");
+  if (!joined) return "FxGraph";
+  return /^[0-9]/.test(joined) ? `Fx${joined}` : joined;
 }
 
 /** `--codegen-out` 省略時の既定ファイル名。 */
 export function defaultCodegenFileName(target: CodegenTarget, atlasName?: string): string {
   if (atlasName) {
-    return target === "ts" ? `${atlasName}.catalog.ts` : `${atlasName}_catalog.gd`;
+    if (target === "ts") return `${atlasName}.catalog.ts`;
+    if (target === "gd") return `${atlasName}_catalog.gd`;
+    return `${toPascalIdent(atlasName)}Catalog.cs`;
   }
-  return target === "ts" ? "fxgraph-catalog.ts" : "fxgraph_catalog.gd";
+  if (target === "ts") return "fxgraph-catalog.ts";
+  if (target === "gd") return "fxgraph_catalog.gd";
+  return "FxGraphCatalog.cs";
 }
 
 function gdFloat(value: number): string {
@@ -78,6 +93,16 @@ export function generateTsCatalog(
         ...(entry.clips && entry.clips.length > 0
           ? [`clips: [${entry.clips.map((c) => `{ name: ${JSON.stringify(c.name)}, from: ${c.from}, to: ${c.to}, loop: ${c.loop} }`).join(", ")}]`]
           : []),
+        ...(entry.hitboxes && entry.hitboxes.length > 0
+          ? [
+              `hitboxes: [${entry.hitboxes
+                .map(
+                  (h) =>
+                    `{ frame: ${h.frame}, empty: ${h.empty}, x: ${h.x}, y: ${h.y}, w: ${h.w}, h: ${h.h}, relX: ${h.relX}, relY: ${h.relY}, cx: ${h.cx}, cy: ${h.cy}, relCx: ${h.relCx}, relCy: ${h.relCy} }`,
+                )
+                .join(", ")}]`,
+            ]
+          : []),
         ...(entry.layer ? [`layer: ${JSON.stringify(entry.layer)}`] : []),
       ];
       return `  ${JSON.stringify(entry.name)}: {\n${fields.map((f) => `    ${f},`).join("\n")}\n  },`;
@@ -102,6 +127,21 @@ export function generateTsCatalog(
     `  readonly loop: boolean;`,
     `}`,
     "",
+    `export interface FxHitbox {`,
+    `  readonly frame: number;`,
+    `  readonly empty: boolean;`,
+    `  readonly x: number;`,
+    `  readonly y: number;`,
+    `  readonly w: number;`,
+    `  readonly h: number;`,
+    `  readonly relX: number;`,
+    `  readonly relY: number;`,
+    `  readonly cx: number;`,
+    `  readonly cy: number;`,
+    `  readonly relCx: number;`,
+    `  readonly relCy: number;`,
+    `}`,
+    "",
     `export interface FxCatalogEntry {`,
     `  readonly source: string;`,
     `  readonly image: string;`,
@@ -119,6 +159,7 @@ export function generateTsCatalog(
     `  readonly additive: boolean;`,
     `  readonly events?: readonly FxEvent[];`,
     `  readonly clips?: readonly FxClip[];`,
+    `  readonly hitboxes?: readonly FxHitbox[];`,
     `  readonly layer?: "front" | "back";`,
     `}`,
     "",
@@ -173,6 +214,16 @@ export function generateGdCatalog(
         ...(entry.clips && entry.clips.length > 0
           ? [`"clips": [${entry.clips.map((c) => `{"name": ${JSON.stringify(c.name)}, "from": ${c.from}, "to": ${c.to}, "loop": ${c.loop ? "true" : "false"}}`).join(", ")}]`]
           : []),
+        ...(entry.hitboxes && entry.hitboxes.length > 0
+          ? [
+              `"hitboxes": [${entry.hitboxes
+                .map(
+                  (h) =>
+                    `{"frame": ${h.frame}, "empty": ${h.empty ? "true" : "false"}, "rect": Rect2i(${h.x}, ${h.y}, ${h.w}, ${h.h}), "rel": Vector2(${gdFloat(h.relX)}, ${gdFloat(h.relY)}), "centroid": Vector2(${gdFloat(h.relCx)}, ${gdFloat(h.relCy)})}`,
+                )
+                .join(", ")}]`,
+            ]
+          : []),
         ...(entry.layer ? [`"layer": ${JSON.stringify(entry.layer)}`] : []),
       ];
       return `\t${JSON.stringify(entry.name)}: {\n${fields.map((f) => `\t\t${f},`).join("\n")}\n\t},`;
@@ -193,10 +244,182 @@ export function generateGdCatalog(
   ].join("\n");
 }
 
+function csFloat(value: number): string {
+  const rounded = Math.round(value * 10000) / 10000;
+  return `${rounded}f`;
+}
+
+/** Unity C# 型付きエフェクトカタログ（`--codegen cs`・Wave 16）。 */
+export function generateCsCatalog(
+  entries: readonly ExportManifestEntry[],
+  options: { format: ExportFormat; atlas?: string },
+): string {
+  const sorted = [...entries].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  const className = options.atlas ? `${toPascalIdent(options.atlas)}Catalog` : "FxGraphCatalog";
+  const headerNote = options.atlas ? `atlas: ${options.atlas}, format: ${options.format}` : `format: ${options.format}`;
+
+  const usedConst = new Set<string>();
+  const constLines: string[] = [];
+  for (const entry of sorted) {
+    let key = toPascalIdent(entry.name);
+    let suffix = 2;
+    while (usedConst.has(key)) key = `${toPascalIdent(entry.name)}${suffix++}`;
+    usedConst.add(key);
+    constLines.push(`        public const string ${key} = ${JSON.stringify(entry.name)};`);
+  }
+
+  const dictEntries = sorted
+    .map((entry) => {
+      const durations =
+        entry.frameDurations && entry.frameDurations.length > 0
+          ? `new float[] { ${entry.frameDurations.map(csFloat).join(", ")} }`
+          : "Array.Empty<float>()";
+      const events =
+        entry.events && entry.events.length > 0
+          ? `new FxEvent[] { ${entry.events.map((e) => `new FxEvent(${e.frame}, ${JSON.stringify(e.name)})`).join(", ")} }`
+          : "Array.Empty<FxEvent>()";
+      const clips =
+        entry.clips && entry.clips.length > 0
+          ? `new FxClip[] { ${entry.clips.map((c) => `new FxClip(${JSON.stringify(c.name)}, ${c.from}, ${c.to}, ${c.loop ? "true" : "false"})`).join(", ")} }`
+          : "Array.Empty<FxClip>()";
+      const hitboxes =
+        entry.hitboxes && entry.hitboxes.length > 0
+          ? `new FxHitbox[] { ${entry.hitboxes
+              .map(
+                (h) =>
+                  `new FxHitbox(${h.frame}, ${h.empty ? "true" : "false"}, ${h.x}, ${h.y}, ${h.w}, ${h.h}, ${csFloat(h.relX)}, ${csFloat(h.relY)}, ${csFloat(h.relCx)}, ${csFloat(h.relCy)})`,
+              )
+              .join(", ")} }`
+          : "Array.Empty<FxHitbox>()";
+      return [
+        `            [${JSON.stringify(entry.name)}] = new FxEffectMeta(`,
+        `                name: ${JSON.stringify(entry.name)},`,
+        `                source: ${JSON.stringify(entry.source)},`,
+        `                image: ${JSON.stringify(entry.image)},`,
+        `                normalImage: ${entry.normalImage ? JSON.stringify(entry.normalImage) : "null"},`,
+        `                data: ${JSON.stringify(entry.data)},`,
+        `                sheetWidth: ${entry.size[0]},`,
+        `                sheetHeight: ${entry.size[1]},`,
+        `                frameWidth: ${entry.frameSize[0]},`,
+        `                frameHeight: ${entry.frameSize[1]},`,
+        `                frames: ${entry.frames},`,
+        `                fps: ${csFloat(entry.fps)},`,
+        `                loop: ${entry.loop ? "true" : "false"},`,
+        `                anchorX: ${csFloat(entry.anchor[0])},`,
+        `                anchorY: ${csFloat(entry.anchor[1])},`,
+        `                trimmed: ${entry.trimmed ? "true" : "false"},`,
+        `                premultiplied: ${entry.premultiplied ? "true" : "false"},`,
+        `                additive: ${entry.additive ? "true" : "false"},`,
+        `                frameDurations: ${durations},`,
+        `                events: ${events},`,
+        `                clips: ${clips},`,
+        `                hitboxes: ${hitboxes},`,
+        `                layer: ${entry.layer ? JSON.stringify(entry.layer) : "null"}`,
+        `            ),`,
+      ].join("\n");
+    })
+    .join("\n");
+
+  return [
+    `// Generated by fxgraph (--codegen cs; ${headerNote}). Do not edit by hand.`,
+    `using System;`,
+    `using System.Collections.Generic;`,
+    "",
+    `namespace FxGraph`,
+    `{`,
+    `    public readonly struct FxEvent`,
+    `    {`,
+    `        public readonly int Frame;`,
+    `        public readonly string Name;`,
+    `        public FxEvent(int frame, string name) { Frame = frame; Name = name; }`,
+    `    }`,
+    "",
+    `    public readonly struct FxClip`,
+    `    {`,
+    `        public readonly string Name;`,
+    `        public readonly int From;`,
+    `        public readonly int To;`,
+    `        public readonly bool Loop;`,
+    `        public FxClip(string name, int from, int to, bool loop) { Name = name; From = from; To = to; Loop = loop; }`,
+    `    }`,
+    "",
+    `    public readonly struct FxHitbox`,
+    `    {`,
+    `        public readonly int Frame;`,
+    `        public readonly bool Empty;`,
+    `        public readonly int X;`,
+    `        public readonly int Y;`,
+    `        public readonly int Width;`,
+    `        public readonly int Height;`,
+    `        public readonly float RelX;`,
+    `        public readonly float RelY;`,
+    `        public readonly float RelCx;`,
+    `        public readonly float RelCy;`,
+    `        public FxHitbox(int frame, bool empty, int x, int y, int width, int height, float relX, float relY, float relCx, float relCy)`,
+    `        {`,
+    `            Frame = frame; Empty = empty; X = x; Y = y; Width = width; Height = height;`,
+    `            RelX = relX; RelY = relY; RelCx = relCx; RelCy = relCy;`,
+    `        }`,
+    `    }`,
+    "",
+    `    public sealed class FxEffectMeta`,
+    `    {`,
+    `        public string Name { get; }`,
+    `        public string Source { get; }`,
+    `        public string Image { get; }`,
+    `        public string NormalImage { get; }`,
+    `        public string Data { get; }`,
+    `        public int SheetWidth { get; }`,
+    `        public int SheetHeight { get; }`,
+    `        public int FrameWidth { get; }`,
+    `        public int FrameHeight { get; }`,
+    `        public int Frames { get; }`,
+    `        public float Fps { get; }`,
+    `        public bool Loop { get; }`,
+    `        public float AnchorX { get; }`,
+    `        public float AnchorY { get; }`,
+    `        public bool Trimmed { get; }`,
+    `        public bool Premultiplied { get; }`,
+    `        public bool Additive { get; }`,
+    `        public IReadOnlyList<float> FrameDurations { get; }`,
+    `        public IReadOnlyList<FxEvent> Events { get; }`,
+    `        public IReadOnlyList<FxClip> Clips { get; }`,
+    `        public IReadOnlyList<FxHitbox> Hitboxes { get; }`,
+    `        public string Layer { get; }`,
+    `        public FxEffectMeta(string name, string source, string image, string normalImage, string data, int sheetWidth, int sheetHeight, int frameWidth, int frameHeight, int frames, float fps, bool loop, float anchorX, float anchorY, bool trimmed, bool premultiplied, bool additive, IReadOnlyList<float> frameDurations, IReadOnlyList<FxEvent> events, IReadOnlyList<FxClip> clips, IReadOnlyList<FxHitbox> hitboxes, string layer)`,
+    `        {`,
+    `            Name = name; Source = source; Image = image; NormalImage = normalImage; Data = data;`,
+    `            SheetWidth = sheetWidth; SheetHeight = sheetHeight; FrameWidth = frameWidth; FrameHeight = frameHeight;`,
+    `            Frames = frames; Fps = fps; Loop = loop; AnchorX = anchorX; AnchorY = anchorY;`,
+    `            Trimmed = trimmed; Premultiplied = premultiplied; Additive = additive;`,
+    `            FrameDurations = frameDurations; Events = events; Clips = clips; Hitboxes = hitboxes; Layer = layer;`,
+    `        }`,
+    `    }`,
+    "",
+    `    public static class ${className}`,
+    `    {`,
+    `        public const string Format = ${JSON.stringify(options.format)};`,
+    ...(options.atlas ? [`        public const string Atlas = ${JSON.stringify(options.atlas)};`] : []),
+    ...(constLines.length > 0 ? ["", ...constLines] : []),
+    "",
+    `        public static readonly string[] Names = new string[] { ${sorted.map((e) => JSON.stringify(e.name)).join(", ")} };`,
+    "",
+    `        public static readonly IReadOnlyDictionary<string, FxEffectMeta> Effects = new Dictionary<string, FxEffectMeta>`,
+    `        {`,
+    ...(sorted.length > 0 ? [dictEntries] : []),
+    `        };`,
+    `    }`,
+    `}`,
+    "",
+  ].join("\n");
+}
+
 export function generateCatalogCode(
   target: CodegenTarget,
   entries: readonly ExportManifestEntry[],
   options: { format: ExportFormat; resDir?: string | null; atlas?: string },
 ): string {
-  return target === "ts" ? generateTsCatalog(entries, options) : generateGdCatalog(entries, options);
+  if (target === "ts") return generateTsCatalog(entries, options);
+  if (target === "cs") return generateCsCatalog(entries, options);
+  return generateGdCatalog(entries, options);
 }

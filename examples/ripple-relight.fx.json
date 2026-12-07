@@ -1,0 +1,92 @@
+{
+  "version": 1,
+  "description": "多重干渉波紋（pattern.ripple）から法線マップを抽出し、周回 2D 点光源（filter.relight）で宝石光沢とリム光を焼き込むシームレスループ見本",
+  "canvas": { "size": [128, 128], "frames": 12, "fps": 16, "loop": true },
+  "params": {
+    "waterColor": { "type": "color", "value": "#2ca8ff", "label": "水面の色" },
+    "lightColor": { "type": "color", "value": "#fff0c4", "label": "点光源の色" },
+    "specular": { "type": "number", "value": 0.9, "min": 0.2, "max": 2.0, "label": "鏡面ハイライト" }
+  },
+  "variants": {
+    "amethyst": { "waterColor": "#8c52ff", "lightColor": "#ffd6f5" },
+    "lava": { "waterColor": "#ff5522", "lightColor": "#ffe27a" }
+  },
+  "nodes": {
+    "ripples": {
+      "type": "pattern.ripple",
+      "center": [0.5, 0.5],
+      "sources": 4,
+      "spread": 0.14,
+      "frequency": 11,
+      "phase": "t",
+      "decay": 3.4,
+      "contrast": 1.5,
+      "seed": 3
+    },
+    "poolMask": {
+      "type": "shape.circle",
+      "center": [0.5, 0.5],
+      "radius": 0.34,
+      "softness": 0.09
+    },
+    "clipped": { "type": "composite.mask", "in": "ripples", "mask": "poolMask" },
+    "colored": {
+      "type": "color.ramp",
+      "in": "clipped",
+      "stops": [[0, "#00000000"], [0.18, "darken($waterColor, 0.62)"], [0.55, "$waterColor"], [0.92, "lighten($waterColor, 0.55)"], [1, "#ffffff"]]
+    },
+    "norm": {
+      "type": "filter.normalMap",
+      "in": "clipped",
+      "bevelPx": 3,
+      "strength": 3.2,
+      "channel": "luma"
+    },
+    "litPool": {
+      "type": "filter.relight",
+      "in": "colored",
+      "normal": "norm",
+      "lightPos": ["0.5 + 0.26 * cos(TAU * t)", "0.5 + 0.26 * sin(TAU * t)"],
+      "lightZ": 0.26,
+      "lightColor": "$lightColor",
+      "intensity": 1.75,
+      "radius": 0.72,
+      "specular": "$specular",
+      "shininess": 32,
+      "ambient": 0.32,
+      "rim": 0.55
+    },
+    "dropCore": {
+      "type": "shape.drop",
+      "center": [0.5, 0.5],
+      "length": "0.24 + 0.025 * sin(TAU * t)",
+      "width": "0.14 + 0.015 * sin(TAU * t)",
+      "taper": 0.78,
+      "bend": "0.12 * sin(TAU * t)",
+      "softness": 0.008
+    },
+    "dropFill": { "type": "color.fill", "in": "dropCore", "color": "lighten($waterColor, 0.25)" },
+    "dropLit": {
+      "type": "filter.relight",
+      "in": "dropFill",
+      "lightPos": ["0.5 + 0.26 * cos(TAU * t)", "0.5 + 0.26 * sin(TAU * t)"],
+      "lightZ": 0.25,
+      "lightColor": "$lightColor",
+      "intensity": 1.8,
+      "radius": 0.85,
+      "specular": 1.1,
+      "shininess": 40,
+      "ambient": 0.35,
+      "rim": 0.7,
+      "smoothPx": 5
+    },
+    "merged": {
+      "type": "composite.layers",
+      "in1": "litPool",
+      "in2": "dropLit",
+      "mode": "normal"
+    },
+    "mapped": { "type": "color.tonemap", "in": "merged", "mode": "aces", "exposure": 1.06 },
+    "out": { "type": "output.spritesheet", "in": "mapped" }
+  }
+}

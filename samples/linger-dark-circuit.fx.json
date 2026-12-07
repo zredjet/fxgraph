@@ -1,0 +1,72 @@
+{
+  "version": 1,
+  "description": "闇の電子回路結界。ツルシェ回路とトポグラフィック等高線波紋が脈動しゴッドレイが溢れるシームレスループ。結界・ハッキング・召喚陣。サンプル集の「滞留 × 闇」",
+  "canvas": { "size": [128, 128], "frames": 12, "fps": 16, "loop": true },
+  "params": {
+    "circuitColor": { "type": "color", "value": "#b45aff", "label": "回路の色" },
+    "contourColor": { "type": "color", "value": "#48d8ff", "label": "等高線の色" },
+    "cells": { "type": "number", "value": 5, "min": 3, "max": 10, "label": "格子の細かさ" }
+  },
+  "variants": {
+    "cyber": { "circuitColor": "#3bf0d4", "contourColor": "#6da8ff" },
+    "crimson": { "circuitColor": "#ff4275", "contourColor": "#ffaa42" }
+  },
+  "nodes": {
+    "circuit": {
+      "type": "pattern.truchet",
+      "mode": "circuit",
+      "cells": "$cells",
+      "thickness": 0.14,
+      "pulse": 0.65,
+      "phase": "t",
+      "softness": 0.02,
+      "seed": 8
+    },
+    "maskDisc": {
+      "type": "shape.circle",
+      "center": [0.5, 0.5],
+      "radius": 0.31,
+      "softness": 0.08
+    },
+    "maskedCircuit": { "type": "composite.blend", "a": "circuit", "b": "maskDisc", "mode": "multiply" },
+    "circuitColorized": {
+      "type": "color.ramp",
+      "in": "maskedCircuit",
+      "stops": [[0, "#00000000"], [0.35, "darken($circuitColor, 0.4)"], [0.8, "$circuitColor"], [1, "#ffffff"]]
+    },
+    "topoField": {
+      "type": "noise.fbm",
+      "scale": 3.2,
+      "octaves": 2,
+      "seed": 12
+    },
+    "topoMasked": { "type": "composite.blend", "a": "topoField", "b": "maskDisc", "mode": "multiply" },
+    "contours": {
+      "type": "filter.contour",
+      "in": "topoMasked",
+      "source": "luma",
+      "levels": 5,
+      "thickness": 0.16,
+      "phase": "t",
+      "softness": 0.08,
+      "color": "$contourColor",
+      "opacity": 0.85,
+      "only": true
+    },
+    "combined": { "type": "composite.blend", "a": "contours", "b": "circuitColorized", "mode": "add" },
+    "rays": {
+      "type": "filter.godRays",
+      "in": "combined",
+      "center": [0.5, 0.5],
+      "threshold": 0.42,
+      "density": 0.38,
+      "decay": 0.9,
+      "weight": "0.75 + 0.25 * sin(TAU * t)",
+      "samples": 20,
+      "tint": "$circuitColor"
+    },
+    "mapped": { "type": "color.tonemap", "in": "rays", "mode": "aces", "exposure": 1.02 },
+    "sheet": { "type": "output.spritesheet", "in": "mapped" },
+    "gif": { "type": "output.gif", "in": "mapped" }
+  }
+}

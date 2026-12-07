@@ -5,23 +5,31 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sheetCell, sheetLayout } from "@fxgraph/core";
 import { afterAll, describe, expect, it } from "vitest";
-import { generateCatalogCode, generateGdCatalog, generateTsCatalog, parseCodegen } from "../src/codegen";
+import { evaluateBudget, parseBudgetText } from "../src/budget";
+import { defaultCodegenFileName, generateCatalogCode, generateCsCatalog, generateGdCatalog, generateTsCatalog, parseCodegen } from "../src/codegen";
 import { parseVariants } from "../src/variants";
 import {
   asepriteJson,
   exportFiles,
   findGodotProject,
   frameNames,
+  godotAdditiveMaterial,
   godotSpriteFrames,
+  hitboxesJson,
   manifestEntry,
   manifestJson,
   packedAsepriteJson,
   packedExportFiles,
   packedGodotSpriteFrames,
+  packedHitboxesJson,
   packedSheetJson,
   packedTexturePackerJson,
+  packedUnityMetaJson,
+  packedUnityTpsheet,
   sheetJson,
   texturePackerJson,
+  unityMetaJson,
+  unityTpsheet,
   type ExportSheet,
   type PackedAtlas,
 } from "../src/export";
@@ -509,5 +517,179 @@ describe("Wave 12: マルチクリップ（clips）の全エンジン形式・�
     const gd = generateGdCatalog([entry], { format: "godot", resDir: "res://fx" });
     expect(gd).toContain('"clips": [');
     expect(gd).toContain('"name": "loop"');
+  });
+});
+
+describe("Wave 14: Unity（.tpsheet + .unity.json）と Godot 加算 CanvasItemMaterial 同梱", () => {
+  it("unityTpsheet / unityMetaJson / exportFiles('unity') は format 40300 左下原点・ピボット・クリップ/イベントを出力する", () => {
+    const sheet = sample({
+      name: "slash",
+      fps: 24,
+      loop: false,
+      anchor: [0.5, 0.75],
+      additive: true,
+      clips: [{ name: "swing", from: 0, to: 2, loop: false }],
+      events: [{ frame: 1, name: "hit" }],
+    });
+    const tpsheet = unityTpsheet(sheet, "slash.png");
+    expect(tpsheet).toContain(":format=40300");
+    expect(tpsheet).toContain(":texture=slash.png");
+    expect(tpsheet).toContain(":size=294x261");
+    // フレーム 0 の矩形は [2, 2, 96, 128]、シート高さ 261 なので左下原点 y = 261 - (2 + 128) = 131。
+    // anchor [0.5, 0.75] → Unity 下原点ピボット y = 1 - 0.75 = 0.25。
+    expect(tpsheet).toContain("slash_00;2;131;96;128;0.5;0.25;0;0;0;0");
+
+    const meta = JSON.parse(unityMetaJson(sheet, "slash.png", "slash.fx.json")) as {
+      tpsheet: string;
+      fps: number;
+      additive: boolean;
+      anchor: [number, number];
+      frames: string[];
+      clips: { name: string }[];
+      events: { frame: number; name: string }[];
+    };
+    expect(meta.tpsheet).toBe("slash.tpsheet");
+    expect(meta.fps).toBe(24);
+    expect(meta.additive).toBe(true);
+    expect(meta.anchor).toEqual([0.5, 0.75]);
+    expect(meta.frames).toHaveLength(5);
+    expect(meta.clips).toHaveLength(1);
+    expect(meta.events).toEqual([{ frame: 1, name: "hit" }]);
+
+    const files = exportFiles("unity", sheet, { source: "slash.fx.json", resDir: null });
+    expect(files.map((f) => f.name)).toEqual(["slash.png", "slash.tpsheet", "slash.unity.json"]);
+  });
+
+  it("packedUnityTpsheet / packedUnityMetaJson / packedExportFiles('unity') で統合アトラスを書き出せる", () => {
+    const atlas: PackedAtlas = {
+      name: "vfx",
+      png: Buffer.from("png"),
+      width: 256,
+      height: 128,
+      trimmed: false,
+      entries: [
+        {
+          name: "hit",
+          source: "hit.fx.json",
+          fps: 24,
+          loop: false,
+          frameWidth: 64,
+          frameHeight: 64,
+          anchor: [0.5, 0.5],
+          trimmed: false,
+          rects: [
+            [0, 0, 64, 64],
+            [64, 0, 64, 64],
+          ],
+          sourceRects: [
+            [0, 0, 64, 64],
+            [0, 0, 64, 64],
+          ],
+          events: [{ frame: 1, name: "impact" }],
+        },
+      ],
+    };
+    const tp = packedUnityTpsheet(atlas, "vfx.png");
+    expect(tp).toContain(":format=40300");
+    expect(tp).toContain("hit_00;0;64;64;64;0.5;0.5;0;0;0;0");
+    const meta = JSON.parse(packedUnityMetaJson(atlas, "vfx.png")) as { animations: Record<string, { frames: string[] }> };
+    expect(meta.animations.hit?.frames).toEqual(["hit_00", "hit_01"]);
+    const files = packedExportFiles("unity", atlas, { resDir: null });
+    expect(files.map((f) => f.name)).toEqual(["vfx.png", "vfx.tpsheet", "vfx.unity.json"]);
+  });
+
+  it("Godot 4 書き出しで additive: true のとき <name>.additive.tres（CanvasItemMaterial blend_mode = 1）を自動同梱し、manifest の data は SpriteFrames を指す", () => {
+    const mat = godotAdditiveMaterial();
+    expect(mat).toContain('[gd_resource type="CanvasItemMaterial" format=3]');
+    expect(mat).toContain("blend_mode = 1");
+
+    const addSheet = sample({ name: "flare", additive: true });
+    const files = exportFiles("godot", addSheet, { source: "flare.fx.json", resDir: "res://fx" });
+    expect(files.map((f) => f.name)).toEqual(["flare.png", "flare.tres", "flare.additive.tres"]);
+    const entry = manifestEntry(addSheet, files, "flare.fx.json");
+    expect(entry.data).toBe("flare.tres");
+
+    // additive: false の場合は .additive.tres を同梱しない。
+    const normalSheet = sample({ name: "smoke", additive: false });
+    const normalFiles = exportFiles("godot", normalSheet, { source: "smoke.fx.json", resDir: "res://fx" });
+    expect(normalFiles.map((f) => f.name)).toEqual(["smoke.png", "smoke.tres"]);
+  });
+});
+
+describe("Wave 16: ヒットボックス JSON・Unity C# カタログ・バイト予算ガード", () => {
+  it("hitboxesJson / exportFiles / generateCsCatalog がヒットボックス・クリップ・イベントを含めて決定的に出力する", () => {
+    expect(parseCodegen("cs")).toBe("cs");
+    const hitboxes = [
+      { frame: 0, empty: true, x: 0, y: 0, w: 0, h: 0, relX: 0, relY: 0, cx: 0, cy: 0, relCx: 0, relCy: 0, coverage: 0, peakLuma: 0 },
+      { frame: 1, empty: false, x: 12, y: 10, w: 40, h: 36, relX: -20, relY: -22, cx: 32, cy: 28, relCx: 0, relCy: -4, coverage: 0.35, peakLuma: 0.94 },
+    ];
+    const s = sample({
+      name: "smear-slash",
+      hitboxes,
+      hitboxThreshold: 0.2,
+      events: [{ frame: 1, name: "hit" }],
+      clips: [{ name: "slash", from: 0, to: 1, loop: false }],
+    });
+    const hbText = hitboxesJson(s, "smear-slash.fx.json");
+    const hbParsed = JSON.parse(hbText) as { name: string; threshold: number; frames: typeof hitboxes };
+    expect(hbParsed.name).toBe("smear-slash");
+    expect(hbParsed.threshold).toBe(0.2);
+    expect(hbParsed.frames).toHaveLength(2);
+    expect(hbParsed.frames[1]!.relX).toBe(-20);
+
+    const files = exportFiles("unity", s, { source: "smear-slash.fx.json", resDir: null });
+    expect(files.map((f) => f.name)).toEqual(["smear-slash.png", "smear-slash.tpsheet", "smear-slash.unity.json", "smear-slash.hitboxes.json"]);
+
+    const entry = manifestEntry(s, files, "smear-slash.fx.json");
+    expect(entry.hitboxes).toHaveLength(2);
+
+    const cs = generateCsCatalog([entry], { format: "unity" });
+    expect(cs).toContain("public static class FxGraphCatalog");
+    expect(cs).toContain("public readonly struct FxHitbox");
+    expect(cs).toContain('public const string SmearSlash = "smear-slash";');
+    expect(cs).toContain("new FxHitbox(1, false, 12, 10, 40, 36, -20f, -22f, 0f, -4f)");
+    expect(cs).toContain('new FxEvent(1, "hit")');
+    expect(cs).toContain('new FxClip("slash", 0, 1, false)');
+    expect(generateCatalogCode("cs", [entry], { format: "unity" })).toBe(cs);
+    expect(defaultCodegenFileName("cs")).toBe("FxGraphCatalog.cs");
+    expect(defaultCodegenFileName("cs", "combat")).toBe("CombatCatalog.cs");
+
+    const packedHb = packedHitboxesJson({
+      name: "combat",
+      png: Buffer.from("png"),
+      width: 128,
+      height: 64,
+      trimmed: false,
+      entries: [
+        {
+          name: "slash",
+          source: "slash.fx.json",
+          fps: 24,
+          loop: false,
+          frameWidth: 64,
+          frameHeight: 64,
+          anchor: [0.5, 0.5],
+          trimmed: false,
+          rects: [[0, 0, 64, 64], [64, 0, 64, 64]],
+          sourceRects: [[0, 0, 64, 64], [0, 0, 64, 64]],
+          hitboxes,
+        },
+      ],
+    });
+    const packedParsed = JSON.parse(packedHb) as { atlas: string; entries: Record<string, { frames: typeof hitboxes }> };
+    expect(packedParsed.atlas).toBe("combat");
+    expect(packedParsed.entries.slash?.frames[1]!.w).toBe(40);
+  });
+
+  it("parseBudgetText / evaluateBudget が max-bytes（B / KB / MB）を厳密に検査する", () => {
+    expect(parseBudgetText("max-bytes=4096").maxFileBytes).toBe(4096);
+    expect(parseBudgetText("max-bytes=16KB").maxFileBytes).toBe(16 * 1024);
+    expect(parseBudgetText("maxBytes=1MB").maxFileBytes).toBe(1024 * 1024);
+
+    const ok = evaluateBudget([{ name: "a", sheetWidth: 64, sheetHeight: 64, fileBytes: 2048 }], { maxFileBytes: 4096 });
+    expect(ok.violations).toHaveLength(0);
+    const ng = evaluateBudget([{ name: "a", sheetWidth: 64, sheetHeight: 64, fileBytes: 5000 }], { maxFileBytes: 4096 });
+    expect(ng.violations).toHaveLength(1);
+    expect(ng.violations[0]!.metric).toBe("maxFileBytes");
   });
 });

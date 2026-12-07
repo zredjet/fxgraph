@@ -13,7 +13,9 @@ import colorTonemap from "./color/tonemap";
 import compositeBlend from "./composite/blend";
 import compositeLayers from "./composite/layers";
 import compositeMask from "./composite/mask";
+import compositeSdf from "./composite/sdf";
 import type { NodeDef } from "./define";
+import distortBend from "./distort/bend";
 import distortDisplace from "./distort/displace";
 import distortFlow from "./distort/flow";
 import distortGlitch from "./distort/glitch";
@@ -23,27 +25,37 @@ import distortPolar from "./distort/polar";
 import distortRefract from "./distort/refract";
 import distortRibbon from "./distort/ribbon";
 import distortShatter from "./distort/shatter";
+import distortSmear from "./distort/smear";
 import distortSwirl from "./distort/swirl";
 import distortWave from "./distort/wave";
 import filterBevel from "./filter/bevel";
 import filterBloom from "./filter/bloom";
 import filterBlur from "./filter/blur";
+import filterBokeh from "./filter/bokeh";
 import filterChromatic from "./filter/chromatic";
+import filterContour from "./filter/contour";
 import filterCrt from "./filter/crt";
 import filterDissolve from "./filter/dissolve";
 import filterDropShadow from "./filter/dropShadow";
 import filterEcho from "./filter/echo";
 import filterEdge from "./filter/edge";
 import filterGlow from "./filter/glow";
+import filterGodRays from "./filter/godRays";
 import filterHalftone from "./filter/halftone";
 import filterInnerGlow from "./filter/innerGlow";
+import filterIridescence from "./filter/iridescence";
 import filterLensFlare from "./filter/lensFlare";
 import filterMetaball from "./filter/metaball";
 import filterMorphology from "./filter/morphology";
 import filterMotionBlur from "./filter/motionBlur";
 import filterNormalMap from "./filter/normalMap";
 import filterOutline from "./filter/outline";
+import filterPainterly from "./filter/painterly";
+import filterPixelClean from "./filter/pixelClean";
 import filterPixelate from "./filter/pixelate";
+import filterPixelSort from "./filter/pixelSort";
+import filterRelight from "./filter/relight";
+import filterSdf from "./filter/sdf";
 import filterShade from "./filter/shade";
 import filterThreshold from "./filter/threshold";
 import filterTrail from "./filter/trail";
@@ -51,8 +63,11 @@ import gradientAngular from "./gradient/angular";
 import gradientLinear from "./gradient/linear";
 import gradientRadial from "./gradient/radial";
 import imageLoad from "./image/load";
+import noiseCurl from "./noise/curl";
 import noiseFbm from "./noise/fbm";
+import noiseRidged from "./noise/ridged";
 import noiseVoronoi from "./noise/voronoi";
+import noiseWarp from "./noise/warp";
 import outputApng from "./output/apng";
 import outputGif from "./output/gif";
 import outputSequence from "./output/sequence";
@@ -63,14 +78,24 @@ import particleSimulate from "./particle/simulate";
 import patternCaustics from "./pattern/caustics";
 import patternGrid from "./pattern/grid";
 import patternRays from "./pattern/rays";
+import patternRipple from "./pattern/ripple";
+import patternSparkle from "./pattern/sparkle";
+import patternSpeedlines from "./pattern/speedlines";
+import patternTruchet from "./pattern/truchet";
 import shapeArc from "./shape/arc";
+import shapeBlob from "./shape/blob";
 import shapeBolt from "./shape/bolt";
 import shapeCircle from "./shape/circle";
+import shapeCrack from "./shape/crack";
+import shapeCrescent from "./shape/crescent";
 import shapeCurve from "./shape/curve";
+import shapeDrop from "./shape/drop";
+import shapeGear from "./shape/gear";
 import shapeLine from "./shape/line";
 import shapePolygon from "./shape/polygon";
 import shapeRect from "./shape/rect";
 import shapeRing from "./shape/ring";
+import shapeSpiral from "./shape/spiral";
 import shapeStar from "./shape/star";
 import transformAffine from "./transform/affine";
 import transformMirror from "./transform/mirror";
@@ -82,20 +107,33 @@ const all: NodeDef[] = [
   shapeCircle,
   shapeRing,
   shapeArc,
+  shapeCrescent,
   shapeRect,
   shapePolygon,
   shapeStar,
   shapeLine,
   shapeBolt,
   shapeCurve,
+  shapeCrack,
+  shapeSpiral,
+  shapeDrop,
+  shapeGear,
+  shapeBlob,
   gradientLinear,
   gradientRadial,
   gradientAngular,
   noiseFbm,
   noiseVoronoi,
+  noiseCurl,
+  noiseRidged,
+  noiseWarp,
   patternGrid,
   patternRays,
   patternCaustics,
+  patternTruchet,
+  patternSpeedlines,
+  patternRipple,
+  patternSparkle,
   imageLoad,
   transformAffine,
   transformRadial,
@@ -106,6 +144,8 @@ const all: NodeDef[] = [
   distortRibbon,
   distortRefract,
   distortShatter,
+  distortSmear,
+  distortBend,
   distortPolar,
   distortSwirl,
   distortPinch,
@@ -117,21 +157,30 @@ const all: NodeDef[] = [
   filterGlow,
   filterBloom,
   filterLensFlare,
+  filterGodRays,
   filterInnerGlow,
   filterBlur,
+  filterBokeh,
   filterMotionBlur,
   filterOutline,
   filterEdge,
+  filterContour,
+  filterSdf,
   filterDropShadow,
   filterBevel,
   filterHalftone,
+  filterPainterly,
   filterCrt,
+  filterPixelSort,
   filterThreshold,
   filterMetaball,
   filterDissolve,
   filterPixelate,
+  filterPixelClean,
   filterChromatic,
   filterShade,
+  filterRelight,
+  filterIridescence,
   filterNormalMap,
   filterMorphology,
   filterTrail,
@@ -149,6 +198,7 @@ const all: NodeDef[] = [
   compositeBlend,
   compositeLayers,
   compositeMask,
+  compositeSdf,
   outputSpritesheet,
   outputGif,
   outputSequence,

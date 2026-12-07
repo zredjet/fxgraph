@@ -2,23 +2,27 @@
 // 大きいプレビューとフレームの並び。右の列に、調整値（params）とキャンバスの設定。
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { parseColor, type CompiledGraph, type JsonObject, type JsonValue } from "@fxgraph/core";
-import { setGraphParamValue } from "@fxgraph/core/edit";
+import { evaluateVisualScore, extractFrameHitbox, parseColor, type CompiledGraph, type FrameHitbox, type JsonObject, type JsonValue, type VisualScoreResult } from "@fxgraph/core";
+import { RECOLOR_THEMES, RECOLOR_THEME_LABELS, collectMutableParams, proposeQuickFixes, setGraphParamValue } from "@fxgraph/core/edit";
 import { Button, Icon, Switch } from "../aizome/components";
 import { buildModel, type ParamView } from "../model/graph";
 import { DEFAULT_NORMAL_LIGHT, shadeNormalMapImage } from "../model/normalLight";
 import {
   addParamOp,
   applyVariantOp,
+  autoFixOp,
   canvasOp,
   descriptionOp,
   editParamOp,
   paramValueOp,
+  recolorGraphOp,
   removeParamOp,
   removeVariantOp,
+  replaceHexOp,
   setVariantOp,
 } from "../model/ops";
 import { extractGraphPalette, type PaletteSwatch } from "../model/palette";
+import { registryFor } from "../model/parts";
 import { formatUvArray, samplePixel, type ProbeSample } from "../model/probe";
 import { cssColor, decimalsOf, formatNumber, parseNumber, round4, sliderStep } from "../model/values";
 import { PreviewEngine } from "../preview/engine";
@@ -37,7 +41,9 @@ import {
   useFrameImage,
   useLayer,
   useRenderStatsVersion,
+  type ScrubConfig,
 } from "./common";
+import { EvolveModal } from "./EvolveModal";
 import { GizmoOverlay } from "./GizmoOverlay";
 import { GuideNotes, GuideOverlay, GuideToggle, useGuideView } from "./Guides";
 import { EMPTY_DRAFT, ParamForm, type ParamDraft } from "./ParamForm";
@@ -192,11 +198,285 @@ function VariantMatrixView({
   );
 }
 
-/** グラフ内の使用色一覧バー（クリックで参照元へジャンプ、コピー可。UI 専用）。 */
-function PaletteBar({ swatches }: { swatches: readonly PaletteSwatch[] }): ReactNode {
+/** インゲーム風クリック／ドラッグ試射（Playtest）ステージ（UI 専用・ファイルに一切書かない）。 */
+function PlaytestStage({ visionFilter }: { visionFilter: string | undefined }): ReactNode {
+  const { engine } = useEditor();
+  const { layerView } = useUi();
+  const { model } = useSession();
+  const previewVersion = usePreviewVersion();
+  const info = engine.info;
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [backdrop, setBackdrop] = useState<"dark" | "arena" | "light">("arena");
+  const [additive, setAdditive] = useState(false);
+  const [burstScale, setBurstScale] = useState(1.5);
+  const [activeCount, setActiveCount] = useState(0);
+  const [recentEvents, setRecentEvents] = useState<{ id: number; name: string; x: number; y: number }[]>([]);
+  const draggingRef = useRef(false);
+  const lastDragSpawnRef = useRef(0);
+  const nextIdRef = useRef(1);
+  const instancesRef = useRef<{ id: number; x: number; y: number; startMs: number; fired: Set<number> }[]>([]);
+
+  // 編集中の全フレームをオフスクリーン Canvas にキャッシュ（スライダー変更が即座に反映される）。
+  const frameCanvases = useMemo<HTMLCanvasElement[]>(() => {
+    void previewVersion;
+    if (!info) return [];
+    const list: HTMLCanvasElement[] = [];
+    for (let i = 0; i < info.frames; i++) {
+      const f = engine.frame(i);
+      const b = info.hasBack ? engine.backFrame(i) : null;
+      const img = captureFrameImage(f, b, info.hasBack, layerView);
+      const off = document.createElement("canvas");
+      off.width = info.width;
+      off.height = info.height;
+      const octx = off.getContext("2d");
+      if (octx && img) octx.putImageData(img, 0, 0);
+      list.push(off);
+    }
+    return list;
+  }, [engine, info, previewVersion, layerView]);
+
+  const frameTimeline = useMemo(() => {
+    const fps = info?.fps ?? 24;
+    const count = info?.frames ?? 1;
+    const durs = model.canvas.frameDurations;
+    const baseMs = 1000 / Math.max(1, fps);
+    const ends: number[] = [];
+    let acc = 0;
+    for (let i = 0; i < count; i++) {
+      acc += baseMs * (durs?.[i] ?? 1);
+      ends.push(acc);
+    }
+    return { ends, totalMs: Math.max(1, acc) };
+  }, [info, model.canvas.frameDurations]);
+
+  const spawnAt = (x: number, y: number): void => {
+    const id = nextIdRef.current++;
+    instancesRef.current.push({ id, x, y, startMs: performance.now(), fired: new Set() });
+    if (instancesRef.current.length > 32) instancesRef.current.shift();
+    setActiveCount(instancesRef.current.length);
+  };
+
+  // 初回表示時に中央へ 1 発試し撃ちを出す。
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const w = canvas.clientWidth || 480;
+    const h = canvas.clientHeight || 360;
+    instancesRef.current = [{ id: nextIdRef.current++, x: w * 0.5, y: h * 0.5, startMs: performance.now(), fired: new Set() }];
+    setActiveCount(1);
+  }, []);
+
+  useEffect(() => {
+    let rafId = 0;
+    const eventsByFrame = new Map<number, string[]>();
+    for (const ev of model.events) {
+      const arr = eventsByFrame.get(ev.frame) ?? [];
+      arr.push(ev.name);
+      eventsByFrame.set(ev.frame, arr);
+    }
+    const anchorX = info?.anchor[0] ?? 0.5;
+    const anchorY = info?.anchor[1] ?? 0.5;
+    const isLoop = info?.loop ?? false;
+
+    const tick = (): void => {
+      const canvas = canvasRef.current;
+      if (canvas) {
+        const cw = Math.max(1, canvas.clientWidth);
+        const ch = Math.max(1, canvas.clientHeight);
+        if (canvas.width !== cw || canvas.height !== ch) {
+          canvas.width = cw;
+          canvas.height = ch;
+        }
+        const ctx = canvas.getContext("2d");
+        if (ctx) {
+          ctx.globalCompositeOperation = "source-over";
+          ctx.fillStyle = backdrop === "light" ? "#e9edf5" : backdrop === "arena" ? "#111622" : "#080b12";
+          ctx.fillRect(0, 0, cw, ch);
+          if (backdrop === "arena") {
+            ctx.strokeStyle = "rgba(120, 150, 210, 0.14)";
+            ctx.lineWidth = 1;
+            const step = 32;
+            for (let gx = 0; gx < cw; gx += step) {
+              ctx.beginPath();
+              ctx.moveTo(gx + 0.5, 0);
+              ctx.lineTo(gx + 0.5, ch);
+              ctx.stroke();
+            }
+            for (let gy = 0; gy < ch; gy += step) {
+              ctx.beginPath();
+              ctx.moveTo(0, gy + 0.5);
+              ctx.lineTo(cw, gy + 0.5);
+              ctx.stroke();
+            }
+          }
+
+          const now = performance.now();
+          const alive: typeof instancesRef.current = [];
+          const popped: { id: number; name: string; x: number; y: number }[] = [];
+
+          ctx.imageSmoothingEnabled = false;
+          ctx.globalCompositeOperation = additive ? "lighter" : "source-over";
+          for (const inst of instancesRef.current) {
+            const elapsed = now - inst.startMs;
+            const maxLife = isLoop ? frameTimeline.totalMs * 2 : frameTimeline.totalMs;
+            if (elapsed >= maxLife) continue;
+            const loopMs = elapsed % frameTimeline.totalMs;
+            let frameIdx = 0;
+            while (frameIdx < frameTimeline.ends.length - 1 && loopMs >= frameTimeline.ends[frameIdx]!) {
+              frameIdx++;
+            }
+            const sprite = frameCanvases[frameIdx];
+            if (sprite && info) {
+              const dw = info.width * burstScale;
+              const dh = info.height * burstScale;
+              ctx.drawImage(sprite, inst.x - dw * anchorX, inst.y - dh * anchorY, dw, dh);
+            }
+            const evNames = eventsByFrame.get(frameIdx);
+            if (evNames && !inst.fired.has(frameIdx)) {
+              inst.fired.add(frameIdx);
+              for (const name of evNames) popped.push({ id: inst.id * 100 + frameIdx, name, x: inst.x, y: inst.y });
+            }
+            alive.push(inst);
+          }
+          if (alive.length !== instancesRef.current.length) {
+            instancesRef.current = alive;
+            setActiveCount(alive.length);
+          }
+          if (popped.length > 0) {
+            setRecentEvents((cur) => [...cur.slice(-4), ...popped]);
+          }
+        }
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [backdrop, additive, burstScale, frameCanvases, frameTimeline, info, model.events]);
+
+  useEffect(() => {
+    if (recentEvents.length === 0) return;
+    const t = setTimeout(() => setRecentEvents([]), 900);
+    return () => clearTimeout(t);
+  }, [recentEvents]);
+
+  const toLocal = (event: ReactPointerEvent<HTMLCanvasElement>): [number, number] => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    return [event.clientX - rect.left, event.clientY - rect.top];
+  };
+
+  return (
+    <div className="fx-playtest" data-testid="playtest-stage" role="region" aria-label="クリック試射プレイテスト">
+      <div className="fx-playtest__bar">
+        <span className="fx-playtest__hint">クリック・ドラッグで試射（再生中 {activeCount}）</span>
+        <div className="fx-segment" role="group" aria-label="試射ステージ背景">
+          <button type="button" aria-pressed={backdrop === "dark"} onClick={() => setBackdrop("dark")}>
+            暗闇
+          </button>
+          <button type="button" aria-pressed={backdrop === "arena"} onClick={() => setBackdrop("arena")}>
+            格子
+          </button>
+          <button type="button" aria-pressed={backdrop === "light"} onClick={() => setBackdrop("light")}>
+            明
+          </button>
+        </div>
+        <button
+          type="button"
+          className={`fx-tl__pill${additive ? " fx-tl__pill--active" : ""}`}
+          data-testid="playtest-additive"
+          aria-pressed={additive}
+          onClick={() => setAdditive((v) => !v)}
+        >
+          加算合成
+        </button>
+        <div className="fx-segment" role="group" aria-label="表示倍率">
+          {[1, 1.5, 2].map((sc) => (
+            <button key={sc} type="button" aria-pressed={burstScale === sc} onClick={() => setBurstScale(sc)}>
+              {sc}×
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          className="fx-tl__pill"
+          data-testid="playtest-clear"
+          onClick={() => {
+            instancesRef.current = [];
+            setActiveCount(0);
+            setRecentEvents([]);
+          }}
+        >
+          消去
+        </button>
+      </div>
+      <div className="fx-playtest__canvas-wrap">
+        <canvas
+          ref={canvasRef}
+          className="fx-playtest__canvas"
+          data-testid="playtest-canvas"
+          style={visionFilter ? { filter: visionFilter } : undefined}
+          onPointerDown={(e) => {
+            draggingRef.current = true;
+            lastDragSpawnRef.current = performance.now();
+            const [x, y] = toLocal(e);
+            spawnAt(x, y);
+          }}
+          onPointerMove={(e) => {
+            if (!draggingRef.current) return;
+            const now = performance.now();
+            if (now - lastDragSpawnRef.current < 110) return;
+            lastDragSpawnRef.current = now;
+            const [x, y] = toLocal(e);
+            spawnAt(x, y);
+          }}
+          onPointerUp={() => {
+            draggingRef.current = false;
+          }}
+          onPointerLeave={() => {
+            draggingRef.current = false;
+          }}
+        />
+        {recentEvents.map((ev) => (
+          <span key={ev.id} className="fx-playtest__event" style={{ left: ev.x, top: Math.max(8, ev.y - 24) }}>
+            ⚡ {ev.name}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+const SCORE_AXIS_LABELS: readonly { key: keyof VisualScoreResult["breakdown"]; label: string }[] = [
+  { key: "contrast", label: "明暗対比" },
+  { key: "rhythm", label: "時間リズム" },
+  { key: "clarity", label: "輪郭明瞭度" },
+  { key: "framing", label: "余白構図" },
+  { key: "continuity", label: "連続性" },
+];
+
+/** グラフの使用色パレットバー＋GUI リカラースタジオ＋試射切替＋ライブ品質スコア＆自動修正。 */
+function PaletteBar({
+  swatches,
+  score,
+}: {
+  swatches: readonly PaletteSwatch[];
+  score: VisualScoreResult | null;
+}): ReactNode {
   const { ui } = useEditor();
+  const { playtest, seamCheck, tileCheck } = useUi();
+  const doc = useDoc();
+  const { model, editable, edit } = useSession();
   const [copiedHex, setCopiedHex] = useState<string | null>(null);
-  if (swatches.length === 0) return null;
+  const [selectedTheme, setSelectedTheme] = useState<string>("fire");
+  const recolorLayer = useLayer();
+  const scoreLayer = useLayer();
+  const [evolveOpen, setEvolveOpen] = useState(false);
+
+  const hasColorParams = useMemo(() => model.params.some((p) => p.type === "color"), [model.params]);
+  const hasMutableParams = useMemo(() => (model.json ? collectMutableParams(model.json).length > 0 : false), [model.json]);
+  const quickFixes = useMemo(
+    () => (editable && score && score.warnings.length > 0 ? proposeQuickFixes(doc.text, registryFor(doc.text), score.warnings) : []),
+    [editable, score, doc.text],
+  );
 
   const onPick = (swatch: PaletteSwatch): void => {
     if (swatch.source.kind === "param") {
@@ -213,23 +493,232 @@ function PaletteBar({ swatches }: { swatches: readonly PaletteSwatch[] }): React
     }
   };
 
+  const applyTheme = (asVariant: boolean): void => {
+    const palette = RECOLOR_THEMES[selectedTheme];
+    if (!palette) return;
+    const label = RECOLOR_THEME_LABELS[selectedTheme] ?? selectedTheme;
+    if (asVariant) {
+      if (edit(recolorGraphOp(palette, `バリアント「${selectedTheme}」を作成（${label}）`, selectedTheme)) === null) {
+        ui.set({ activeVariant: selectedTheme });
+        recolorLayer.setOpen(false);
+      }
+    } else {
+      if (edit(recolorGraphOp(palette, `テーマ「${label}」へリカラー`)) === null) {
+        recolorLayer.setOpen(false);
+      }
+    }
+  };
+
   return (
-    <div className="fx-palette-bar" data-testid="palette-bar" role="region" aria-label="グラフの使用色パレット">
-      <span className="fx-palette-bar__title">パレット</span>
-      <div className="fx-palette-bar__list">
-        {swatches.map((swatch) => (
+    <div className="fx-palette-bar" data-testid="palette-bar" role="region" aria-label="パレット・リカラー・品質スコア">
+      {swatches.length > 0 && (
+        <>
+          <span className="fx-palette-bar__title">パレット</span>
+          <div className="fx-palette-bar__list">
+            {swatches.map((swatch) => (
+              <span key={swatch.hex} className="fx-palette-chip-wrap">
+                <button
+                  type="button"
+                  className="fx-palette-chip"
+                  data-testid={`palette-chip-${swatch.hex.slice(1)}`}
+                  title={`${swatch.label}（${swatch.hex}）— クリックで参照元へ移動＆コピー`}
+                  onClick={() => onPick(swatch)}
+                >
+                  <span className="fx-palette-chip__dot" style={{ backgroundColor: swatch.hex }} aria-hidden="true" />
+                  <span className="fx-mono">{copiedHex === swatch.hex ? "コピー済" : swatch.hex}</span>
+                </button>
+                {editable && (
+                  <label className="fx-palette-chip__pick" title={`${swatch.hex} をグラフ全体で一括差し替え`}>
+                    <input
+                      type="color"
+                      value={swatch.hex.slice(0, 7)}
+                      data-testid={`palette-replace-${swatch.hex.slice(1)}`}
+                      aria-label={`${swatch.hex} を一括差し替え`}
+                      onChange={(e) => {
+                        const next = e.target.value;
+                        if (next && next.toLowerCase() !== swatch.hex.slice(0, 7).toLowerCase()) {
+                          edit(replaceHexOp(swatch.hex, next));
+                        }
+                      }}
+                    />
+                  </label>
+                )}
+              </span>
+            ))}
+          </div>
+        </>
+      )}
+      <span className="fx-grow" />
+      <div className="fx-studio-actions">
+        <button
+          type="button"
+          className={`fx-tl__pill${playtest ? " fx-tl__pill--active" : ""}`}
+          data-testid="playtest-toggle"
+          aria-pressed={playtest}
+          title="クリック・ドラッグでインゲーム風に連続試し撃ち（ファイルは変えません）"
+          onClick={() => ui.set({ playtest: !playtest, ...(playtest ? {} : { variantMatrix: false, seamCheck: false, tileCheck: false, probe: false, normalLight: false, gizmos: false }) })}
+        >
+          試射
+        </button>
+        <button
+          type="button"
+          className={`fx-tl__pill${seamCheck ? " fx-tl__pill--active" : ""}`}
+          data-testid="seam-check-toggle"
+          aria-pressed={seamCheck}
+          title="ループ継ぎ目確認：最終フレーム・先頭フレーム・差分ヒートマップを並列表示（UI 専用）"
+          onClick={() => ui.set({ seamCheck: !seamCheck, ...(seamCheck ? {} : { tileCheck: false, playtest: false, variantMatrix: false, probe: false, normalLight: false, gizmos: false }) })}
+        >
+          継ぎ目
+        </button>
+        <button
+          type="button"
+          className={`fx-tl__pill${tileCheck ? " fx-tl__pill--active" : ""}`}
+          data-testid="tile-check-toggle"
+          aria-pressed={tileCheck}
+          title="3×3 タイリング敷き詰め表示で空間の継ぎ目を確認（UI 専用）"
+          onClick={() => ui.set({ tileCheck: !tileCheck, ...(tileCheck ? {} : { seamCheck: false, playtest: false, variantMatrix: false, probe: false, normalLight: false, gizmos: false }) })}
+        >
+          タイル
+        </button>
+        {editable && (
           <button
-            key={swatch.hex}
             type="button"
-            className="fx-palette-chip"
-            data-testid={`palette-chip-${swatch.hex.slice(1)}`}
-            title={`${swatch.label}（${swatch.hex}）— クリックで参照元へ移動＆コピー`}
-            onClick={() => onPick(swatch)}
+            className={`fx-tl__pill${evolveOpen ? " fx-tl__pill--active" : ""}`}
+            data-testid="evolve-toggle"
+            disabled={!hasMutableParams}
+            title={hasMutableParams ? "params を自動変異させた 6 候補を採点・比較（探索中はファイル未変更）" : "自動変異できる数値・色 params がありません"}
+            onClick={() => setEvolveOpen(true)}
           >
-            <span className="fx-palette-chip__dot" style={{ backgroundColor: swatch.hex }} aria-hidden="true" />
-            <span className="fx-mono">{copiedHex === swatch.hex ? "コピー済" : swatch.hex}</span>
+            エボルブ
           </button>
-        ))}
+        )}
+        {evolveOpen && <EvolveModal onClose={() => setEvolveOpen(false)} />}
+        {editable && (
+          <span ref={recolorLayer.setAnchor}>
+            <button
+              type="button"
+              className={`fx-tl__pill${recolorLayer.open ? " fx-tl__pill--active" : ""}`}
+              data-testid="recolor-toggle"
+              aria-haspopup="dialog"
+              aria-expanded={recolorLayer.open}
+              title="10 属性テーマへ明度順を保ったまま一括リカラー"
+              onClick={() => recolorLayer.setOpen(!recolorLayer.open)}
+            >
+              リカラー
+            </button>
+          </span>
+        )}
+        {recolorLayer.open && (
+          <Layer anchor={recolorLayer.anchor} align="end" onClose={() => recolorLayer.setOpen(false)}>
+            <div className="fx-pop fx-recolor-pop" role="dialog" aria-label="ワンクリック・リカラー" data-testid="recolor-popover">
+              <h3 className="fx-pop__title">カラーテーマ転写（リカラー）</h3>
+              <div className="fx-recolor-grid">
+                {Object.entries(RECOLOR_THEMES).map(([key, cols]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    className={`fx-recolor-theme${selectedTheme === key ? " fx-recolor-theme--active" : ""}`}
+                    data-testid={`recolor-theme-${key}`}
+                    onClick={() => setSelectedTheme(key)}
+                  >
+                    <span className="fx-recolor-theme__swatches" aria-hidden="true">
+                      {cols.map((c) => (
+                        <span key={c} style={{ backgroundColor: c }} />
+                      ))}
+                    </span>
+                    <span className="fx-recolor-theme__name">{RECOLOR_THEME_LABELS[key] ?? key}</span>
+                  </button>
+                ))}
+              </div>
+              <div className="fx-recolor-actions">
+                <Button variant="primary" size="sm" data-testid="recolor-apply" onClick={() => applyTheme(false)}>
+                  グラフに適用
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  data-testid="recolor-save-variant"
+                  disabled={!hasColorParams}
+                  title={hasColorParams ? `variants.${selectedTheme} として保存` : "color 型の params があるグラフでバリアント保存できます"}
+                  onClick={() => applyTheme(true)}
+                >
+                  バリアント保存
+                </Button>
+              </div>
+            </div>
+          </Layer>
+        )}
+        {score && (
+          <span ref={scoreLayer.setAnchor}>
+            <button
+              type="button"
+              className={`fx-score-badge fx-score-badge--${score.grade.toLowerCase()}`}
+              data-testid="score-badge"
+              aria-haspopup="dialog"
+              aria-expanded={scoreLayer.open}
+              title={`ビジュアル品質スコア ${score.score} 点（ランク ${score.grade}）— クリックで内訳と改善提案を表示`}
+              onClick={() => scoreLayer.setOpen(!scoreLayer.open)}
+            >
+              <span className="fx-tabular">{score.score}</span>
+              <span className="fx-score-badge__grade">{score.grade}</span>
+            </button>
+          </span>
+        )}
+        {scoreLayer.open && score && (
+          <Layer anchor={scoreLayer.anchor} align="end" onClose={() => scoreLayer.setOpen(false)}>
+            <div className="fx-pop fx-score-pop" role="dialog" aria-label="ビジュアル品質スコア内訳" data-testid="score-popover">
+              <div className="fx-score-pop__head">
+                <h3 className="fx-pop__title">品質スコア</h3>
+                <span className={`fx-score-badge fx-score-badge--${score.grade.toLowerCase()}`}>
+                  {score.score} 点 / ランク {score.grade}
+                </span>
+              </div>
+              <div className="fx-score-bars">
+                {SCORE_AXIS_LABELS.map(({ key, label }) => {
+                  const val = score.breakdown[key];
+                  return (
+                    <div key={key} className="fx-score-row">
+                      <span className="fx-score-row__label">{label}</span>
+                      <div className="fx-score-row__track">
+                        <div className="fx-score-row__fill" style={{ width: `${val}%` }} />
+                      </div>
+                      <span className="fx-score-row__val fx-tabular">{val}</span>
+                    </div>
+                  );
+                })}
+              </div>
+              {score.suggestions.length > 0 ? (
+                <ul className="fx-score-tips">
+                  {score.suggestions.map((tip, idx) => (
+                    <li key={idx}>{tip}</li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="fx-caption">明暗・リズム・輪郭・余白・連続性すべて良好です。</p>
+              )}
+              {quickFixes.length > 0 && (
+                <div className="fx-score-fix">
+                  <p className="fx-score-fix__title">ワンクリック自動修正（{quickFixes.length} 件）</p>
+                  <ul className="fx-score-tips">
+                    {quickFixes.map((f, idx) => (
+                      <li key={idx}>{f.summary}</li>
+                    ))}
+                  </ul>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    data-testid="score-autofix-btn"
+                    onClick={() => {
+                      if (edit(autoFixOp(score.warnings)) === null) scoreLayer.setOpen(false);
+                    }}
+                  >
+                    警告を自動修正
+                  </Button>
+                </div>
+              )}
+            </div>
+          </Layer>
+        )}
       </div>
     </div>
   );
@@ -251,6 +740,196 @@ export function TuneScreen(): ReactNode {
 }
 
 // ---- プレビュー ----
+
+/** ループ継ぎ目比較ビュー：最終フレーム｜先頭フレーム｜差分ヒートマップを並列表示（UI 専用・Wave 17）。 */
+function SeamCheckView({ background, visionFilter }: { background: Background; visionFilter: string | undefined }): ReactNode {
+  const { engine } = useEditor();
+  const { layerView } = useUi();
+  const previewVersion = usePreviewVersion();
+  const info = engine.info;
+
+  const seam = useMemo(() => {
+    void previewVersion;
+    if (!info || info.frames < 1) return null;
+    const count = info.frames;
+    const grab = (idx: number): ImageData | null => {
+      const f = engine.frame(idx);
+      const b = info.hasBack ? engine.backFrame(idx) : null;
+      return captureFrameImage(f, b, info.hasBack, layerView);
+    };
+    const first = grab(0);
+    const last = grab(count - 1);
+    if (!first || !last) return null;
+
+    const meanDiff = (a: ImageData, b: ImageData): number => {
+      const da = a.data;
+      const db = b.data;
+      let acc = 0;
+      const pixels = Math.max(1, a.width * a.height);
+      for (let i = 0; i < da.length; i += 4) {
+        const aa = da[i + 3]! / 255;
+        const ba = db[i + 3]! / 255;
+        acc +=
+          Math.abs(da[i]! * aa - db[i]! * ba) +
+          Math.abs(da[i + 1]! * aa - db[i + 1]! * ba) +
+          Math.abs(da[i + 2]! * aa - db[i + 2]! * ba) +
+          Math.abs(da[i + 3]! - db[i + 3]!);
+      }
+      return acc / (pixels * 4);
+    };
+
+    const diffData = new Uint8ClampedArray(first.width * first.height * 4);
+    for (let i = 0; i < diffData.length; i += 4) {
+      const aa = last.data[i + 3]! / 255;
+      const ba = first.data[i + 3]! / 255;
+      const d =
+        (Math.abs(last.data[i]! * aa - first.data[i]! * ba) +
+          Math.abs(last.data[i + 1]! * aa - first.data[i + 1]! * ba) +
+          Math.abs(last.data[i + 2]! * aa - first.data[i + 2]! * ba) +
+          Math.abs(last.data[i + 3]! - first.data[i + 3]!)) /
+        4;
+      const v = Math.min(1, (d / 255) * 4.5);
+      if (v <= 0.01) {
+        diffData[i + 3] = 0;
+      } else if (v < 0.5) {
+        const t = v * 2;
+        diffData[i] = Math.round(40 + 215 * t);
+        diffData[i + 1] = Math.round(220 + 20 * t);
+        diffData[i + 2] = Math.round(255 * (1 - t));
+        diffData[i + 3] = Math.round(140 + 115 * v);
+      } else {
+        const t = (v - 0.5) * 2;
+        diffData[i] = 255;
+        diffData[i + 1] = Math.round(240 * (1 - t));
+        diffData[i + 2] = Math.round(190 * t);
+        diffData[i + 3] = 255;
+      }
+    }
+    const heatmap = new ImageData(diffData, first.width, first.height);
+    const seamDiff = meanDiff(last, first);
+
+    const stepDiffs: number[] = [];
+    const limit = Math.min(count - 1, 24);
+    let prev = first;
+    for (let i = 1; i <= limit; i++) {
+      const cur = i === count - 1 ? last : grab(i);
+      if (cur) {
+        stepDiffs.push(meanDiff(prev, cur));
+        prev = cur;
+      }
+    }
+    stepDiffs.sort((x, y) => x - y);
+    const medianStep = stepDiffs.length > 0 ? stepDiffs[Math.floor(stepDiffs.length / 2)]! : 0;
+    const ratio = medianStep > 0.25 ? seamDiff / medianStep : seamDiff > 2 ? 9 : 1;
+    const smooth = !info.loop ? seamDiff < 1.5 : ratio <= 2.2;
+
+    return { first, last, heatmap, seamDiff, medianStep, smooth, frames: count, loop: info.loop };
+  }, [engine, info, layerView, previewVersion]);
+
+  if (!seam) return null;
+  return (
+    <div className="fx-seam" data-testid="seam-check-view" role="region" aria-label="ループ継ぎ目チェック">
+      <div className="fx-seam__head" data-testid="seam-stats">
+        <span className={`fx-seam__badge${seam.smooth ? " fx-seam__badge--ok" : " fx-seam__badge--warn"}`}>
+          {seam.smooth ? "継ぎ目 滑らか" : "継ぎ目 ジャンプあり"}
+        </span>
+        <span className="fx-mono">最終→先頭: {seam.seamDiff.toFixed(2)}</span>
+        <span className="fx-mono">隣接中央値: {seam.medianStep.toFixed(2)}</span>
+        <span className="fx-caption">{seam.loop ? "loop: true" : "loop: false（単発）"}</span>
+      </div>
+      <div className="fx-seam__grid">
+        <div className="fx-seam__card" data-background={background}>
+          <div className="fx-seam__stage" style={visionFilter ? { filter: visionFilter } : undefined}>
+            <ImageCanvas image={seam.last} className="fx-seam__canvas" label={`最終フレーム ${seam.frames}`} />
+          </div>
+          <span className="fx-seam__label fx-mono">最終 (f{seam.frames})</span>
+        </div>
+        <div className="fx-seam__card" data-background={background}>
+          <div className="fx-seam__stage" style={visionFilter ? { filter: visionFilter } : undefined}>
+            <ImageCanvas image={seam.first} className="fx-seam__canvas" label="先頭フレーム 1" />
+          </div>
+          <span className="fx-seam__label fx-mono">先頭 (f1)</span>
+        </div>
+        <div className="fx-seam__card" data-background="dark">
+          <div className="fx-seam__stage">
+            <ImageCanvas image={seam.heatmap} className="fx-seam__canvas" label="最終と先頭の差分ヒートマップ" />
+          </div>
+          <span className="fx-seam__label fx-mono">差分ヒートマップ (×4.5)</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** 3×3 タイリング確認ビュー（空間シームレス検証・UI 専用・Wave 17）。 */
+function TileCheckView({
+  image,
+  background,
+  visionFilter,
+}: {
+  image: ImageData | null;
+  background: Background;
+  visionFilter: string | undefined;
+}): ReactNode {
+  const [showGrid, setShowGrid] = useState(true);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || !image) return;
+    const w = image.width;
+    const h = image.height;
+    canvas.width = w * 3;
+    canvas.height = h * 3;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    const tile = document.createElement("canvas");
+    tile.width = w;
+    tile.height = h;
+    tile.getContext("2d")?.putImageData(image, 0, 0);
+    for (let ry = 0; ry < 3; ry++) {
+      for (let rx = 0; rx < 3; rx++) {
+        ctx.drawImage(tile, rx * w, ry * h);
+      }
+    }
+    if (showGrid) {
+      ctx.strokeStyle = "rgba(86, 204, 242, 0.45)";
+      ctx.lineWidth = Math.max(1, Math.round(Math.min(w, h) / 128));
+      ctx.setLineDash([4, 3]);
+      for (let i = 1; i < 3; i++) {
+        ctx.beginPath();
+        ctx.moveTo(i * w + 0.5, 0);
+        ctx.lineTo(i * w + 0.5, h * 3);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(0, i * h + 0.5);
+        ctx.lineTo(w * 3, i * h + 0.5);
+        ctx.stroke();
+      }
+    }
+  }, [image, showGrid]);
+
+  return (
+    <div className="fx-tile" data-testid="tile-check-view" role="region" aria-label="3×3 タイリング確認">
+      <div className="fx-tile__bar">
+        <span className="fx-caption">3×3 タイル敷き詰め（上下左右のシームレス確認）</span>
+        <button
+          type="button"
+          className={`fx-tl__pill${showGrid ? " fx-tl__pill--active" : ""}`}
+          data-testid="tile-grid-toggle"
+          aria-pressed={showGrid}
+          onClick={() => setShowGrid((v) => !v)}
+        >
+          境界線
+        </button>
+      </div>
+      <div className="fx-tile__stage" data-background={background}>
+        <canvas ref={canvasRef} className="fx-tile__canvas" style={visionFilter ? { filter: visionFilter } : undefined} />
+      </div>
+    </div>
+  );
+}
 
 /** 入る範囲で、最も大きい拡大率。等倍以上は整数、入らなければ 4 分の 1 刻みで縮める。 */
 function fitZoom(width: number, height: number, viewWidth: number, viewHeight: number): number {
@@ -418,6 +1097,10 @@ function PreviewStage(): ReactNode {
     activeVariant,
     variantMatrix,
     visionMode,
+    playtest,
+    showHitbox,
+    seamCheck,
+    tileCheck,
     selection,
     timeline,
   } = useUi();
@@ -425,8 +1108,22 @@ function PreviewStage(): ReactNode {
   const paletteSwatches = useMemo(() => extractGraphPalette(model), [model]);
   const visionFilter = visionFilterCss(visionMode);
   const visionMeta = VISION_MODES.find((m) => m.value === visionMode) ?? VISION_MODES[0]!;
-  usePreviewVersion();
+  const previewVersion = usePreviewVersion();
   const info = engine.info;
+  const visualScore = useMemo<VisualScoreResult | null>(() => {
+    void previewVersion;
+    if (!info || info.frames <= 0) return null;
+    const count = Math.min(info.frames, 32);
+    const frameBytes: Uint8Array[] = [];
+    for (let i = 0; i < count; i++) {
+      const f = engine.frame(i);
+      const b = info.hasBack ? engine.backFrame(i) : null;
+      const combined = captureFrameImage(f, b, info.hasBack, "all");
+      if (!combined) return null;
+      frameBytes.push(new Uint8Array(combined.data.buffer, combined.data.byteOffset, combined.data.byteLength));
+    }
+    return evaluateVisualScore(frameBytes, info.width, info.height, info.loop);
+  }, [engine, info, previewVersion]);
   const image = useFrameImage(frame);
   const backImage = useBackFrameImage(frame);
   const view = useRef<HTMLDivElement>(null);
@@ -497,6 +1194,12 @@ function PreviewStage(): ReactNode {
 
   const activeCoord = probe ? (probePinned ?? probeHover) : null;
   const probeSample = activeCoord ? sampleStagePixel(image, backImage, info?.hasBack ?? false, layerView, activeCoord[0], activeCoord[1]) : null;
+  const currentHitbox = useMemo<FrameHitbox | null>(() => {
+    if (!showHitbox || !info) return null;
+    const combined = captureFrameImage(image, backImage, info.hasBack, layerView);
+    if (!combined) return null;
+    return extractFrameHitbox(combined.data, info.width, info.height, info.anchor, frame, 0.2);
+  }, [showHitbox, info, image, backImage, layerView, frame]);
 
   const litImage = useMemo<ImageData | null>(() => {
     if (!normalLight) return null;
@@ -718,6 +1421,18 @@ function PreviewStage(): ReactNode {
         >
           {gridOverlay === "guides" ? "ガイド" : gridOverlay === "grid" ? "格子" : "グリッド"}
         </Button>
+        <Button
+          variant={showHitbox ? "secondary" : "ghost"}
+          size="sm"
+          className={showHitbox ? "fx-ref-active" : undefined}
+          aria-label="当たり判定枠"
+          aria-pressed={showHitbox}
+          data-testid="hitbox-toggle"
+          title="可視アルファ領域のタイト当たり判定矩形と重心を表示（UI 専用）"
+          onClick={() => ui.set({ showHitbox: !showHitbox })}
+        >
+          判定枠
+        </Button>
         <RefToggle />
         <Button
           variant={onionSkin ? "secondary" : "ghost"}
@@ -782,7 +1497,7 @@ function PreviewStage(): ReactNode {
             aria-pressed={variantMatrix}
             data-testid="variant-matrix-toggle"
             title="既定と全バリアントをグリッドで同期比較"
-            onClick={() => ui.set({ variantMatrix: !variantMatrix })}
+            onClick={() => ui.set({ variantMatrix: !variantMatrix, ...(variantMatrix ? {} : { playtest: false, seamCheck: false, tileCheck: false }) })}
           >
             マトリクス
           </Button>
@@ -911,7 +1626,13 @@ function PreviewStage(): ReactNode {
         )}
       </div>
       <div ref={view} className="fx-view" data-background={background} data-vision-mode={visionMode}>
-        {variantMatrix && model.variants.length > 0 ? (
+        {playtest && info ? (
+          <PlaytestStage visionFilter={visionFilter} />
+        ) : seamCheck && info ? (
+          <SeamCheckView background={background} visionFilter={visionFilter} />
+        ) : tileCheck && info ? (
+          <TileCheckView image={captureFrameImage(image, backImage, info.hasBack, layerView)} background={background} visionFilter={visionFilter} />
+        ) : variantMatrix && model.variants.length > 0 ? (
           <VariantMatrixView
             frame={frame}
             background={background}
@@ -1014,6 +1735,29 @@ function PreviewStage(): ReactNode {
             )}
             <GuideOverlay view={guides} width={width * scale} height={height * scale} />
             <GizmoOverlay width={width * scale} height={height * scale} selectedNodeId={selection.length === 1 ? selection[0]! : null} includeAnchor />
+            {showHitbox && currentHitbox && (
+              <svg
+                className="fx-hitbox-overlay"
+                data-testid="hitbox-overlay"
+                viewBox={`0 0 ${width} ${height}`}
+                preserveAspectRatio="none"
+                aria-hidden="true"
+              >
+                {!currentHitbox.empty && (
+                  <>
+                    <rect
+                      x={currentHitbox.x}
+                      y={currentHitbox.y}
+                      width={currentHitbox.w}
+                      height={currentHitbox.h}
+                      className="fx-hitbox-rect"
+                    />
+                    <line x1={currentHitbox.cx - 3} y1={currentHitbox.cy} x2={currentHitbox.cx + 3} y2={currentHitbox.cy} className="fx-hitbox-cross" />
+                    <line x1={currentHitbox.cx} y1={currentHitbox.cy - 3} x2={currentHitbox.cx} y2={currentHitbox.cy + 3} className="fx-hitbox-cross" />
+                  </>
+                )}
+              </svg>
+            )}
             {probe && probeSample && (
               <span
                 className={`fx-probe-marker${probePinned ? " fx-probe-marker--pinned" : ""}`}
@@ -1038,7 +1782,19 @@ function PreviewStage(): ReactNode {
           </div>
         ) : null}
       </div>
-      <PaletteBar swatches={paletteSwatches} />
+      <PaletteBar swatches={paletteSwatches} score={visualScore} />
+      {showHitbox && currentHitbox && (
+        <div className="fx-probe-bar fx-hitbox-bar" data-testid="hitbox-readout" role="region" aria-label="当たり判定枠情報">
+          <span className="fx-probe-val">判定枠</span>
+          {currentHitbox.empty ? (
+            <span className="fx-probe-meta">空フレーム（可視画素なし）</span>
+          ) : (
+            <span className="fx-probe-meta fx-mono">
+              {currentHitbox.w}×{currentHitbox.h}px · 位置 ({currentHitbox.x}, {currentHitbox.y}) · 基準相対 ({currentHitbox.relX}, {currentHitbox.relY}) · 重心 ({currentHitbox.relCx}, {currentHitbox.relCy})
+            </span>
+          )}
+        </div>
+      )}
       {snapshotA !== null && (
         <div className="fx-probe-bar fx-ab-bar" data-testid="ab-bar" role="region" aria-label="A/B スナップショット比較">
           <span className="fx-probe-val">A/B 比較</span>
@@ -1544,7 +2300,7 @@ export function paramValueText(param: ParamView): string {
 function ParamRow({ param, used }: { param: ParamView; used: readonly string[] }): ReactNode {
   const { ui } = useEditor();
   const { focusParam } = useUi();
-  const { model, editable, edit } = useSession();
+  const { model, editable, edit, preview } = useSession();
   const label = param.label ?? param.name;
   const menu = useLayer();
   const [editing, setEditing] = useState(false);
@@ -1560,6 +2316,22 @@ function ParamRow({ param, used }: { param: ParamView; used: readonly string[] }
   }, [focusParam, param.name, ui]);
 
   const set = (value: JsonValue): void => void edit(paramValueOp(param.name, label, value));
+  let scrub: ScrubConfig | undefined;
+  if ((param.type === "number" || param.type === "int") && typeof param.value === "number") {
+    const integer = param.type === "int";
+    const minVal = Math.min(param.min ?? Math.min(0, param.value), param.value);
+    const maxVal = Math.max(param.max ?? Math.max(1, param.value * 2), param.value);
+    scrub = {
+      value: param.value,
+      step: sliderStep(minVal, maxVal, integer),
+      min: param.min,
+      max: param.max,
+      integer,
+      disabled: !editable,
+      onPreview: (next) => preview(next === null ? null : paramValueOp(param.name, label, next)),
+      onCommit: (next) => void edit(paramValueOp(param.name, label, next, false)),
+    };
+  }
   const initial: ParamDraft = {
     ...EMPTY_DRAFT,
     name: param.name,
@@ -1571,7 +2343,7 @@ function ParamRow({ param, used }: { param: ParamView; used: readonly string[] }
 
   return (
     <div className="fx-field" ref={row} data-param={param.name}>
-      <FieldHead label={label} name={`$${param.name}`} htmlFor={id}>
+      <FieldHead label={label} name={`$${param.name}`} htmlFor={id} scrub={scrub}>
         <span ref={menu.setAnchor}>
           <Button
             variant="ghost"

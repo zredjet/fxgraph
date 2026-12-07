@@ -1,0 +1,93 @@
+{
+  "version": 1,
+  "description": "三日月ブレードを Kuwahara 油彩ブラシと放射ゴッドレイで仕上げた絵画調斬撃見本（shape.crescent・filter.painterly・filter.godRays）",
+  "canvas": { "size": [128, 128], "frames": 14, "fps": 22, "loop": false },
+  "params": {
+    "bladeColor": { "type": "color", "value": "#ff8c42", "label": "刃の主色" },
+    "rayColor": { "type": "color", "value": "#ffe596", "label": "光柱の色" },
+    "brushPx": { "type": "int", "value": 2, "min": 1, "max": 5, "label": "筆の太さ（px）" }
+  },
+  "variants": {
+    "azure": { "bladeColor": "#3eb8ff", "rayColor": "#b8eeff" },
+    "violet": { "bladeColor": "#b45aff", "rayColor": "#f0c8ff" }
+  },
+  "events": [
+    { "frame": 3, "name": "slash_peak", "comment": "三日月ブレードが最大展開する瞬間" }
+  ],
+  "clips": [
+    { "name": "sweep", "from": 0, "to": 6 },
+    { "name": "dissipate", "from": 7, "to": 13 }
+  ],
+  "nodes": {
+    "crescent": {
+      "type": "shape.crescent",
+      "center": [0.5, 0.5],
+      "outerRadius": { "keys": [[0, 0.14], [0.22, 0.35, "outExpo"], [0.75, 0.34, "outQuad"], [1, 0.28]] },
+      "innerRadius": { "keys": [[0, 0.1], [0.22, 0.29, "outExpo"], [0.75, 0.31], [1, 0.27]] },
+      "offset": { "keys": [[0, 0.08], [0.22, 0.14, "outCubic"], [0.75, 0.08], [1, 0.03]] },
+      "angle": { "from": -115, "to": 42, "ease": "outCubic" },
+      "softness": 0.01,
+      "innerSoftness": { "keys": [[0, 0.03], [0.25, 0.07], [1, 0.11]] }
+    },
+    "brushNoise": {
+      "type": "noise.fbm",
+      "scale": 7,
+      "octaves": 3,
+      "offset": { "from": [0, 0], "to": [0.45, -0.3] },
+      "seed": 11
+    },
+    "textured": {
+      "type": "distort.displace",
+      "in": "crescent",
+      "map": "brushNoise",
+      "amount": { "keys": [[0, 0.015], [0.3, 0.025], [1, 0.055]] }
+    },
+    "colored": {
+      "type": "color.ramp",
+      "in": "textured",
+      "stops": [[0, "#00000000"], [0.22, "darken($bladeColor, 0.55)"], [0.68, "$bladeColor"], [0.94, "lighten($bladeColor, 0.45)"], [1, "#fff8e8"]]
+    },
+    "painted": {
+      "type": "filter.painterly",
+      "in": "colored",
+      "radiusPx": "$brushPx",
+      "sharpness": 7,
+      "mix": 0.92
+    },
+    "coreStar": {
+      "type": "shape.star",
+      "center": [0.5, 0.5],
+      "points": 4,
+      "outerRadius": { "keys": [[0, 0.02], [0.22, 0.16, "outExpo"], [0.6, 0.04, "inQuad"], [1, 0.01]] },
+      "innerRadius": { "keys": [[0, 0.01], [0.22, 0.04, "outExpo"], [0.6, 0.01], [1, 0.002]] },
+      "rotation": { "from": 0, "to": 45 },
+      "sharpness": 0.5,
+      "softness": 0.014
+    },
+    "coreFill": { "type": "color.fill", "in": "coreStar", "color": "$rayColor" },
+    "coreFade": {
+      "type": "color.opacity",
+      "in": "coreFill",
+      "opacity": { "keys": [[0, 0.1], [0.22, 0.95, "outQuad"], [0.65, 0.15], [1, 0]] }
+    },
+    "layered": { "type": "composite.blend", "a": "painted", "b": "coreFade", "mode": "screen" },
+    "rays": {
+      "type": "filter.godRays",
+      "in": "layered",
+      "center": [0.5, 0.5],
+      "threshold": 0.38,
+      "density": 0.52,
+      "decay": 0.92,
+      "weight": { "keys": [[0, 0.25], [0.24, 1.15, "outCubic"], [0.7, 0.45], [1, 0]] },
+      "samples": 24,
+      "tint": "$rayColor"
+    },
+    "mapped": { "type": "color.tonemap", "in": "rays", "mode": "aces", "exposure": 1.05, "saturation": 1.12 },
+    "fade": {
+      "type": "color.opacity",
+      "in": "mapped",
+      "opacity": { "keys": [[0, 0.25], [0.14, 1, "outQuad"], [0.78, 0.82], [1, 0, "inCubic"]] }
+    },
+    "out": { "type": "output.spritesheet", "in": "fade" }
+  }
+}

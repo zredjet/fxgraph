@@ -1,0 +1,105 @@
+{
+  "version": 1,
+  "description": "逆回転する歯車魔法陣（shape.gear）に法線立体ベベル＋薄膜干渉の玉虫光沢（filter.iridescence）と多層クロス閃光（pattern.sparkle）を重ねたシームレスループ見本",
+  "canvas": { "size": [128, 128], "frames": 12, "fps": 16, "loop": true },
+  "params": {
+    "sealColor": { "type": "color", "value": "#3898d8", "label": "魔法陣の色" },
+    "accentColor": { "type": "color", "value": "#8850d8", "label": "内輪の副色" },
+    "iridStrength": { "type": "number", "value": 1.1, "min": 0.1, "max": 1.5, "label": "玉虫光沢の強さ" }
+  },
+  "variants": {
+    "gold": { "sealColor": "#c9922c", "accentColor": "#c45828" },
+    "emerald": { "sealColor": "#24a878", "accentColor": "#2888c8" }
+  },
+  "nodes": {
+    "outerGear": {
+      "type": "shape.gear",
+      "center": [0.5, 0.5],
+      "teeth": 12,
+      "outerRadius": 0.38,
+      "innerRadius": 0.25,
+      "toothDepth": 0.055,
+      "toothWidth": 0.5,
+      "bevel": 0.32,
+      "spokes": 0,
+      "rotation": "30 * t",
+      "softness": 0.008
+    },
+    "innerGear": {
+      "type": "shape.gear",
+      "center": [0.5, 0.5],
+      "teeth": 8,
+      "outerRadius": 0.23,
+      "innerRadius": 0.13,
+      "toothDepth": 0.04,
+      "toothWidth": 0.45,
+      "bevel": 0.25,
+      "spokes": 4,
+      "spokeWidth": 0.025,
+      "rotation": "-45 * t",
+      "softness": 0.008
+    },
+    "outerCol": { "type": "color.fill", "in": "outerGear", "color": "$sealColor" },
+    "innerCol": { "type": "color.fill", "in": "innerGear", "color": "$accentColor" },
+    "gears": { "type": "composite.layers", "in1": "outerCol", "in2": "innerCol", "mode": "normal" },
+    "gearShaded": {
+      "type": "filter.shade",
+      "in": "gears",
+      "steps": 4,
+      "bevelPx": 5,
+      "lightAngle": -45,
+      "shadow": 0.38,
+      "highlight": 0.3
+    },
+    "gearNorm": {
+      "type": "filter.normalMap",
+      "in": "gears",
+      "bevelPx": 6,
+      "strength": 2.2,
+      "channel": "alpha",
+      "keepAlpha": true
+    },
+    "irid": {
+      "type": "filter.iridescence",
+      "in": "gearShaded",
+      "normal": "gearNorm",
+      "strength": "$iridStrength",
+      "thickness": 2.6,
+      "shift": "t",
+      "fresnel": 0.8,
+      "saturation": 1.35,
+      "mode": "overlay"
+    },
+    "gearsRim": {
+      "type": "filter.outline",
+      "in": "irid",
+      "widthPx": 1.5,
+      "color": "darken($sealColor, 0.65)"
+    },
+    "sparkRaw": {
+      "type": "pattern.sparkle",
+      "density": 5,
+      "starSize": 0.5,
+      "points": 4,
+      "sharpness": 3.4,
+      "layers": 2,
+      "twinkle": 0.9,
+      "phase": "t",
+      "seed": 3
+    },
+    "sparkMask": { "type": "shape.circle", "center": [0.5, 0.5], "radius": 0.38, "softness": 0.08 },
+    "sparkClip": { "type": "composite.mask", "in": "sparkRaw", "mask": "sparkMask" },
+    "sparkCol": {
+      "type": "color.ramp",
+      "in": "sparkClip",
+      "stops": [[0, "#00000000"], [0.35, "lighten($sealColor, 0.35)"], [0.82, "#ffffff"]]
+    },
+    "merged": {
+      "type": "composite.layers",
+      "in1": "gearsRim",
+      "in2": "sparkCol",
+      "mode": "normal"
+    },
+    "out": { "type": "output.spritesheet", "in": "merged" }
+  }
+}

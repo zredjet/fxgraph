@@ -1,0 +1,112 @@
+{
+  "version": 1,
+  "description": "疾風スメア斬撃。有機刃シルエットが方向性スメア歪みで勢いよく引き伸ばされ、カーブ軌跡リボンの風粒が尾を引いて駆け抜ける。用途は、風属性の突進技や高速斬撃。サンプル集の「線 × 風」",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 24, "loop": false },
+  "params": {
+    "windColor": { "type": "color", "value": "#38f0a8", "label": "風の色" },
+    "smearLength": { "type": "number", "value": 0.26, "min": 0.08, "max": 0.38, "label": "スメアの長さ" },
+    "seed": { "type": "int", "value": 6, "min": 0, "max": 99, "label": "風の模様" }
+  },
+  "events": [
+    { "frame": 4, "name": "hit", "comment": "疾風斬撃のヒット判定" }
+  ],
+  "clips": [
+    { "name": "windup", "from": 0, "to": 3 },
+    { "name": "slash", "from": 4, "to": 10 },
+    { "name": "fade", "from": 11, "to": 15 }
+  ],
+  "variants": {
+    "gale": { "windColor": "#46d8ff" },
+    "petal": { "windColor": "#ff85c0" }
+  },
+  "nodes": {
+    "blade": {
+      "type": "shape.drop",
+      "center": { "keys": [[0, [0.26, 0.56]], [0.3, [0.58, 0.48], "outExpo"], [0.72, [0.74, 0.44], "outCubic"], [1, [0.76, 0.42]]] },
+      "length": { "keys": [[0, 0.14], [0.28, 0.4, "outExpo"], [0.76, 0.22, "inQuad"], [1, 0.08]] },
+      "width": { "keys": [[0, 0.04], [0.28, 0.15, "outExpo"], [0.76, 0.05, "inQuad"], [1, 0.04]] },
+      "taper": 0.88,
+      "bend": -0.28,
+      "rotation": 78,
+      "softness": 0.008
+    },
+    "bladeCol": {
+      "type": "color.ramp",
+      "in": "blade",
+      "stops": [
+        [0, "#00000000"],
+        [0.18, "darken($windColor, 0.58)"],
+        [0.58, "$windColor"],
+        [0.92, "lighten($windColor, 0.55)"],
+        [1, "#ffffff"]
+      ]
+    },
+    "smeared": {
+      "type": "distort.smear",
+      "in": "bladeCol",
+      "angle": -12,
+      "length": { "keys": [[0, 0.04], [0.26, "$smearLength", "outExpo"], [0.68, 0.08, "outQuad"], [1, 0]] },
+      "streak": 0.82,
+      "density": 26,
+      "fade": 0.65,
+      "samples": 16,
+      "seed": "$seed"
+    },
+    "bladeOutline": {
+      "type": "filter.outline",
+      "in": "smeared",
+      "widthPx": 1.5,
+      "color": "darken($windColor, 0.72)"
+    },
+    "bladeFade": {
+      "type": "color.opacity",
+      "in": "bladeOutline",
+      "opacity": { "keys": [[0, 0], [0.1, 1, "outQuad"], [0.66, 0.88], [0.92, 0, "inCubic"], [1, 0]] }
+    },
+    "gustDot": { "type": "shape.circle", "center": [0.5, 0.5], "radius": 0.016, "softness": 0.006 },
+    "gustCol": { "type": "color.fill", "in": "gustDot", "color": "lighten($windColor, 0.45)" },
+    "windTrails": {
+      "type": "particle.simulate",
+      "in": "gustCol",
+      "count": 16,
+      "origin": [0.34, 0.54],
+      "area": [0.18, 0.22],
+      "direction": -12,
+      "spread": 32,
+      "speed": 0.68,
+      "speedJitter": 0.35,
+      "start": 0.08,
+      "life": 0.56,
+      "lifeJitter": 0.2,
+      "stagger": 0.26,
+      "vortex": 55,
+      "attractor": [0.55, 0.46],
+      "drag": 1.4,
+      "scaleStart": 0.9,
+      "scaleEnd": 0.2,
+      "fadeIn": 0.08,
+      "fadeOut": 0.45,
+      "edgeFade": 0.1,
+      "trailSteps": 6,
+      "trailWidth": 0.011,
+      "trailTaper": 0.92,
+      "colorOverLife": ["#ffffff", "lighten($windColor, 0.35)", "$windColor"],
+      "mode": "normal",
+      "seed": "$seed"
+    },
+    "trailsRim": {
+      "type": "filter.outline",
+      "in": "windTrails",
+      "widthPx": 1,
+      "color": "darken($windColor, 0.7)"
+    },
+    "merged": {
+      "type": "composite.layers",
+      "in1": "trailsRim",
+      "in2": "bladeFade",
+      "mode": "normal"
+    },
+    "out": { "type": "output.spritesheet", "in": "merged" },
+    "preview": { "type": "output.gif", "in": "merged", "scale": 2 }
+  }
+}

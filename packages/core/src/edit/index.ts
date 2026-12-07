@@ -31,6 +31,7 @@ export {
   renameNode,
   renamePartInput,
   renamePartParam,
+  replaceNodeType,
   setCanvasValue,
   setClips,
   setDescription,
@@ -60,3 +61,40 @@ export {
   type PasteNodeInput,
 } from "./ops";
 export { autoLayout, type LayoutNode, type LayoutOptions, type Position } from "./layout";
+export {
+  RECOLOR_THEMES,
+  RECOLOR_THEME_LABELS,
+  recolorGraphText,
+  replaceHexAcrossGraph,
+  type RecolorChange,
+  type RecolorGraphResult,
+} from "./recolor";
+export { applyQuickFixes, proposeQuickFixes, type QuickFixProposal } from "./autofix";
+export {
+  composeGraphs,
+  parametrizeGraph,
+  promoteNodeParamToGraphParam,
+  type ComposeOptions,
+  type ComposeResult,
+  type ComposeSource,
+  type ParametrizeResult,
+  type PromoteParamResult,
+  type PromotedParam,
+} from "./compose";
+export {
+  collectMutableParams,
+  evolveDetRand,
+  generateEvolveCandidates,
+  mutateParamOverrides,
+  type EvolveCandidateSpec,
+  type MutableParamSpec,
+} from "./evolve";
+export {
+  STYLE_PRESETS,
+  STYLE_PRESET_NAMES,
+  mutateStyleGraphText,
+  type StyleMutationResult,
+  type StylePresetDef,
+  type StylePresetName,
+  type StyleStepSpec,
+} from "./style";

@@ -1,0 +1,69 @@
+{
+  "version": 1,
+  "description": "疾風の螺旋竜巻ループ。多腕の解析螺旋（shape.spiral）にリッジド尾根の風筋（noise.ridged）と JFA 距離場リム波紋（filter.sdf）を重ねたシームレスループ。旋風・竜巻・結界。サンプル集の「回転 × 風」",
+  "canvas": { "size": [128, 128], "frames": 12, "fps": 18, "loop": true },
+  "params": {
+    "windColor": { "type": "color", "value": "#3ef0b4", "label": "風の主色" },
+    "rimColor": { "type": "color", "value": "#28b8e8", "label": "外周波紋の色" },
+    "arms": { "type": "int", "value": 3, "min": 2, "max": 6, "label": "螺旋の腕数" }
+  },
+  "variants": {
+    "typhoon": { "windColor": "#58c8ff", "rimColor": "#4c6ef5" },
+    "sandstorm": { "windColor": "#f0c05a", "rimColor": "#d87a38" }
+  },
+  "nodes": {
+    "spiral": {
+      "type": "shape.spiral",
+      "center": [0.5, 0.5],
+      "arms": "$arms",
+      "turns": 1.45,
+      "innerRadius": 0.04,
+      "outerRadius": 0.31,
+      "width": 0.044,
+      "taper": 0.78,
+      "rotation": "360 * t",
+      "logarithmic": 0.25,
+      "softness": 0.008
+    },
+    "sdf": {
+      "type": "filter.sdf",
+      "in": "spiral",
+      "mode": "outside",
+      "maxDistancePx": 18,
+      "threshold": 0.4,
+      "falloff": 1.2
+    },
+    "sdfContours": {
+      "type": "filter.contour",
+      "in": "sdf",
+      "source": "luma",
+      "levels": 3,
+      "thickness": 0.16,
+      "phase": "-t",
+      "softness": 0.08,
+      "color": "$rimColor",
+      "opacity": 0.72,
+      "only": true
+    },
+    "ridged": {
+      "type": "noise.ridged",
+      "scale": 4.5,
+      "octaves": 3,
+      "sharpness": 2.4,
+      "evolution": "t",
+      "loopPeriod": 2,
+      "seed": 9
+    },
+    "streakMask": { "type": "composite.mask", "in": "ridged", "mask": "spiral" },
+    "spiralBoost": { "type": "composite.blend", "a": "spiral", "b": "streakMask", "mode": "screen", "opacity": 0.65 },
+    "colored": {
+      "type": "color.ramp",
+      "in": "spiralBoost",
+      "stops": [[0, "#00000000"], [0.22, "darken($rimColor, 0.45)"], [0.65, "$windColor"], [0.95, "#e6fff8"], [1, "#ffffff"]]
+    },
+    "merged": { "type": "composite.blend", "a": "sdfContours", "b": "colored", "mode": "add" },
+    "mapped": { "type": "color.tonemap", "in": "merged", "mode": "aces", "exposure": 1.03 },
+    "sheet": { "type": "output.spritesheet", "in": "mapped" },
+    "gif": { "type": "output.gif", "in": "mapped" }
+  }
+}

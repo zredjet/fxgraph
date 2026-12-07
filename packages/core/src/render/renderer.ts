@@ -8,7 +8,7 @@ import type { Registry } from "../graph/compile";
 import { PREROLL_LAPS, frameMoments, frameSlices, type Moment } from "../graph/pace";
 import { gradientLut, resolveParams } from "../graph/resolve";
 import type { CompiledGraph, FileRef, Gradient, ResolvedValue, Vec2 } from "../graph/types";
-import type { Filter, ForceFieldData, NodeDef, PassInput, RenderContext, StepContext, Tex, UniformValue, Wrap } from "../nodes/define";
+import type { ColliderData, Filter, ForceFieldData, NodeDef, PassInput, RenderContext, StepContext, Tex, UniformValue, Wrap } from "../nodes/define";
 import { VERTEX_SHADER, fragmentSource, uniformDeclarations } from "../nodes/glsl";
 
 /** 描画時のエラー。CLI は終了コード 2 にする。 */
@@ -569,18 +569,30 @@ export class Renderer {
     return layers;
   }
 
-  /** マスクテクスチャから不透明画素の UV 座標を決定的な走査順で抽出する（emitMask 用）。 */
-  private extractMaskPoints(target: Target): Vec2[] {
+  /** マスクテクスチャから不透明画素の UV 座標を決定的な走査順で抽出する（emitMask / targetMask 用）。mode="edge" は輪郭線上のみ抽出。 */
+  private extractMaskPoints(target: Target, mode: "fill" | "edge" = "fill"): Vec2[] {
     const rgba = this.readout(target);
     const stride = Math.max(1, Math.ceil(Math.max(this.width, this.height) / 128));
+    const opaqueAt = (px: number, py: number): boolean => {
+      if (px < 0 || py < 0 || px >= this.width || py >= this.height) return false;
+      return rgba[(py * this.width + px) * 4 + 3]! >= 26;
+    };
     const points: Vec2[] = [];
     for (let y = 0; y < this.height; y += stride) {
       for (let x = 0; x < this.width; x += stride) {
-        if (rgba[(y * this.width + x) * 4 + 3]! >= 26) {
-          points.push([(x + 0.5) / this.width, (y + 0.5) / this.height]);
+        if (!opaqueAt(x, y)) continue;
+        if (mode === "edge") {
+          const isEdge =
+            !opaqueAt(x - stride, y) ||
+            !opaqueAt(x + stride, y) ||
+            !opaqueAt(x, y - stride) ||
+            !opaqueAt(x, y + stride);
+          if (!isEdge) continue;
         }
+        points.push([(x + 0.5) / this.width, (y + 0.5) / this.height]);
       }
     }
+    if (points.length === 0 && mode === "edge") return this.extractMaskPoints(target, "fill");
     return points;
   }
 
@@ -609,6 +621,52 @@ export class Renderer {
       }
     }
     return { width: fw, height: fh, unitSize, data };
+  }
+
+  /** 障害物シルエットテクスチャから最大 64×64 のアルファマスク＋外向き Sobel 法線を決定的に抽出する（colliderMask 用）。 */
+  private extractCollider(target: Target): ColliderData {
+    const rgba = this.readout(target);
+    const short = Math.min(this.width, this.height);
+    const unitSize: Vec2 = [this.width / short, this.height / short];
+    const stride = Math.max(1, Math.ceil(Math.max(this.width, this.height) / 64));
+    const fw = stride === 1 ? this.width : Math.max(1, Math.ceil(this.width / stride));
+    const fh = stride === 1 ? this.height : Math.max(1, Math.ceil(this.height / stride));
+    const alpha = new Uint8Array(fw * fh);
+    for (let fy = 0; fy < fh; fy++) {
+      const sy = stride === 1 ? fy : Math.min(this.height - 1, fy * stride + (stride >> 1));
+      for (let fx = 0; fx < fw; fx++) {
+        const sx = stride === 1 ? fx : Math.min(this.width - 1, fx * stride + (stride >> 1));
+        alpha[fy * fw + fx] = rgba[(sy * this.width + sx) * 4 + 3]!;
+      }
+    }
+    const nx = new Float32Array(fw * fh);
+    const ny = new Float32Array(fw * fh);
+    const at = (x: number, y: number): number => alpha[Math.max(0, Math.min(fh - 1, y)) * fw + Math.max(0, Math.min(fw - 1, x))]! / 255;
+    for (let fy = 0; fy < fh; fy++) {
+      for (let fx = 0; fx < fw; fx++) {
+        const tl = at(fx - 1, fy - 1);
+        const tc = at(fx, fy - 1);
+        const tr = at(fx + 1, fy - 1);
+        const ml = at(fx - 1, fy);
+        const mr = at(fx + 1, fy);
+        const bl = at(fx - 1, fy + 1);
+        const bc = at(fx, fy + 1);
+        const br = at(fx + 1, fy + 1);
+        // 内側（高アルファ）から外側（低アルファ）へ向かう法線 = -grad(alpha)
+        const gx = tr + 2 * mr + br - (tl + 2 * ml + bl);
+        const gy = bl + 2 * bc + br - (tl + 2 * tc + tr);
+        const len = Math.hypot(gx, gy);
+        const idx = fy * fw + fx;
+        if (len > 1e-4) {
+          nx[idx] = -gx / len;
+          ny[idx] = -gy / len;
+        } else {
+          nx[idx] = 0;
+          ny[idx] = -1;
+        }
+      }
+    }
+    return { width: fw, height: fh, unitSize, alpha, nx, ny };
   }
 
   /** テクスチャ 1 枚を、0〜1 に切り詰めてアンプリマルチプライした 8 ビット RGBA として読み出す。 */
@@ -706,16 +764,21 @@ export class Renderer {
         memory.frame = clock.frame;
       }
       const maskTarget = impl.maskInput ? (inputs[impl.maskInput] ?? null) : null;
-      const maskPoints = maskTarget ? this.extractMaskPoints(maskTarget) : null;
+      const maskMode = params.emitMaskMode === 1 ? "edge" : "fill";
+      const maskPoints = maskTarget ? this.extractMaskPoints(maskTarget, maskMode) : null;
       const forceTarget = impl.forceInput ? (inputs[impl.forceInput] ?? null) : null;
       const forceField = forceTarget ? this.extractForceField(forceTarget) : null;
+      const colliderTarget = impl.colliderInput ? (inputs[impl.colliderInput] ?? null) : null;
+      const collider = colliderTarget ? this.extractCollider(colliderTarget) : null;
+      const goalTarget = impl.targetInput ? (inputs[impl.targetInput] ?? null) : null;
+      const targetPoints = goalTarget ? this.extractMaskPoints(goalTarget) : null;
 
       let nextState = base.state;
       const { frames, loop } = this.graph.canvas;
       if (impl.advance) {
         // 状態の進め方を、純粋な計算として書いたノード。絵を描く前に進めて、進めた後の状態を渡す。
         // params の中身は定義どおりに作ってある。ノード側の細かい型へは、ここで変換する。
-        const step = { params, size: [this.width, this.height], t: clock.t, dt: clock.dt, frames, loop, maskPoints, forceField } as unknown as StepContext;
+        const step = { params, size: [this.width, this.height], t: clock.t, dt: clock.dt, frames, loop, maskPoints, forceField, collider, targetPoints } as unknown as StepContext;
         nextState = impl.advance(base.state, step);
       }
 
@@ -772,6 +835,8 @@ export class Renderer {
         history: base.history,
         maskPoints,
         forceField,
+        collider,
+        targetPoints,
         state: impl.advance ? nextState : base.state,
         setState: (next: unknown): void => {
           nextState = next;

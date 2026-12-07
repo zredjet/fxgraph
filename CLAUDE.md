@@ -13,7 +13,7 @@ Claude（CLI 経由）と人間（GUI エディタ経由）が、同じグラフ
 Phase 4（ゲーム連携）は終えた。2026-11-14 に人間の指示で着手し、作る物は同日に出そろい、完了条件の 2 つは 2026-12-05 に人間が OK と判定した（ROADMAP の Phase 4、SPEC 14.6）。
 取り込み形式を作るエンジンは、人間が 2026-11-14 に決めた（Godot 4 と、Web の Phaser、PixiJS）。完了条件は、確認用の小さいゲームを、このリポジトリの隣のフォルダに作って確かめた（場所は `../fxgraph-demo-game`、SPEC 14.6「確認用のゲーム」）。
 成果物を、ゲームの素材のフォルダへ、取り込み形式で書き出す（`render --export`、`--format`）、ファイルを見張って書き出し直す（`render --watch`）、複数画像への一括適用（`render --image`）、プリセット集（`skills/fxgraph/presets/`）を実装した。MCP サーバーは、CLI とスキルだけで足りるため作らない（人間が決定）。
-サンプル集の十字 16 個（`samples/`）も、2026-12-05 に人間が OK と判定した（ROADMAP の「サンプル集」）。さらに同日以降、拡張候補の Wave 1〜12 に続き、Wave 13（4 軸厳選拡張：① 表現力ブレイクスルー：新 6 ノード `distort.shatter`・`filter.lensFlare`・`shape.arc`・`shape.star`・`filter.edge`・`filter.crt`（計 75 ノード）＋`particle.simulate` 外部フォースフィールド入力 `forceMap`/`forceStrength`/`forceMode` ② パイプライン最適化＆LOD：`fxgraph optimize`（trim/dedupe 削減試算＆連続同一フレーム `frameDurations` 圧縮）、`fxgraph.config.json` マルチ解像度 `scales` LOD 一括ビルド（`@2x` 書き出し・統合マニフェスト `scale`・予算検査） ③ エディタ比較・配色・レイアウト UX：`TuneScreen` バリアント・マトリクス同時比較ビュー、色覚多様性シミュレーション（5 種）＋抽出カラーパレットバー、`GraphScreen` 複数選択整列バー（8 種）・Drag-on-Edge 自動挿入・ワンクリック整理ボタン ④ AI × 人間協業＆自動化：`fxgraph score` 5 軸 100 点定量品質評価、`fxgraph recolor` テーマ／パレット／参照画像からの一括カラーリマッピング、`fxgraph diff --structure` ブラウザレス構造差分、新サンプル 3 種で計 33 プリセット＋スプライト加工プリセット 3 種追加で計 9 種）を実装し終えた（ROADMAP の「ノードと機能の追加の候補」）。
+サンプル集の十字 16 個（`samples/`）も、2026-12-05 に人間が OK と判定した（ROADMAP の「サンプル集」）。さらに同日以降、拡張候補の Wave 1〜16 に続き、Wave 17（表現＆制作スピード重視：① 表現力ブレイクスルー：新 7 ノード `shape.gear`・`shape.blob`・`pattern.sparkle`・`distort.bend`・`filter.iridescence`・`filter.pixelClean`・`composite.sdf` で**計 100 ノード達成**＋`particle.simulate` 近接パーティクル連結線 Plexus `linkDistance`/`linkWidth`/`linkMax`/`linkOpacity` ② エディタ UX：グラフ画面ノード種別ワンクリック差し替え（入出力配線・共通 params 維持、1 Undo）、プレビュー「ループ継ぎ目チェック（継ぎ目）」＆「3×3 タイル確認（タイル）」、TopBar ライブ静的リントパネル＆ワンクリック修正 ③ スタイライズ＆100 ノード記念コンテンツ拡充：`fxgraph mutate-style --style pixel|anime|painterly|holo|ink`、新見本 3 種＋新サンプル 3 種で計 45 プリセット、スプライト加工プリセット 3 種追加で計 18 種、共通部品ライブラリ 15→20 部品）を実装し終えた（ROADMAP の「ノードと機能の追加の候補」）。
 Phase 3（表現力）は終えた。状態を持つノード（`particle.simulate`、`filter.trail`。規則は SPEC 14.2、ノードごとの式は SPEC 8.5）、曲線と色の帯のつまみ（SPEC 14.3）、粒の補助線（SPEC 14.4）、サブグラフ（部品。形式は SPEC 2.6、画面は SPEC 14.5）を、2026-11-14 に作った。完了条件と、人間が確かめた内容は、ROADMAP の Phase 3。
 サンプル集（属性と、動きの型を軸にした、見本の集まり）は、エディタの作業と並行して進める。軸は、人間が 2026-11-14 に決めた（動きの型 7 つと、属性 10 個。最初は、十字に 16 個。ROADMAP の「サンプル集」）。見本は、`samples/` に置く（人間が、同じ日に決めた）。作った見本と、人間が絵を見たかは、ROADMAP の「サンプル集」の「作る順」。
 Phase 2（エディタ）は終えた。画面（`packages/editor`）は 2026-11-13 に実装し、人間が確かめた（「基本的に OK」。ROADMAP の Phase 2）。設計キャンバスにない操作（行を消す、`comment` と `description` を直す、複数のノードをまとめて扱う）と、Aizome の書体のファイルは、人間の指示で 2026-11-14 に足した。
@@ -71,16 +71,22 @@ pnpm fxgraph render examples/wrap-aura.fx.json --ref silhouette   # 参照キャ
 pnpm fxgraph render examples/shockwave.fx.json --node ring   # 途中のノードの出力を描く
 pnpm fxgraph render examples/shockwave.fx.json --set power=2 # params を一時的に変えて描く（ファイルは変えない）
 pnpm fxgraph render examples/trim-additive.fx.json --sweep bounds --strict # params の境界を一括検証し、警告があれば終了コード 1（CI 用）
-pnpm fxgraph render examples/tonemap-bloom.fx.json --all-variants --export <ゲームの素材のフォルダ> --format godot --manifest <manifest.json> --codegen gd  # 成果物＋型付きカタログ（ts/gd）を書き出す（--variant / --all-variants / --webp 可）
-pnpm fxgraph pack examples/sunburst-rim.fx.json --all-variants --out out/atlas --name orbs --format texturepacker --trim --dedupe --max-size 2048 --webp --codegen ts  # 複数グラフやバリアントを統合アトラスへ棚詰め（自動マルチページ分割・重複排除・同期法線・WebP 対応）
-pnpm fxgraph build [fxgraph.config.json] [--target <名前>] [--no-cache] [--clean-cache] [--strict] [--watch]  # プロジェクト設定に従いフレームキャッシュ・マルチ解像度 scales LOD 付きで一括ビルド
+pnpm fxgraph render examples/tonemap-bloom.fx.json --all-variants --export <ゲームの素材のフォルダ> --format godot --manifest <manifest.json> --codegen gd --hitboxes --quantize 128  # 成果物＋型付きカタログ（ts/gd/cs）＋当たり判定 JSON＋パレット減色 PNG を書き出す（--format godot|unity|texturepacker|aseprite|sheet、--variant / --all-variants / --webp / --jobs 可）
+pnpm fxgraph pack examples/sunburst-rim.fx.json --all-variants --out out/atlas --name orbs --format texturepacker --trim --extrude 2 --packer maxrects --dedupe --max-size 2048 --hitboxes --quantize 128 --webp --jobs 2 --codegen cs  # 複数グラフやバリアントを統合アトラスへ棚詰め（MaxRects・エッジ押し出し・自動マルチページ分割・重複排除・同期法線・当たり判定・減色 PNG・WebP・Unity C#/Godot 対応）
+pnpm fxgraph build [fxgraph.config.json] [--target <名前>] [--jobs <1-8>] [--no-cache] [--clean-cache] [--strict] [--watch]  # プロジェクト設定に従いフレームキャッシュ・並列描画・マルチ解像度 scales LOD 付きで一括ビルド
 pnpm fxgraph optimize samples [--threshold 5] [--collapse-holds] [--write] [--json]  # trim/dedupe 削減試算と連続同一フレームの frameDurations 圧縮
-pnpm fxgraph score samples [--min-score 75] [--json]               # 5 軸 100 点定量品質評価（明暗・リズム・明瞭度・構図・連続性）＋S〜D グレード＋改善提案
+pnpm fxgraph score samples [--min-score 75] [--jobs 2] [--json]      # 5 軸 100 点定量品質評価（明暗・リズム・明瞭度・構図・連続性）＋S〜D グレード＋改善提案
 pnpm fxgraph recolor out/try/spark.fx.json --theme ice [--variant ice] [--out out/ice.fx.json | --write]  # 10 テーマ・パレット・参照画像から一括カラーリマッピング
-pnpm fxgraph audit samples --strict [--bounds] [--budget max-vram=1MB,max-frames=16] [--json]  # プロジェクト全体の検証・描画警告・境界スイープ・アセット予算・--trim 削減率を一括監査
+pnpm fxgraph mutate-style out/try/spark.fx.json --style pixel|anime|painterly|holo|ink [--out out/styled.fx.json | --write] [--json]  # 既存グラフの出力直前に画風変換チェーンを自動挿入して一括スタイライズ
+pnpm fxgraph compose a.fx.json b.fx.json --out out/merged.fx.json [--mode add] [--delay 0,3] [--json]  # 複数グラフを遅延・合成モード付きで 1 つのグラフへ自動合成
+pnpm fxgraph evolve out/try/spark.fx.json --count 6 --mutate 0.3 --seed 1 [--save-variants 2] [--jobs 2] [--json]  # params を決定的に変異させ自動採点ランキング＆上位を variants へ保存
+pnpm fxgraph parametrize out/try/spark.fx.json [--write | --out out/p.fx.json] [--json]  # 直書きの色・数値・シードを解析し未定義 params へ自動昇格
+pnpm fxgraph draft out/try/draft.fx.json --from-ref ref.gif [--cols 4 --rows 4] [--json]  # 参照 GIF/PNG を解析し、最適プリセットへ尺・パレット・イベントを転写した .fx.json を自動生成
+pnpm fxgraph lint samples [--strict] [--json]                         # ブラウザ不要の静的リント（ループ周期性・params 範囲・直書き色・未使用要素）
+pnpm fxgraph audit samples --strict [--bounds] [--budget max-vram=1MB,max-bytes=256KB,max-frames=16] [--json]  # プロジェクト全体の検証・描画警告・境界スイープ・アセット予算・--trim 削減率を一括監査
 pnpm fxgraph fix out/try/spark.fx.json [--apply] [--out out/fix]  # 描画警告を自動診断して CST 修正パッチを提案・適用し前後比較シートを出力
 pnpm fxgraph snapshot samples [--dir .fxgraph-snapshots]          # プロジェクト全体の回帰テスト用スナップショット基準を保存
-pnpm fxgraph verify samples [--dir .fxgraph-snapshots] [--budget ...] [--report out/verify.html]  # 基準とピクセル比較＋予算検査し、外部 URL ゼロの HTML レポートを出力
+pnpm fxgraph verify samples [--dir .fxgraph-snapshots] [--budget ...] [--report out/verify.html] [--markdown out/verify.md] [--update]  # 基準とピクセル比較＋予算検査し、HTML/PR 用 Markdown レポート出力＆--update で基準一括更新
 pnpm fxgraph analyze ref.gif [--cols 4 --rows 4 --fps 24] [--json] # 参照 GIF / PNG / シートを定量解析（パレット・重心軌跡・ピークフレーム・ループ連続性）
 pnpm fxgraph clean samples [--write] [--no-layout] [--no-groups]  # 未接続ノード・未使用 params・孤立 layout/groups を CST 編集で安全に掃除
 pnpm fxgraph doctor [--json]                             # Node・登録ノード・バンドル・フォント・ヘッドレス Chromium WebGL2/RGBA16F 環境を診断

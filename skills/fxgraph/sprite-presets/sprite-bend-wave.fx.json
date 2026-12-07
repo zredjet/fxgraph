@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "description": "スプライト・波打ち揺らぎ加工。distort.bend の wave モードで水中浮遊・幽霊揺らぎ・旗なびきのシームレスループ揺れを与える",
+  "canvas": { "size": [32, 32], "frames": 12, "fps": 16, "loop": true },
+  "params": {
+    "amount": { "type": "number", "value": 0.28, "min": 0.05, "max": 0.7, "label": "揺れの強さ" },
+    "frequency": { "type": "number", "value": 1.5, "min": 0.5, "max": 4, "label": "波の細かさ" }
+  },
+  "nodes": {
+    "sprite": { "type": "image.load", "path": "assets/slime.png", "fit": "none" },
+    "waved": {
+      "type": "distort.bend",
+      "in": "sprite",
+      "mode": "wave",
+      "amount": "$amount",
+      "angle": 90,
+      "pivot": [0.5, 0.5],
+      "frequency": "$frequency",
+      "phase": "t"
+    },
+    "out": { "type": "output.spritesheet", "in": "waved" }
+  }
+}

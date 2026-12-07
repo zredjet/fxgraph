@@ -1,0 +1,81 @@
+{
+  "version": 1,
+  "description": "毒スライムの泡湧き上がり。2 つの有機アメーバ塊が滑らか SDF 融合で液状のくびれを引きながら立ち上り、色トレス付きドット絵仕上げで弾け消える。用途は、毒沼の噴出やスライム系スキル。サンプル集の「上昇 × 毒」",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 18, "loop": false, "anchor": [0.5, 0.8] },
+  "params": {
+    "poisonColor": { "type": "color", "value": "#8842ff", "label": "毒の主色" },
+    "bubbleColor": { "type": "color", "value": "#3ef298", "label": "泡の副色" },
+    "pixelSize": { "type": "number", "value": 2, "min": 1, "max": 6, "label": "ドット粗さ（px）" }
+  },
+  "events": [
+    { "frame": 4, "name": "surge", "comment": "毒泡が合体して膨らむ瞬間" },
+    { "frame": 11, "name": "pop", "comment": "泡が弾け消える瞬間" }
+  ],
+  "variants": {
+    "acid": { "poisonColor": "#52e034", "bubbleColor": "#e6ff47" },
+    "tar": { "poisonColor": "#483878", "bubbleColor": "#ff52a8" }
+  },
+  "nodes": {
+    "baseBlob": {
+      "type": "shape.blob",
+      "center": { "keys": [[0, [0.5, 0.78]], [0.35, [0.5, 0.6], "outExpo"], [0.85, [0.5, 0.44], "outQuad"], [1, [0.5, 0.42]]] },
+      "radius": { "keys": [[0, 0.06], [0.32, 0.21, "outExpo"], [0.76, 0.14, "inQuad"], [1, 0.06]] },
+      "lobes": 5,
+      "wobble": 0.22,
+      "harmonics": 3,
+      "phase": "t * 1.5",
+      "softness": 0.012,
+      "seed": 4
+    },
+    "bubbleBlob": {
+      "type": "shape.blob",
+      "center": { "keys": [[0, [0.5, 0.76]], [0.35, [0.42, 0.42], "outCubic"], [0.82, [0.6, 0.24], "outQuad"], [1, [0.6, 0.22]]] },
+      "radius": { "keys": [[0, 0.06], [0.3, 0.12, "outExpo"], [0.74, 0.09, "inQuad"], [1, 0.06]] },
+      "lobes": 4,
+      "wobble": 0.16,
+      "harmonics": 2,
+      "phase": "2 - t * 1.5",
+      "softness": 0.012,
+      "seed": 9
+    },
+    "baseCol": { "type": "color.fill", "in": "baseBlob", "color": "$poisonColor" },
+    "bubCol": { "type": "color.fill", "in": "bubbleBlob", "color": "$bubbleColor" },
+    "fused": {
+      "type": "composite.sdf",
+      "a": "baseCol",
+      "b": "bubCol",
+      "op": "union",
+      "smoothness": 0.38,
+      "threshold": 0.45,
+      "softness": 0.02,
+      "radiusPx": 14
+    },
+    "shaded": {
+      "type": "filter.shade",
+      "in": "fused",
+      "steps": 3,
+      "bevelPx": 7,
+      "lightAngle": -50,
+      "shadow": 0.46,
+      "highlight": 0.4
+    },
+    "pix": { "type": "filter.pixelate", "in": "shaded", "sizePx": "$pixelSize" },
+    "quant": { "type": "color.quantize", "in": "pix", "levels": 6 },
+    "cleaned": {
+      "type": "filter.pixelClean",
+      "in": "quant",
+      "alphaCut": 0.45,
+      "outlineMode": "4way",
+      "outlineStyle": "selective",
+      "outlineDarken": 0.68,
+      "removeOrphans": true
+    },
+    "faded": {
+      "type": "color.opacity",
+      "in": "cleaned",
+      "opacity": { "keys": [[0, 0], [0.1, 1, "outQuad"], [0.72, 1], [0.92, 0, "inCubic"], [1, 0]] }
+    },
+    "out": { "type": "output.spritesheet", "in": "faded" },
+    "preview": { "type": "output.gif", "in": "faded", "scale": 2 }
+  }
+}

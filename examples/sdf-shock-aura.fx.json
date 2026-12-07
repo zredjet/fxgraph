@@ -1,0 +1,83 @@
+{
+  "version": 1,
+  "description": "JFA 距離場（filter.sdf）から抽出したシルエット沿い等高線オーラとリッジド尾根プラズマが脈動するシームレスループ見本（filter.sdf・noise.ridged）",
+  "canvas": { "size": [128, 128], "frames": 12, "fps": 16, "loop": true },
+  "params": {
+    "auraColor": { "type": "color", "value": "#38e8ff", "label": "オーラの色" },
+    "coreColor": { "type": "color", "value": "#8a5cff", "label": "芯のプラズマ色" },
+    "reachPx": { "type": "number", "value": 24, "min": 10, "max": 36, "label": "波紋の広がり（px）" }
+  },
+  "variants": {
+    "solar": { "auraColor": "#ffc43d", "coreColor": "#ff4d3b" },
+    "emerald": { "auraColor": "#42f5a8", "coreColor": "#1ca8d8" }
+  },
+  "nodes": {
+    "emblem": {
+      "type": "shape.star",
+      "center": [0.5, 0.5],
+      "points": 5,
+      "outerRadius": "0.22 + 0.015 * sin(TAU * t)",
+      "innerRadius": "0.105 + 0.008 * sin(TAU * t)",
+      "rotation": "-18 + 6 * sin(TAU * t)",
+      "sharpness": 0.35,
+      "softness": 0.008
+    },
+    "sdfOut": {
+      "type": "filter.sdf",
+      "in": "emblem",
+      "mode": "outside",
+      "maxDistancePx": "$reachPx",
+      "threshold": 0.45,
+      "falloff": 1.15
+    },
+    "ripples": {
+      "type": "filter.contour",
+      "in": "sdfOut",
+      "source": "luma",
+      "levels": 4,
+      "thickness": 0.16,
+      "phase": "-t",
+      "softness": 0.07,
+      "color": "$auraColor",
+      "opacity": 0.9,
+      "only": true
+    },
+    "ripplesOut": { "type": "composite.mask", "in": "ripples", "mask": "emblem", "invert": true },
+    "sdfFade": {
+      "type": "color.ramp",
+      "in": "sdfOut",
+      "stops": [[0, "#00000000"], [0.4, "alpha($auraColor, 0.32)"], [0.95, "$auraColor"], [1, "#00000000"]]
+    },
+    "ridged": {
+      "type": "noise.ridged",
+      "scale": 5,
+      "octaves": 4,
+      "sharpness": 2.6,
+      "evolution": "t",
+      "loopPeriod": 2,
+      "seed": 7
+    },
+    "coreClip": { "type": "composite.mask", "in": "ridged", "mask": "emblem" },
+    "coreColorized": {
+      "type": "color.ramp",
+      "in": "coreClip",
+      "stops": [[0, "#00000000"], [0.22, "darken($coreColor, 0.55)"], [0.65, "$coreColor"], [0.92, "$auraColor"], [1, "#ffffff"]]
+    },
+    "coreRim": {
+      "type": "filter.outline",
+      "in": "coreColorized",
+      "widthPx": 1,
+      "color": "$auraColor",
+      "shape": "round"
+    },
+    "merged": {
+      "type": "composite.layers",
+      "in1": "sdfFade",
+      "in2": "ripplesOut",
+      "in3": "coreRim",
+      "mode": "add"
+    },
+    "mapped": { "type": "color.tonemap", "in": "merged", "mode": "aces", "exposure": 1.04 },
+    "out": { "type": "output.spritesheet", "in": "mapped" }
+  }
+}

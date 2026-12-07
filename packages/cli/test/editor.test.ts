@@ -2061,7 +2061,7 @@ describe("エディタの画面（ヘッドレス Chromium）", () => {
     expect(json.layout).toBeUndefined();
     await page.locator('[data-node="soften"]').click({ button: "right" });
     // 部品の中では、部品にする、解くは、出さない。
-    expect(await page.getByRole("menuitem").allTextContents()).toEqual(["名前を変える", "無効化する（M）", "コピー（Ctrl+C）", "複製する", "削除する"]);
+    expect(await page.getByRole("menuitem").allTextContents()).toEqual(["名前を変える", "別のノードに差し替え", "無効化する（M）", "コピー（Ctrl+C）", "複製する", "削除する"]);
     await page.getByRole("menuitem", { name: "削除する" }).click();
     text = await saved();
     expect(changedLines(plain, text)).toEqual(['      "label": "玉",']);
@@ -3114,5 +3114,435 @@ describe("エディタの画面（ヘッドレス Chromium）", () => {
     const afterClean = await saved();
     expect(afterClean).not.toContain('"shape.rect"');
     expect(await page.locator('[data-testid="validation"]').textContent()).toBe("検証は問題なし");
+  });
+
+  it("Wave 14: GUI リカラー・ライブ品質スコア＆自動修正・試射（Playtest）モード・工程帯・$param 影響ハイライトが動作する", async () => {
+    await openEditor("painterly-crescent.fx.json");
+    const origSrc = readFileSync(file, "utf8");
+    await page.locator(".fx-frame").nth(13).waitFor();
+    await button("フレーム 3").click();
+
+    // 1. ライブ品質スコアバッジ（S グレード）表示＆内訳ポップオーバー（UI 専用）。
+    const scoreBadge = page.locator('[data-testid="score-badge"]');
+    await scoreBadge.waitFor();
+    await expect.poll(() => scoreBadge.textContent()).toMatch(/\d+S/);
+    await scoreBadge.click();
+    const scorePop = page.locator('[data-testid="score-popover"]');
+    await scorePop.waitFor();
+    expect(await scorePop.textContent()).toContain("明暗対比");
+    expect(await scorePop.textContent()).toContain("時間リズム");
+    expect(readFileSync(file, "utf8")).toBe(origSrc);
+
+    if (process.env.EDITOR_SCREENSHOT) {
+      await page.waitForTimeout(150);
+      await page.screenshot({ path: `${process.env.EDITOR_SCREENSHOT}-wave14-tune.png` });
+    }
+    await scoreBadge.click();
+
+    // 2. GUI リカラー（10 テーマ切替→バリアント保存＆直接適用、どちらも 1 Undo で元に戻る）。
+    await page.locator('[data-testid="recolor-toggle"]').click();
+    await page.locator('[data-testid="recolor-popover"]').waitFor();
+    await page.locator('[data-testid="recolor-theme-ice"]').click();
+    await page.locator('[data-testid="recolor-save-variant"]').click();
+    const withRecolorVar = await saved();
+    expect(JSON.parse(withRecolorVar).variants.ice).toBeDefined();
+    expect(runCli("validate", file).status).toBe(0);
+    await button("元に戻す").click();
+    expect(await saved()).toBe(origSrc);
+
+    await page.locator('[data-testid="recolor-toggle"]').click();
+    await page.locator('[data-testid="recolor-theme-poison"]').click();
+    await page.locator('[data-testid="recolor-apply"]').click();
+    const afterRecolor = await saved();
+    expect(afterRecolor).not.toBe(origSrc);
+    expect(runCli("validate", file).status).toBe(0);
+    await button("元に戻す").click();
+    expect(await saved()).toBe(origSrc);
+
+    // 3. 試射（Playtest）モード: クリック発射＆加算合成切替（UI 専用で .fx.json を汚さない）。
+    await page.locator('[data-testid="playtest-toggle"]').click();
+    await page.locator('[data-testid="playtest-stage"]').waitFor();
+    const ptCanvas = page.locator('[data-testid="playtest-canvas"]');
+    const ptBox = (await ptCanvas.boundingBox())!;
+    await page.mouse.click(ptBox.x + ptBox.width * 0.42, ptBox.y + ptBox.height * 0.48);
+    await page.mouse.click(ptBox.x + ptBox.width * 0.62, ptBox.y + ptBox.height * 0.54);
+    await page.waitForTimeout(180);
+    if (process.env.EDITOR_SCREENSHOT) {
+      await page.screenshot({ path: `${process.env.EDITOR_SCREENSHOT}-wave14-playtest.png` });
+    }
+    await page.locator('[data-testid="playtest-additive"]').click();
+    await page.locator('[data-testid="playtest-clear"]').click();
+    expect(readFileSync(file, "utf8")).toBe(origSrc);
+    await page.locator('[data-testid="playtest-toggle"]').click();
+
+    // 4. グラフ画面: $param 影響ハイライトバー＆パイプライン工程帯（どちらも UI 専用）。
+    await button("グラフ").click();
+    await page.locator('[data-node="out"] canvas').waitFor();
+
+    await page.locator('[data-testid="graph-param-bar"]').waitFor();
+    await page.locator('[data-testid="param-highlight-bladeColor"]').click();
+    await expect.poll(() => page.locator('[data-node="colored"]').getAttribute("class")).toContain("fx-node--param-hit");
+    expect(readFileSync(file, "utf8")).toBe(origSrc);
+
+    await page.locator('[data-testid="graph-pipeline-toggle"]').click();
+    await page.locator('[data-testid="pipeline-strip"]').waitFor();
+    await page.locator('[data-testid="pipeline-stage-crescent"]').waitFor();
+    await page.locator('[data-testid="pipeline-stage-painted"]').waitFor();
+    if (process.env.EDITOR_SCREENSHOT) {
+      await page.waitForTimeout(200);
+      await page.screenshot({ path: `${process.env.EDITOR_SCREENSHOT}-wave14-graph.png` });
+    }
+    await page.locator('[data-testid="pipeline-stage-painted"]').click();
+    await expect.poll(() => page.locator(".fx-inspector__title h2").textContent()).toBe("painted");
+    expect(readFileSync(file, "utf8")).toBe(origSrc);
+
+    // 5. 警告グラフでのワンクリック自動修正（1 Undo で復元）。
+    const clippedSrc = JSON.stringify(
+      {
+        version: 1,
+        canvas: { size: [64, 64], frames: 6, fps: 16, loop: false },
+        nodes: {
+          disc: { type: "shape.circle", center: [0.5, 0.5], radius: 0.49, softness: 0.005 },
+          fill: { type: "color.fill", in: "disc", color: "#ffffff" },
+          out: { type: "output.spritesheet", in: "fill" },
+        },
+      },
+      null,
+      2,
+    );
+    await openEditor("w14-clipped.fx.json", clippedSrc);
+    await page.locator(".fx-frame").nth(5).waitFor();
+    await page.locator('[data-testid="score-badge"]').click();
+    const fixBtn = page.locator('[data-testid="score-autofix-btn"]');
+    await fixBtn.waitFor();
+    await fixBtn.click();
+    const fixedText = await saved();
+    expect(fixedText).not.toBe(clippedSrc);
+    expect(runCli("validate", file).status).toBe(0);
+    await button("元に戻す").click();
+    expect(await saved()).toBe(clippedSrc);
+  });
+
+  it("Wave 15: GUI Evolve 探索モーダル・$param ワンクリック昇格・ラベルドラッグスクラブが動作する", async () => {
+    await openEditor("sdf-shock-aura.fx.json");
+    const origSrc = readFileSync(file, "utf8");
+    await page.locator(".fx-frame").nth(11).waitFor();
+    await button("フレーム 4").click();
+
+    // 1. GUI Evolve モーダル（6 候補の決定的変異＋ライブ自動採点ランキング・探索中は .fx.json 未変更）
+    await page.locator('[data-testid="evolve-toggle"]').click();
+    await page.locator('[data-testid="evolve-modal"]').waitFor();
+    await page.locator('[data-testid="evolve-card-5"]').waitFor();
+    expect(await page.locator('[data-testid^="evolve-card-"]').count()).toBe(6);
+    await expect.poll(() => page.locator('[data-testid="evolve-score-0"]').textContent()).toMatch(/\d+[SABCD]/);
+    expect(readFileSync(file, "utf8")).toBe(origSrc);
+
+    // 変異強さ変更・シード再抽選してもファイルは一切汚れない。
+    await page.locator('[data-testid="evolve-mutate-0.55"]').click();
+    await page.locator('[data-testid="evolve-reroll"]').click();
+    expect(await page.locator('[data-testid="evolve-seed-label"]').textContent()).toBe("seed 2");
+    await page.locator('[data-testid="evolve-card-5"]').waitFor();
+    expect(readFileSync(file, "utf8")).toBe(origSrc);
+
+    if (process.env.EDITOR_SCREENSHOT) {
+      await page.waitForTimeout(180);
+      await page.screenshot({ path: `${process.env.EDITOR_SCREENSHOT}-wave15-evolve.png` });
+    }
+
+    // 1 クリックでバリアント保存 → 検証 OK → 閉じて Undo で元のファイルへ完全復元。
+    await page.locator('[data-testid="evolve-save-0"]').click();
+    const withSavedVar = await saved();
+    await page.locator('[data-testid="evolve-notice"]').waitFor();
+    const parsedVar = JSON.parse(withSavedVar) as { variants: Record<string, unknown> };
+    expect(Object.keys(parsedVar.variants).some((k) => k.startsWith("evolve_s2_"))).toBe(true);
+    expect(runCli("validate", file).status).toBe(0);
+    await page.locator('[data-testid="evolve-close"]').click();
+    await page.locator('[data-testid="evolve-modal"]').waitFor({ state: "detached" });
+    await button("元に戻す").click();
+    expect(await saved()).toBe(origSrc);
+
+    // 再度開いて 1 クリック適用 → params 更新＆モーダル自動クローズ → Undo で完全復元。
+    await page.locator('[data-testid="evolve-toggle"]').click();
+    await page.locator('[data-testid="evolve-card-0"]').waitFor();
+    await page.locator('[data-testid="evolve-apply-0"]').click();
+    await page.locator('[data-testid="evolve-modal"]').waitFor({ state: "detached" });
+    const afterApply = await saved();
+    expect(afterApply).not.toBe(origSrc);
+    expect(runCli("validate", file).status).toBe(0);
+    await button("元に戻す").click();
+    expect(await saved()).toBe(origSrc);
+
+    // 2. Tune 画面の調整値ラベル左右ドラッグスクラブ（ドラッグ中は未保存、離した瞬間に 1 Undo 確定）
+    const reachLabel = page.locator('[data-testid="scrub-reachPx"]');
+    await reachLabel.waitFor();
+    const reachBox = (await reachLabel.boundingBox())!;
+    await page.mouse.move(reachBox.x + reachBox.width / 2, reachBox.y + reachBox.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(reachBox.x + reachBox.width / 2 + 40, reachBox.y + reachBox.height / 2, { steps: 5 });
+    expect(readFileSync(file, "utf8")).toBe(origSrc);
+    await page.mouse.up();
+    const afterTuneScrub = await saved();
+    const nextReach = (JSON.parse(afterTuneScrub) as { params: { reachPx: { value: number } } }).params.reachPx.value;
+    expect(nextReach).toBeGreaterThan(24);
+    expect(runCli("validate", file).status).toBe(0);
+    await button("元に戻す").click();
+    expect(await saved()).toBe(origSrc);
+
+    // 3. グラフ画面: インスペクタ「$↑」ワンクリック昇格＆数値ラベルドラッグスクラブ
+    await button("グラフ").click();
+    await page.locator('[data-node="out"] canvas').waitFor();
+    await page.locator('[data-node="ripples"]').click();
+    const promoteBtn = page.locator('[data-testid="promote-param-levels"]');
+    await promoteBtn.waitFor();
+    if (process.env.EDITOR_SCREENSHOT) {
+      await page.waitForTimeout(150);
+      await page.screenshot({ path: `${process.env.EDITOR_SCREENSHOT}-wave15-promote.png` });
+    }
+    await promoteBtn.click();
+    const afterPromote = await saved();
+    const parsedProm = JSON.parse(afterPromote) as {
+      params: Record<string, { type: string; value: number }>;
+      nodes: { ripples: { levels: string } };
+    };
+    expect(parsedProm.params.levels?.value).toBe(4);
+    expect(parsedProm.nodes.ripples.levels).toBe("$levels");
+    expect(runCli("validate", file).status).toBe(0);
+    await button("元に戻す").click();
+    expect(await saved()).toBe(origSrc);
+
+    // インスペクタ内の定数数値ラベル（thickness）を右へドラッグスクラブ → 1 Undo で復元。
+    const thickLabel = page.locator('[data-testid="scrub-thickness"]');
+    await thickLabel.waitFor();
+    const thickBox = (await thickLabel.boundingBox())!;
+    await page.mouse.move(thickBox.x + thickBox.width / 2, thickBox.y + thickBox.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(thickBox.x + thickBox.width / 2 + 48, thickBox.y + thickBox.height / 2, { steps: 5 });
+    expect(readFileSync(file, "utf8")).toBe(origSrc);
+    await page.mouse.up();
+    const afterNodeScrub = await saved();
+    const nextThick = (JSON.parse(afterNodeScrub) as { nodes: { ripples: { thickness: number } } }).nodes.ripples.thickness;
+    expect(nextThick).toBeGreaterThan(0.16);
+    expect(runCli("validate", file).status).toBe(0);
+    await button("元に戻す").click();
+    expect(await saved()).toBe(origSrc);
+  });
+
+  it("Wave 16: ヒットボックス枠オーバーレイ・波形スパークライン・Undo 履歴ポップオーバー多段ジャンプ・ノードピン留め・エッジ空白ドロップ追加＆自動配線が動作する", async () => {
+    await openEditor("smear-slash.fx.json");
+    const origSrc = readFileSync(file, "utf8");
+    await page.locator(".fx-frame").nth(13).waitFor();
+    await button("フレーム 4").click();
+
+    // 1. プレビュー「判定枠」オーバーレイ＆タイムライン波形スパークライン（UI 専用・.fx.json 未変更）
+    await page.locator('[data-testid="hitbox-toggle"]').click();
+    await page.locator('[data-testid="hitbox-overlay"]').waitFor();
+    await page.locator('[data-testid="hitbox-readout"]').waitFor();
+    const readoutText = await page.locator('[data-testid="hitbox-readout"]').textContent();
+    expect(readoutText).toMatch(/\d+×\d+px/);
+    expect(readFileSync(file, "utf8")).toBe(origSrc);
+
+    await page.getByRole("button", { name: "タイミング一覧" }).click();
+    await page.locator('[data-testid="timeline-sparkline"]').waitFor();
+    expect(readFileSync(file, "utf8")).toBe(origSrc);
+
+    if (process.env.EDITOR_SCREENSHOT) {
+      await page.waitForTimeout(160);
+      await page.screenshot({ path: `${process.env.EDITOR_SCREENSHOT}-wave16-tune.png` });
+    }
+
+    await page.locator('[data-testid="hitbox-toggle"]').click();
+    await page.locator('[data-testid="hitbox-overlay"]').waitFor({ state: "detached" });
+    await page.getByRole("button", { name: "タイミング一覧" }).click();
+
+    // 2. TopBar Undo 履歴ポップオーバーで複数段一括ジャンプ（異なる 2 編集 → 1 クリックで完全復元 → 1 クリックで再適用）
+    const smearInput = page.getByLabel("スメアの長さの値");
+    await smearInput.fill("0.15");
+    await page.keyboard.press("Enter");
+    const afterOne = await saved();
+    expect(afterOne).toContain('"value": 0.15');
+
+    const anchorX = page.getByLabel("基準点の X");
+    await anchorX.fill("0.4");
+    await page.keyboard.press("Enter");
+    const afterTwo = await saved();
+    expect(afterTwo).toContain('"anchor": [0.4, 0.5]');
+
+    await page.locator('[data-testid="history-toggle"]').click();
+    await page.locator('[data-testid="history-popover"]').waitFor();
+    await page.locator('[data-testid="history-undo-1"]').click();
+    expect(await saved()).toBe(origSrc);
+
+    await page.locator('[data-testid="history-toggle"]').click();
+    await page.locator('[data-testid="history-popover"]').waitFor();
+    await page.locator('[data-testid="history-redo-1"]').click();
+    expect(await saved()).toBe(afterTwo);
+
+    await page.locator('[data-testid="history-toggle"]').click();
+    await page.locator('[data-testid="history-undo-1"]').click();
+    expect(await saved()).toBe(origSrc);
+
+    // 3. グラフ画面: ノードピン留め（Pin Preview）— 下流ノードをピン固定したまま上流ノードを選択しても固定表示を維持
+    await button("グラフ").click();
+    await page.locator('[data-node="out"] canvas').waitFor();
+    await page.locator('[data-testid="node-pin-smeared"]').click();
+    await page.locator('[data-testid="solo-label"]').waitFor();
+    expect(await page.locator('[data-testid="solo-label"]').textContent()).toBe("📌 smeared");
+
+    await page.locator('[data-node="blade"]').click();
+    expect(await page.locator('[data-testid="solo-label"]').textContent()).toBe("📌 smeared");
+    expect(readFileSync(file, "utf8")).toBe(origSrc);
+
+    if (process.env.EDITOR_SCREENSHOT) {
+      await page.waitForTimeout(160);
+      await page.screenshot({ path: `${process.env.EDITOR_SCREENSHOT}-wave16-graph.png` });
+    }
+
+    await page.locator('[data-testid="mini-pin-toggle"]').click();
+    expect(await page.locator('[data-testid="solo-label"]').textContent()).not.toContain("📌");
+
+    // 4. グラフ画面: エッジ空白ドロップでクイックノード追加＆自動配線（1 Undo）
+    const from = await centerOf(page.locator('[data-node="blade"] .react-flow__handle.source'));
+    // .react-flow__pane 上で他ノード・ミニプレビューと重ならない空白座標を算出してドロップする。
+    const dropPoint = (await page.evaluate(`(() => {
+      const pane = document.querySelector(".react-flow__pane").getBoundingClientRect();
+      const obstacles = [...document.querySelectorAll(".fx-node, .fx-mini, .fx-pipeline-strip, .react-flow__minimap")].map((el) =>
+        el.getBoundingClientRect(),
+      );
+      for (let y = pane.bottom - 36; y >= pane.top + 36; y -= 24) {
+        for (let x = pane.left + 40; x <= pane.right - 240; x += 32) {
+          const hit = obstacles.some((r) => x >= r.left - 8 && x <= r.right + 8 && y >= r.top - 8 && y <= r.bottom + 8);
+          if (!hit) return { x, y };
+        }
+      }
+      return { x: pane.left + 60, y: pane.bottom - 40 };
+    })()`)) as { x: number; y: number };
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(dropPoint.x, dropPoint.y, { steps: 10 });
+    await page.mouse.up();
+
+    await page.locator('[data-testid="drop-add-menu"]').waitFor();
+    await page.locator('[data-testid="drop-add-search"]').fill("filter.glow");
+    await page.locator('[data-testid="drop-add-item-filter.glow"]').click();
+    await page.locator('[data-testid="drop-add-menu"]').waitFor({ state: "detached" });
+
+    const afterDropAdd = await saved();
+    const parsedDrop = JSON.parse(afterDropAdd) as { nodes: Record<string, { type: string; in?: string }> };
+    const addedGlow = Object.values(parsedDrop.nodes).find((n) => n.type === "filter.glow" && n.in === "blade");
+    expect(addedGlow).toBeDefined();
+    expect(runCli("validate", file).status).toBe(0);
+
+    await button("元に戻す").click();
+    expect(await saved()).toBe(origSrc);
+  });
+
+  it("Wave 17: ループ継ぎ目チェック・3×3 タイル確認・ノード種別ワンクリック差し替え・ライブ静的リントパネル＆自動修正が動作する", async () => {
+    await openEditor("gear-iridescence.fx.json");
+    const origSrc = readFileSync(file, "utf8");
+    await page.locator(".fx-frame").nth(11).waitFor();
+
+    // 1. プレビュー「継ぎ目」チェック＆「タイル」3×3 確認（UI 専用で .fx.json 非変更）
+    await page.locator('[data-testid="seam-check-toggle"]').click();
+    await page.locator('[data-testid="seam-check-view"]').waitFor();
+    await page.locator('[data-testid="seam-stats"]').waitFor();
+    expect(await page.locator('[data-testid="seam-stats"]').textContent()).toContain("最終→先頭");
+    expect(readFileSync(file, "utf8")).toBe(origSrc);
+    if (process.env.EDITOR_SCREENSHOT) {
+      await page.waitForTimeout(160);
+      await page.screenshot({ path: `${process.env.EDITOR_SCREENSHOT}-wave17-seam.png` });
+    }
+
+    await page.locator('[data-testid="tile-check-toggle"]').click();
+    await page.locator('[data-testid="tile-check-view"]').waitFor();
+    await page.locator('[data-testid="seam-check-view"]').waitFor({ state: "detached" });
+    await page.locator('[data-testid="tile-grid-toggle"]').click();
+    expect(readFileSync(file, "utf8")).toBe(origSrc);
+    if (process.env.EDITOR_SCREENSHOT) {
+      await page.waitForTimeout(160);
+      await page.screenshot({ path: `${process.env.EDITOR_SCREENSHOT}-wave17-tile.png` });
+    }
+    await page.locator('[data-testid="tile-check-toggle"]').click();
+    await page.locator('[data-testid="tile-check-view"]').waitFor({ state: "detached" });
+
+    // 2. グラフ画面: 単一ノード右クリック「別のノードに差し替え」（同カテゴリ優先・入出力維持・1 Undo）
+    await button("グラフ").click();
+    await page.locator('[data-node="irid"] canvas').waitFor();
+    await page.locator('[data-node="irid"]').click({ button: "right" });
+    await page.locator('[data-testid="menu-replace-node"]').click();
+    await page.locator('[data-testid="replace-node-menu"]').waitFor();
+    // 同じ filter.* カテゴリの候補が先頭に来る。
+    const firstCandidate = await page.locator('[data-testid="replace-node-menu"] [data-testid^="replace-node-item-"]').first().getAttribute("data-testid");
+    expect(firstCandidate).toMatch(/^replace-node-item-filter\./);
+    await page.locator('[data-testid="replace-node-search"]').fill("filter.relight");
+    await page.locator('[data-testid="replace-node-item-filter.relight"]').click();
+    await page.locator('[data-testid="replace-node-menu"]').waitFor({ state: "detached" });
+
+    const afterReplace = await saved();
+    const parsedRep = JSON.parse(afterReplace) as {
+      nodes: { irid: { type: string; in: string; normal?: string }; gearsRim: { in: string } };
+    };
+    expect(parsedRep.nodes.irid.type).toBe("filter.relight");
+    expect(parsedRep.nodes.irid.in).toBe("gearShaded");
+    expect(parsedRep.nodes.irid.normal).toBe("gearNorm");
+    expect(parsedRep.nodes.gearsRim.in).toBe("irid");
+    expect(runCli("validate", file).status).toBe(0);
+
+    await button("元に戻す").click();
+    expect(await saved()).toBe(origSrc);
+
+    // 3. TopBar ライブ静的リントパネル（診断一覧＋「未使用を整理」「主要値を $param へ昇格」ワンクリック修正）
+    await button("調整").click();
+    const dirtyGraph = `${JSON.stringify(
+      {
+        version: 1,
+        canvas: { size: [64, 64], frames: 6, fps: 12, loop: true },
+        params: { unusedVal: 1 },
+        nodes: {
+          c1: { type: "shape.circle", radius: "0.12 + 0.12 * t" },
+          f1: { type: "color.fill", in: "c1", color: "#ff4466" },
+          c2: { type: "shape.ring", radius: 0.34 },
+          f2: { type: "color.fill", in: "c2", color: "#44aaff" },
+          c3: { type: "shape.star", outerRadius: 0.2 },
+          f3: { type: "color.fill", in: "c3", color: "#ffe044" },
+          m: { type: "composite.layers", in1: "f1", in2: "f2", in3: "f3", mode: "normal" },
+          out: { type: "output.spritesheet", in: "m" },
+        },
+      },
+      null,
+      2,
+    )}\n`;
+    writeFileSync(file, dirtyGraph);
+    await expect
+      .poll(async () => (await page.locator('[data-testid="lint-toggle"]').textContent()) ?? "", { timeout: REFLECT_MS })
+      .toMatch(/リント\s*\d+/);
+
+    await page.locator('[data-testid="lint-toggle"]').click();
+    await page.locator('[data-testid="lint-popover"]').waitFor();
+    const lintText = (await page.locator('[data-testid="lint-popover"]').textContent()) ?? "";
+    expect(lintText).toContain("L_LOOP_NON_PERIODIC");
+    expect(lintText).toContain("L_UNUSED_PARAM");
+    expect(lintText).toContain("L_HARDCODED_COLORS");
+
+    if (process.env.EDITOR_SCREENSHOT) {
+      await page.waitForTimeout(160);
+      await page.screenshot({ path: `${process.env.EDITOR_SCREENSHOT}-wave17-lint.png` });
+    }
+
+    // ワンクリック「未使用を整理」で unusedVal を削除し、1 Undo で復元できる。
+    await page.locator('[data-testid="lint-fix-clean"]').click();
+    const afterClean = await saved();
+    expect(afterClean).not.toContain("unusedVal");
+    expect(runCli("validate", file).status).toBe(0);
+    await button("元に戻す").click();
+    expect(await saved()).toBe(dirtyGraph);
+
+    // ワンクリック「主要値を $param へ昇格」で直書き色が params へ昇格し、1 Undo で復元できる。
+    await page.locator('[data-testid="lint-toggle"]').click();
+    await page.locator('[data-testid="lint-fix-parametrize"]').click();
+    const afterParam = await saved();
+    expect(Object.keys((JSON.parse(afterParam) as { params?: Record<string, unknown> }).params ?? {}).length).toBeGreaterThanOrEqual(3);
+    expect(runCli("validate", file).status).toBe(0);
+    await button("元に戻す").click();
+    expect(await saved()).toBe(dirtyGraph);
   });
 });

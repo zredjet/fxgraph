@@ -4,7 +4,7 @@
 
 import { parseArgs } from "node:util";
 import { compileGraph, constParams, frameTrimBox, parseJson, registry, validateText, type CompiledGraph, type JsonValue } from "@fxgraph/core";
-import { RenderSession } from "../browser";
+import { RenderSession, parseJobsOption, runParallel, type RenderWorker } from "../browser";
 import { evaluateBudget, hasBudget, parseBudgetText, type BudgetReport, type BudgetSpec, type BudgetSubject } from "../budget";
 import { compositeOver } from "../contact";
 import { CliError } from "../errors";
@@ -14,7 +14,7 @@ import { frameStats, loopSeam, renderWarnings } from "../stats";
 import { expandSweepCases } from "../sweep";
 import { applyOverrides, buildSheet, expandPaths, extractGraphVariants, graphName } from "./render";
 
-const USAGE = "`fxgraph audit <file または フォルダ>... [--bounds] [--budget <spec>] [--strict] [--json]` の形で実行する。";
+const USAGE = "`fxgraph audit <file または フォルダ>... [--bounds] [--budget <spec>] [--jobs <n>] [--strict] [--json]` の形で実行する。";
 
 export interface AuditFileReport {
   file: string;
@@ -59,7 +59,7 @@ function percentSaved(raw: number, trimmed: number): number {
 
 /** 単一グラフを描画して描画警告とトリミング削減量・シート予算指標を集計する。 */
 async function renderAndMeasure(
-  session: RenderSession,
+  session: RenderWorker,
   graph: CompiledGraph,
   json: JsonValue,
   images: ImageStore,
@@ -131,6 +131,7 @@ export async function runAudit(args: string[]): Promise<number> {
       "max-kb": { type: "string" },
       "max-frames": { type: "string" },
       "max-fill": { type: "string" },
+      jobs: { type: "string" },
       strict: { type: "boolean" },
       json: { type: "boolean" },
     },
@@ -204,21 +205,22 @@ export async function runAudit(args: string[]): Promise<number> {
   }
 
   const budgetSubjects: BudgetSubject[] = [];
+  const parallelJobs = parseJobsOption(values.jobs);
   if (validJobs.length > 0) {
     const session = await RenderSession.launch();
     try {
-      for (const job of validJobs) {
+      const measuredList = await runParallel(session, validJobs, parallelJobs, async (worker, job) => {
         const { width, height, frames } = job.graph.canvas;
         const name = graphName(job.file);
-        const measured = await renderAndMeasure(session, job.graph, job.json, job.images, name, checkBudget);
-        budgetSubjects.push({
+        const measured = await renderAndMeasure(worker, job.graph, job.json, job.images, name, checkBudget);
+        const subject: BudgetSubject = {
           name: job.file,
           sheetWidth: measured.sheetWidth,
           sheetHeight: measured.sheetHeight,
           ...(measured.fileBytes !== undefined ? { fileBytes: measured.fileBytes } : {}),
           frames,
           avgCoverage: measured.avgCoverage,
-        });
+        };
 
         let boundsTotal: number | undefined;
         let boundsWarnings: number | undefined;
@@ -238,7 +240,7 @@ export async function runAudit(args: string[]): Promise<number> {
               boundsWarnings++;
               continue;
             }
-            const sub = await renderAndMeasure(session, compiled.graph, nextJson, job.images, name, false);
+            const sub = await renderAndMeasure(worker, compiled.graph, nextJson, job.images, name, false);
             if (sub.warnings.length > 0) boundsWarnings++;
           }
         }
@@ -256,10 +258,15 @@ export async function runAudit(args: string[]): Promise<number> {
               variantsWarnings++;
               continue;
             }
-            const sub = await renderAndMeasure(session, compiled.graph, nextJson, job.images, `${name}-${variant.name}`, false);
+            const sub = await renderAndMeasure(worker, compiled.graph, nextJson, job.images, `${name}-${variant.name}`, false);
             if (sub.warnings.length > 0) variantsWarnings++;
           }
         }
+        return { job, width, height, frames, measured, subject, boundsTotal, boundsWarnings, variantsTotal, variantsWarnings };
+      });
+
+      for (const { job, width, height, frames, measured, subject, boundsTotal, boundsWarnings, variantsTotal, variantsWarnings } of measuredList) {
+        budgetSubjects.push(subject);
 
         const hasWarnings =
           job.validationWarnings.length > 0 ||

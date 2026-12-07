@@ -1,0 +1,110 @@
+{
+  "version": 1,
+  "description": "カールノイズ流体場で運ばれた火花が中央の結界シルエットに衝突・跳ね返り、衝突点で子火花を散らす見本（noise.curl・particle.simulate.colliderMask・subTrigger: collide）",
+  "canvas": { "size": [128, 128], "frames": 14, "fps": 20, "loop": false },
+  "params": {
+    "sparkColor": { "type": "color", "value": "#ffaa3b", "label": "火花の色" },
+    "shieldColor": { "type": "color", "value": "#3cd2ff", "label": "障壁の色" },
+    "bounce": { "type": "number", "value": 0.72, "min": 0, "max": 1, "label": "跳ね返り率" }
+  },
+  "variants": {
+    "plasma": { "sparkColor": "#d266ff", "shieldColor": "#58f5c8" },
+    "crimson": { "sparkColor": "#ff4868", "shieldColor": "#ffd166" }
+  },
+  "events": [
+    { "frame": 3, "name": "barrier_impact", "comment": "粒子群が結界へ衝突して弾け始める瞬間" }
+  ],
+  "nodes": {
+    "curlField": {
+      "type": "noise.curl",
+      "scale": 3.2,
+      "octaves": 3,
+      "evolution": { "from": 0, "to": 1 },
+      "loopPeriod": 2,
+      "strength": 1.35,
+      "mode": "vector",
+      "seed": 7
+    },
+    "barrierBody": {
+      "type": "shape.circle",
+      "center": [0.58, 0.5],
+      "radius": 0.16,
+      "softness": 0.012
+    },
+    "barrierRing": {
+      "type": "shape.ring",
+      "center": [0.58, 0.5],
+      "radius": 0.16,
+      "width": 0.032,
+      "softness": 0.012
+    },
+    "barrierFill": { "type": "color.fill", "in": "barrierRing", "color": "$shieldColor" },
+    "barrierGlow": { "type": "filter.glow", "in": "barrierFill", "radiusPx": 5, "strength": 0.85, "color": "$shieldColor", "mode": "behind" },
+    "barrierFade": {
+      "type": "color.opacity",
+      "in": "barrierGlow",
+      "opacity": { "keys": [[0, 0.45], [0.22, 0.92, "outQuad"], [0.8, 0.75], [1, 0, "inQuad"]] }
+    },
+    "sparkDot": {
+      "type": "shape.circle",
+      "center": [0.5, 0.5],
+      "radius": 0.032,
+      "softness": 0.01
+    },
+    "sparkTint": { "type": "color.fill", "in": "sparkDot", "color": "$sparkColor" },
+    "subDot": {
+      "type": "shape.star",
+      "center": [0.5, 0.5],
+      "points": 4,
+      "outerRadius": 0.055,
+      "innerRadius": 0.018,
+      "softness": 0.01
+    },
+    "subTint": { "type": "color.fill", "in": "subDot", "color": "$shieldColor" },
+    "sim": {
+      "type": "particle.simulate",
+      "in": "sparkTint",
+      "subIn": "subTint",
+      "forceMap": "curlField",
+      "forceStrength": 1.35,
+      "forceMode": "direction",
+      "colliderMask": "barrierBody",
+      "colliderBounce": "$bounce",
+      "count": 36,
+      "origin": [0.26, 0.5],
+      "area": [0.08, 0.24],
+      "direction": 0,
+      "spread": 38,
+      "speed": 0.95,
+      "speedJitter": 0.25,
+      "life": 0.78,
+      "stagger": 0.35,
+      "drag": 0.9,
+      "scaleStart": 0.65,
+      "scalePeak": 0.72,
+      "scaleEnd": 0.16,
+      "fadeIn": 0.08,
+      "fadeOut": 0.32,
+      "edgeFade": 0.12,
+      "align": true,
+      "velocityStretch": 1.65,
+      "colorOverLife": [[0, "#fff8e0"], [0.45, "$sparkColor"], [1, "darken($sparkColor, 0.4)"]],
+      "subTrigger": "collide",
+      "subCount": 3,
+      "subSpeed": 0.45,
+      "subLife": 0.28,
+      "subScaleStart": 0.9,
+      "subScaleEnd": 0.15,
+      "mode": "add",
+      "seed": 19
+    },
+    "merged": { "type": "composite.blend", "a": "barrierFade", "b": "sim", "mode": "add" },
+    "mapped": { "type": "color.tonemap", "in": "merged", "mode": "aces", "exposure": 1.05 },
+    "endFade": {
+      "type": "color.opacity",
+      "in": "mapped",
+      "opacity": { "keys": [[0, 1], [0.85, 1], [1, 0, "inQuad"]] }
+    },
+    "out": { "type": "output.spritesheet", "in": "endFade" }
+  }
+}
