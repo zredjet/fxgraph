@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "description": "distort.mosaic のサンプル。Voronoi 結晶セル屈折とファセット境界線でステンドグラス風の氷晶結界を 1 パスで作り、ベベルと閃光で磨き上げる。",
+  "canvas": { "size": [128, 128], "frames": 12, "fps": 18, "loop": false },
+  "params": {
+    "crystalColor": { "type": "color", "value": "#38b8ff", "label": "結晶の色" },
+    "cells": { "type": "number", "value": 11, "min": 4, "max": 32, "label": "結晶の細かさ" },
+    "refract": { "type": "number", "value": 0.04, "min": 0, "max": 0.1, "label": "屈折の強さ" }
+  },
+  "nodes": {
+    "hex": {
+      "type": "shape.polygon",
+      "sides": 6,
+      "radius": { "keys": [[0, 0.06], [0.28, 0.36, "outBack"], [0.78, 0.34], [1, 0.01, "inCubic"]] },
+      "softness": 0.014,
+      "rotate": { "from": 0, "to": 30, "ease": "outCubic" }
+    },
+    "grad": { "type": "gradient.radial", "radius": 0.42 },
+    "ang": { "type": "gradient.angular", "rotate": { "from": 0, "to": 90, "ease": "linear" } },
+    "pattern": { "type": "composite.blend", "a": "grad", "b": "ang", "mode": "overlay", "opacity": 0.45 },
+    "gradCol": {
+      "type": "color.ramp",
+      "in": "pattern",
+      "stops": [[0, "#0e2258"], [0.35, "#1958be"], [0.72, "$crystalColor"], [0.95, "#a6eeff"], [1, "#e8fbff"]]
+    },
+    "masked": { "type": "composite.mask", "in": "gradCol", "mask": "hex" },
+    "mosaic": {
+      "type": "distort.mosaic",
+      "in": "masked",
+      "cells": "$cells",
+      "jitter": 0.9,
+      "refract": "$refract",
+      "cellSample": 0.72,
+      "edgeWidth": 0.06,
+      "edgeColor": "#dffaffdd",
+      "edgeMode": "highlight",
+      "seed": 11
+    },
+    "bevel": {
+      "type": "filter.bevel",
+      "in": "mosaic",
+      "widthPx": 3,
+      "angle": 130,
+      "strength": 0.55,
+      "highlight": "#d8f8ff",
+      "shadow": "#0a1c44"
+    },
+    "glint": {
+      "type": "filter.glint",
+      "in": "bevel",
+      "threshold": 0.8,
+      "intensity": 0.95,
+      "lengthPx": 22,
+      "spikes": 4,
+      "angle": 22,
+      "chromatic": 0.3
+    },
+    "fade": { "type": "color.opacity", "in": "glint", "opacity": { "keys": [[0, 0.2], [0.18, 1], [0.8, 0.95], [1, 0, "inQuad"]] } },
+    "out": { "type": "output.spritesheet", "in": "fade" }
+  }
+}

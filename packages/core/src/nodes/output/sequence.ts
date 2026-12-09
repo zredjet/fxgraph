@@ -7,6 +7,7 @@ export default defineNode({
     in: { doc: "出力する画像。ほかの出力ノードと同じノードをつなぐ" },
     back: { optional: true, doc: "奥の絵（任意）。キャラクターの後ろに敷く層を同時に書き出すときにつなぐ" },
     normal: { optional: true, doc: "法線マップ（任意）。filter.normalMap の出力をつなぐと、連番ペア（<名前>-normal.frames/）を同時に書き出す" },
+    emissive: { optional: true, doc: "発光マップ（任意）。2D ライティング用の発光領域（<名前>-emissive.frames/）を同時に書き出す" },
   },
   params: {
     digits: p.int({ default: 0, hardMin: 0, hardMax: 6, doc: "番号の桁数。0 は自動（2 桁。100 フレーム以上なら 3 桁）" }),

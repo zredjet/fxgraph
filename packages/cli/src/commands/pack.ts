@@ -98,6 +98,7 @@ export interface RawPackEntry {
   frames: Uint8Array[];
   normalFrames?: Uint8Array[] | null;
   flowFrames?: Uint8Array[] | null;
+  emissiveFrames?: Uint8Array[] | null;
   layer?: "front" | "back";
 }
 
@@ -107,6 +108,7 @@ interface FrameSlice {
   rgba: Uint8Array;
   normalRgba: Uint8Array | null;
   flowRgba: Uint8Array | null;
+  emissiveRgba: Uint8Array | null;
   srcWidth: number;
   srcHeight: number;
   srcX: number;
@@ -170,6 +172,7 @@ function buildAtlasPage(
 ): BuiltPage | null {
   const { trim, dedupe, padding, margin, extrude, packer, powerOfTwo, scale, maxSize, quantize, hitboxes, hitboxThreshold, flow } = opts;
   const hasAnyNormal = pageEntries.some((e) => e.normalFrames && e.normalFrames.length === e.frames.length);
+  const hasAnyEmissive = pageEntries.some((e) => e.emissiveFrames && e.emissiveFrames.length === e.frames.length);
   const hasAnyFlow = flow === true || pageEntries.some((e) => e.flowFrames && e.flowFrames.length === e.frames.length);
   const resolvedEntryFlows = hasAnyFlow
     ? pageEntries.map((e) =>
@@ -191,10 +194,11 @@ function buildAtlasPage(
       const srcH = Math.max(1, y1 - y0);
       const normalRgba = entry.normalFrames?.[frameIndex] ?? null;
       const flowRgba = resolvedEntryFlows?.[entryIndex]?.[frameIndex] ?? null;
-      const slice: FrameSlice = { entryIndex, frameIndex, rgba, normalRgba, flowRgba, srcWidth: entry.width, srcHeight: entry.height, srcX: x0, srcY: y0, srcW, srcH };
+      const emissiveRgba = entry.emissiveFrames?.[frameIndex] ?? null;
+      const slice: FrameSlice = { entryIndex, frameIndex, rgba, normalRgba, flowRgba, emissiveRgba, srcWidth: entry.width, srcHeight: entry.height, srcX: x0, srcY: y0, srcW, srcH };
       allSlices.push(slice);
       if (dedupe) {
-        const key = frameSliceHash(rgba, entry.width, x0, y0, srcW, srcH, normalRgba);
+        const key = frameSliceHash(rgba, entry.width, x0, y0, srcW, srcH, normalRgba, emissiveRgba);
         const hit = seenHash.get(key);
         if (hit !== undefined) {
           sliceToUnique.push(hit);
@@ -217,6 +221,7 @@ function buildAtlasPage(
 
   const pixels = new Uint8Array(packed.width * packed.height * 4);
   const normalPixels = hasAnyNormal ? new Uint8Array(packed.width * packed.height * 4) : null;
+  const emissivePixels = hasAnyEmissive ? new Uint8Array(packed.width * packed.height * 4) : null;
   const flowPixels = hasAnyFlow ? new Uint8Array(packed.width * packed.height * 4) : null;
   if (flowPixels) {
     for (let i = 0; i < flowPixels.length; i += 4) {
@@ -244,6 +249,10 @@ function buildAtlasPage(
         const fg = slice.flowRgba ? slice.flowRgba[si + 1]! : 128;
         const fb = slice.flowRgba ? slice.flowRgba[si + 2]! : 128;
         const fa = slice.flowRgba ? slice.flowRgba[si + 3]! : 255;
+        const er = slice.emissiveRgba ? slice.emissiveRgba[si]! : 0;
+        const eg = slice.emissiveRgba ? slice.emissiveRgba[si + 1]! : 0;
+        const eb = slice.emissiveRgba ? slice.emissiveRgba[si + 2]! : 0;
+        const ea = slice.emissiveRgba ? slice.emissiveRgba[si + 3]! : 0;
         for (let dy = 0; dy < scale; dy++) {
           let di = ((dstY + y * scale + dy) * packed.width + (dstX + x * scale)) * 4;
           for (let dx = 0; dx < scale; dx++) {
@@ -256,6 +265,12 @@ function buildAtlasPage(
               normalPixels[di + 1] = ng;
               normalPixels[di + 2] = nb;
               normalPixels[di + 3] = na;
+            }
+            if (emissivePixels) {
+              emissivePixels[di] = er;
+              emissivePixels[di + 1] = eg;
+              emissivePixels[di + 2] = eb;
+              emissivePixels[di + 3] = ea;
             }
             if (flowPixels) {
               flowPixels[di] = fr;
@@ -271,6 +286,7 @@ function buildAtlasPage(
     if (extrude > 0) {
       extrudeRectPixels(pixels, packed.width, packed.height, dstX, dstY, dstW, dstH, extrude);
       if (normalPixels) extrudeRectPixels(normalPixels, packed.width, packed.height, dstX, dstY, dstW, dstH, extrude);
+      if (emissivePixels) extrudeRectPixels(emissivePixels, packed.width, packed.height, dstX, dstY, dstW, dstH, extrude);
       if (flowPixels) extrudeRectPixels(flowPixels, packed.width, packed.height, dstX, dstY, dstW, dstH, extrude);
     }
   });
@@ -308,6 +324,7 @@ function buildAtlasPage(
     name: pageName,
     png: quantize !== undefined ? encodeIndexedPng(packed.width, packed.height, pixels, quantize) : encodePng(packed.width, packed.height, pixels),
     ...(normalPixels ? { normalPng: encodePng(packed.width, packed.height, normalPixels) } : {}),
+    ...(emissivePixels ? { emissivePng: encodePng(packed.width, packed.height, emissivePixels) } : {}),
     ...(flowPixels ? { flowPng: encodePng(packed.width, packed.height, flowPixels), flowMaxDisp: 8 } : {}),
     width: packed.width,
     height: packed.height,
@@ -400,8 +417,18 @@ export async function writePackedAtlases(
           item.note,
         ]);
       }
-      const imageFile = exportedFiles.find((f) => f.name.endsWith(".png") && !f.name.endsWith("-normal.png") && !f.name.endsWith("-normal.sheet.png"))!.name;
+      const imageFile = exportedFiles.find(
+        (f) =>
+          f.name.endsWith(".png") &&
+          !f.name.endsWith("-normal.png") &&
+          !f.name.endsWith("-normal.sheet.png") &&
+          !f.name.endsWith("-emissive.png") &&
+          !f.name.endsWith("-emissive.sheet.png") &&
+          !f.name.endsWith("-flow.png") &&
+          !f.name.endsWith("-flow.sheet.png"),
+      )!.name;
       const normalImage = exportedFiles.find((f) => f.name.endsWith("-normal.png") || f.name.endsWith("-normal.sheet.png"))?.name;
+      const emissiveImage = exportedFiles.find((f) => f.name.endsWith("-emissive.png") || f.name.endsWith("-emissive.sheet.png"))?.name;
       const dataFile = exportedFiles.find((f) => (f.name.endsWith(".json") && !f.name.endsWith(".hitboxes.json")) || f.name.endsWith(".tres") || f.name.endsWith(".tpsheet"))!.name;
       for (const entry of page.atlas.entries) {
         manifestEntries.push({
@@ -409,6 +436,7 @@ export async function writePackedAtlases(
           source: entry.source,
           image: imageFile,
           ...(normalImage ? { normalImage } : {}),
+          ...(emissiveImage ? { emissiveImage } : {}),
           data: dataFile,
           size: [page.atlas.width, page.atlas.height],
           frameSize: [entry.frameWidth, entry.frameHeight],
@@ -612,6 +640,7 @@ export async function runPack(args: string[]): Promise<number> {
       const backFrames = all.back;
       const normalFrames = all.normal;
       const flowFrames = all.flow;
+      const emissiveFrames = all.emissive;
       const source = basename(job.file);
       const events = job.graph.events.length > 0 ? job.graph.events.map((e) => ({ frame: e.frame, name: e.name })) : undefined;
       const clips = job.graph.clips.length > 0 ? job.graph.clips.map((c) => ({ name: c.name, from: c.from, to: c.to, loop: c.loop })) : undefined;
@@ -632,6 +661,7 @@ export async function runPack(args: string[]): Promise<number> {
                 frames: frontFrames,
                 normalFrames,
                 flowFrames,
+                emissiveFrames,
                 layer: "front",
               },
               {
@@ -664,6 +694,7 @@ export async function runPack(args: string[]): Promise<number> {
                 frames: frontFrames,
                 normalFrames,
                 flowFrames,
+                emissiveFrames,
               },
             ];
       return { renderer: opened.renderer, entries };

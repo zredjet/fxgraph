@@ -1,0 +1,93 @@
+{
+  "version": 1,
+  "description": "暗黒メテオ。闇の核が斜め上から尾を引いて急降下し、着弾地点で呪印魔法陣（shape.rune）と紫黒の閃光衝撃波を弾けさせる。闇大魔法・強敵の落下攻撃。サンプル集の「落下 × 闇」",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 24, "loop": false },
+  "params": {
+    "voidColor": { "type": "color", "value": "#8f3dff", "label": "闇紫の色" },
+    "coreColor": { "type": "color", "value": "#ffd2ff", "label": "閃光の芯" },
+    "impactScale": { "type": "number", "value": 0.36, "min": 0.2, "max": 0.44, "label": "着弾陣の大きさ" }
+  },
+  "events": [
+    { "frame": 6, "name": "meteor_impact", "comment": "暗黒メテオが地面へ着弾した瞬間" }
+  ],
+  "nodes": {
+    "meteorCore": {
+      "type": "shape.circle",
+      "center": { "from": [0.24, 0.16], "to": [0.52, 0.64], "start": 0, "end": 0.42, "ease": "inQuad" },
+      "radius": { "keys": [[0, 0.06], [0.38, 0.11], [0.46, 0.01]] },
+      "softness": 0.03
+    },
+    "tail": {
+      "type": "shape.line",
+      "start": { "from": [0.16, 0.08], "to": [0.34, 0.34], "start": 0, "end": 0.42, "ease": "inQuad" },
+      "end": { "from": [0.24, 0.16], "to": [0.52, 0.64], "start": 0, "end": 0.42, "ease": "inQuad" },
+      "width": 0.06,
+      "softness": 0.035,
+      "taper": 0.9
+    },
+    "meteorShape": { "type": "composite.blend", "a": "tail", "b": "meteorCore", "mode": "add" },
+    "meteorFade": {
+      "type": "color.opacity",
+      "in": "meteorShape",
+      "opacity": { "keys": [[0, 0.2], [0.12, 1.0], [0.4, 1.0], [0.5, 0]] }
+    },
+    "impactSeal": {
+      "type": "shape.rune",
+      "center": [0.5, 0.5],
+      "radius": { "from": 0.08, "to": "$impactScale", "start": 0.36, "end": 0.72, "ease": "outCubic" },
+      "rings": 2,
+      "sides": 5,
+      "starStep": 2,
+      "ticks": 20,
+      "spokes": 5,
+      "glyphs": 10,
+      "lineWidth": 0.014,
+      "softness": 0.004,
+      "rotation": { "from": 0, "to": 90, "start": 0.36, "end": 1, "ease": "outQuad" },
+      "innerSpin": -2.0,
+      "seed": 13
+    },
+    "sealSquash": {
+      "type": "transform.affine",
+      "in": "impactSeal",
+      "pivot": [0.5, 0.5],
+      "stretch": [1.0, 0.56],
+      "translate": [0.02, 0.14]
+    },
+    "sealFade": {
+      "type": "color.opacity",
+      "in": "sealSquash",
+      "opacity": { "keys": [[0, 0], [0.36, 0], [0.44, 1.0], [0.8, 0.85], [1, 0, "inQuad"]] }
+    },
+    "blast": {
+      "type": "shape.circle",
+      "center": [0.52, 0.62],
+      "radius": { "from": 0.04, "to": 0.28, "start": 0.36, "end": 0.76, "ease": "outCubic" },
+      "softness": 0.12
+    },
+    "blastFade": {
+      "type": "color.opacity",
+      "in": "blast",
+      "opacity": { "keys": [[0, 0], [0.36, 0], [0.44, 0.95], [0.82, 0]] }
+    },
+    "all1": { "type": "composite.blend", "a": "meteorFade", "b": "sealFade", "mode": "add" },
+    "all": { "type": "composite.blend", "a": "all1", "b": "blastFade", "mode": "add" },
+    "colored": {
+      "type": "color.ramp",
+      "in": "all",
+      "stops": [[0, "#00000000"], [0.24, "#1e0838ee"], [0.62, "$voidColor"], [0.95, "$coreColor"]]
+    },
+    "glint": {
+      "type": "filter.glint",
+      "in": "colored",
+      "threshold": 0.72,
+      "intensity": 1.3,
+      "lengthPx": 24,
+      "spikes": 4,
+      "angle": 30,
+      "chromatic": 0.35
+    },
+    "graded": { "type": "color.curves", "in": "glint", "look": "arcane", "contrast": 1.1 },
+    "out": { "type": "output.spritesheet", "in": "graded" }
+  }
+}

@@ -1,0 +1,93 @@
+{
+  "version": 1,
+  "description": "岩槍の突き上げ。大地から角張った岩塊スパイクが 3 本せり上がり、Voronoi 岩石ファセット（distort.mosaic）と暖色トーンカーブ（color.curves）で重厚な土煙と岩肌を描く。地属性スキル・岩壁召喚。サンプル集の「上昇 × 土」",
+  "canvas": { "size": [128, 128], "frames": 14, "fps": 20, "loop": false },
+  "params": {
+    "rockLight": { "type": "color", "value": "#d49b5a", "label": "岩の明色" },
+    "rockDark": { "type": "color", "value": "#4a2e1a", "label": "岩の影色" },
+    "dustColor": { "type": "color", "value": "#b88a58", "label": "土煙の色" }
+  },
+  "events": [
+    { "frame": 4, "name": "spike_hit", "comment": "岩槍が突き上がりきった瞬間" }
+  ],
+  "nodes": {
+    "spikeMain": {
+      "type": "shape.polygon",
+      "center": { "keys": [[0, [0.5, 0.84]], [0.26, [0.5, 0.54], "outBack"], [0.74, [0.5, 0.56]], [1, [0.5, 0.86], "inCubic"]] },
+      "sides": 3,
+      "radius": { "keys": [[0, 0.06], [0.26, 0.27, "outBack"], [0.74, 0.26], [1, 0.04, "inCubic"]] },
+      "rotate": -90,
+      "jitter": 0.14,
+      "softness": 0.01,
+      "seed": 3
+    },
+    "spikeL": {
+      "type": "shape.polygon",
+      "center": { "keys": [[0, [0.33, 0.84]], [0.32, [0.33, 0.64], "outBack"], [0.74, [0.33, 0.66]], [1, [0.33, 0.86], "inCubic"]] },
+      "sides": 3,
+      "radius": { "keys": [[0, 0.04], [0.32, 0.18, "outBack"], [0.74, 0.17], [1, 0.03, "inCubic"]] },
+      "rotate": -108,
+      "jitter": 0.15,
+      "softness": 0.01,
+      "seed": 7
+    },
+    "spikeR": {
+      "type": "shape.polygon",
+      "center": { "keys": [[0, [0.68, 0.84]], [0.3, [0.68, 0.63], "outBack"], [0.74, [0.68, 0.65]], [1, [0.68, 0.86], "inCubic"]] },
+      "sides": 3,
+      "radius": { "keys": [[0, 0.04], [0.3, 0.19, "outBack"], [0.74, 0.18], [1, 0.03, "inCubic"]] },
+      "rotate": -72,
+      "jitter": 0.15,
+      "softness": 0.01,
+      "seed": 11
+    },
+    "sides": { "type": "composite.blend", "a": "spikeL", "b": "spikeR", "mode": "add" },
+    "spikes": { "type": "composite.blend", "a": "sides", "b": "spikeMain", "mode": "add" },
+    "rockNoise": { "type": "noise.fbm", "scale": 7, "octaves": 4, "seed": 9 },
+    "rockCol": {
+      "type": "color.ramp",
+      "in": "rockNoise",
+      "stops": [[0, "$rockDark"], [0.48, "#8c5c34"], [0.85, "$rockLight"], [1, "#f0cfa0"]]
+    },
+    "rockMasked": { "type": "composite.mask", "in": "rockCol", "mask": "spikes" },
+    "rockMosaic": {
+      "type": "distort.mosaic",
+      "in": "rockMasked",
+      "cells": 10,
+      "jitter": 0.9,
+      "refract": 0.02,
+      "cellSample": 0.6,
+      "edgeWidth": 0.055,
+      "edgeColor": "#28160bcc",
+      "edgeMode": "darken",
+      "seed": 6
+    },
+    "bevel": {
+      "type": "filter.bevel",
+      "in": "rockMosaic",
+      "widthPx": 3,
+      "angle": 120,
+      "strength": 0.6,
+      "highlight": "#ffe4ba",
+      "shadow": "#24130a"
+    },
+    "dustCloud": {
+      "type": "shape.circle",
+      "center": { "from": [0.5, 0.82], "to": [0.5, 0.68], "ease": "outQuad" },
+      "radius": { "keys": [[0, 0.08], [0.35, 0.28, "outCubic"], [0.85, 0.34]] },
+      "softness": 0.16
+    },
+    "dustNoise": { "type": "noise.fbm", "scale": 5, "octaves": 3, "seed": 21 },
+    "dustMask": { "type": "composite.mask", "in": "dustNoise", "mask": "dustCloud" },
+    "dustCol": {
+      "type": "color.ramp",
+      "in": "dustMask",
+      "stops": [[0, "#00000000"], [0.35, "#5c3d26aa"], [0.8, "$dustColor"]]
+    },
+    "dustFade": { "type": "color.opacity", "in": "dustCol", "opacity": { "keys": [[0, 0], [0.22, 0.72], [0.9, 0]] } },
+    "merged": { "type": "composite.blend", "a": "dustFade", "b": "bevel", "mode": "normal" },
+    "graded": { "type": "color.curves", "in": "merged", "look": "warmFilm", "contrast": 1.12 },
+    "fade": { "type": "color.opacity", "in": "graded", "opacity": { "keys": [[0, 0.2], [0.15, 1], [0.76, 1], [1, 0, "inQuad"]] } },
+    "out": { "type": "output.spritesheet", "in": "fade" }
+  }
+}

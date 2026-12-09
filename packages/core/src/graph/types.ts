@@ -166,6 +166,8 @@ export interface CompiledGraph {
   normalSource: string | null;
   /** 同期モーションベクター（フローマップ）として読み出すノードの ID。出力ノードの flow。つないでいないか、途中のノードを描くときは null。 */
   flowSource: string | null;
+  /** 同期発光マップ（2D ライティング用）として読み出すノードの ID。出力ノードの emissive。つないでいないか、途中のノードを描くときは null。 */
+  emissiveSource: string | null;
   /**
    * 出力につながる、状態を持つノード（評価順）。1 フレームをいくつに区切って計算するかを、ここから決める（SPEC 14.2）。
    * 途中のノードを描くとき（source が出力ノードの in でないとき）も、出力につながるノードを入れる。

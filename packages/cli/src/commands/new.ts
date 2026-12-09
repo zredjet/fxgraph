@@ -172,7 +172,7 @@ export function runNew(args: string[]): number {
       const rawNodes = rootObj && typeof rootObj.nodes === "object" && rootObj.nodes !== null && !Array.isArray(rootObj.nodes) ? (rootObj.nodes as JsonObject) : null;
       const imageNodeIds = rawNodes
         ? Object.entries(rawNodes)
-            .filter(([, v]) => typeof v === "object" && v !== null && !Array.isArray(v) && (v as JsonObject).type === "image.load")
+            .filter(([, v]) => typeof v === "object" && v !== null && !Array.isArray(v) && ((v as JsonObject).type === "image.load" || (v as JsonObject).type === "image.atlas"))
             .map(([id]) => id)
         : [];
       if (imageNodeIds.length === 0) {

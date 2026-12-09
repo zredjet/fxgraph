@@ -521,3 +521,40 @@ describe("Wave 11: filter.echo・emitMask の動作と決定性", () => {
     }
   });
 });
+
+describe("Wave 19: sim.wave・sim.reaction の決定性・障害物反射・emissive 同期出力", () => {
+  it("examples/wave-ripples.fx.json: sim.wave は順不同描画でも front・emissive ともにバイト一致する", async () => {
+    const graph = example("wave-ripples");
+    const open = await session.open(graph);
+    expect(open.hasEmissive).toBe(true);
+    const seqFront: Uint8Array[] = [];
+    const seqEmissive: Uint8Array[] = [];
+    for (let f = 0; f < 16; f++) {
+      const layers = await session.renderLayers(f);
+      expect(layers.emissive).not.toBeNull();
+      seqFront.push(layers.front);
+      seqEmissive.push(layers.emissive!);
+    }
+    // 中盤フレームでは非空かつ front と emissive が異なる（caustics 成分のみが emissive）。
+    expect(same(seqFront[8]!, seqEmissive[8]!)).toBe(false);
+    // 開き直して順不同（14 → 8 → 0 → 8）で描いても 1 バイトも変わらない。
+    await session.open(graph);
+    for (const f of [14, 8, 0, 8]) {
+      const layers = await session.renderLayers(f);
+      expect(same(layers.front, seqFront[f]!), `wave front frame ${f}`).toBe(true);
+      expect(same(layers.emissive!, seqEmissive[f]!), `wave emissive frame ${f}`).toBe(true);
+    }
+  });
+
+  it("examples/reaction-coral.fx.json: sim.reaction はフレームごとに成長し、順不同描画でもバイト一致する", async () => {
+    const graph = example("reaction-coral");
+    const seq = await render(graph, [0, 4, 8, 12]);
+    expect(same(seq[1]!, seq[3]!)).toBe(false);
+    const rand = await render(graph, [12, 4, 0, 8, 4]);
+    expect(same(rand[0]!, seq[3]!)).toBe(true);
+    expect(same(rand[1]!, seq[1]!)).toBe(true);
+    expect(same(rand[2]!, seq[0]!)).toBe(true);
+    expect(same(rand[3]!, seq[2]!)).toBe(true);
+    expect(same(rand[4]!, seq[1]!)).toBe(true);
+  });
+});

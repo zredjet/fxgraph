@@ -3,7 +3,7 @@ import { compileGraph, createRegistry, defineNode, isAnimatable, p, registry, ty
 import { fragmentSource, uniformDeclarations } from "../src/nodes/glsl";
 
 describe("レジストリ", () => {
-  it("全 102 ノードが登録されている（SPEC 8 章 + Wave 18）", () => {
+  it("全 109 ノードが登録されている（SPEC 8 章 + Wave 18 + Wave 19 + Wave 20）", () => {
     expect([...registry.keys()]).toEqual([
       "shape.circle",
       "shape.ring",
@@ -21,6 +21,7 @@ describe("レジストリ", () => {
       "shape.gear",
       "shape.blob",
       "shape.primitive3d",
+      "shape.rune",
       "gradient.linear",
       "gradient.radial",
       "gradient.angular",
@@ -37,6 +38,7 @@ describe("レジストリ", () => {
       "pattern.ripple",
       "pattern.sparkle",
       "image.load",
+      "image.atlas",
       "transform.affine",
       "transform.radial",
       "transform.tile",
@@ -54,12 +56,16 @@ describe("レジストリ", () => {
       "distort.wave",
       "distort.perspective",
       "distort.glitch",
+      "distort.mosaic",
       "particle.emit",
       "particle.simulate",
       "sim.fluid",
+      "sim.wave",
+      "sim.reaction",
       "filter.glow",
       "filter.bloom",
       "filter.lensFlare",
+      "filter.glint",
       "filter.godRays",
       "filter.innerGlow",
       "filter.blur",
@@ -93,6 +99,7 @@ describe("レジストリ", () => {
       "color.fill",
       "color.hsv",
       "color.levels",
+      "color.curves",
       "color.tonemap",
       "color.quantize",
       "color.dither",
@@ -175,8 +182,15 @@ describe("レジストリ", () => {
     }
   });
 
-  it("状態を持つノードは 4 種類（SPEC 14.2 + Wave 18 sim.fluid）", () => {
-    expect([...registry.values()].filter((def) => def.stateful).map((def) => def.type)).toEqual(["particle.simulate", "sim.fluid", "filter.trail", "filter.echo"]);
+  it("状態を持つノードは 6 種類（SPEC 14.2 + Wave 18 sim.fluid + Wave 19 sim.wave / sim.reaction）", () => {
+    expect([...registry.values()].filter((def) => def.stateful).map((def) => def.type)).toEqual([
+      "particle.simulate",
+      "sim.fluid",
+      "sim.wave",
+      "sim.reaction",
+      "filter.trail",
+      "filter.echo",
+    ]);
     // 出る時刻を決めるパラメータは、動かせない。動かすと、出る時刻そのものがフレームごとに変わる。
     for (const name of ["start", "life", "lifeJitter", "stagger", "subLife"]) expect(isAnimatable(registry.get("particle.simulate")!.params[name]!), name).toBe(false);
     expect(isAnimatable(registry.get("particle.simulate")!.params.origin!)).toBe(true);

@@ -419,7 +419,7 @@ describe("メッセージだけで直せるようにする", () => {
   it("未知の type に近い候補がなければ、同じカテゴリの種類を出す", () => {
     const graph = base();
     graph.nodes.circle = { type: "shape.trapezoid" };
-    expect(find(check(graph), "E_UNKNOWN_TYPE").message).toBe('"shape.trapezoid" というノードの種類はありません。"shape." で始まる種類は shape.circle、shape.ring、shape.arc、shape.crescent、shape.rect、shape.polygon、shape.star、shape.line、shape.bolt、shape.curve、shape.crack、shape.spiral、shape.drop、shape.gear、shape.blob、shape.primitive3d です。');
+    expect(find(check(graph), "E_UNKNOWN_TYPE").message).toBe('"shape.trapezoid" というノードの種類はありません。"shape." で始まる種類は shape.circle、shape.ring、shape.arc、shape.crescent、shape.rect、shape.polygon、shape.star、shape.line、shape.bolt、shape.curve、shape.crack、shape.spiral、shape.drop、shape.gear、shape.blob、shape.primitive3d、shape.rune です。');
   });
 
   it("途中までしか書いていない type にも候補を示す。出力ノードがないとは重ねて言わない", () => {

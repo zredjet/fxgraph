@@ -20,7 +20,7 @@ import {
   type NodeChange,
   type NodeProps,
 } from "@xyflow/react";
-import { createContext, memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { registry, type CompiledGraph, type EditorPartLibraryEntry } from "@fxgraph/core";
 import { autoLayout, connectInput, partPlan, type PasteNodeInput } from "@fxgraph/core/edit";
 import type { NodeProfile } from "@fxgraph/core/render";
@@ -113,7 +113,19 @@ const ZOOMS = [0.5, 0.75, 1, 1.5, 2];
 interface CardData extends Record<string, unknown> {
   view: NodeView;
 }
+interface CollapsedGroupData extends Record<string, unknown> {
+  group: GroupView;
+  memberCount: number;
+  hasIncoming: boolean;
+  hasOutgoing: boolean;
+  onExpand: (groupId: string) => void;
+}
 type CardNode = Node<CardData, "fx">;
+type CollapsedGroupNode = Node<CollapsedGroupData, "fxGroup">;
+type GraphFlowNode = CardNode | CollapsedGroupNode;
+
+const COLLAPSED_GROUP_PREFIX = "__group__:";
+const PALETTE_DRAG_MIME = "application/x-fxgraph-node";
 
 const CLIPBOARD_KEY = "fxgraph.editor.clipboard";
 
@@ -234,10 +246,10 @@ type MenuMode = "menu" | "rename" | "replace" | "make" | "group";
 
 function GraphStage({ selection }: { selection: readonly string[] }): ReactNode {
   const { ui, engine } = useEditor();
-  const { frame, showMinimap, showProfiler, pipelineStrip, pinnedNode } = useUi();
+  const { frame, showMinimap, showProfiler, pipelineStrip, pinnedNode, showPalette, collapsedGroups } = useUi();
   const doc = useDoc();
   const { model, editable, edit } = useSession();
-  const flow = useReactFlow<CardNode>();
+  const flow = useReactFlow<GraphFlowNode>();
   const version = usePreviewVersion();
   const stage = useRef<HTMLDivElement>(null);
   const [connecting, setConnecting] = useState<string | null>(null);
@@ -433,12 +445,104 @@ function GraphStage({ selection }: { selection: readonly string[] }): ReactNode 
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [copyNodes, doc.text, edit, editable, fit, model.nodes, pasteClipboard, scope, ui]);
 
+  // ---- グループの折りたたみ状態（UI 専用・.fx.json には書かない） ----
+  const collapsedGroupSet = useMemo(() => {
+    const validIds = new Set(model.groups.map((g) => g.id));
+    return new Set(collapsedGroups.filter((id) => validIds.has(id)));
+  }, [collapsedGroups, model.groups]);
+
+  const toggleGroupCollapse = useCallback(
+    (groupId: string): void => {
+      const current = ui.getState().collapsedGroups;
+      const isCollapsed = current.includes(groupId);
+      if (isCollapsed) {
+        ui.set({ collapsedGroups: current.filter((id) => id !== groupId) });
+      } else {
+        const group = model.groups.find((g) => g.id === groupId);
+        const hidden = new Set(group?.nodes ?? []);
+        const nextSelection = ui.getState().selection.filter((id) => !hidden.has(id));
+        ui.set({
+          collapsedGroups: [...current, groupId],
+          ...(nextSelection.length !== ui.getState().selection.length ? { selection: nextSelection } : {}),
+        });
+      }
+    },
+    [model.groups, ui],
+  );
+
+  const collapsedSummary = useMemo(() => {
+    const hiddenNodeIds = new Set<string>();
+    const memberToGroupNodeId = new Map<string, string>();
+    const entries: {
+      nodeId: string;
+      group: GroupView;
+      x: number;
+      y: number;
+      memberCount: number;
+      hasIncoming: boolean;
+      hasOutgoing: boolean;
+    }[] = [];
+    const nodeIds = new Set(model.nodes.map((n) => n.id));
+    const entryByNodeId = new Map<string, (typeof entries)[number]>();
+
+    for (const group of model.groups) {
+      if (!collapsedGroupSet.has(group.id)) continue;
+      const members = group.nodes.filter((id) => nodeIds.has(id) && !hiddenNodeIds.has(id));
+      if (members.length === 0) continue;
+      let minX = Infinity;
+      let minY = Infinity;
+      for (const id of members) {
+        const pos = positions[id];
+        if (pos) {
+          minX = Math.min(minX, pos[0]);
+          minY = Math.min(minY, pos[1]);
+        }
+      }
+      if (!Number.isFinite(minX)) minX = 0;
+      if (!Number.isFinite(minY)) minY = 0;
+      const nodeId = `${COLLAPSED_GROUP_PREFIX}${group.id}`;
+      for (const id of members) {
+        hiddenNodeIds.add(id);
+        memberToGroupNodeId.set(id, nodeId);
+      }
+      const entry = {
+        nodeId,
+        group,
+        x: minX,
+        y: minY,
+        memberCount: members.length,
+        hasIncoming: false,
+        hasOutgoing: false,
+      };
+      entries.push(entry);
+      entryByNodeId.set(nodeId, entry);
+    }
+
+    if (entries.length > 0) {
+      for (const view of model.nodes) {
+        for (const source of Object.values(view.inputs)) {
+          if (source === null || positions[source] === undefined) continue;
+          const vs = memberToGroupNodeId.get(source) ?? source;
+          const vt = memberToGroupNodeId.get(view.id) ?? view.id;
+          if (vs === vt) continue;
+          const srcEntry = entryByNodeId.get(vs);
+          if (srcEntry) srcEntry.hasOutgoing = true;
+          const tgtEntry = entryByNodeId.get(vt);
+          if (tgtEntry) tgtEntry.hasIncoming = true;
+        }
+      }
+    }
+
+    return { hiddenNodeIds, memberToGroupNodeId, entries };
+  }, [model.groups, model.nodes, collapsedGroupSet, positions]);
+
   // ---- React Flow に渡すノードと線 ----
-  const derivedNodes = useMemo<CardNode[]>(
-    () =>
-      model.nodes.map((view) => ({
+  const derivedNodes = useMemo<GraphFlowNode[]>(() => {
+    const cards: GraphFlowNode[] = model.nodes
+      .filter((view) => !collapsedSummary.hiddenNodeIds.has(view.id))
+      .map((view) => ({
         id: view.id,
-        type: "fx",
+        type: "fx" as const,
         position: { x: positions[view.id]?.[0] ?? 0, y: positions[view.id]?.[1] ?? 0 },
         data: { view },
         selected: picked.has(view.id),
@@ -446,9 +550,27 @@ function GraphStage({ selection }: { selection: readonly string[] }): ReactNode 
         selectable: view.kind === "node",
         draggable: editable && view.kind === "node",
         deletable: editable && view.kind === "node",
-      })),
-    [model.nodes, positions, picked, editable],
-  );
+      }));
+    for (const item of collapsedSummary.entries) {
+      cards.push({
+        id: item.nodeId,
+        type: "fxGroup" as const,
+        position: { x: item.x, y: item.y },
+        data: {
+          group: item.group,
+          memberCount: item.memberCount,
+          hasIncoming: item.hasIncoming,
+          hasOutgoing: item.hasOutgoing,
+          onExpand: toggleGroupCollapse,
+        },
+        selected: false,
+        selectable: false,
+        draggable: editable,
+        deletable: false,
+      });
+    }
+    return cards;
+  }, [model.nodes, positions, picked, editable, collapsedSummary, toggleGroupCollapse]);
   const isEdgeOnFlow = useCallback(
     (source: string, target: string): boolean => {
       if (picked.size === 0) return false;
@@ -458,30 +580,45 @@ function GraphStage({ selection }: { selection: readonly string[] }): ReactNode 
     },
     [picked, flowHighlight],
   );
-  const derivedEdges = useMemo<Edge[]>(
-    () =>
-      model.nodes.flatMap((view) =>
-        Object.entries(view.inputs).flatMap(([input, source]) =>
-          source !== null && positions[source] !== undefined
-            ? [
-                {
-                  id: `${source}>${view.id}.${input}`,
-                  source,
-                  target: view.id,
-                  targetHandle: input,
-                  deletable: editable,
-                  className: picked.size === 0 ? "" : isEdgeOnFlow(source, view.id) ? "fx-edge--active" : "fx-edge--dimmed",
-                },
-              ]
-            : [],
-        ),
-      ),
-    [model.nodes, positions, picked, isEdgeOnFlow, editable],
-  );
+  const derivedEdges = useMemo<Edge[]>(() => {
+    const list: Edge[] = [];
+    const seen = new Set<string>();
+    for (const view of model.nodes) {
+      for (const [input, source] of Object.entries(view.inputs)) {
+        if (source === null || positions[source] === undefined) continue;
+        const visSource = collapsedSummary.memberToGroupNodeId.get(source) ?? source;
+        const visTarget = collapsedSummary.memberToGroupNodeId.get(view.id) ?? view.id;
+        if (visSource === visTarget) continue;
+        const fromCollapsed = visSource !== source;
+        const toCollapsed = visTarget !== view.id;
+        const touchesCollapsed = fromCollapsed || toCollapsed;
+        const targetHandle = toCollapsed ? "in" : input;
+        const edgeId = touchesCollapsed ? `${visSource}>${visTarget}.${targetHandle}` : `${source}>${view.id}.${input}`;
+        if (seen.has(edgeId)) continue;
+        seen.add(edgeId);
+        list.push({
+          id: edgeId,
+          source: visSource,
+          ...(fromCollapsed ? { sourceHandle: "out" } : {}),
+          target: visTarget,
+          targetHandle,
+          deletable: editable && !touchesCollapsed,
+          className: touchesCollapsed
+            ? "fx-edge--group"
+            : picked.size === 0
+              ? ""
+              : isEdgeOnFlow(source, view.id)
+                ? "fx-edge--active"
+                : "fx-edge--dimmed",
+        });
+      }
+    }
+    return list;
+  }, [model.nodes, positions, picked, isEdgeOnFlow, editable, collapsedSummary]);
 
   // React Flow は、ドラッグ中の位置や、測った大きさ、線の選択を、渡したノードと線に書き足していく。
   // ファイルから作り直すたびに、それらを引き継ぐ。
-  const [nodes, setNodes] = useState<CardNode[]>(derivedNodes);
+  const [nodes, setNodes] = useState<GraphFlowNode[]>(derivedNodes);
   const [edges, setEdges] = useState<Edge[]>(derivedEdges);
   useEffect(() => {
     setNodes((current) => {
@@ -499,13 +636,13 @@ function GraphStage({ selection }: { selection: readonly string[] }): ReactNode 
     });
   }, [derivedEdges]);
   const onNodesChange = useCallback(
-    (changes: NodeChange<CardNode>[]) => {
+    (changes: NodeChange<GraphFlowNode>[]) => {
       // どのノードを選んでいるかは、画面の状態（ui）だけが持つ。React Flow が知らせてきた選択の変化は、そこへ移す。
       // React Flow の側にも持たせると、ノードを足した直後など、2 つが食い違ったときに、互いを直し合って止まらなくなる。
       const next = new Set(ui.getState().selection);
       let changed = false;
       for (const change of changes) {
-        if (change.type !== "select") continue;
+        if (change.type !== "select" || change.id.startsWith(COLLAPSED_GROUP_PREFIX)) continue;
         if (change.selected ? !next.has(change.id) : next.has(change.id)) changed = true;
         if (change.selected) next.add(change.id);
         else next.delete(change.id);
@@ -659,26 +796,35 @@ function GraphStage({ selection }: { selection: readonly string[] }): ReactNode 
   );
 
   /** ドラッグを始めたときの位置を覚える。 */
-  const rememberStart = (dragged: CardNode[]): void => {
+  const rememberStart = (dragged: GraphFlowNode[]): void => {
     dragStart.current = new Map(dragged.map((node) => [node.id, node.position]));
   };
   /** 動かしたノードの位置だけを、ファイルに書く。押しただけ（ほとんど動いていない）なら、書かない。単一の未接続ノードを既存エッジ上へ落としたら自動で間に挿入する。 */
-  const writeMoved = (dragged: CardNode[]): void => {
+  const writeMoved = (dragged: GraphFlowNode[]): void => {
     const moved: Record<string, [number, number]> = {};
     for (const node of dragged) {
       const start = dragStart.current.get(node.id);
       if (!start || Math.hypot(node.position.x - start.x, node.position.y - start.y) < 2) continue;
-      moved[node.id] = [node.position.x, node.position.y];
+      if (node.type === "fxGroup") {
+        const dx = node.position.x - start.x;
+        const dy = node.position.y - start.y;
+        for (const memberId of node.data.group.nodes) {
+          const pos = positions[memberId];
+          if (pos) moved[memberId] = [pos[0] + dx, pos[1] + dy];
+        }
+      } else {
+        moved[node.id] = [node.position.x, node.position.y];
+      }
     }
     const movedIds = Object.keys(moved);
     if (movedIds.length === 0) return;
 
     // エッジ上ドロップ自動割り込み挿入（単一の浮遊ノードのみ対象）。
-    if (movedIds.length === 1 && editable) {
+    if (dragged.length === 1 && dragged[0]?.type === "fx" && movedIds.length === 1 && editable) {
       const targetId = movedIds[0]!;
-      const card = dragged.find((n) => n.id === targetId);
-      const view = card?.data.view;
-      if (card && view && view.kind === "node" && !view.isOutput) {
+      const card = dragged[0];
+      const view = card.data.view;
+      if (view.kind === "node" && !view.isOutput) {
         const inputNames = Object.keys(view.inputs);
         const primaryInput = inputNames.includes("in") ? "in" : inputNames[0];
         const allInputsFree = inputNames.every((k) => view.inputs[k] === null);
@@ -686,6 +832,7 @@ function GraphStage({ selection }: { selection: readonly string[] }): ReactNode 
         if (primaryInput && allInputsFree && !hasConsumer) {
           const boxes = new Map<string, AlignBox>();
           for (const n of nodes) {
+            if (n.type !== "fx") continue;
             const pos = n.id === targetId ? card.position : n.position;
             boxes.set(n.id, {
               id: n.id,
@@ -696,7 +843,12 @@ function GraphStage({ selection }: { selection: readonly string[] }): ReactNode 
             });
           }
           const edgeRefs: GraphEdgeRef[] = derivedEdges
-            .filter((e): e is Edge & { targetHandle: string } => typeof e.targetHandle === "string")
+            .filter(
+              (e): e is Edge & { targetHandle: string } =>
+                typeof e.targetHandle === "string" &&
+                !e.source.startsWith(COLLAPSED_GROUP_PREFIX) &&
+                !e.target.startsWith(COLLAPSED_GROUP_PREFIX),
+            )
             .map((e) => ({ source: e.source, target: e.target, input: e.targetHandle }));
           const hit = findDroppedEdgeTarget(boxes.get(targetId)!, edgeRefs, boxes);
           if (hit && canConnect(hit.source, targetId, primaryInput) && canConnect(targetId, hit.target, hit.input)) {
@@ -713,7 +865,7 @@ function GraphStage({ selection }: { selection: readonly string[] }): ReactNode 
     if (!editable || picked.size < 2) return [];
     const list: AlignBox[] = [];
     for (const n of nodes) {
-      if (!picked.has(n.id) || n.data.view.kind !== "node") continue;
+      if (n.type !== "fx" || !picked.has(n.id) || n.data.view.kind !== "node") continue;
       list.push({ id: n.id, x: n.position.x, y: n.position.y, width: NODE_WIDTH, height: nodeHeight(shownInputs(n.data.view).length) });
     }
     return list;
@@ -723,6 +875,53 @@ function GraphStage({ selection }: { selection: readonly string[] }): ReactNode 
     const next = alignNodePositions(selectedBoxes, mode);
     if (Object.keys(next).length > 0) edit(layoutOp(next, scope));
   };
+
+  const addNodeAtPosition = useCallback(
+    (type: string, position?: readonly [number, number]): void => {
+      if (!editable) return;
+      const { op, id } = addNodeOp(doc.text, type, scope, position);
+      if (edit(op) === null) {
+        ui.set({ selection: [id] });
+      }
+    },
+    [doc.text, edit, editable, scope, ui],
+  );
+
+  const addNodeFromPaletteClick = useCallback(
+    (type: string): void => {
+      const el = stage.current;
+      if (el) {
+        const rect = el.getBoundingClientRect();
+        const center = flow.screenToFlowPosition({ x: rect.left + rect.width * 0.5, y: rect.top + rect.height * 0.45 });
+        addNodeAtPosition(type, [Math.round(center.x - NODE_WIDTH / 2), Math.round(center.y - 40)]);
+      } else {
+        addNodeAtPosition(type);
+      }
+    },
+    [addNodeAtPosition, flow],
+  );
+
+  const onGraphDragOver = useCallback(
+    (event: ReactDragEvent<HTMLDivElement>): void => {
+      if (!editable) return;
+      if (!event.dataTransfer.types.includes(PALETTE_DRAG_MIME)) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "copy";
+    },
+    [editable],
+  );
+
+  const onGraphDrop = useCallback(
+    (event: ReactDragEvent<HTMLDivElement>): void => {
+      if (!editable) return;
+      const type = event.dataTransfer.getData(PALETTE_DRAG_MIME);
+      if (!type) return;
+      event.preventDefault();
+      const flowPos = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY });
+      addNodeAtPosition(type, [Math.round(flowPos.x - NODE_WIDTH / 2), Math.round(flowPos.y - 40)]);
+    },
+    [addNodeAtPosition, editable, flow],
+  );
 
   // メニューを開いている間に、ノードがなくなることがある（外部の変更）。残っているノードだけを相手にする。
   const menuIds = menu ? menu.ids.filter((id) => model.nodes.some((node) => node.id === id)) : [];
@@ -813,137 +1012,169 @@ function GraphStage({ selection }: { selection: readonly string[] }): ReactNode 
           </Button>
         </div>
       )}
-      <div className="fx-graph" ref={stage}>
-        <GraphContext.Provider value={context}>
-          <ReactFlow<CardNode>
-            nodes={nodes}
-            edges={edges}
-            nodeTypes={NODE_TYPES}
-            onNodesChange={onNodesChange}
-            onEdgesChange={onEdgesChange}
-            minZoom={MIN_ZOOM}
-            maxZoom={MAX_ZOOM}
-            nodesConnectable={editable}
-            edgesFocusable={editable}
-            // 複数を選ぶには、Shift を押しながら囲むか、Ctrl（Mac は Cmd）を押しながら押す（React Flow の既定）。
-            deleteKeyCode={editable ? ["Backspace", "Delete"] : null}
-            attributionPosition="bottom-left"
-            onInit={onInit}
-            onNodeDragStart={(_event, _node, dragged) => rememberStart(dragged)}
-            onNodeDragStop={(_event, _node, dragged) => writeMoved(dragged)}
-            // まとめて選んだノードを囲む枠をつかんで、動かしたとき。
-            onSelectionDragStart={(_event, dragged) => rememberStart(dragged)}
-            onSelectionDragStop={(_event, dragged) => writeMoved(dragged)}
-            onConnectStart={(_event, params) => {
-              const src = params.handleType === "source" ? params.nodeId : null;
-              connectFromRef.current = src;
-              didConnectRef.current = false;
-              setConnecting(src);
-            }}
-            onConnectEnd={(event) => {
-              const src = connectFromRef.current;
-              const connected = didConnectRef.current;
-              connectFromRef.current = null;
-              setConnecting(null);
-              if (!editable || !src || connected) return;
-              const el = event.target as HTMLElement | null;
-              if (!el || !el.closest(".react-flow__pane") || el.closest(".react-flow__node")) return;
-              const pt = "changedTouches" in event && event.changedTouches[0] ? event.changedTouches[0] : (event as MouseEvent);
-              if (typeof pt.clientX !== "number" || typeof pt.clientY !== "number") return;
-              const flowPos = flow.screenToFlowPosition({ x: pt.clientX, y: pt.clientY });
-              setMenu(null);
-              setEdgeMenu(null);
-              setPaneMenu(null);
-              setDropAdd({ source: src, x: pt.clientX, y: pt.clientY, flowX: Math.round(flowPos.x), flowY: Math.round(flowPos.y) });
-            }}
-            isValidConnection={(connection) => connection.targetHandle != null && canConnect(connection.source, connection.target, connection.targetHandle)}
-            onConnect={(connection) => {
-              didConnectRef.current = true;
-              if (connection.targetHandle != null) edit(connectOp(connection.target, connection.targetHandle, connection.source, scope));
-            }}
-            onDelete={({ nodes: removedNodes, edges: removedEdges }) => {
-              // 選んだノードと線を、1 回の操作で消す。消すノードにつながる線は、ノードと一緒に消える。
-              const gone = removedNodes.map((node) => node.id);
-              const wires = removedEdges.flatMap((edge) =>
-                !gone.includes(edge.source) && !gone.includes(edge.target) && edge.targetHandle != null ? [{ node: edge.target, input: edge.targetHandle }] : [],
-              );
-              if (gone.length + wires.length > 0) edit(removeOp(gone, wires, scope));
-            }}
-            onNodeContextMenu={(event, node) => {
-              event.preventDefault();
-              event.stopPropagation();
-              // 部品の入力（入力だけのノード）には、メニューを出さない。部品の設定で、名前を変える、消す。
-              if (!editable || node.data.view.kind === "input") return;
-              // まとめて選んだノードの 1 つを押したら、選んだ全部のメニュー。そうでなければ、押したノードを選ぶ。
-              const current = ui.getState().selection;
-              const ids = current.length > 1 && current.includes(node.id) ? [...current] : [node.id];
-              if (ids.length === 1) ui.set({ selection: ids });
-              setEdgeMenu(null);
-              setPaneMenu(null);
-              setMenu({ ids, x: event.clientX, y: event.clientY, mode: "menu" });
-            }}
-            onSelectionContextMenu={(event, chosen) => {
-              event.preventDefault();
-              event.stopPropagation();
-              if (!editable) return;
-              setEdgeMenu(null);
-              setPaneMenu(null);
-              setMenu({ ids: chosen.map((node) => node.id), x: event.clientX, y: event.clientY, mode: "menu" });
-            }}
-            onEdgeContextMenu={(event, edge) => {
-              event.preventDefault();
-              event.stopPropagation();
-              if (!editable || edge.targetHandle == null) return;
-              setMenu(null);
-              setPaneMenu(null);
-              setEdgeMenu({ source: edge.source, target: edge.target, input: edge.targetHandle, x: event.clientX, y: event.clientY, mode: "menu" });
-            }}
-            onPaneContextMenu={(event) => {
-              event.preventDefault();
-              if (!editable || readNodeClipboard() === null) return;
-              if ((event.target as HTMLElement | null)?.closest(".react-flow__node")) return;
-              setMenu(null);
-              setEdgeMenu(null);
-              setPaneMenu({ x: event.clientX, y: event.clientY });
-            }}
-          >
-            <Background variant={BackgroundVariant.Dots} gap={20} size={2} />
-            {showMinimap && (
-              <MiniMap
-                position="bottom-left"
-                className="fx-minimap"
-                pannable
-                zoomable
-                ariaLabel="グラフのミニマップ"
-              />
-            )}
-            {model.groups.length > 0 && (
-              <GroupFramesLayer
-                groups={model.groups}
-                nodes={nodes}
-                editable={editable}
-                onMoveGroup={(moved) => {
-                  if (Object.keys(moved).length > 0) edit(layoutOp(moved, scope));
-                }}
-                onPreviewMove={(moved) => {
-                  setNodes((current) =>
-                    current.map((node) => {
-                      const next = moved[node.id];
-                      return next ? { ...node, position: { x: next[0], y: next[1] } } : node;
-                    }),
-                  );
-                }}
-                onRenameGroup={(group, nextLabel) => {
-                  edit(setGroupOp(group.id, { label: nextLabel, ...(group.color ? { color: group.color } : {}), nodes: group.nodes }, scope));
-                }}
-                onRemoveGroup={(group) => {
-                  edit(removeGroupOp(group.id, scope));
-                }}
-              />
-            )}
-          </ReactFlow>
-        </GraphContext.Provider>
-        <MiniPreview selection={selection} />
+      <div className="fx-graph-shell">
+        {showPalette && (
+          <NodePaletteSidebar
+            parts={model.parts}
+            inside={inside !== null}
+            editable={editable}
+            onPick={addNodeFromPaletteClick}
+            onClose={() => ui.set({ showPalette: false })}
+          />
+        )}
+        <div className="fx-graph" ref={stage} onDragOver={onGraphDragOver} onDrop={onGraphDrop}>
+          <GraphContext.Provider value={context}>
+            <ReactFlow<GraphFlowNode>
+              nodes={nodes}
+              edges={edges}
+              nodeTypes={NODE_TYPES}
+              onNodesChange={onNodesChange}
+              onEdgesChange={onEdgesChange}
+              minZoom={MIN_ZOOM}
+              maxZoom={MAX_ZOOM}
+              nodesConnectable={editable}
+              edgesFocusable={editable}
+              // 複数を選ぶには、Shift を押しながら囲むか、Ctrl（Mac は Cmd）を押しながら押す（React Flow の既定）。
+              deleteKeyCode={editable ? ["Backspace", "Delete"] : null}
+              attributionPosition="bottom-left"
+              onInit={onInit}
+              onNodeDragStart={(_event, _node, dragged) => rememberStart(dragged)}
+              onNodeDragStop={(_event, _node, dragged) => writeMoved(dragged)}
+              // まとめて選んだノードを囲む枠をつかんで、動かしたとき。
+              onSelectionDragStart={(_event, dragged) => rememberStart(dragged)}
+              onSelectionDragStop={(_event, dragged) => writeMoved(dragged)}
+              onConnectStart={(_event, params) => {
+                const src = params.handleType === "source" && params.nodeId && !params.nodeId.startsWith(COLLAPSED_GROUP_PREFIX) ? params.nodeId : null;
+                connectFromRef.current = src;
+                didConnectRef.current = false;
+                setConnecting(src);
+              }}
+              onConnectEnd={(event) => {
+                const src = connectFromRef.current;
+                const connected = didConnectRef.current;
+                connectFromRef.current = null;
+                setConnecting(null);
+                if (!editable || !src || connected) return;
+                const el = event.target as HTMLElement | null;
+                if (!el || !el.closest(".react-flow__pane") || el.closest(".react-flow__node")) return;
+                const pt = "changedTouches" in event && event.changedTouches[0] ? event.changedTouches[0] : (event as MouseEvent);
+                if (typeof pt.clientX !== "number" || typeof pt.clientY !== "number") return;
+                const flowPos = flow.screenToFlowPosition({ x: pt.clientX, y: pt.clientY });
+                setMenu(null);
+                setEdgeMenu(null);
+                setPaneMenu(null);
+                setDropAdd({ source: src, x: pt.clientX, y: pt.clientY, flowX: Math.round(flowPos.x), flowY: Math.round(flowPos.y) });
+              }}
+              isValidConnection={(connection) =>
+                connection.targetHandle != null &&
+                !connection.source.startsWith(COLLAPSED_GROUP_PREFIX) &&
+                !connection.target.startsWith(COLLAPSED_GROUP_PREFIX) &&
+                canConnect(connection.source, connection.target, connection.targetHandle)
+              }
+              onConnect={(connection) => {
+                didConnectRef.current = true;
+                if (
+                  connection.targetHandle != null &&
+                  !connection.source.startsWith(COLLAPSED_GROUP_PREFIX) &&
+                  !connection.target.startsWith(COLLAPSED_GROUP_PREFIX)
+                ) {
+                  edit(connectOp(connection.target, connection.targetHandle, connection.source, scope));
+                }
+              }}
+              onDelete={({ nodes: removedNodes, edges: removedEdges }) => {
+                // 選んだノードと線を、1 回の操作で消す。消すノードにつながる線は、ノードと一緒に消える。
+                const gone = removedNodes.filter((node) => node.type === "fx").map((node) => node.id);
+                const wires = removedEdges.flatMap((edge) =>
+                  !edge.source.startsWith(COLLAPSED_GROUP_PREFIX) &&
+                  !edge.target.startsWith(COLLAPSED_GROUP_PREFIX) &&
+                  !gone.includes(edge.source) &&
+                  !gone.includes(edge.target) &&
+                  edge.targetHandle != null
+                    ? [{ node: edge.target, input: edge.targetHandle }]
+                    : [],
+                );
+                if (gone.length + wires.length > 0) edit(removeOp(gone, wires, scope));
+              }}
+              onNodeContextMenu={(event, node) => {
+                event.preventDefault();
+                event.stopPropagation();
+                // 部品の入力（入力だけのノード）と折りたたみグループには、メニューを出さない。
+                if (!editable || node.type !== "fx" || node.data.view.kind === "input") return;
+                // まとめて選んだノードの 1 つを押したら、選んだ全部のメニュー。そうでなければ、押したノードを選ぶ。
+                const current = ui.getState().selection;
+                const ids = current.length > 1 && current.includes(node.id) ? [...current] : [node.id];
+                if (ids.length === 1) ui.set({ selection: ids });
+                setEdgeMenu(null);
+                setPaneMenu(null);
+                setMenu({ ids, x: event.clientX, y: event.clientY, mode: "menu" });
+              }}
+              onSelectionContextMenu={(event, chosen) => {
+                event.preventDefault();
+                event.stopPropagation();
+                if (!editable) return;
+                const cardIds = chosen.filter((node) => node.type === "fx").map((node) => node.id);
+                if (cardIds.length === 0) return;
+                setEdgeMenu(null);
+                setPaneMenu(null);
+                setMenu({ ids: cardIds, x: event.clientX, y: event.clientY, mode: "menu" });
+              }}
+              onEdgeContextMenu={(event, edge) => {
+                event.preventDefault();
+                event.stopPropagation();
+                if (!editable || edge.targetHandle == null || edge.source.startsWith(COLLAPSED_GROUP_PREFIX) || edge.target.startsWith(COLLAPSED_GROUP_PREFIX)) return;
+                setMenu(null);
+                setPaneMenu(null);
+                setEdgeMenu({ source: edge.source, target: edge.target, input: edge.targetHandle, x: event.clientX, y: event.clientY, mode: "menu" });
+              }}
+              onPaneContextMenu={(event) => {
+                event.preventDefault();
+                if (!editable || readNodeClipboard() === null) return;
+                if ((event.target as HTMLElement | null)?.closest(".react-flow__node")) return;
+                setMenu(null);
+                setEdgeMenu(null);
+                setPaneMenu({ x: event.clientX, y: event.clientY });
+              }}
+            >
+              <Background variant={BackgroundVariant.Dots} gap={20} size={2} />
+              {showMinimap && (
+                <MiniMap
+                  position="bottom-left"
+                  className="fx-minimap"
+                  pannable
+                  zoomable
+                  ariaLabel="グラフのミニマップ"
+                />
+              )}
+              {model.groups.length > 0 && (
+                <GroupFramesLayer
+                  groups={model.groups}
+                  collapsedGroups={collapsedGroupSet}
+                  nodes={nodes.filter((n): n is CardNode => n.type === "fx")}
+                  editable={editable}
+                  onToggleCollapse={toggleGroupCollapse}
+                  onMoveGroup={(moved) => {
+                    if (Object.keys(moved).length > 0) edit(layoutOp(moved, scope));
+                  }}
+                  onPreviewMove={(moved) => {
+                    setNodes((current) =>
+                      current.map((node) => {
+                        const next = moved[node.id];
+                        return next ? { ...node, position: { x: next[0], y: next[1] } } : node;
+                      }),
+                    );
+                  }}
+                  onRenameGroup={(group, nextLabel) => {
+                    edit(setGroupOp(group.id, { label: nextLabel, ...(group.color ? { color: group.color } : {}), nodes: group.nodes }, scope));
+                  }}
+                  onRemoveGroup={(group) => {
+                    edit(removeGroupOp(group.id, scope));
+                  }}
+                />
+              )}
+            </ReactFlow>
+          </GraphContext.Provider>
+          <MiniPreview selection={selection} />
+        </div>
       </div>
       {pipelineStrip && pipelineChain.length > 0 && (
         <div className="fx-pipe-strip" data-testid="pipeline-strip" role="region" aria-label="パイプライン工程帯">
@@ -1454,7 +1685,57 @@ const Card = memo(function Card({ id, data }: NodeProps<CardNode>): ReactNode {
   );
 });
 
-const NODE_TYPES = { fx: Card };
+const CollapsedGroupCard = memo(function CollapsedGroupCard({ data }: NodeProps<CollapsedGroupNode>): ReactNode {
+  const { group, memberCount, hasIncoming, hasOutgoing, onExpand } = data;
+  const accent = group.color ?? GROUP_COLORS[0];
+  return (
+    <div
+      className="fx-group-collapsed"
+      data-testid={`group-collapsed-${group.id}`}
+      style={{
+        borderColor: accent,
+        backgroundColor: `color-mix(in srgb, ${accent} 16%, var(--surface))`,
+      }}
+      onDoubleClick={(e) => {
+        e.stopPropagation();
+        onExpand(group.id);
+      }}
+    >
+      {hasIncoming && (
+        <Handle type="target" id="in" position={Position.Left} isConnectable={false} className="fx-handle--group" />
+      )}
+      <div className="fx-group-collapsed__head">
+        <span className="fx-group-collapsed__dot" style={{ backgroundColor: accent }} aria-hidden="true" />
+        <span className="fx-group-collapsed__label" title={group.label}>
+          {group.label}
+        </span>
+        <button
+          type="button"
+          className="nodrag nopan fx-group-collapsed__expand"
+          data-testid={`group-collapse-${group.id}`}
+          aria-expanded={false}
+          aria-label={`グループ「${group.label}」を展開`}
+          title="グループを展開"
+          onClick={(e) => {
+            e.stopPropagation();
+            onExpand(group.id);
+          }}
+        >
+          + 展開
+        </button>
+      </div>
+      <div className="fx-group-collapsed__meta">
+        <span className="fx-mono">{memberCount} ノード</span>
+        <span className="fx-caption">折りたたみ中</span>
+      </div>
+      {hasOutgoing && (
+        <Handle type="source" id="out" position={Position.Right} isConnectable={false} className="fx-handle--group" />
+      )}
+    </div>
+  );
+});
+
+const NODE_TYPES = { fx: Card, fxGroup: CollapsedGroupCard };
 
 // ---- グループフレーム ----
 
@@ -1465,16 +1746,20 @@ const GROUP_PAD_BOTTOM = 16;
 
 function GroupFramesLayer({
   groups,
+  collapsedGroups,
   nodes,
   editable,
+  onToggleCollapse,
   onPreviewMove,
   onMoveGroup,
   onRenameGroup,
   onRemoveGroup,
 }: {
   groups: readonly GroupView[];
+  collapsedGroups: ReadonlySet<string>;
   nodes: readonly CardNode[];
   editable: boolean;
+  onToggleCollapse: (groupId: string) => void;
   onPreviewMove: (moved: Record<string, [number, number]>) => void;
   onMoveGroup: (moved: Record<string, [number, number]>) => void;
   onRenameGroup: (group: GroupView, label: string) => void;
@@ -1538,6 +1823,7 @@ function GroupFramesLayer({
   return (
     <ViewportPortal>
       {groups.map((group) => {
+        if (collapsedGroups.has(group.id)) return null;
         const members = group.nodes.map((id) => byId.get(id)).filter((n): n is CardNode => n !== undefined);
         if (members.length === 0) return null;
         let minX = Infinity;
@@ -1608,6 +1894,17 @@ function GroupFramesLayer({
                   {group.label}
                 </span>
               )}
+              <button
+                type="button"
+                className="fx-group-frame__collapse"
+                data-testid={`group-collapse-${group.id}`}
+                aria-expanded={true}
+                aria-label={`グループ「${group.label}」を折りたたむ`}
+                title="グループを折りたたむ（ファイルは変更しません）"
+                onClick={() => onToggleCollapse(group.id)}
+              >
+                −
+              </button>
               {editable && (
                 <button
                   type="button"
@@ -1708,7 +2005,7 @@ function MakeGroupForm({ ids, onClose }: { ids: readonly string[]; onClose: () =
 
 function Toolbar({ count, onFit, onSearch }: { count: number; onFit: () => void; onSearch: () => void }): ReactNode {
   const { ui } = useEditor();
-  const { showMinimap, showProfiler, pipelineStrip } = useUi();
+  const { showMinimap, showProfiler, pipelineStrip, showPalette } = useUi();
   const doc = useDoc();
   const { model, editable, edit } = useSession();
   const flow = useReactFlow();
@@ -1754,6 +2051,17 @@ function Toolbar({ count, onFit, onSearch }: { count: number; onFit: () => void;
         </>
       )}
       <span className="fx-grow" />
+      <Button
+        variant={showPalette ? "secondary" : "ghost"}
+        size="sm"
+        className={showPalette ? "fx-ref-active" : undefined}
+        aria-pressed={showPalette}
+        data-testid="palette-toggle"
+        title="左サイドバーにノードパレットを表示（クリックまたはドラッグ＆ドロップで配置）"
+        onClick={() => ui.set({ showPalette: !showPalette })}
+      >
+        パレット
+      </Button>
       <Button variant="ghost" size="sm" iconStart="search" aria-label="ノードを探す" title="ノードを探す（Ctrl/Cmd+K）" onClick={onSearch}>
         探す
       </Button>
@@ -2624,5 +2932,148 @@ function ReplaceNodeMenu({
         )}
       </div>
     </div>
+  );
+}
+
+/** グラフ画面左側の折りたたみ式ノードパレットサイドバー（クリックまたはドラッグ＆ドロップで配置・Wave 19）。 */
+function NodePaletteSidebar({
+  parts,
+  inside,
+  editable,
+  onPick,
+  onClose,
+}: {
+  parts: readonly PartView[];
+  inside: boolean;
+  editable: boolean;
+  onPick: (type: string) => void;
+  onClose: () => void;
+}): ReactNode {
+  const [query, setQuery] = useState("");
+  const [category, setCategory] = useState<string>("all");
+
+  const allItems = useMemo(() => {
+    const list: { type: string; category: string; summary: string; short: string; stateful: boolean }[] = [];
+    for (const def of registry.values()) {
+      if (inside && def.type.startsWith("output.")) continue;
+      list.push({
+        type: def.type,
+        category: def.category,
+        summary: def.summary,
+        short: shortSummary(def.summary),
+        stateful: def.stateful === true,
+      });
+    }
+    if (!inside) {
+      for (const part of parts) {
+        if (!part.def) continue;
+        list.push({
+          type: `${PART_PREFIX}${part.name}`,
+          category: "part",
+          summary: part.comment ? `${part.label}。${part.comment}` : part.label,
+          short: part.label,
+          stateful: false,
+        });
+      }
+    }
+    return list;
+  }, [inside, parts]);
+
+  const categories = useMemo(() => {
+    const seen = new Set<string>();
+    const result: string[] = [];
+    for (const item of allItems) {
+      if (!seen.has(item.category)) {
+        seen.add(item.category);
+        result.push(item.category);
+      }
+    }
+    return result;
+  }, [allItems]);
+
+  const filtered = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    return allItems.filter((item) => {
+      if (category !== "all" && item.category !== category) return false;
+      if (needle === "") return true;
+      const cat = categoryLabel(item.category).toLowerCase();
+      return item.type.toLowerCase().includes(needle) || item.summary.toLowerCase().includes(needle) || cat.includes(needle);
+    });
+  }, [allItems, category, query]);
+
+  return (
+    <aside className="fx-palette-side" data-testid="node-palette" aria-label="ノードパレット">
+      <div className="fx-palette-side__head">
+        <span className="fx-palette-side__title">パレット</span>
+        <span className="fx-palette-side__count fx-mono">{filtered.length}</span>
+        <span className="fx-grow" />
+        <Button variant="ghost" size="sm" iconStart="x" aria-label="パレットを閉じる" onClick={onClose} />
+      </div>
+      <div className="fx-palette-side__search">
+        <input
+          type="search"
+          className="fx-inline-input"
+          data-testid="palette-sidebar-search"
+          placeholder="ノードを検索…"
+          aria-label="パレット内のノードを検索"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+      </div>
+      <div className="fx-palette-side__cats" role="tablist" aria-label="ノードカテゴリ">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={category === "all"}
+          className={`fx-palette-side__cat${category === "all" ? " fx-palette-side__cat--active" : ""}`}
+          data-testid="palette-cat-all"
+          onClick={() => setCategory("all")}
+        >
+          すべて
+        </button>
+        {categories.map((cat) => (
+          <button
+            key={cat}
+            type="button"
+            role="tab"
+            aria-selected={category === cat}
+            className={`fx-palette-side__cat${category === cat ? " fx-palette-side__cat--active" : ""}`}
+            data-testid={`palette-cat-${cat}`}
+            onClick={() => setCategory(cat)}
+          >
+            {categoryLabel(cat)}
+          </button>
+        ))}
+      </div>
+      <div className="fx-palette-side__list">
+        {filtered.length === 0 ? (
+          <p className="fx-caption fx-palette-side__empty">該当するノードがありません。</p>
+        ) : (
+          filtered.map((item) => (
+            <button
+              key={item.type}
+              type="button"
+              className="fx-palette-side__item"
+              data-testid={`palette-item-${item.type}`}
+              disabled={!editable}
+              draggable={editable}
+              title={`${item.summary}（クリックまたはグラフへドラッグ＆ドロップで追加）`}
+              onDragStart={(e) => {
+                if (!editable) return;
+                e.dataTransfer.setData(PALETTE_DRAG_MIME, item.type);
+                e.dataTransfer.effectAllowed = "copy";
+              }}
+              onClick={() => onPick(item.type)}
+            >
+              <span className="fx-palette-side__item-head">
+                <span className="fx-mono fx-palette-side__type">{item.type}</span>
+                {item.stateful && <span className="fx-palette-side__tag">物理</span>}
+              </span>
+              <span className="fx-palette-side__desc">{item.short}</span>
+            </button>
+          ))
+        )}
+      </div>
+    </aside>
   );
 }

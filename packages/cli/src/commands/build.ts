@@ -7,8 +7,10 @@ import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import {
   MAX_SHEET_SIZE,
+  SHADER_TARGETS,
   compileGraph,
   constParams,
+  exportGraphShader,
   parseJson,
   registry,
   validateText,
@@ -16,6 +18,7 @@ import {
   type JsonObject,
   type JsonValue,
   type ResolvedValue,
+  type ShaderTarget,
   type SheetPacker,
 } from "@fxgraph/core";
 import { RenderSession, parseJobsOption, runParallel } from "../browser";
@@ -37,10 +40,11 @@ const USAGE = "`fxgraph build [fxgraph.config.json] [--target <名前>]... [--jo
 
 interface BuildTargetConfig {
   name: string;
-  kind: "pack" | "export";
+  kind: "pack" | "export" | "shader";
   inputs: string[];
   out: string;
   format: ExportFormat;
+  shaderTargets: ShaderTarget[];
   atlas: string;
   trim: boolean;
   dedupe: boolean;
@@ -119,9 +123,27 @@ function parseConfigFile(configPath: string): BuildConfig {
     }
     seenNames.add(name);
 
-    const kind = raw.kind === "pack" || raw.kind === "export" ? raw.kind : null;
+    const kind = raw.kind === "pack" || raw.kind === "export" || raw.kind === "shader" ? raw.kind : null;
     if (!kind) {
-      throw new CliError("E_ARGS", `${tPath}.kind`, `kind は "pack" か "export" です（実際は ${JSON.stringify(raw.kind)}）。`);
+      throw new CliError("E_ARGS", `${tPath}.kind`, `kind は "pack"、"export"、または "shader" です（実際は ${JSON.stringify(raw.kind)}）。`);
+    }
+    const shaderTargets: ShaderTarget[] = [];
+    if (kind === "shader") {
+      const rawList = Array.isArray(raw.shaderTargets)
+        ? raw.shaderTargets
+        : typeof raw.shaderTarget === "string"
+          ? [raw.shaderTarget]
+          : ["godot"];
+      for (const item of rawList) {
+        if (typeof item !== "string" || !SHADER_TARGETS.includes(item as ShaderTarget)) {
+          throw new CliError(
+            "E_ARGS",
+            `${tPath}.shaderTarget`,
+            `shaderTarget に "${String(item)}" は使えません。使えるのは ${SHADER_TARGETS.join("、")} です。`,
+          );
+        }
+        if (!shaderTargets.includes(item as ShaderTarget)) shaderTargets.push(item as ShaderTarget);
+      }
     }
     if (!Array.isArray(raw.inputs) || raw.inputs.length === 0 || !raw.inputs.every((item) => typeof item === "string")) {
       throw new CliError("E_ARGS", `${tPath}.inputs`, "inputs にはグラフファイルやフォルダのパス配列を書いてください。");
@@ -178,6 +200,7 @@ function parseConfigFile(configPath: string): BuildConfig {
       inputs: raw.inputs.map((p) => resolveFrom(baseDir, p as string)),
       out: resolveFrom(baseDir, raw.out),
       format,
+      shaderTargets,
       atlas,
       trim: raw.trim === true,
       dedupe: raw.dedupe === true,
@@ -309,7 +332,7 @@ async function runBuildOnce(
   try {
     for (const target of targets) {
       let resDir: string | null = null;
-      if (target.format === "godot") {
+      if (target.kind !== "shader" && target.format === "godot") {
         const project = findGodotProject(target.out);
         if (!project) {
           throw new CliError(
@@ -325,6 +348,53 @@ async function runBuildOnce(
       const { jobs, failed } = prepareTargetJobs(target);
       if (failed > 0) {
         hadError = true;
+        continue;
+      }
+
+      // リアルタイムシェーダビルドターゲット（Chromium 起動不要・純 TypeScript で即出力・Wave 19）
+      if (target.kind === "shader") {
+        mkdirSync(target.out, { recursive: true });
+        const shaderManifest: { name: string; source: string; target: ShaderTarget; file: string; uniforms: number; fusedNodes: number }[] = [];
+        for (const job of jobs) {
+          watchedSet.add(resolve(job.file));
+          for (const st of target.shaderTargets) {
+            const ext = st === "godot" ? ".gdshader" : st === "unity" ? ".shader" : ".frag";
+            const outFileName = target.shaderTargets.length > 1 ? `${job.name}.${st}${ext}` : `${job.name}${ext}`;
+            const res = exportGraphShader(job.graph, registry, st, { name: job.name, rawGraph: job.json });
+            if (!res.ok) {
+              console.error(
+                formatIssue({
+                  severity: "error",
+                  code: "E_SHADER_EXPORT",
+                  path: job.file,
+                  message: res.message,
+                }),
+              );
+              hadError = true;
+              continue;
+            }
+            writeFileSync(join(target.out, outFileName), res.code);
+            shaderManifest.push({
+              name: job.name,
+              source: basename(job.file),
+              target: st,
+              file: outFileName,
+              uniforms: res.uniforms.length,
+              fusedNodes: res.fusedNodes,
+            });
+          }
+        }
+        if (target.manifest) {
+          mkdirSync(dirname(target.manifest), { recursive: true });
+          writeFileSync(target.manifest, `${JSON.stringify({ version: 1, kind: "shader", shaders: shaderManifest }, null, 2)}\n`);
+        }
+        summaryRows.push([
+          target.name,
+          "shader",
+          target.shaderTargets.join("+"),
+          `${shaderManifest.length} 件`,
+          target.out,
+        ]);
         continue;
       }
 
@@ -348,22 +418,10 @@ async function runBuildOnce(
       if (uncached.length > 0) {
         const s = await ensureSession();
         const freshList = await runParallel(s, uncached, options.jobs, async (worker, item) => {
-          const opened = await worker.open(item.job.json, { images: item.encodedImages });
-          const { width, height, frames: frameCount } = item.job.graph.canvas;
-          const front: Uint8Array[] = [];
-          const back: Uint8Array[] | null = opened.hasBack ? [] : null;
-          const normal: Uint8Array[] | null = opened.hasNormal ? [] : null;
-          for (let f = 0; f < frameCount; f++) {
-            if (back !== null || normal !== null) {
-              const layers = await worker.renderLayers(f);
-              front.push(layers.front);
-              if (back !== null) back.push(layers.back!);
-              if (normal !== null) normal.push(layers.normal!);
-            } else {
-              front.push(await worker.renderFrame(f));
-            }
-          }
-          const frames: CachedFrames = { width, height, front, back, normal };
+          await worker.open(item.job.json, { images: item.encodedImages });
+          const { width, height } = item.job.graph.canvas;
+          const all = await worker.renderAllLayers();
+          const frames: CachedFrames = { width, height, front: all.front, back: all.back, normal: all.normal, emissive: all.emissive };
           if (options.useCache) writeRenderCache(config.cacheDir, item.cacheKey, frames);
           return { index: item.index, frames };
         });
@@ -412,6 +470,7 @@ async function runBuildOnce(
                 ...(clips ? { clips } : {}),
                 frames: frames.front,
                 normalFrames: frames.normal,
+                emissiveFrames: frames.emissive ?? null,
                 layer: "front",
               },
               {
@@ -443,6 +502,7 @@ async function runBuildOnce(
               ...(clips ? { clips } : {}),
               frames: frames.front,
               normalFrames: frames.normal,
+              emissiveFrames: frames.emissive ?? null,
             });
           }
         }
@@ -564,6 +624,7 @@ async function runBuildOnce(
                       params: effectiveParams,
                       frames: frames.front,
                       normalFrames: frames.normal,
+                      emissiveFrames: frames.emissive ?? null,
                       canvas: job.graph.canvas,
                       events: job.graph.events,
                       clips: job.graph.clips,
@@ -595,6 +656,7 @@ async function runBuildOnce(
                     params: effectiveParams,
                     frames: frames.front,
                     normalFrames: frames.normal,
+                    emissiveFrames: frames.emissive ?? null,
                     canvas: job.graph.canvas,
                     events: job.graph.events,
                     clips: job.graph.clips,

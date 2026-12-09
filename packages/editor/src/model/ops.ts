@@ -86,10 +86,24 @@ export function connectOp(node: string, input: string, source: string | null, sc
   return { label: "配線の変更", node, apply: (text) => connectInput(text, registryFor(text), node, input, source, scope) };
 }
 
-/** ノードを足す。ID は、今の中身から先に決めておく（足した後に、そのノードを選ぶため）。 */
-export function addNodeOp(text: string, type: string, scope?: EditScope): { op: EditOp; id: string } {
+/** ノードを足す。ID は、今の中身から先に決めておく（足した後に、そのノードを選ぶため）。position を渡すと 1 Undo で配置も保存する。 */
+export function addNodeOp(
+  text: string,
+  type: string,
+  scope?: EditScope,
+  position?: readonly [number, number],
+): { op: EditOp; id: string } {
   const { id } = addNode(text, registryFor(text), type, {}, scope);
-  return { id, op: { label: `ノード ${id} の追加`, apply: (current) => addNode(current, registryFor(current), type, { id }, scope).text } };
+  return {
+    id,
+    op: {
+      label: `ノード ${id} の追加`,
+      apply: (current) => {
+        const added = addNode(current, registryFor(current), type, { id }, scope);
+        return position ? setLayout(added.text, { [added.id]: position }, scope) : added.text;
+      },
+    },
+  };
 }
 
 /** ノードと線を、まとめて消す。まとめて 1 つの操作にするので、元に戻すときも 1 回になる。 */

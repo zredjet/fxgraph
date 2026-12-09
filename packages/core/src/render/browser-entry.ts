@@ -6,7 +6,7 @@ import { registry } from "../nodes/registry";
 import { RenderError, Renderer, type SourceImage } from "./renderer";
 
 let renderer: Renderer | null = null;
-let currentMeta: { width: number; height: number; frames: number; hasBack: boolean; hasNormal: boolean; hasFlow: boolean } | null = null;
+let currentMeta: { width: number; height: number; frames: number; hasBack: boolean; hasNormal: boolean; hasFlow: boolean; hasEmissive: boolean } | null = null;
 
 function guard<T>(run: () => T): BrowserResult<T> {
   try {
@@ -111,6 +111,7 @@ const api: BrowserApi = {
         hasBack: graph.backSource !== null,
         hasNormal: graph.normalSource !== null,
         hasFlow: graph.flowSource !== null,
+        hasEmissive: graph.emissiveSource !== null,
       };
       return {
         ...currentMeta,
@@ -157,30 +158,34 @@ const api: BrowserApi = {
         back: layers.back ? toBase64(layers.back) : null,
         normal: layers.normal ? toBase64(layers.normal) : null,
         flow: layers.flow ? toBase64(layers.flow) : null,
+        emissive: layers.emissive ? toBase64(layers.emissive) : null,
       };
     });
   },
   renderAllLayers() {
     return guard(() => {
       if (!renderer || !currentMeta) throw new RenderError("E_RENDER", "グラフを開く前に描画しようとしました。");
-      const { width, height, frames, hasBack, hasNormal, hasFlow } = currentMeta;
+      const { width, height, frames, hasBack, hasNormal, hasFlow, hasEmissive } = currentMeta;
       const stride = width * height * 4;
       const frontAll = new Uint8Array(stride * frames);
       const backAll = hasBack ? new Uint8Array(stride * frames) : null;
       const normalAll = hasNormal ? new Uint8Array(stride * frames) : null;
       const flowAll = hasFlow ? new Uint8Array(stride * frames) : null;
+      const emissiveAll = hasEmissive ? new Uint8Array(stride * frames) : null;
       for (let f = 0; f < frames; f++) {
         const layers = renderer.renderLayers(f);
         frontAll.set(layers.front, f * stride);
         if (backAll && layers.back) backAll.set(layers.back, f * stride);
         if (normalAll && layers.normal) normalAll.set(layers.normal, f * stride);
         if (flowAll && layers.flow) flowAll.set(layers.flow, f * stride);
+        if (emissiveAll && layers.emissive) emissiveAll.set(layers.emissive, f * stride);
       }
       return {
         front: toBase64(frontAll),
         back: backAll ? toBase64(backAll) : null,
         normal: normalAll ? toBase64(normalAll) : null,
         flow: flowAll ? toBase64(flowAll) : null,
+        emissive: emissiveAll ? toBase64(emissiveAll) : null,
       };
     });
   },

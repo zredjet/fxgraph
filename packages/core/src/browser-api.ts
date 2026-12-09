@@ -16,6 +16,8 @@ export interface OpenResult {
   hasNormal: boolean;
   /** 同期モーションベクター層（output.*.flow）があるか。 */
   hasFlow: boolean;
+  /** 同期発光マップ層（output.*.emissive）があるか。 */
+  hasEmissive: boolean;
   /** WebGL の実装名（SwiftShader など）。 */
   renderer: string;
   /** ノードの出力を RGBA16F で持てているか。false なら RGBA8 で、1.0 を超える値を持てない。 */
@@ -27,6 +29,7 @@ export interface EncodedLayers {
   back: string | null;
   normal: string | null;
   flow: string | null;
+  emissive: string | null;
 }
 
 /** WebP 単体フレーム（ブラウザ側で createImageBitmap デコードする用）。 */
@@ -68,8 +71,8 @@ export interface BrowserApi {
   renderFrame(frame: number): BrowserResult<string>;
   /** 1 フレームを描き、手前・奥・法線マップ・フローマップ（なければ null）を base64 で返す。 */
   renderLayers(frame: number): BrowserResult<EncodedLayers>;
-  /** 全フレームを一括描画し、各層（front / back / normal / flow）の連結バッファを 1 回の IPC 往復で返す。 */
-  renderAllLayers(): BrowserResult<{ front: string; back: string | null; normal: string | null; flow: string | null }>;
+  /** 全フレームを一括描画し、各層（front / back / normal / flow / emissive）の連結バッファを 1 回の IPC 往復で返す。 */
+  renderAllLayers(): BrowserResult<{ front: string; back: string | null; normal: string | null; flow: string | null; emissive: string | null }>;
   /** 指定フレームの特定ノードの出力を base64 RGBA で返す（`--diagnose` 等の中間診断用）。 */
   renderNode(frame: number, nodeId: string): BrowserResult<string | null>;
   /** RGBA バッファ（base64）を WebP バイナリ（base64）へエンコードする。 */

@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "description": "猛毒ブレス。左から右へ粘性のある毒霧と腐食性反応拡散の飛沫（sim.reaction）が噴射され、メタボール状の毒塊が溶けて消える。毒ブレス・酸噴射攻撃。サンプル集の「線 × 毒」",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 22, "loop": false },
+  "params": {
+    "acidColor": { "type": "color", "value": "#6ee62e", "label": "毒緑の色" },
+    "toxicCore": { "type": "color", "value": "#d8ff72", "label": "酸の芯色" },
+    "darkEdge": { "type": "color", "value": "#2d124a", "label": "瘴気の縁" }
+  },
+  "events": [
+    { "frame": 5, "name": "breath_hit", "comment": "毒ブレスが先端まで届いた瞬間" }
+  ],
+  "nodes": {
+    "beam": {
+      "type": "shape.line",
+      "start": [0.14, 0.5],
+      "end": { "from": [0.24, 0.5], "to": [0.86, 0.5], "start": 0, "end": 0.45, "ease": "outCubic" },
+      "width": { "keys": [[0, 0.08], [0.35, 0.24, "outCubic"], [0.75, 0.2], [1, 0.04, "inQuad"]] },
+      "softness": 0.08,
+      "taper": 0.45
+    },
+    "noise": {
+      "type": "noise.fbm",
+      "scale": 7,
+      "octaves": 4,
+      "offset": { "from": [0, 0], "to": [-2.2, 0] },
+      "seed": 41
+    },
+    "seeded": { "type": "composite.mask", "in": "noise", "mask": "beam" },
+    "blobs": { "type": "filter.metaball", "in": "seeded", "threshold": 0.24, "softness": 0.08, "blurPx": 3 },
+    "reaction": {
+      "type": "sim.reaction",
+      "in": "blobs",
+      "mask": "beam",
+      "preset": "spots",
+      "steps": 18,
+      "inject": 0.55,
+      "contrast": 2.0,
+      "seed": 9
+    },
+    "mix": { "type": "composite.blend", "a": "blobs", "b": "reaction", "mode": "add", "opacity": 0.7 },
+    "billow": { "type": "distort.wave", "in": "mix", "mode": "linear", "angle": 0, "amplitude": 0.032, "frequency": 3.5, "phase": { "from": 0, "to": 2.0 } },
+    "colored": {
+      "type": "color.ramp",
+      "in": "billow",
+      "stops": [[0, "#00000000"], [0.22, "$darkEdge"], [0.58, "$acidColor"], [0.92, "$toxicCore"]]
+    },
+    "glow": { "type": "filter.glow", "in": "colored", "radiusPx": 5, "strength": 0.4, "color": "$acidColor", "mode": "behind" },
+    "fade": { "type": "color.opacity", "in": "glow", "opacity": { "keys": [[0, 0.2], [0.15, 1.0], [0.75, 0.95], [1, 0, "inQuad"]] } },
+    "out": { "type": "output.spritesheet", "in": "fade" }
+  }
+}

@@ -9,6 +9,7 @@ export default defineNode({
     back: { optional: true, doc: "奥の絵（任意）。キャラクターの後ろに敷く層を同時に書き出すときにつなぐ" },
     normal: { optional: true, doc: "法線マップ（任意）。filter.normalMap や shape.primitive3d（normal）の出力をつなぐと、in と完全に同じトリム矩形・アトラス配置で同期ペア書き出しする" },
     flow: { optional: true, doc: "フローマップ（任意）。sim.fluid（velocity）等の速度場をつなぐと、フリップブック補間用の同期フローマップ（*.flow.png）を書き出す" },
+    emissive: { optional: true, doc: "発光マップ（任意）。2D ライティング用の発光・ブルーム領域（*-emissive.png）を同期ペア書き出しする" },
   },
   params: {
     columns: p.int({ default: 0, hardMin: 0, max: 16, doc: "列数。0 は自動（フレーム数の平方根の切り上げ）。フレーム数以上にすると横 1 列、1 にすると縦 1 列" }),

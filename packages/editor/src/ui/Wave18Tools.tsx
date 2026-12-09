@@ -313,6 +313,7 @@ export function EngineExportModal({ onClose }: { onClose: () => void }): ReactNo
     try {
       const frames: string[] = [];
       const backFrames: string[] = [];
+      const emissiveFrames: string[] = [];
       for (let i = 0; i < info.frames; i++) {
         const f = engine.frame(i);
         if (!f) throw new Error(`フレーム ${i + 1} の描画に失敗しました。`);
@@ -320,6 +321,10 @@ export function EngineExportModal({ onClose }: { onClose: () => void }): ReactNo
         if (info.hasBack) {
           const b = engine.backFrame(i);
           if (b) backFrames.push(toBase64(b.data));
+        }
+        if (info.hasEmissive) {
+          const em = engine.emissiveFrame(i);
+          if (em) emissiveFrames.push(toBase64(em.data));
         }
       }
       const req: EngineExportRequest = {
@@ -335,6 +340,7 @@ export function EngineExportModal({ onClose }: { onClose: () => void }): ReactNo
         ...(model.clips.length > 0 ? { clips: model.clips.map((c) => ({ name: c.name, from: c.from, to: c.to, loop: c.loop })) } : {}),
         frames,
         ...(info.hasBack && backFrames.length === info.frames ? { backFrames } : {}),
+        ...(info.hasEmissive && emissiveFrames.length === info.frames ? { emissiveFrames } : {}),
         trim,
         extrudePx,
         packer,
@@ -363,6 +369,7 @@ export function EngineExportModal({ onClose }: { onClose: () => void }): ReactNo
         <div className="fx-w18-modal__body">
           <p className="fx-caption">
             対象: <span className="fx-mono">{doc.name}</span> — スプライトシート・メタデータ・モーションベクター・ゼロ依存ランタイムを一括出力します。
+            {engine.info?.hasEmissive && "（発光マップ emissive 同期書き出し有効）"}
           </p>
           <div className="fx-w18-grid2">
             <label className="fx-w18-field">

@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "description": "sim.reaction のサンプル。Gray-Scott 反応拡散シミュレーションで有機的な種からサンゴ・迷路状の生物紋様が枝分かれしながら成長し、終盤で静かに消える。",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 18, "loop": false },
+  "params": {
+    "edgeColor": { "type": "color", "value": "#28dfb8", "label": "外縁の色" },
+    "coreColor": { "type": "color", "value": "#e8fff8", "label": "芯の色" },
+    "preset": {
+      "type": "enum",
+      "value": "maze",
+      "options": ["coral", "mitosis", "maze", "spots", "waves"],
+      "label": "模様の型"
+    }
+  },
+  "nodes": {
+    "noiseSeed": { "type": "noise.fbm", "scale": 9, "octaves": 3, "seed": 23 },
+    "seedThresh": { "type": "filter.threshold", "in": "noiseSeed", "level": 0.56, "softness": 0.04 },
+    "seedZone": { "type": "shape.circle", "radius": 0.24, "softness": 0.04 },
+    "seedShape": { "type": "composite.mask", "in": "seedThresh", "mask": "seedZone" },
+    "domain": { "type": "shape.circle", "radius": 0.42, "softness": 0.06 },
+    "reaction": {
+      "type": "sim.reaction",
+      "in": "seedShape",
+      "mask": "domain",
+      "preset": "$preset",
+      "steps": 48,
+      "inject": 0,
+      "contrast": 2.4,
+      "seed": 19
+    },
+    "colored": {
+      "type": "color.ramp",
+      "in": "reaction",
+      "stops": [[0, "#00000000"], [0.22, "#104c68dd"], [0.58, "$edgeColor"], [0.92, "$coreColor"]]
+    },
+    "glow": { "type": "filter.glow", "in": "colored", "radiusPx": 5, "strength": 0.42, "color": "$edgeColor", "mode": "behind" },
+    "fade": { "type": "color.opacity", "in": "glow", "opacity": { "keys": [[0, 0.25], [0.14, 1], [0.78, 1], [1, 0, "inQuad"]] } },
+    "out": { "type": "output.spritesheet", "in": "fade" }
+  }
+}

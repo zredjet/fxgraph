@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "description": "地割れオーラ。ひび割れた岩盤（shape.crack ＋ distort.mosaic）の裂け目からマグマ色の地脈エネルギーが脈打ち続けるループ素材。地震フィールド・地形異常。サンプル集の「滞留 × 土」",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 18, "loop": true },
+  "params": {
+    "earthColor": { "type": "color", "value": "#8c5c34", "label": "岩盤の色" },
+    "magmaColor": { "type": "color", "value": "#ff8828", "label": "地脈の光" },
+    "pulse": { "type": "number", "value": 0.45, "min": 0.1, "max": 0.45, "label": "脈動の強さ" }
+  },
+  "nodes": {
+    "disc": { "type": "shape.circle", "radius": 0.39, "softness": 0.08 },
+    "rockNoise": { "type": "noise.fbm", "scale": 6, "octaves": 3, "seed": 17 },
+    "rockCol": {
+      "type": "color.ramp",
+      "in": "rockNoise",
+      "stops": [[0, "#24140a"], [0.5, "$earthColor"], [1, "#b48450"]]
+    },
+    "rockMasked": { "type": "composite.mask", "in": "rockCol", "mask": "disc" },
+    "rockMosaic": {
+      "type": "distort.mosaic",
+      "in": "rockMasked",
+      "cells": 9,
+      "jitter": 0.9,
+      "refract": 0.012,
+      "cellSample": 0.55,
+      "edgeWidth": 0.06,
+      "edgeColor": "#180c06ee",
+      "edgeMode": "darken",
+      "seed": 12
+    },
+    "crack": {
+      "type": "shape.crack",
+      "branches": 7,
+      "length": 0.36,
+      "width": 0.022,
+      "jag": 0.11,
+      "progress": 1.0,
+      "seed": 27
+    },
+    "crackPulse": {
+      "type": "color.opacity",
+      "in": "crack",
+      "opacity": "clamp(0.55 + sin(t * TAU) * $pulse, 0.05, 1.0)"
+    },
+    "magma": {
+      "type": "color.ramp",
+      "in": "crackPulse",
+      "stops": [[0, "#00000000"], [0.28, "#e04808ee"], [0.68, "$magmaColor"], [1, "#fff6ba"]]
+    },
+    "magmaGlow": { "type": "filter.glow", "in": "magma", "radiusPx": 7, "strength": 0.85, "color": "$magmaColor", "mode": "behind" },
+    "base": { "type": "composite.blend", "a": "rockMosaic", "b": "magmaGlow", "mode": "screen" },
+    "graded": { "type": "color.curves", "in": "base", "look": "warmFilm", "contrast": 1.1 },
+    "out": { "type": "output.spritesheet", "in": "graded", "emissive": "magmaGlow" }
+  }
+}

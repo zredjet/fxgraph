@@ -171,7 +171,7 @@ function applyImage(json: JsonValue, file: string, replace: Replace): JsonValue 
   const nodes = json.nodes;
   const loaders = Object.keys(nodes).filter((id) => {
     const node = nodes[id];
-    return isObject(node) && node.type === "image.load";
+    return isObject(node) && (node.type === "image.load" || node.type === "image.atlas");
   });
   const list = loaders.length > 0 ? `あるのは ${loaders.join("、")} です。` : "このグラフに image.load はありません。";
   let id = replace.node;
@@ -276,6 +276,7 @@ interface OutputContext {
   frames: readonly Uint8Array[];
   normalFrames?: readonly Uint8Array[] | null;
   flowFrames?: readonly Uint8Array[] | null;
+  emissiveFrames?: readonly Uint8Array[] | null;
   canvas: CompiledCanvas;
   events?: readonly { readonly frame: number; readonly name: string }[];
   clips?: readonly CompiledClip[];
@@ -304,6 +305,7 @@ export function buildSheet({
   frames,
   normalFrames,
   flowFrames,
+  emissiveFrames,
   canvas,
   events,
   clips,
@@ -312,7 +314,7 @@ export function buildSheet({
   hitboxes,
   hitboxThreshold,
   opticalFlow,
-}: Pick<OutputContext, "params" | "frames" | "normalFrames" | "flowFrames" | "canvas" | "events" | "clips" | "name"> & {
+}: Pick<OutputContext, "params" | "frames" | "normalFrames" | "flowFrames" | "emissiveFrames" | "canvas" | "events" | "clips" | "name"> & {
   quantize?: number;
   hitboxes?: boolean;
   hitboxThreshold?: number;
@@ -361,13 +363,15 @@ export function buildSheet({
       const uniqueFrames: Uint8Array[] = [];
       const uniqueNormals: Uint8Array[] = [];
       const uniqueFlows: Uint8Array[] = [];
+      const uniqueEmissives: Uint8Array[] = [];
       const uniqueBoxes: (readonly [number, number, number, number])[] = [];
       const mapping: number[] = [];
       frames.forEach((frame, index) => {
         const [x0, y0, x1, y1] = rawBoxes[index]!;
         const norm = normalFrames?.[index] ?? null;
         const fl = resolvedFlowFrames?.[index] ?? null;
-        const hashKey = frameSliceHash(frame, canvas.width, x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0), norm);
+        const em = emissiveFrames?.[index] ?? null;
+        const hashKey = frameSliceHash(frame, canvas.width, x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0), norm, em);
         const hit = seen.get(hashKey);
         if (hit !== undefined) {
           mapping.push(hit);
@@ -377,6 +381,7 @@ export function buildSheet({
           uniqueFrames.push(frame);
           if (norm) uniqueNormals.push(norm);
           if (fl) uniqueFlows.push(fl);
+          if (em) uniqueEmissives.push(em);
           uniqueBoxes.push(rawBoxes[index]!);
           mapping.push(uniqueIdx);
         }
@@ -391,6 +396,10 @@ export function buildSheet({
         resolvedFlowFrames && uniqueFlows.length === uniqueFrames.length
           ? encodePng(sheetImg.width, sheetImg.height, composeTrimmedSheet(uniqueFlows, canvas.width, canvas.height, packedUnique, false, false).data)
           : undefined;
+      const emissivePng =
+        emissiveFrames && uniqueEmissives.length === uniqueFrames.length
+          ? encodePng(sheetImg.width, sheetImg.height, composeTrimmedSheet(uniqueEmissives, canvas.width, canvas.height, packedUnique, premultiplied, additive).data)
+          : undefined;
       const rects = mapping.map((uid) => packedUnique.rects[uid]!);
       const sourceRects = rawBoxes.map(([x0, y0, x1, y1]): [number, number, number, number] => [
         x0 * packedUnique.scale,
@@ -404,6 +413,7 @@ export function buildSheet({
           name,
           png: encodeSheetPng(sheetImg.width, sheetImg.height, sheetImg.data),
           ...(normalPng ? { normalPng } : {}),
+          ...(emissivePng ? { emissivePng } : {}),
           ...(flowPng ? { flowPng, ...(flowMaxDisp !== undefined ? { flowMaxDisp } : {}) } : {}),
           width: sheetImg.width,
           height: sheetImg.height,
@@ -430,12 +440,16 @@ export function buildSheet({
     const flowPng = resolvedFlowFrames
       ? encodePng(sheetImg.width, sheetImg.height, composeTrimmedSheet(resolvedFlowFrames, canvas.width, canvas.height, packed, false, false).data)
       : undefined;
+    const emissivePng = emissiveFrames
+      ? encodePng(sheetImg.width, sheetImg.height, composeTrimmedSheet(emissiveFrames, canvas.width, canvas.height, packed, premultiplied, additive).data)
+      : undefined;
     return {
       rgba: sheetImg.data,
       sheet: {
         name,
         png: encodeSheetPng(sheetImg.width, sheetImg.height, sheetImg.data),
         ...(normalPng ? { normalPng } : {}),
+        ...(emissivePng ? { emissivePng } : {}),
         ...(flowPng ? { flowPng, ...(flowMaxDisp !== undefined ? { flowMaxDisp } : {}) } : {}),
         width: sheetImg.width,
         height: sheetImg.height,
@@ -460,12 +474,16 @@ export function buildSheet({
   const flowPng = resolvedFlowFrames
     ? encodePng(sheetImg.width, sheetImg.height, composeSheet(resolvedFlowFrames, canvas.width, canvas.height, layout, false, false).data)
     : undefined;
+  const emissivePng = emissiveFrames
+    ? encodePng(sheetImg.width, sheetImg.height, composeSheet(emissiveFrames, canvas.width, canvas.height, layout, premultiplied, additive).data)
+    : undefined;
   return {
     rgba: sheetImg.data,
     sheet: {
       name,
       png: encodeSheetPng(sheetImg.width, sheetImg.height, sheetImg.data),
       ...(normalPng ? { normalPng } : {}),
+      ...(emissivePng ? { emissivePng } : {}),
       ...(flowPng ? { flowPng, ...(flowMaxDisp !== undefined ? { flowMaxDisp } : {}) } : {}),
       width: sheetImg.width,
       height: sheetImg.height,
@@ -490,12 +508,14 @@ function writeSpritesheet(context: OutputContext): Written[] {
   const pngPath = join(outDir, `${name}.sheet.png`);
   const jsonPath = join(outDir, `${name}.sheet.json`);
   const normalName = sheet.normalPng ? `${name}-normal.sheet.png` : undefined;
+  const emissiveName = sheet.emissivePng ? `${name}-emissive.sheet.png` : undefined;
   const flowName = sheet.flowPng ? `${name}-flow.sheet.png` : undefined;
   writeFileSync(pngPath, sheet.png);
   if (normalName && sheet.normalPng) writeFileSync(join(outDir, normalName), sheet.normalPng);
+  if (emissiveName && sheet.emissivePng) writeFileSync(join(outDir, emissiveName), sheet.emissivePng);
   if (flowName && sheet.flowPng) writeFileSync(join(outDir, flowName), sheet.flowPng);
   if (sheet.webp) writeFileSync(join(outDir, `${name}.sheet.webp`), sheet.webp);
-  writeFileSync(jsonPath, sheetJson(sheet, basename(pngPath), source, normalName));
+  writeFileSync(jsonPath, sheetJson(sheet, basename(pngPath), source, normalName, emissiveName));
   if (sheet.hitboxes && sheet.hitboxes.length > 0) {
     writeFileSync(join(outDir, `${name}.hitboxes.json`), hitboxesJson(sheet, source));
   }
@@ -513,6 +533,9 @@ function writeSpritesheet(context: OutputContext): Written[] {
   ];
   if (normalName && sheet.normalPng) {
     written.push({ path: join(outDir, normalName), size: `${sheet.width}×${sheet.height}`, note: "同期ペア法線マップシート" });
+  }
+  if (emissiveName && sheet.emissivePng) {
+    written.push({ path: join(outDir, emissiveName), size: `${sheet.width}×${sheet.height}`, note: "同期ペア発光マップシート" });
   }
   if (sheet.webp) {
     written.push({ path: join(outDir, `${name}.sheet.webp`), size: `${sheet.width}×${sheet.height}`, note: "WebP 版スプライトシート" });
@@ -547,7 +570,7 @@ function writeGif({ node, params, frames, canvas, outDir, name }: OutputContext)
 }
 
 /** output.sequence。フレームごとに 1 枚の PNG と、その一覧。 */
-function writeSequence({ node, params, frames, normalFrames, canvas, events, outDir, name, source }: OutputContext): Written[] {
+function writeSequence({ node, params, frames, normalFrames, emissiveFrames, canvas, events, outDir, name, source }: OutputContext): Written[] {
   const scale = int(params, "scale", 1);
   const premultiplied = params.premultiplied === true;
   const additive = params.additive === true;
@@ -582,6 +605,19 @@ function writeSequence({ node, params, frames, normalFrames, canvas, events, out
       return `${normalDirName}/${fileName}`;
     });
   }
+  let emissiveFiles: string[] | undefined;
+  const emissiveDirName = `${name}-emissive.frames`;
+  if (emissiveFrames && emissiveFrames.length === frames.length) {
+    const emissiveDir = join(outDir, emissiveDirName);
+    mkdirSync(emissiveDir, { recursive: true });
+    emissiveFiles = emissiveFrames.map((frame, index) => {
+      const fileName = `${name}-emissive_${String(start + index).padStart(digits, "0")}.png`;
+      const scaled = scaleFrame(frame, canvas.width, canvas.height, scale);
+      const pixels = additive ? bakeAdditiveFrame(scaled) : premultiplied ? premultiplyFrame(scaled) : scaled;
+      writeFileSync(join(emissiveDir, fileName), encodePng(width, height, pixels));
+      return `${emissiveDirName}/${fileName}`;
+    });
+  }
   const jsonPath = join(outDir, `${name}.frames.json`);
   const fields = [
     `"source": ${JSON.stringify(source)}`,
@@ -599,6 +635,7 @@ function writeSequence({ node, params, frames, normalFrames, canvas, events, out
       : []),
     `"files": [\n${files.map((file) => `    ${JSON.stringify(file)}`).join(",\n")}\n  ]`,
     ...(normalFiles ? [`"normalFiles": [\n${normalFiles.map((file) => `    ${JSON.stringify(file)}`).join(",\n")}\n  ]`] : []),
+    ...(emissiveFiles ? [`"emissiveFiles": [\n${emissiveFiles.map((file) => `    ${JSON.stringify(file)}`).join(",\n")}\n  ]`] : []),
   ];
   writeFileSync(jsonPath, `{\n${fields.map((field) => `  ${field}`).join(",\n")}\n}\n`);
   const extra = additive ? "、加算合成用" : "";
@@ -607,6 +644,9 @@ function writeSequence({ node, params, frames, normalFrames, canvas, events, out
   ];
   if (normalFiles) {
     written.push({ path: `${join(outDir, normalDirName)}/`, size: `${normalFiles.length} 枚`, note: "同期ペア法線マップ連番 PNG" });
+  }
+  if (emissiveFiles) {
+    written.push({ path: `${join(outDir, emissiveDirName)}/`, size: `${emissiveFiles.length} 枚`, note: "同期ペア発光マップ連番 PNG" });
   }
   written.push({ path: jsonPath, size: "", note: "連番のファイルの一覧" });
   return written;
@@ -1019,7 +1059,7 @@ async function renderGraph(
   const launchStarted = performance.now();
   const acquired = workerOverride ? { session: workerOverride, launched: false } : await sessions.get();
   const { session, launched } = acquired;
-  const passes: { node: string | null; frames: Uint8Array[]; backFrames: Uint8Array[] | null; normalFrames: Uint8Array[] | null; flowFrames: Uint8Array[] | null }[] = [];
+  const passes: { node: string | null; frames: Uint8Array[]; backFrames: Uint8Array[] | null; normalFrames: Uint8Array[] | null; flowFrames: Uint8Array[] | null; emissiveFrames: Uint8Array[] | null }[] = [];
   let rendererName = "";
   let floatTargets = true;
   let drawStarted = launchStarted;
@@ -1035,7 +1075,7 @@ async function renderGraph(
     if (passes.length === 0) drawStarted = performance.now();
     // 1 回の IPC 往復で全フレーム・全層を一括取得（Wave 18 バッチ転送）。
     const all = await session.renderAllLayers();
-    passes.push({ node, frames: all.front, backFrames: all.back, normalFrames: all.normal, flowFrames: all.flow });
+    passes.push({ node, frames: all.front, backFrames: all.back, normalFrames: all.normal, flowFrames: all.flow, emissiveFrames: all.emissive });
   }
   const drawEnded = performance.now();
 
@@ -1071,7 +1111,7 @@ async function renderGraph(
   const isConfirmRun = overrides.length > 0 || disabledNodes.length > 0;
   try {
     mkdirSync(outDir, { recursive: true });
-    for (const { node, frames, backFrames, normalFrames, flowFrames } of passes) {
+    for (const { node, frames, backFrames, normalFrames, flowFrames, emissiveFrames } of passes) {
       const combined = backFrames ? frames.map((front, i) => compositeOver(backFrames[i]!, front)) : frames;
       const stats = combined.map((frame, i) => frameStats(i, frame, width, height));
       const seam = loop ? loopSeam(combined) : null;
@@ -1138,7 +1178,7 @@ async function renderGraph(
         const exportedSheets: { sheet: ExportSheet; layer?: "front" | "back" }[] = [];
         if (backFrames) {
           const frontSheet = sheetParams
-            ? await attachWebp(buildSheet({ params: sheetParams, frames, normalFrames, flowFrames, canvas, events: graph.events, clips: graph.clips, name: `${name}-front`, ...sheetExtra }))
+            ? await attachWebp(buildSheet({ params: sheetParams, frames, normalFrames, flowFrames, emissiveFrames, canvas, events: graph.events, clips: graph.clips, name: `${name}-front`, ...sheetExtra }))
             : null;
           const backSheet = sheetParams
             ? await attachWebp(buildSheet({ params: sheetParams, frames: backFrames, canvas, events: graph.events, clips: graph.clips, name: `${name}-back`, ...sheetExtra }))
@@ -1162,6 +1202,7 @@ async function renderGraph(
                   frames,
                   normalFrames,
                   flowFrames,
+                  emissiveFrames,
                   canvas,
                   events: graph.events,
                   clips: graph.clips,
@@ -1187,18 +1228,18 @@ async function renderGraph(
           }
         } else {
           const sheet = sheetParams
-            ? await attachWebp(buildSheet({ params: sheetParams, frames, normalFrames, flowFrames, canvas, events: graph.events, clips: graph.clips, name, ...sheetExtra }))
+            ? await attachWebp(buildSheet({ params: sheetParams, frames, normalFrames, flowFrames, emissiveFrames, canvas, events: graph.events, clips: graph.clips, name, ...sheetExtra }))
             : null;
           if (sheet) exportedSheets.push({ sheet });
           for (const output of graph.outputs) {
             const params = constParams(output.params);
             if (output.type === "output.webp") {
-              written.push(...(await writeAnimatedWebp(session, { node: output, params, frames, normalFrames, flowFrames, canvas, events: graph.events, clips: graph.clips, outDir, name, source, sheet })));
+              written.push(...(await writeAnimatedWebp(session, { node: output, params, frames, normalFrames, flowFrames, emissiveFrames, canvas, events: graph.events, clips: graph.clips, outDir, name, source, sheet })));
               continue;
             }
             const writer = WRITERS[output.type];
             if (!writer) throw new CliError("E_RENDER", `nodes.${output.id}`, `出力ノード ${output.type} の書き出しが実装されていません。`, undefined, 2);
-            written.push(...writer({ node: output, params, frames, normalFrames, flowFrames, canvas, events: graph.events, clips: graph.clips, outDir, name, source, sheet }));
+            written.push(...writer({ node: output, params, frames, normalFrames, flowFrames, emissiveFrames, canvas, events: graph.events, clips: graph.clips, outDir, name, source, sheet }));
           }
         }
         const statsPath = join(outDir, `${name}.stats.json`);

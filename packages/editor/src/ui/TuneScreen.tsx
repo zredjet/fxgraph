@@ -53,6 +53,7 @@ import { LayerSwitch, RefOverlay, RefToggle } from "./RefOverlay";
 import { useDoc, useEditor, usePreviewVersion, useSession, useUi, type Background, type GridOverlay, type VisionMode } from "./state";
 import { TimelinePanel } from "./TimelinePanel";
 import { AiReviewPopover, ComposeModal, EngineExportModal, StyleMutatePopover } from "./Wave18Tools";
+import { ShaderExportModal } from "./Wave19Tools";
 
 const BACKGROUNDS: { value: Background; label: string }[] = [
   { value: "dark", label: "暗" },
@@ -1224,6 +1225,7 @@ function PreviewStage(): ReactNode {
   const [exporting, setExporting] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
   const [engineExportOpen, setEngineExportOpen] = useState(false);
+  const [shaderExportOpen, setShaderExportOpen] = useState(false);
   const [shakePx, setShakePx] = useState<readonly [number, number]>([0, 0]);
   const [audioError, setAudioError] = useState<string | null>(null);
   const zoomMenu = useLayer();
@@ -1698,27 +1700,38 @@ function PreviewStage(): ReactNode {
                   </button>
                 </>
               )}
+              <span className="fx-menu__rule" />
+              <button
+                type="button"
+                className="fx-menu__item"
+                role="menuitem"
+                data-testid="export-shader-open"
+                onClick={() => {
+                  exportMenu.setOpen(false);
+                  setShaderExportOpen(true);
+                }}
+              >
+                シェーダ書き出し…
+              </button>
               {transport.exportEngine && (
-                <>
-                  <span className="fx-menu__rule" />
-                  <button
-                    type="button"
-                    className="fx-menu__item"
-                    role="menuitem"
-                    data-testid="export-engine-open"
-                    onClick={() => {
-                      exportMenu.setOpen(false);
-                      setEngineExportOpen(true);
-                    }}
-                  >
-                    ゲームエンジン書き出し…
-                  </button>
-                </>
+                <button
+                  type="button"
+                  className="fx-menu__item"
+                  role="menuitem"
+                  data-testid="export-engine-open"
+                  onClick={() => {
+                    exportMenu.setOpen(false);
+                    setEngineExportOpen(true);
+                  }}
+                >
+                  ゲームエンジン書き出し…
+                </button>
               )}
             </div>
           </Layer>
         )}
         {engineExportOpen && <EngineExportModal onClose={() => setEngineExportOpen(false)} />}
+        {shaderExportOpen && <ShaderExportModal onClose={() => setShaderExportOpen(false)} />}
         <div className="fx-segment" role="group" aria-label="背景">
           {BACKGROUNDS.map((item) => (
             <button key={item.value} type="button" aria-pressed={background === item.value} onClick={() => ui.set({ background: item.value })}>

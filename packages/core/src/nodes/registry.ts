@@ -1,6 +1,7 @@
 // ノードのレジストリ。ノードを足したら、ここに 1 行足す。
 
 import colorChannel from "./color/channel";
+import colorCurves from "./color/curves";
 import colorDither from "./color/dither";
 import colorFill from "./color/fill";
 import colorHsv from "./color/hsv";
@@ -19,6 +20,7 @@ import distortBend from "./distort/bend";
 import distortDisplace from "./distort/displace";
 import distortFlow from "./distort/flow";
 import distortGlitch from "./distort/glitch";
+import distortMosaic from "./distort/mosaic";
 import distortPerspective from "./distort/perspective";
 import distortPinch from "./distort/pinch";
 import distortPolar from "./distort/polar";
@@ -39,6 +41,7 @@ import filterDissolve from "./filter/dissolve";
 import filterDropShadow from "./filter/dropShadow";
 import filterEcho from "./filter/echo";
 import filterEdge from "./filter/edge";
+import filterGlint from "./filter/glint";
 import filterGlow from "./filter/glow";
 import filterGodRays from "./filter/godRays";
 import filterHalftone from "./filter/halftone";
@@ -62,6 +65,7 @@ import filterTrail from "./filter/trail";
 import gradientAngular from "./gradient/angular";
 import gradientLinear from "./gradient/linear";
 import gradientRadial from "./gradient/radial";
+import imageAtlas from "./image/atlas";
 import imageLoad from "./image/load";
 import noiseCurl from "./noise/curl";
 import noiseFbm from "./noise/fbm";
@@ -96,9 +100,12 @@ import shapePolygon from "./shape/polygon";
 import shapePrimitive3d from "./shape/primitive3d";
 import shapeRect from "./shape/rect";
 import shapeRing from "./shape/ring";
+import shapeRune from "./shape/rune";
 import shapeSpiral from "./shape/spiral";
 import shapeStar from "./shape/star";
 import simFluid from "./sim/fluid";
+import simReaction from "./sim/reaction";
+import simWave from "./sim/wave";
 import transformAffine from "./transform/affine";
 import transformMirror from "./transform/mirror";
 import transformRadial from "./transform/radial";
@@ -122,6 +129,7 @@ const all: NodeDef[] = [
   shapeGear,
   shapeBlob,
   shapePrimitive3d,
+  shapeRune,
   gradientLinear,
   gradientRadial,
   gradientAngular,
@@ -138,6 +146,7 @@ const all: NodeDef[] = [
   patternRipple,
   patternSparkle,
   imageLoad,
+  imageAtlas,
   transformAffine,
   transformRadial,
   transformTile,
@@ -155,12 +164,16 @@ const all: NodeDef[] = [
   distortWave,
   distortPerspective,
   distortGlitch,
+  distortMosaic,
   particleEmit,
   particleSimulate,
   simFluid,
+  simWave,
+  simReaction,
   filterGlow,
   filterBloom,
   filterLensFlare,
+  filterGlint,
   filterGodRays,
   filterInnerGlow,
   filterBlur,
@@ -194,6 +207,7 @@ const all: NodeDef[] = [
   colorFill,
   colorHsv,
   colorLevels,
+  colorCurves,
   colorTonemap,
   colorQuantize,
   colorDither,

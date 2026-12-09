@@ -1,0 +1,90 @@
+{
+  "version": 1,
+  "description": "雷紋チャージ。回転する六角雷魔法陣（shape.rune）へ外周から電撃アークが集まり、中央の核がクロス閃光（filter.glint）を放つ。帯電・詠唱・必殺溜め。サンプル集の「収束 × 雷」",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 24, "loop": false },
+  "params": {
+    "boltColor": { "type": "color", "value": "#6ce4ff", "label": "雷光の色" },
+    "coreColor": { "type": "color", "value": "#fff5b8", "label": "芯の色" },
+    "glint": { "type": "number", "value": 1.4, "min": 0, "max": 3, "label": "閃光の強さ" }
+  },
+  "events": [
+    { "frame": 10, "name": "charge_peak", "comment": "雷エネルギーが中心へ収束しきった瞬間" }
+  ],
+  "nodes": {
+    "rune": {
+      "type": "shape.rune",
+      "radius": { "keys": [[0, 0.42], [0.65, 0.24, "inCubic"], [0.85, 0.2, "outQuad"], [1, 0.14]] },
+      "rings": 2,
+      "sides": 6,
+      "starStep": 2,
+      "ticks": 24,
+      "spokes": 6,
+      "glyphs": 12,
+      "lineWidth": 0.011,
+      "softness": 0.004,
+      "rotation": { "from": 0, "to": 120, "ease": "inCubic" },
+      "innerSpin": -2.0,
+      "seed": 31
+    },
+    "runeFade": {
+      "type": "color.opacity",
+      "in": "rune",
+      "opacity": { "keys": [[0, 0.15], [0.2, 0.9], [0.75, 1.0], [1, 0, "inQuad"]] }
+    },
+    "boltA": {
+      "type": "shape.bolt",
+      "start": [0.14, 0.22],
+      "end": [0.5, 0.5],
+      "width": 0.014,
+      "jag": 0.06,
+      "segments": 10,
+      "evolve": { "from": 0, "to": 6 },
+      "seed": 5
+    },
+    "boltB": {
+      "type": "shape.bolt",
+      "start": [0.86, 0.78],
+      "end": [0.5, 0.5],
+      "width": 0.014,
+      "jag": 0.06,
+      "segments": 10,
+      "evolve": { "from": 0, "to": 6 },
+      "seed": 17
+    },
+    "bolts": { "type": "composite.blend", "a": "boltA", "b": "boltB", "mode": "add" },
+    "boltFade": {
+      "type": "color.opacity",
+      "in": "bolts",
+      "opacity": { "keys": [[0, 0], [0.25, 0.85], [0.72, 0.95], [0.88, 0]] }
+    },
+    "core": {
+      "type": "shape.circle",
+      "radius": { "keys": [[0, 0.02], [0.62, 0.14, "inQuad"], [0.8, 0.11], [1, 0.005, "inQuad"]] },
+      "softness": 0.05
+    },
+    "coreFade": {
+      "type": "color.opacity",
+      "in": "core",
+      "opacity": { "keys": [[0, 0.15], [0.65, 1.0], [1, 0, "inQuad"]] }
+    },
+    "combined": { "type": "composite.blend", "a": "runeFade", "b": "boltFade", "mode": "add" },
+    "allShapes": { "type": "composite.blend", "a": "combined", "b": "coreFade", "mode": "add" },
+    "colored": {
+      "type": "color.ramp",
+      "in": "allShapes",
+      "stops": [[0, "#00000000"], [0.28, "#1c60d8cc"], [0.68, "$boltColor"], [0.95, "$coreColor"]]
+    },
+    "glow": { "type": "filter.glow", "in": "colored", "radiusPx": 6, "strength": 0.5, "color": "$boltColor", "mode": "behind" },
+    "glintFx": {
+      "type": "filter.glint",
+      "in": "glow",
+      "threshold": 0.72,
+      "intensity": "$glint",
+      "lengthPx": 26,
+      "spikes": 6,
+      "angle": { "from": 0, "to": 45, "ease": "outQuad" },
+      "chromatic": 0.35
+    },
+    "out": { "type": "output.spritesheet", "in": "glintFx", "emissive": "colored" }
+  }
+}

@@ -22,7 +22,20 @@ import {
 import { createBrowserTransport } from "../src/sync/browserTransport";
 import { buildAiReviewBrief } from "../src/ui/Wave18Tools";
 import { formatUvArray, samplePixel } from "../src/model/probe";
-import { applyTweenTiming, extractTimelineTracks, frameToNormTime, moveTimelineKey, normTimeToFrame, shiftParticleStart, shiftTimelineSpan } from "../src/model/timeline";
+import {
+  applyKeysCurvePoint,
+  applyTrackEase,
+  applyTweenCurvePoint,
+  applyTweenTiming,
+  evaluateTrackCurve,
+  extractCurveControlPoints,
+  extractTimelineTracks,
+  frameToNormTime,
+  moveTimelineKey,
+  normTimeToFrame,
+  shiftParticleStart,
+  shiftTimelineSpan,
+} from "../src/model/timeline";
 import {
   EASE_MENU,
   KEYS_ORDER,
@@ -877,7 +890,7 @@ describe("部品（SPEC 2.6）を使っているノードを、1 つのノード
       ["dot", {}],
       ["pre", { in: "dot" }],
       ["lit", { in: "pre" }],
-      ["out", { in: "lit", back: null, normal: null, flow: null }],
+      ["out", { in: "lit", back: null, normal: null, flow: null, emissive: null }],
     ]);
   });
 
@@ -1567,5 +1580,71 @@ describe("Wave 18: enum/gradient params・画風/合成操作・AI 指示・Web 
     expect(created.name).toBe("copy.fx.json");
     const gallery = await ctrl.transport.gallery!();
     expect(gallery.files.length).toBe(3);
+  });
+});
+
+describe("Wave 19 エディタモデル（ノード配置位置付き追加・タイムラインカーブエディタ）", () => {
+  const root = fileURLToPath(new URL("../../../", import.meta.url));
+
+  it("addNodeOp に position を渡すと 1 操作でノード追加と layout 座標保存を同時に行う", () => {
+    const src = readFileSync(`${root}examples/orb.fx.json`, "utf8");
+    const { op, id } = addNodeOp(src, "shape.rune", undefined, [240, 120]);
+    const next = op.apply(src);
+    expect(validateText(next, registry).ok).toBe(true);
+    const parsed = JSON.parse(next) as { nodes: Record<string, { type: string }>; layout?: Record<string, [number, number]> };
+    expect(parsed.nodes[id]?.type).toBe("shape.rune");
+    expect(parsed.layout?.[id]).toEqual([240, 120]);
+  });
+
+  it("数値 tween / keys トラックで isNumericCurve が立ち、カーブ評価・2D 制御点移動・ease 変更が純粋に計算できる", () => {
+    const graphText = JSON.stringify({
+      version: 1,
+      canvas: { size: [64, 64], frames: 11, fps: 24, loop: false },
+      nodes: {
+        c: {
+          type: "shape.circle",
+          radius: { from: 0.1, to: 0.4, start: 0.1, end: 0.9, ease: "outCubic" },
+        },
+        op: {
+          type: "color.opacity",
+          in: "c",
+          alpha: { keys: [[0, 0], [0.5, 1], [1, 0]], ease: "inOutQuad" },
+        },
+        out: { type: "output.spritesheet", in: "op" },
+      },
+    });
+    const model = buildModel(graphText)!;
+    const tracks = extractTimelineTracks(model);
+    const tweenTrack = tracks.find((t) => t.id === "c:radius")!;
+    const keysTrack = tracks.find((t) => t.id === "op:alpha")!;
+    expect(tweenTrack.isNumericCurve).toBe(true);
+    expect(keysTrack.isNumericCurve).toBe(true);
+
+    // 制御点抽出＆サンプリング
+    const tweenPts = extractCurveControlPoints(tweenTrack.rawTween!, "tween");
+    expect(tweenPts).toEqual([
+      { t: 0.1, v: 0.1 },
+      { t: 0.9, v: 0.4 },
+    ]);
+    const sampledTween = evaluateTrackCurve(tweenTrack.rawTween!, "tween", 20);
+    expect(sampledTween[0]).toEqual([0, 0.1]);
+    expect(sampledTween[sampledTween.length - 1]).toEqual([1, 0.4]);
+
+    // 2D ドラッグ更新（tween の終点を時刻 0.8、値 0.35 へ）
+    const nextTween = applyTweenCurvePoint(tweenTrack.rawTween!, "end", 0.8, 0.35, model.canvas, 0.01, false, { hardMin: 0 });
+    expect(nextTween.end).toBe(0.8);
+    expect(nextTween.to).toBe(0.35);
+
+    // 2D ドラッグ更新（keys の中点を時刻 0.6、値 0.8 へ）
+    const movedKeys = applyKeysCurvePoint(keysTrack.rawKeys!, keysTrack.keyTimes, 1, 0.6, 0.8, model.canvas, 0.01, false, { hardMin: 0, hardMax: 1 });
+    expect(movedKeys.nextTimes).toEqual([0, 0.6, 1]);
+    const k1 = (movedKeys.nextRaw.keys as number[][])[1]!;
+    expect(k1[1]).toBe(0.8);
+
+    // ease 変更
+    const eased = applyTrackEase(tweenTrack.rawTween!, "tween", "spring");
+    expect(eased.ease).toBe("spring");
+    const sampledKeys = evaluateTrackCurve(movedKeys.nextRaw, "keys", 20);
+    expect(sampledKeys.some(([, v]) => Math.abs(v - 0.8) < 1e-6)).toBe(true);
   });
 });

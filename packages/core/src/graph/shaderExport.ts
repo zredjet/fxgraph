@@ -3,6 +3,7 @@
 // Godot 4 `.gdshader` / WebGL2・PixiJS GLSL / Unity URP HLSL へ決定的にコンパイルする。
 
 import type { NodeDef, ParamDef } from "../nodes/define";
+import { parseColor } from "./color";
 import type { ColorAst, ExprAst } from "./expr";
 import type { Registry } from "./compile";
 import type { CompiledGraph, CompiledNode, EaseSpec, Gradient, JsonObject, JsonValue, Lerpable, ValueExpr } from "./types";
@@ -15,6 +16,7 @@ export interface ShaderUniformMeta {
   readonly paramName: string;
   readonly type: "float" | "int" | "bool" | "vec2" | "vec4";
   readonly defaultValue: number | boolean | readonly number[];
+  readonly isColor?: boolean;
   readonly min?: number;
   readonly max?: number;
 }
@@ -200,20 +202,145 @@ function compileValueExpr(expr: ValueExpr, def: ParamDef, localPrefix: string, p
   }
 }
 
-function compileGradientFn(fnName: string, gradient: Gradient): string {
+/**
+ * 文字列の色式（`$color`、`darken($color, 0.4)`、`mix($a, #ffffff, 0.5)` 等）から
+ * color 型 params の uniform 参照（`fx_premul(u_param_...)`）を含む GLSL 式を組み立てる。
+ * color uniform 参照を含まない場合や解析不能な場合は null を返し、コンパイル済み定数にフォールバックする。
+ */
+function compileRawColorExprWithUniforms(
+  raw: string,
+  rawParams: ReadonlyMap<string, ShaderUniformMeta>,
+  usedUniforms: Map<string, ShaderUniformMeta>,
+): string | null {
+  const s = raw.trim();
+  if (!s.includes("$")) return null;
+  let referencedColor = false;
+
+  const splitTopArgs = (inner: string): string[] => {
+    const args: string[] = [];
+    let depth = 0;
+    let start = 0;
+    for (let i = 0; i < inner.length; i++) {
+      const ch = inner[i]!;
+      if (ch === "(") depth++;
+      else if (ch === ")") depth--;
+      else if (ch === "," && depth === 0) {
+        args.push(inner.slice(start, i).trim());
+        start = i + 1;
+      }
+    }
+    const tail = inner.slice(start).trim();
+    if (tail) args.push(tail);
+    return args;
+  };
+
+  const compileNumArg = (tok: string): string | null => {
+    const t = tok.trim();
+    if (/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(t)) return fLit(Number(t));
+    if (/^\$[A-Za-z_][A-Za-z0-9_]*$/.test(t)) {
+      const meta = rawParams.get(t.slice(1));
+      if (meta && (meta.type === "float" || meta.type === "int")) {
+        usedUniforms.set(meta.paramName, meta);
+        return meta.type === "int" ? `float(${meta.name})` : meta.name;
+      }
+    }
+    return null;
+  };
+
+  const compileCol = (expr: string): string | null => {
+    const t = expr.trim();
+    if (/^\$[A-Za-z_][A-Za-z0-9_]*$/.test(t)) {
+      const meta = rawParams.get(t.slice(1));
+      if (meta && meta.type === "vec4" && meta.isColor) {
+        usedUniforms.set(meta.paramName, meta);
+        referencedColor = true;
+        return `fx_premul(${meta.name})`;
+      }
+      return null;
+    }
+    const parsedHex = parseColor(t);
+    if (parsedHex) {
+      const [r, g, b, a] = parsedHex;
+      return vecLit([r * a, g * a, b * a, a]);
+    }
+    const fnMatch = /^([a-z]+)\((.*)\)$/.exec(t);
+    if (!fnMatch) return null;
+    const fn = fnMatch[1]!;
+    const args = splitTopArgs(fnMatch[2]!);
+    if (fn === "darken" && args.length === 2) {
+      const c = compileCol(args[0]!);
+      const amt = compileNumArg(args[1]!);
+      return c && amt ? `fx_col_darken(${c}, clamp(${amt}, 0.0, 1.0))` : null;
+    }
+    if (fn === "lighten" && args.length === 2) {
+      const c = compileCol(args[0]!);
+      const amt = compileNumArg(args[1]!);
+      return c && amt ? `fx_col_lighten(${c}, clamp(${amt}, 0.0, 1.0))` : null;
+    }
+    if (fn === "alpha" && args.length === 2) {
+      const c = compileCol(args[0]!);
+      const amt = compileNumArg(args[1]!);
+      return c && amt ? `(${c} * clamp(${amt}, 0.0, 1.0))` : null;
+    }
+    if (fn === "hue" && args.length === 2) {
+      const c = compileCol(args[0]!);
+      const deg = compileNumArg(args[1]!);
+      return c && deg ? `fx_col_hue(${c}, ${deg})` : null;
+    }
+    if (fn === "saturate" && args.length === 2) {
+      const c = compileCol(args[0]!);
+      const mul = compileNumArg(args[1]!);
+      return c && mul ? `fx_col_saturate(${c}, ${mul})` : null;
+    }
+    if (fn === "mix" && args.length === 3) {
+      const ca = compileCol(args[0]!);
+      const cb = compileCol(args[1]!);
+      const amt = compileNumArg(args[2]!);
+      return ca && cb && amt ? `mix(${ca}, ${cb}, clamp(${amt}, 0.0, 1.0))` : null;
+    }
+    return null;
+  };
+
+  const compiled = compileCol(s);
+  return compiled && referencedColor ? compiled : null;
+}
+
+function compileGradientFn(
+  fnName: string,
+  gradient: Gradient,
+  rawStops: JsonValue | undefined,
+  rawParams: ReadonlyMap<string, ShaderUniformMeta>,
+  usedUniforms: Map<string, ShaderUniformMeta>,
+): string {
   const stops = gradient.stops;
   if (stops.length === 0) return `vec4 ${fnName}(float v) { return vec4(0.0); }`;
+  // rawStops の各要素から色文字列を取り出し、$color uniform 参照があれば動的に埋め込む
+  const rawArr = Array.isArray(rawStops) ? rawStops : null;
+  const stopExprs = stops.map((stop, i) => {
+    let rawColorStr: string | null = null;
+    if (rawArr && rawArr.length === stops.length) {
+      const item = rawArr[i];
+      if (typeof item === "string") rawColorStr = item;
+      else if (Array.isArray(item) && item.length >= 2 && typeof item[1] === "string") rawColorStr = item[1];
+    }
+    if (rawColorStr) {
+      const dyn = compileRawColorExprWithUniforms(rawColorStr, rawParams, usedUniforms);
+      if (dyn) return dyn;
+    }
+    return vecLit(stop.color);
+  });
+
   const lines: string[] = [`vec4 ${fnName}(float v) {`, `  float x = clamp(v, 0.0, 1.0);`];
-  lines.push(`  if (x <= ${fLit(stops[0]!.pos)}) return ${vecLit(stops[0]!.color)};`);
+  lines.push(`  if (x <= ${fLit(stops[0]!.pos)}) return ${stopExprs[0]!};`);
   for (let i = 0; i < stops.length - 1; i++) {
     const a = stops[i]!;
     const b = stops[i + 1]!;
     const span = Math.max(1e-6, b.pos - a.pos);
     lines.push(
-      `  if (x <= ${fLit(b.pos)}) return mix(${vecLit(a.color)}, ${vecLit(b.color)}, (x - ${fLit(a.pos)}) / ${fLit(span)});`,
+      `  if (x <= ${fLit(b.pos)}) return mix(${stopExprs[i]!}, ${stopExprs[i + 1]!}, (x - ${fLit(a.pos)}) / ${fLit(span)});`,
     );
   }
-  lines.push(`  return ${vecLit(stops[stops.length - 1]!.color)};`, `}`);
+  lines.push(`  return ${stopExprs[stops.length - 1]!};`, `}`);
   return lines.join("\n");
 }
 
@@ -399,6 +526,7 @@ vec2 fx_rotate(vec2 v, float degreesClockwise) {
   return vec2(c * v.x - s * v.y, s * v.x + c * v.y);
 }
 vec3 fx_straight(vec4 color) { return color.a > 0.0 ? color.rgb / color.a : vec3(0.0); }
+vec4 fx_premul(vec4 color) { return vec4(color.rgb * color.a, color.a); }
 
 uint fx_hash(uint x) {
   x ^= x >> 16u;
@@ -529,6 +657,9 @@ function extractRawParams(rawGraph: JsonValue | undefined): Map<string, ShaderUn
       result.set(paramName, { name: uniformName, paramName, type: "float", defaultValue: rawVal });
     } else if (typeof rawVal === "boolean") {
       result.set(paramName, { name: uniformName, paramName, type: "bool", defaultValue: rawVal });
+    } else if (typeof rawVal === "string") {
+      const col = parseColor(rawVal);
+      if (col) result.set(paramName, { name: uniformName, paramName, type: "vec4", defaultValue: col, isColor: true });
     } else if (Array.isArray(rawVal) && rawVal.length === 2 && typeof rawVal[0] === "number" && typeof rawVal[1] === "number") {
       result.set(paramName, { name: uniformName, paramName, type: "vec2", defaultValue: [rawVal[0], rawVal[1]] });
     } else if (rawVal && typeof rawVal === "object" && !Array.isArray(rawVal)) {
@@ -545,6 +676,9 @@ function extractRawParams(rawGraph: JsonValue | undefined): Map<string, ShaderUn
         result.set(paramName, { name: uniformName, paramName, type: "bool", defaultValue: v });
       } else if (t === "vec2" && Array.isArray(v) && v.length === 2 && typeof v[0] === "number" && typeof v[1] === "number") {
         result.set(paramName, { name: uniformName, paramName, type: "vec2", defaultValue: [v[0], v[1]] });
+      } else if (t === "color" && typeof v === "string") {
+        const col = parseColor(v);
+        if (col) result.set(paramName, { name: uniformName, paramName, type: "vec4", defaultValue: col, isColor: true });
       }
     }
   }
@@ -597,8 +731,8 @@ export function exportGraphShader(
         type: def.type,
         reason: `マルチパス専用ノード "${def.type}" は単一シェーダ展開に未対応です。`,
       });
-    } else if (def.type === "image.load") {
-      warnings.push(`ノード "${id}"（image.load）はシェーダ出力時に u_tex_${safeIdent(id)} サンプラーとして外部バインドが必要です。`);
+    } else if (def.type === "image.load" || def.type === "image.atlas") {
+      warnings.push(`ノード "${id}"（${def.type}）はシェーダ出力時に u_tex_${safeIdent(id)} サンプラーとして外部バインドが必要です。`);
     }
   }
 
@@ -649,7 +783,7 @@ export function exportGraphShader(
       if (paramDef.kind === "gradient" && expr.kind === "gradient") {
         const gfn = `fx_grad_${prefix}_${paramName}`;
         gradFns.set(paramName, gfn);
-        shaderBlocks.push(compileGradientFn(gfn, expr.gradient));
+        shaderBlocks.push(compileGradientFn(gfn, expr.gradient, rawNodeObj?.[paramName], rawParams, usedUniforms));
         continue;
       }
       if (paramDef.kind === "file" && expr.kind === "file") {
@@ -664,15 +798,29 @@ export function exportGraphShader(
           enumConsts.push(`  const int ${constantName(paramName)}_${constantName(opt)} = ${oi};`);
         });
       }
-      // 直接 $paramName を参照していれば uniform 化
+      // 直接 $paramName や color 式での $color 参照を uniform 化
       let uniformOverride: string | undefined;
       const rawParamVal = rawNodeObj?.[paramName];
-      if (typeof rawParamVal === "string" && /^\$[A-Za-z_][A-Za-z0-9_]*$/.test(rawParamVal)) {
-        const refName = rawParamVal.slice(1);
-        const meta = rawParams.get(refName);
-        if (meta && ((paramDef.kind === "number" && meta.type === "float") || (paramDef.kind === "int" && meta.type === "int") || (paramDef.kind === "bool" && meta.type === "bool") || (paramDef.kind === "vec2" && meta.type === "vec2"))) {
-          usedUniforms.set(meta.paramName, meta);
-          uniformOverride = meta.name;
+      if (typeof rawParamVal === "string") {
+        if (/^\$[A-Za-z_][A-Za-z0-9_]*$/.test(rawParamVal)) {
+          const refName = rawParamVal.slice(1);
+          const meta = rawParams.get(refName);
+          if (
+            meta &&
+            ((paramDef.kind === "number" && meta.type === "float") ||
+              (paramDef.kind === "int" && meta.type === "int") ||
+              (paramDef.kind === "bool" && meta.type === "bool") ||
+              (paramDef.kind === "vec2" && meta.type === "vec2"))
+          ) {
+            usedUniforms.set(meta.paramName, meta);
+            uniformOverride = meta.name;
+          } else if (meta && paramDef.kind === "color" && meta.type === "vec4" && meta.isColor) {
+            usedUniforms.set(meta.paramName, meta);
+            uniformOverride = `fx_premul(${meta.name})`;
+          }
+        } else if (paramDef.kind === "color") {
+          const dynColor = compileRawColorExprWithUniforms(rawParamVal, rawParams, usedUniforms);
+          if (dynColor) uniformOverride = dynColor;
         }
       }
       const glslType =
@@ -690,7 +838,7 @@ export function exportGraphShader(
     }
 
     let rewritten = rewriteTextureCalls(fragment, node.inputs, def.inputs, gradFns);
-    if (def.type === "image.load") {
+    if (def.type === "image.load" || def.type === "image.atlas") {
       rewritten = rewritten.replace(/\bu_path\b/g, `u_tex_${safeId}`);
     }
     const { helpers, mainBody } = prefixNodeBody(rewritten, prefix);
@@ -724,6 +872,9 @@ export function exportGraphShader(
         uDecls.push(`uniform bool ${u.name} = ${u.defaultValue ? "true" : "false"};`);
       } else if (u.type === "vec2") {
         uDecls.push(`uniform vec2 ${u.name} = ${vecLit(u.defaultValue as readonly number[])};`);
+      } else if (u.type === "vec4") {
+        const hint = u.isColor ? " : source_color" : "";
+        uDecls.push(`uniform vec4 ${u.name}${hint} = ${vecLit(u.defaultValue as readonly number[])};`);
       }
     }
     // Godot 4 ではグローバル可変変数を関数内で読めるよう u_t / u_frame は fragment 内で計算してグローバルへ渡す代わりに uniform 駆動関数へ
@@ -790,6 +941,11 @@ export function exportGraphShader(
         props.push(`    ${u.name} ("${u.paramName}", Vector) = (${fLit(v[0]!)}, ${fLit(v[1]!)}, 0, 0)`);
         hlslUniforms.push(`float4 ${u.name}_vec;`);
         hlslUniforms.push(`#define ${u.name} (${u.name}_vec.xy)`);
+      } else if (u.type === "vec4") {
+        const v = u.defaultValue as readonly number[];
+        const propType = u.isColor ? "Color" : "Vector";
+        props.push(`    ${u.name} ("${u.paramName}", ${propType}) = (${fLit(v[0]!)}, ${fLit(v[1]!)}, ${fLit(v[2]!)}, ${fLit(v[3]!)})`);
+        hlslUniforms.push(`float4 ${u.name};`);
       }
     }
     const bodyGlsl = [SHARED_HELPERS_GLSL, ...shaderBlocks].join("\n\n");

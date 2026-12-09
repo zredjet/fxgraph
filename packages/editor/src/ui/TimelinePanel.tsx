@@ -2,12 +2,19 @@
 // 全ノードの tween / keys / particle 区間を横棒で一覧表示し、プレイヘッド連動・スクラブ・
 // ノードへジャンプ・tween の start/end、keys のひし形、particle の start ドラッグ編集を行う。
 
-import { useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { extractAllHitboxes, type FrameHitbox } from "@fxgraph/core";
+import { useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { extractAllHitboxes, type EaseName, type FrameHitbox, type JsonObject } from "@fxgraph/core";
 import { Button } from "../aizome/components";
+import { insertKey, snapTime, snapValue, type RawKey } from "../model/curve";
 import { nodeValueOp, setClipsOp, setEventsOp, setFrameDurationsOp } from "../model/ops";
 import {
+  TIMELINE_EASE_OPTIONS,
+  applyKeysCurvePoint,
+  applyTrackEase,
+  applyTweenCurvePoint,
   applyTweenTiming,
+  evaluateTrackCurve,
+  extractCurveControlPoints,
   extractTimelineTracks,
   frameToNormTime,
   moveTimelineKey,
@@ -17,6 +24,7 @@ import {
   type TimelineDragMode,
   type TimelineTrack,
 } from "../model/timeline";
+import { formatNumber } from "../model/values";
 import { useEditor, usePreviewVersion, useSession, useUi } from "./state";
 
 const RULER_TICKS = [0, 0.25, 0.5, 0.75, 1] as const;
@@ -47,9 +55,14 @@ export function TimelinePanel(): ReactNode {
     return extractAllHitboxes(frames, info.width, info.height, info.anchor, 0.15);
   }, [engine, previewVersion]);
   const [drag, setDrag] = useState<ActiveDrag | null>(null);
+  const [expandedCurves, setExpandedCurves] = useState<readonly string[]>([]);
   const [editingEvent, setEditingEvent] = useState<{ index: number | null; name: string; comment: string; frame: number } | null>(null);
   const [editingClip, setEditingClip] = useState<{ index: number | null; name: string; from: string; to: string; loop: boolean } | null>(null);
   const rulerRef = useRef<HTMLDivElement>(null);
+
+  const toggleCurveExpanded = (trackId: string): void => {
+    setExpandedCurves((cur) => (cur.includes(trackId) ? cur.filter((id) => id !== trackId) : [...cur, trackId]));
+  };
 
   const activeClipObj = activeClip !== null ? model.clips.find((c) => c.name === activeClip) ?? null : null;
   const currentDuration = model.canvas.frameDurations?.[frame] ?? 1;
@@ -671,18 +684,31 @@ export function TimelinePanel(): ReactNode {
         <p className="fx-tl__empty">このグラフには時間変化するパラメータ（tween・keys・粒）がありません。</p>
       ) : (
         <div className="fx-tl__rows">
-          {tracks.map((track) => (
-            <TimelineRow
-              key={track.id}
-              track={track}
-              playheadPct={playheadPct}
-              activeDrag={drag && drag.kind !== "event" && drag.trackId === track.id ? drag : null}
-              editable={editable}
-              onJump={() => ui.set({ screen: "graph", selection: [track.nodeId], openPart: null })}
-              onBarDragStart={startBarDrag}
-              onKeyDragStart={startKeyDrag}
-            />
-          ))}
+          {tracks.map((track) => {
+            const curveExpanded = track.isNumericCurve === true && expandedCurves.includes(track.id);
+            return (
+              <div key={track.id} className="fx-tl__track-wrap">
+                <TimelineRow
+                  track={track}
+                  playheadPct={playheadPct}
+                  activeDrag={drag && drag.kind !== "event" && drag.trackId === track.id ? drag : null}
+                  editable={editable}
+                  curveExpanded={curveExpanded}
+                  onToggleCurve={() => toggleCurveExpanded(track.id)}
+                  onJump={() => ui.set({ screen: "graph", selection: [track.nodeId], openPart: null })}
+                  onBarDragStart={startBarDrag}
+                  onKeyDragStart={startKeyDrag}
+                />
+                {curveExpanded && (
+                  <TimelineCurveEditor
+                    track={track}
+                    playheadT={playheadT}
+                    editable={editable}
+                  />
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
     </div>
@@ -694,6 +720,8 @@ function TimelineRow({
   playheadPct,
   activeDrag,
   editable,
+  curveExpanded,
+  onToggleCurve,
   onJump,
   onBarDragStart,
   onKeyDragStart,
@@ -702,6 +730,8 @@ function TimelineRow({
   playheadPct: string;
   activeDrag: Exclude<ActiveDrag, { kind: "event" }> | null;
   editable: boolean;
+  curveExpanded: boolean;
+  onToggleCurve: () => void;
   onJump: () => void;
   onBarDragStart: (event: ReactPointerEvent<HTMLElement>, track: TimelineTrack, mode: TimelineDragMode, lane: HTMLDivElement | null) => void;
   onKeyDragStart: (event: ReactPointerEvent<HTMLElement>, track: TimelineTrack, keyIndex: number, lane: HTMLDivElement | null) => void;
@@ -719,10 +749,27 @@ function TimelineRow({
 
   return (
     <div className="fx-tl__row" data-testid={`tl-track-${track.nodeId}-${track.paramName}`}>
-      <button type="button" className="fx-tl__label" title={`${track.nodeId} をグラフ画面で開く`} onClick={onJump}>
-        <span className={`fx-tl__dot fx-tl__dot--${track.kind}`} aria-hidden="true" />
-        <span className="fx-tl__name">{track.label}</span>
-      </button>
+      <div className="fx-tl__label-wrap">
+        {track.isNumericCurve ? (
+          <button
+            type="button"
+            className={`fx-tl__curve-btn${curveExpanded ? " fx-tl__curve-btn--open" : ""}`}
+            data-testid={`tl-curve-toggle-${track.nodeId}-${track.paramName}`}
+            aria-expanded={curveExpanded}
+            aria-label={`${track.label} のカーブエディタを${curveExpanded ? "閉じる" : "開く"}`}
+            title={curveExpanded ? "カーブエディタを閉じる" : "カーブエディタを展開（値とイージングを直接編集）"}
+            onClick={onToggleCurve}
+          >
+            {curveExpanded ? "▾" : "▸"}
+          </button>
+        ) : (
+          <span className="fx-tl__curve-spacer" aria-hidden="true" />
+        )}
+        <button type="button" className="fx-tl__label" title={`${track.nodeId} をグラフ画面で開く`} onClick={onJump}>
+          <span className={`fx-tl__dot fx-tl__dot--${track.kind}`} aria-hidden="true" />
+          <span className="fx-tl__name">{track.label}</span>
+        </button>
+      </div>
       <div ref={laneRef} className="fx-tl__lane">
         {RULER_TICKS.slice(1, -1).map((tick) => (
           <span key={tick} className="fx-tl__grid" style={{ left: `${tick * 100}%` }} aria-hidden="true" />
@@ -775,6 +822,200 @@ function TimelineRow({
             t={(keyTimes[activeDrag.keyIndex] ?? 0).toFixed(2)}
           </span>
         )}
+      </div>
+    </div>
+  );
+}
+
+const CURVE_SVG_H = 84;
+const CURVE_PAD_TOP = 10;
+const CURVE_PAD_BOT = 10;
+
+/** 数値 tween / keys トラックの直下に展開する 2D インタラクティブ SVG カーブエディタ（Wave 19）。 */
+function TimelineCurveEditor({
+  track,
+  playheadT,
+  editable,
+}: {
+  track: TimelineTrack;
+  playheadT: number;
+  editable: boolean;
+}): ReactNode {
+  const { model, edit, preview } = useSession();
+  const svgRef = useRef<SVGSVGElement>(null);
+  const [liveRaw, setLiveRaw] = useState<JsonObject | null>(null);
+  const [draggingPt, setDraggingPt] = useState<number | null>(null);
+
+  const kind = track.kind === "keys" ? "keys" : "tween";
+  const baseRaw = kind === "keys" ? track.rawKeys : track.rawTween;
+  const activeRaw = liveRaw ?? baseRaw;
+  if (!activeRaw) return null;
+
+  const points = extractCurveControlPoints(activeRaw, kind);
+  const samples = evaluateTrackCurve(activeRaw, kind, 72);
+  const bounds = track.valueBounds ?? { min: 0, max: 1, step: 0.01 };
+
+  // 実際のカーブ値（overshoot 含む）も収まる縦レンジを決める。
+  const allVals = [...samples.map((p) => p[1]), ...points.map((p) => p.v), bounds.min, bounds.max].filter(Number.isFinite);
+  const vMin = Math.min(...allVals);
+  const vMax = Math.max(...allVals);
+  const span = vMax > vMin ? vMax - vMin : 1;
+
+  const yPctOf = (v: number): number => {
+    const norm = (v - vMin) / span;
+    return CURVE_SVG_H - CURVE_PAD_BOT - norm * (CURVE_SVG_H - CURVE_PAD_TOP - CURVE_PAD_BOT);
+  };
+
+  const valueFromClientY = (svg: SVGSVGElement, clientY: number): number => {
+    const rect = svg.getBoundingClientRect();
+    if (rect.height <= 0) return vMin;
+    const localY = ((clientY - rect.top) / rect.height) * CURVE_SVG_H;
+    const norm = Math.max(0, Math.min(1, (CURVE_SVG_H - CURVE_PAD_BOT - localY) / (CURVE_SVG_H - CURVE_PAD_TOP - CURVE_PAD_BOT)));
+    return vMin + norm * span;
+  };
+
+  const timeFromClientX = (svg: SVGSVGElement, clientX: number): number => {
+    const rect = svg.getBoundingClientRect();
+    if (rect.width <= 0) return 0;
+    return Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+  };
+
+  const linePath = samples
+    .map(([t, v], idx) => `${idx === 0 ? "M" : "L"} ${(t * 100).toFixed(2)} ${yPctOf(v).toFixed(2)}`)
+    .join(" ");
+  const baselineY = (CURVE_SVG_H - CURVE_PAD_BOT).toFixed(2);
+  const areaPath = samples.length > 0 ? `${linePath} L 100 ${baselineY} L 0 ${baselineY} Z` : "";
+
+  const currentEase = typeof activeRaw.ease === "string" ? activeRaw.ease : "linear";
+  const easeInList = (TIMELINE_EASE_OPTIONS as readonly string[]).includes(currentEase);
+  const limit = {
+    ...(bounds.hardMin !== undefined ? { hardMin: bounds.hardMin } : {}),
+    ...(bounds.hardMax !== undefined ? { hardMax: bounds.hardMax } : {}),
+  };
+
+  const startPointDrag = (event: ReactPointerEvent<HTMLElement>, index: number): void => {
+    if (!editable || !svgRef.current || event.button !== 0 || !baseRaw) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const svg = svgRef.current;
+    const origRaw = baseRaw;
+    const origKeyTimes = points.map((p) => p.t);
+    let latestRaw = origRaw;
+
+    setDraggingPt(index);
+    setLiveRaw(origRaw);
+
+    const onMove = (moveEvent: PointerEvent): void => {
+      const nextT = timeFromClientX(svg, moveEvent.clientX);
+      const nextV = valueFromClientY(svg, moveEvent.clientY);
+      const nextRaw =
+        kind === "tween"
+          ? applyTweenCurvePoint(origRaw, index === 0 ? "start" : "end", nextT, nextV, model.canvas, bounds.step, moveEvent.shiftKey, limit)
+          : applyKeysCurvePoint(origRaw, origKeyTimes, index, nextT, nextV, model.canvas, bounds.step, moveEvent.shiftKey, limit).nextRaw;
+      latestRaw = nextRaw;
+      setLiveRaw(nextRaw);
+      preview(nodeValueOp(track.nodeId, track.paramName, track.label, nextRaw, false));
+    };
+
+    const finish = (commit: boolean): void => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      setDraggingPt(null);
+      setLiveRaw(null);
+      if (commit && JSON.stringify(latestRaw) !== JSON.stringify(origRaw)) {
+        edit(nodeValueOp(track.nodeId, track.paramName, track.label, latestRaw, false));
+      } else {
+        preview(null);
+      }
+    };
+
+    const onUp = (): void => finish(true);
+    const onCancel = (): void => finish(false);
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+  };
+
+  const onCurveDoubleClick = (event: ReactMouseEvent<SVGSVGElement>): void => {
+    if (!editable || kind !== "keys" || !svgRef.current || !baseRaw) return;
+    const entries = (Array.isArray(baseRaw.keys) ? baseRaw.keys : []) as RawKey[];
+    const t = snapTime(timeFromClientX(svgRef.current, event.clientX), model.canvas, event.shiftKey);
+    const v = snapValue(valueFromClientY(svgRef.current, event.clientY), bounds.step, event.shiftKey, limit);
+    const inserted = insertKey(entries, points.map((p) => p.t), t, v);
+    if (inserted.added) {
+      edit(nodeValueOp(track.nodeId, track.paramName, track.label, { ...baseRaw, keys: inserted.keys }, false));
+    }
+  };
+
+  const activePoint = draggingPt !== null ? points[draggingPt] : null;
+
+  return (
+    <div className="fx-tl__curve" data-testid={`tl-curve-${track.nodeId}-${track.paramName}`}>
+      <div className="fx-tl__curve-ctrl">
+        <div className="fx-tl__curve-range fx-mono">
+          <span>max {formatNumber(vMax)}</span>
+          <span>min {formatNumber(vMin)}</span>
+        </div>
+        <label className="fx-tl__curve-ease">
+          <span>補間</span>
+          <select
+            className="fx-inline-select fx-mono"
+            data-testid={`tl-curve-ease-${track.nodeId}-${track.paramName}`}
+            disabled={!editable}
+            value={easeInList ? currentEase : "linear"}
+            onChange={(e) => {
+              const next = applyTrackEase(activeRaw, kind, e.target.value as EaseName);
+              edit(nodeValueOp(track.nodeId, track.paramName, track.label, next, false));
+            }}
+          >
+            {TIMELINE_EASE_OPTIONS.map((opt) => (
+              <option key={opt} value={opt}>
+                {opt}
+              </option>
+            ))}
+          </select>
+        </label>
+        <span className="fx-tl__curve-readout fx-mono">
+          {activePoint ? `t=${activePoint.t.toFixed(2)} v=${formatNumber(activePoint.v)}` : kind === "keys" ? "点をドラッグ / ダブルクリック追加" : "始点・終点を 2D ドラッグ"}
+        </span>
+      </div>
+      <div className="fx-tl__curve-lane">
+        <svg
+          ref={svgRef}
+          className="fx-tl__curve-svg"
+          viewBox={`0 0 100 ${CURVE_SVG_H}`}
+          preserveAspectRatio="none"
+          aria-label={`${track.label} の値カーブ`}
+          onDoubleClick={onCurveDoubleClick}
+        >
+          <line x1={0} y1={CURVE_PAD_TOP} x2={100} y2={CURVE_PAD_TOP} className="fx-tl__curve-grid" vectorEffect="non-scaling-stroke" />
+          <line x1={0} y1={CURVE_SVG_H / 2} x2={100} y2={CURVE_SVG_H / 2} className="fx-tl__curve-grid fx-tl__curve-grid--mid" vectorEffect="non-scaling-stroke" />
+          <line x1={0} y1={CURVE_SVG_H - CURVE_PAD_BOT} x2={100} y2={CURVE_SVG_H - CURVE_PAD_BOT} className="fx-tl__curve-grid" vectorEffect="non-scaling-stroke" />
+          {RULER_TICKS.slice(1, -1).map((tick) => (
+            <line key={tick} x1={tick * 100} y1={0} x2={tick * 100} y2={CURVE_SVG_H} className="fx-tl__curve-grid" vectorEffect="non-scaling-stroke" />
+          ))}
+          {areaPath && <path d={areaPath} className={`fx-tl__curve-area fx-tl__curve-area--${kind}`} />}
+          {linePath && <path d={linePath} className={`fx-tl__curve-path fx-tl__curve-path--${kind}`} vectorEffect="non-scaling-stroke" />}
+        </svg>
+        <span className="fx-tl__playhead" style={{ left: `${(playheadT * 100).toFixed(2)}%` }} aria-hidden="true" />
+        {points.map((pt, idx) => (
+          <button
+            key={idx}
+            type="button"
+            className={`fx-tl__curve-pt fx-tl__curve-pt--${kind}${draggingPt === idx ? " fx-tl__curve-pt--dragging" : ""}`}
+            data-testid={`tl-curve-pt-${track.nodeId}-${track.paramName}-${idx}`}
+            style={{
+              left: `${(pt.t * 100).toFixed(2)}%`,
+              top: `${((yPctOf(pt.v) / CURVE_SVG_H) * 100).toFixed(2)}%`,
+            }}
+            disabled={!editable}
+            aria-label={`${track.label} の制御点 ${idx + 1}（t=${pt.t.toFixed(2)}, 値=${formatNumber(pt.v)}）`}
+            title={`t=${pt.t.toFixed(2)}, 値=${formatNumber(pt.v)}（ドラッグで時刻と値を同時調整・Shift で自由）`}
+            onPointerDown={(e) => startPointDrag(e, idx)}
+          />
+        ))}
       </div>
     </div>
   );

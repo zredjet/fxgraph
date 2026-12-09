@@ -3622,4 +3622,117 @@ describe("エディタの画面（ヘッドレス Chromium）", () => {
       await page.screenshot({ path: `${process.env.EDITOR_SCREENSHOT}-wave18-export.png` });
     }
   });
+
+  it("Wave 19: シェーダ書き出しモーダル・グラフ左パレット＆グループ折りたたみ・タイムライン展開式カーブエディタが動作する", async () => {
+    // 1. シェーダ書き出しモーダル（color params uniform 化・Godot / Unity / GLSL 切替・UI 専用で .fx.json 非変更）
+    await openEditor("emissive-shader.fx.json");
+    const origEmissive = readFileSync(file, "utf8");
+    await page.locator(".fx-view__canvas").waitFor();
+
+    await page.locator('[data-testid="quick-export-btn"]').click();
+    await page.locator('[data-testid="export-shader-open"]').click();
+    await page.locator('[data-testid="shader-export-modal"]').waitFor();
+    await page.locator('[data-testid="shader-uniform-primary"]').waitFor();
+    await page.locator('[data-testid="shader-uniform-core"]').waitFor();
+    const godotCode = (await page.locator('[data-testid="shader-export-code"]').textContent()) ?? "";
+    expect(godotCode).toContain("uniform vec4 u_param_primary : source_color");
+    expect(godotCode).toContain("uniform vec4 u_param_core : source_color");
+
+    if (process.env.EDITOR_SCREENSHOT) {
+      await page.waitForTimeout(160);
+      await page.screenshot({ path: `${process.env.EDITOR_SCREENSHOT}-wave19-shader.png` });
+    }
+
+    await page.locator('[data-testid="shader-target-unity"]').click();
+    const unityCode = (await page.locator('[data-testid="shader-export-code"]').textContent()) ?? "";
+    expect(unityCode).toContain('u_param_primary ("primary", Color)');
+
+    await page.locator('[data-testid="shader-target-glsl"]').click();
+    const glslCode = (await page.locator('[data-testid="shader-export-code"]').textContent()) ?? "";
+    expect(glslCode).toContain("uniform vec4 u_param_primary;");
+
+    await page.keyboard.press("Escape");
+    await page.locator('[data-testid="shader-export-modal"]').waitFor({ state: "detached" });
+    expect(readFileSync(file, "utf8")).toBe(origEmissive);
+
+    // 2. タイムライン展開式カーブエディタ（curves-glint.fx.json の ring.radius tween を展開 → イージング変更 & 2D ドラッグ → 1 Undo）
+    await openEditor("curves-glint.fx.json");
+    const origCurves = readFileSync(file, "utf8");
+    await page.locator(".fx-view__canvas").waitFor();
+
+    await button("タイミング一覧").click();
+    await page.locator('[data-testid="timeline-panel"]').waitFor();
+    await page.locator('[data-testid="tl-curve-toggle-ring-radius"]').click();
+    await page.locator('[data-testid="tl-curve-ring-radius"]').waitFor();
+
+    if (process.env.EDITOR_SCREENSHOT) {
+      await page.waitForTimeout(160);
+      await page.screenshot({ path: `${process.env.EDITOR_SCREENSHOT}-wave19-curve.png` });
+    }
+
+    // 補間（ease）を spring へ変更 → 保存 → 1 Undo で元へ戻る
+    await page.locator('[data-testid="tl-curve-ease-ring-radius"]').selectOption("spring");
+    const afterEase = await saved();
+    expect(afterEase).toContain('"spring"');
+    expect(runCli("validate", file).status).toBe(0);
+    await button("元に戻す").click();
+    expect(await saved()).toBe(origCurves);
+
+    // 終点ハンドルを 2D ドラッグ（横方向＆縦方向）→ 1 CST 保存 → 1 Undo で元へ戻る
+    const endPt = page.locator('[data-testid="tl-curve-pt-ring-radius-1"]');
+    const ptBox = (await endPt.boundingBox())!;
+    await page.mouse.move(ptBox.x + ptBox.width / 2, ptBox.y + ptBox.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(ptBox.x + ptBox.width / 2 - 48, ptBox.y + ptBox.height / 2 + 18, { steps: 6 });
+    await page.mouse.up();
+    const afterDrag = await saved();
+    expect(afterDrag).not.toBe(origCurves);
+    expect(runCli("validate", file).status).toBe(0);
+    await button("元に戻す").click();
+    expect(await saved()).toBe(origCurves);
+
+    // 3. グラフ画面: 左ノードパレットサイドバー（検索・カテゴリ・クリック配置＋1 Undo）＆ グループ折りたたみ＆展開（UI 専用で .fx.json 非変更）
+    await openEditor("flow-metaball.fx.json");
+    const origMeta = readFileSync(file, "utf8");
+    await page.locator(".fx-view__canvas").waitFor();
+    await button("グラフ").click();
+    await page.locator('[data-node="out"] canvas').waitFor();
+    await page.locator('[data-testid="group-frame-blobs"]').waitFor();
+
+    // 左パレットを開く（UI 専用）→ 検索＆クリックで shape.rune を配置 → 1 Undo で元へ戻る
+    await page.locator('[data-testid="palette-toggle"]').click();
+    await page.locator('[data-testid="node-palette"]').waitFor();
+    expect(readFileSync(file, "utf8")).toBe(origMeta);
+
+    await page.locator('[data-testid="palette-cat-sim"]').click();
+    await page.locator('[data-testid="palette-item-sim.wave"]').waitFor();
+    await page.locator('[data-testid="palette-item-sim.reaction"]').waitFor();
+
+    await page.locator('[data-testid="palette-cat-all"]').click();
+    await page.locator('[data-testid="palette-sidebar-search"]').fill("rune");
+    await page.locator('[data-testid="palette-item-shape.rune"]').click();
+    const afterPaletteAdd = await saved();
+    expect(afterPaletteAdd).toContain('"shape.rune"');
+    expect(runCli("validate", file).status).toBe(0);
+    await button("元に戻す").click();
+    expect(await saved()).toBe(origMeta);
+
+    // 検索をクリアして、グループ blobs を折りたたみ（UI 専用で .fx.json 非変更）
+    await page.locator('[data-testid="palette-sidebar-search"]').fill("");
+    await page.locator('[data-testid="group-collapse-blobs"]').click();
+    await page.locator('[data-testid="group-collapsed-blobs"]').waitFor();
+    expect(await page.locator('[data-testid="group-frame-blobs"]').count()).toBe(0);
+    expect(readFileSync(file, "utf8")).toBe(origMeta);
+
+    if (process.env.EDITOR_SCREENSHOT) {
+      await page.waitForTimeout(180);
+      await page.screenshot({ path: `${process.env.EDITOR_SCREENSHOT}-wave19-graph.png` });
+    }
+
+    // グループを展開して元のフレームに戻る（.fx.json 非変更）
+    await page.locator('[data-testid="group-collapse-blobs"]').click();
+    await page.locator('[data-testid="group-frame-blobs"]').waitFor();
+    expect(await page.locator('[data-testid="group-collapsed-blobs"]').count()).toBe(0);
+    expect(readFileSync(file, "utf8")).toBe(origMeta);
+  });
 });

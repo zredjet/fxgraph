@@ -56,6 +56,8 @@ export interface ExportSheet {
   clips?: readonly ExportClip[];
   /** 同期ペア法線マップシート PNG（rects / sourceRects は png と完全同一）。 */
   normalPng?: Uint8Array;
+  /** 同期ペア発光マップシート PNG（2D ライティング／ブルーム用・Wave 19）。 */
+  emissivePng?: Uint8Array;
   /** 同期モーションベクター（オプティカルフロー）シート PNG（Wave 18）。 */
   flowPng?: Uint8Array;
   /** フローマップの最大変位（px）。既定 8。 */
@@ -92,7 +94,7 @@ function round2(value: number): number {
 }
 
 /** `<name>.sheet.json`（SPEC 11 章）。`rects` の 1 フレームを 1 行に書く。 */
-export function sheetJson(sheet: ExportSheet, image: string, source: string, normalImage?: string): string {
+export function sheetJson(sheet: ExportSheet, image: string, source: string, normalImage?: string, emissiveImage?: string): string {
   const { layout } = sheet;
   const anchor = sheetAnchor(sheet);
   const trimmed = sheet.trimmed === true;
@@ -101,6 +103,7 @@ export function sheetJson(sheet: ExportSheet, image: string, source: string, nor
   const fields = [
     `"image": ${JSON.stringify(image)}`,
     ...(normalImage ? [`"normalImage": ${JSON.stringify(normalImage)}`] : []),
+    ...(emissiveImage ? [`"emissiveImage": ${JSON.stringify(emissiveImage)}`] : []),
     `"source": ${JSON.stringify(source)}`,
     `"size": [${sheet.width}, ${sheet.height}]`,
     `"frameSize": [${layout.cellWidth}, ${layout.cellHeight}]`,
@@ -168,7 +171,7 @@ function godotFloat(value: number): string {
  * フレームの名前は `frameNames`。`animations` に、名前 `<name>` で、全フレームを順に並べる。
  * 最上位に `pages`、`textures`、`meta` に `related_multi_packs` という名前のキーを足さない（Phaser、PixiJS が、別の形式として読む）。
  */
-export function texturePackerJson(sheet: ExportSheet, image: string, normalImage?: string): string {
+export function texturePackerJson(sheet: ExportSheet, image: string, normalImage?: string, emissiveImage?: string): string {
   const names = frameNames(sheet.name, sheet.rects.length);
   const anchor = sheetAnchor(sheet);
   const trimmed = sheet.trimmed === true;
@@ -193,6 +196,7 @@ export function texturePackerJson(sheet: ExportSheet, image: string, normalImage
     `"version": "1.0"`,
     `"image": ${JSON.stringify(image)}`,
     ...(normalImage ? [`"normal_map": ${JSON.stringify(normalImage)}`] : []),
+    ...(emissiveImage ? [`"emissive_map": ${JSON.stringify(emissiveImage)}`] : []),
     `"format": "RGBA8888"`,
     `"size": { "w": ${sheet.width}, "h": ${sheet.height} }`,
     `"scale": "1"`,
@@ -238,24 +242,25 @@ export function texturePackerJson(sheet: ExportSheet, image: string, normalImage
  * `additive: true` なら `metadata/fxgraph_additive = true` を、`events` があれば `metadata/fxgraph_events` を `[resource]` に書く。
  * アニメーションは 1 つで、名前は `default`。`load_steps` と `uid` は書かない。
  */
-export function godotSpriteFrames(sheet: ExportSheet, imagePath: string, normalImagePath?: string): string {
+export function godotSpriteFrames(sheet: ExportSheet, imagePath: string, normalImagePath?: string, emissiveImagePath?: string): string {
   const anchor = sheetAnchor(sheet);
   const trimmed = sheet.trimmed === true;
   const additive = sheet.additive === true;
   const sourceW = sheet.layout.cellWidth;
   const sourceH = sheet.layout.cellHeight;
-  const atlasRef = normalImagePath ? `SubResource("CanvasTexture_sheet")` : `ExtResource("1_sheet")`;
+  const useCanvasTex = Boolean(normalImagePath || emissiveImagePath);
+  const atlasRef = useCanvasTex ? `SubResource("CanvasTexture_sheet")` : `ExtResource("1_sheet")`;
   const ids = sheet.rects.map((_, index) => `AtlasTexture_${String(index).padStart(3, "0")}`);
   const subs: string[] = [];
-  if (normalImagePath) {
-    subs.push(
-      [
-        `[sub_resource type="CanvasTexture" id="CanvasTexture_sheet"]`,
-        `diffuse_texture = ExtResource("1_sheet")`,
-        `normal_texture = ExtResource("2_normal")`,
-        "",
-      ].join("\n"),
-    );
+  if (useCanvasTex) {
+    const ctLines = [
+      `[sub_resource type="CanvasTexture" id="CanvasTexture_sheet"]`,
+      `diffuse_texture = ExtResource("1_sheet")`,
+    ];
+    if (normalImagePath) ctLines.push(`normal_texture = ExtResource("2_normal")`);
+    if (emissiveImagePath) ctLines.push(`specular_texture = ExtResource("3_emissive")`);
+    ctLines.push("");
+    subs.push(ctLines.join("\n"));
   }
   sheet.rects.forEach(([x, y, w, h], index) => {
     const lines = [`[sub_resource type="AtlasTexture" id="${ids[index]}"]`, `atlas = ${atlasRef}`, `region = Rect2(${x}, ${y}, ${w}, ${h})`];
@@ -300,9 +305,15 @@ export function godotSpriteFrames(sheet: ExportSheet, imagePath: string, normalI
     const evList = sheet.events.map((e) => `{"frame": ${e.frame}, "name": ${JSON.stringify(e.name)}}`).join(", ");
     resourceLines.push(`metadata/fxgraph_events = [${evList}]`);
   }
+  if (emissiveImagePath) {
+    resourceLines.push(`metadata/fxgraph_emissive = ${JSON.stringify(emissiveImagePath)}`);
+  }
   const extLines = [`[ext_resource type="Texture2D" path=${JSON.stringify(imagePath)} id="1_sheet"]`];
   if (normalImagePath) {
     extLines.push(`[ext_resource type="Texture2D" path=${JSON.stringify(normalImagePath)} id="2_normal"]`);
+  }
+  if (emissiveImagePath) {
+    extLines.push(`[ext_resource type="Texture2D" path=${JSON.stringify(emissiveImagePath)} id="3_emissive"]`);
   }
   return [
     `[gd_resource type="SpriteFrames" format=3]`,
@@ -319,7 +330,7 @@ export function godotSpriteFrames(sheet: ExportSheet, imagePath: string, normalI
  * Aseprite 互換の JSON（Hash）。Unity Aseprite Importer、Godot Aseprite Wizard、Phaser 等が読む（SPEC 14.6）。
  * 各フレームに `duration`（ミリ秒）、`meta.frameTags` にアニメーション範囲、`meta.slices` にアンカー（pivot）を書く。
  */
-export function asepriteJson(sheet: ExportSheet, image: string, source: string, normalImage?: string): string {
+export function asepriteJson(sheet: ExportSheet, image: string, source: string, normalImage?: string, emissiveImage?: string): string {
   const names = frameNames(sheet.name, sheet.rects.length);
   const anchor = sheetAnchor(sheet);
   const trimmed = sheet.trimmed === true;
@@ -368,6 +379,7 @@ export function asepriteJson(sheet: ExportSheet, image: string, source: string, 
   const fxgraphMeta = [
     `"source": ${JSON.stringify(source)}`,
     ...(normalImage ? [`"normalImage": ${JSON.stringify(normalImage)}`] : []),
+    ...(emissiveImage ? [`"emissiveImage": ${JSON.stringify(emissiveImage)}`] : []),
     `"fps": ${sheet.fps}`,
     ...(sheet.frameDurations && sheet.frameDurations.length > 0 ? [`"frameDurations": [${sheet.frameDurations.join(", ")}]`] : []),
     `"loop": ${sheet.loop}`,
@@ -407,6 +419,7 @@ export interface ExportManifestEntry {
   source: string;
   image: string;
   normalImage?: string;
+  emissiveImage?: string;
   flowImage?: string;
   flowMaxDisp?: number;
   data: string;
@@ -473,6 +486,7 @@ export function manifestJson(entries: readonly ExportManifestEntry[], format: Ex
       `"source": ${JSON.stringify(entry.source)}`,
       `"image": ${JSON.stringify(entry.image)}`,
       ...(entry.normalImage ? [`"normalImage": ${JSON.stringify(entry.normalImage)}`] : []),
+      ...(entry.emissiveImage ? [`"emissiveImage": ${JSON.stringify(entry.emissiveImage)}`] : []),
       ...(entry.flowImage ? [`"flowImage": ${JSON.stringify(entry.flowImage)}`] : []),
       ...(entry.flowMaxDisp !== undefined ? [`"flowMaxDisp": ${entry.flowMaxDisp}`] : []),
       `"data": ${JSON.stringify(entry.data)}`,
@@ -552,7 +566,7 @@ export function unityTpsheet(sheet: ExportSheet, image: string): string {
 }
 
 /** Unity 向けアニメーション・クリップ・イベント・加算合成メタ JSON（`<name>.unity.json`）。 */
-export function unityMetaJson(sheet: ExportSheet, image: string, source: string, normalImage?: string): string {
+export function unityMetaJson(sheet: ExportSheet, image: string, source: string, normalImage?: string, emissiveImage?: string): string {
   const names = frameNames(sheet.name, sheet.rects.length);
   const anchor = sheetAnchor(sheet);
   const payload = {
@@ -561,6 +575,7 @@ export function unityMetaJson(sheet: ExportSheet, image: string, source: string,
     source,
     texture: image,
     ...(normalImage ? { normalTexture: normalImage } : {}),
+    ...(emissiveImage ? { emissiveTexture: emissiveImage } : {}),
     tpsheet: `${sheet.name}.tpsheet`,
     size: [sheet.width, sheet.height],
     frameSize: [sheet.layout.cellWidth, sheet.layout.cellHeight],
@@ -587,10 +602,13 @@ export function manifestEntry(sheet: ExportSheet, files: readonly ExportFile[], 
         f.name.endsWith(".png") &&
         !f.name.endsWith("-normal.png") &&
         !f.name.endsWith("-normal.sheet.png") &&
+        !f.name.endsWith("-emissive.png") &&
+        !f.name.endsWith("-emissive.sheet.png") &&
         !f.name.endsWith("-flow.png") &&
         !f.name.endsWith("-flow.sheet.png"),
     )?.name ?? `${sheet.name}.png`;
   const normalImage = files.find((f) => f.name.endsWith("-normal.png") || f.name.endsWith("-normal.sheet.png"))?.name;
+  const emissiveImage = files.find((f) => f.name.endsWith("-emissive.png") || f.name.endsWith("-emissive.sheet.png"))?.name;
   const flowImage = files.find((f) => f.name.endsWith("-flow.png") || f.name.endsWith("-flow.sheet.png"))?.name;
   const data =
     files.find(
@@ -604,6 +622,7 @@ export function manifestEntry(sheet: ExportSheet, files: readonly ExportFile[], 
     source,
     image,
     ...(normalImage ? { normalImage } : {}),
+    ...(emissiveImage ? { emissiveImage } : {}),
     ...(flowImage ? { flowImage, ...(sheet.flowMaxDisp !== undefined ? { flowMaxDisp: sheet.flowMaxDisp } : {}) } : {}),
     data,
     size: [sheet.width, sheet.height],
@@ -646,37 +665,43 @@ export function exportFiles(format: ExportFormat, sheet: ExportSheet, options: {
   const files: ExportFile[] = [];
   if (format === "texturepacker") {
     const normalName = sheet.normalPng ? `${name}-normal.png` : undefined;
+    const emissiveName = sheet.emissivePng ? `${name}-emissive.png` : undefined;
     files.push(
       { name: `${name}.png`, data: sheet.png, note: `ゲーム用（texturepacker）。スプライトシート。${size}` },
       ...(normalName && sheet.normalPng ? [{ name: normalName, data: sheet.normalPng, note: "ゲーム用（texturepacker）。同期ペア法線マップシート" }] : []),
+      ...(emissiveName && sheet.emissivePng ? [{ name: emissiveName, data: sheet.emissivePng, note: "ゲーム用（texturepacker）。同期ペア発光マップシート" }] : []),
       ...flowFilesFor("texturepacker"),
       ...(sheet.webp ? [{ name: `${name}.webp`, data: sheet.webp, note: "ゲーム用（texturepacker）。WebP 版スプライトシート" }] : []),
-      { name: `${name}.json`, data: texturePackerJson(sheet, `${name}.png`, normalName), note: `ゲーム用（texturepacker）。Phaser、PixiJS が読む JSON。フレームは ${name}_00…、アニメーションは "${name}"` },
+      { name: `${name}.json`, data: texturePackerJson(sheet, `${name}.png`, normalName, emissiveName), note: `ゲーム用（texturepacker）。Phaser、PixiJS が読む JSON。フレームは ${name}_00…、アニメーションは "${name}"` },
       ...hitboxFiles,
     );
     return files;
   }
   if (format === "aseprite") {
     const normalName = sheet.normalPng ? `${name}-normal.png` : undefined;
+    const emissiveName = sheet.emissivePng ? `${name}-emissive.png` : undefined;
     files.push(
       { name: `${name}.png`, data: sheet.png, note: `ゲーム用（aseprite）。スプライトシート。${size}` },
       ...(normalName && sheet.normalPng ? [{ name: normalName, data: sheet.normalPng, note: "ゲーム用（aseprite）。同期ペア法線マップシート" }] : []),
+      ...(emissiveName && sheet.emissivePng ? [{ name: emissiveName, data: sheet.emissivePng, note: "ゲーム用（aseprite）。同期ペア発光マップシート" }] : []),
       ...flowFilesFor("aseprite"),
       ...(sheet.webp ? [{ name: `${name}.webp`, data: sheet.webp, note: "ゲーム用（aseprite）。WebP 版スプライトシート" }] : []),
-      { name: `${name}.json`, data: asepriteJson(sheet, `${name}.png`, options.source, normalName), note: `ゲーム用（aseprite）。Aseprite 互換 JSON（frameTags、slices、duration 付き）` },
+      { name: `${name}.json`, data: asepriteJson(sheet, `${name}.png`, options.source, normalName, emissiveName), note: `ゲーム用（aseprite）。Aseprite 互換 JSON（frameTags、slices、duration 付き）` },
       ...hitboxFiles,
     );
     return files;
   }
   if (format === "unity") {
     const normalName = sheet.normalPng ? `${name}-normal.png` : undefined;
+    const emissiveName = sheet.emissivePng ? `${name}-emissive.png` : undefined;
     files.push(
       { name: `${name}.png`, data: sheet.png, note: `ゲーム用（unity）。スプライトシート。${size}` },
       ...(normalName && sheet.normalPng ? [{ name: normalName, data: sheet.normalPng, note: "ゲーム用（unity）。同期ペア法線マップシート" }] : []),
+      ...(emissiveName && sheet.emissivePng ? [{ name: emissiveName, data: sheet.emissivePng, note: "ゲーム用（unity）。同期ペア発光マップ（_EmissionTex）" }] : []),
       ...flowFilesFor("unity"),
       ...(sheet.webp ? [{ name: `${name}.webp`, data: sheet.webp, note: "ゲーム用（unity）。WebP 版スプライトシート" }] : []),
       { name: `${name}.tpsheet`, data: unityTpsheet(sheet, `${name}.png`), note: "ゲーム用（unity）。Unity TexturePacker Importer 互換シート定義（左下原点・ピボット付き）" },
-      { name: `${name}.unity.json`, data: unityMetaJson(sheet, `${name}.png`, options.source, normalName), note: "ゲーム用（unity）。クリップ・イベント・FPS・加算合成メタ JSON" },
+      { name: `${name}.unity.json`, data: unityMetaJson(sheet, `${name}.png`, options.source, normalName, emissiveName), note: "ゲーム用（unity）。クリップ・イベント・FPS・加算合成メタ JSON" },
       ...hitboxFiles,
     );
     return files;
@@ -687,24 +712,29 @@ export function exportFiles(format: ExportFormat, sheet: ExportSheet, options: {
     const imagePath = `${base}${name}.png`;
     const normalName = sheet.normalPng ? `${name}-normal.png` : undefined;
     const normalPath = normalName ? `${base}${normalName}` : undefined;
+    const emissiveName = sheet.emissivePng ? `${name}-emissive.png` : undefined;
+    const emissivePath = emissiveName ? `${base}${emissiveName}` : undefined;
     files.push(
       { name: `${name}.png`, data: sheet.png, note: `ゲーム用（godot）。スプライトシート。${size}` },
       ...(normalName && sheet.normalPng ? [{ name: normalName, data: sheet.normalPng, note: "ゲーム用（godot）。CanvasTexture 用同期ペア法線マップ" }] : []),
+      ...(emissiveName && sheet.emissivePng ? [{ name: emissiveName, data: sheet.emissivePng, note: "ゲーム用（godot）。CanvasTexture 用同期ペア発光マップ" }] : []),
       ...flowFilesFor("godot"),
       ...(sheet.webp ? [{ name: `${name}.webp`, data: sheet.webp, note: "ゲーム用（godot）。WebP 版スプライトシート" }] : []),
-      { name: `${name}.tres`, data: godotSpriteFrames(sheet, imagePath, normalPath), note: `ゲーム用（godot）。SpriteFrames。絵は ${imagePath}${normalPath ? `（法線マップ ${normalPath} 同期）` : ""}、アニメーションは "default"` },
+      { name: `${name}.tres`, data: godotSpriteFrames(sheet, imagePath, normalPath, emissivePath), note: `ゲーム用（godot）。SpriteFrames。絵は ${imagePath}${normalPath ? `（法線マップ ${normalPath} 同期）` : ""}${emissivePath ? `（発光マップ ${emissivePath} 同期）` : ""}、アニメーションは "default"` },
       ...(sheet.additive ? [{ name: `${name}.additive.tres`, data: godotAdditiveMaterial(), note: "ゲーム用（godot）。加算合成 CanvasItemMaterial（blend_mode = 1）" }] : []),
       ...hitboxFiles,
     );
     return files;
   }
   const normalName = sheet.normalPng ? `${name}-normal.sheet.png` : undefined;
+  const emissiveName = sheet.emissivePng ? `${name}-emissive.sheet.png` : undefined;
   files.push(
     { name: `${name}.sheet.png`, data: sheet.png, note: `ゲーム用（sheet）。スプライトシート。${size}` },
     ...(normalName && sheet.normalPng ? [{ name: normalName, data: sheet.normalPng, note: "ゲーム用（sheet）。同期ペア法線マップシート" }] : []),
+    ...(emissiveName && sheet.emissivePng ? [{ name: emissiveName, data: sheet.emissivePng, note: "ゲーム用（sheet）。同期ペア発光マップシート" }] : []),
     ...flowFilesFor("sheet"),
     ...(sheet.webp ? [{ name: `${name}.sheet.webp`, data: sheet.webp, note: "ゲーム用（sheet）。WebP 版スプライトシート" }] : []),
-    { name: `${name}.sheet.json`, data: sheetJson(sheet, `${name}.sheet.png`, options.source, normalName), note: "ゲーム用（sheet）。シートの並べ方と、各フレームの位置（rects）" },
+    { name: `${name}.sheet.json`, data: sheetJson(sheet, `${name}.sheet.png`, options.source, normalName, emissiveName), note: "ゲーム用（sheet）。シートの並べ方と、各フレームの位置（rects）" },
     ...hitboxFiles,
   );
   return files;
@@ -735,6 +765,7 @@ export interface PackedAtlas {
   name: string;
   png: Uint8Array;
   normalPng?: Uint8Array;
+  emissivePng?: Uint8Array;
   flowPng?: Uint8Array;
   flowMaxDisp?: number;
   webp?: Uint8Array;
@@ -746,7 +777,7 @@ export interface PackedAtlas {
 }
 
 /** 統合アトラスの `sheet` 形式 JSON。 */
-export function packedSheetJson(atlas: PackedAtlas, image: string, normalImage?: string): string {
+export function packedSheetJson(atlas: PackedAtlas, image: string, normalImage?: string, emissiveImage?: string): string {
   const animations = atlas.entries.map((entry) => {
     const rects = entry.rects.map(([x, y, w, h]) => `        [${x}, ${y}, ${w}, ${h}]`).join(",\n");
     const fields = [
@@ -778,6 +809,7 @@ export function packedSheetJson(atlas: PackedAtlas, image: string, normalImage?:
     "{",
     `  "image": ${JSON.stringify(image)},`,
     ...(normalImage ? [`  "normalImage": ${JSON.stringify(normalImage)},`] : []),
+    ...(emissiveImage ? [`  "emissiveImage": ${JSON.stringify(emissiveImage)},`] : []),
     `  "size": [${atlas.width}, ${atlas.height}],`,
     `  "trimmed": ${atlas.trimmed},`,
     ...(atlas.deduped ? [`  "deduped": true,`] : []),
@@ -788,7 +820,7 @@ export function packedSheetJson(atlas: PackedAtlas, image: string, normalImage?:
 }
 
 /** 統合アトラスの TexturePacker 互換 JSON（Phaser / PixiJS 向け）。複数アニメーションを 1 アトラスにまとめる。 */
-export function packedTexturePackerJson(atlas: PackedAtlas, image: string, normalImage?: string): string {
+export function packedTexturePackerJson(atlas: PackedAtlas, image: string, normalImage?: string, emissiveImage?: string): string {
   const frameLines: string[] = [];
   const animLines: string[] = [];
   const fxAnimLines: string[] = [];
@@ -841,6 +873,7 @@ export function packedTexturePackerJson(atlas: PackedAtlas, image: string, norma
     `    "version": "1.0",`,
     `    "image": ${JSON.stringify(image)},`,
     ...(normalImage ? [`    "normal_map": ${JSON.stringify(normalImage)},`] : []),
+    ...(emissiveImage ? [`    "emissive_map": ${JSON.stringify(emissiveImage)},`] : []),
     `    "format": "RGBA8888",`,
     `    "size": { "w": ${atlas.width}, "h": ${atlas.height} },`,
     `    "scale": "1",`,
@@ -852,7 +885,7 @@ export function packedTexturePackerJson(atlas: PackedAtlas, image: string, norma
 }
 
 /** 統合アトラスの Aseprite 互換 JSON。各エフェクトが `meta.frameTags` の 1 タグになる。 */
-export function packedAsepriteJson(atlas: PackedAtlas, image: string, normalImage?: string): string {
+export function packedAsepriteJson(atlas: PackedAtlas, image: string, normalImage?: string, emissiveImage?: string): string {
   const frameLines: string[] = [];
   const tagLines: string[] = [];
   const sliceLines: string[] = [];
@@ -911,6 +944,7 @@ export function packedAsepriteJson(atlas: PackedAtlas, image: string, normalImag
     `    "version": "1.0",`,
     `    "image": ${JSON.stringify(image)},`,
     ...(normalImage ? [`    "normal_map": ${JSON.stringify(normalImage)},`] : []),
+    ...(emissiveImage ? [`    "emissive_map": ${JSON.stringify(emissiveImage)},`] : []),
     `    "format": "RGBA8888",`,
     `    "size": { "w": ${atlas.width}, "h": ${atlas.height} },`,
     `    "scale": "1",`,
@@ -923,20 +957,21 @@ export function packedAsepriteJson(atlas: PackedAtlas, image: string, normalImag
 }
 
 /** 統合アトラスの Godot 4 `SpriteFrames`（`.tres`）。エフェクトごとに名前付きアニメーションを持つ。 */
-export function packedGodotSpriteFrames(atlas: PackedAtlas, imagePath: string, normalImagePath?: string): string {
+export function packedGodotSpriteFrames(atlas: PackedAtlas, imagePath: string, normalImagePath?: string, emissiveImagePath?: string): string {
   const subs: string[] = [];
   const animBlocks: string[] = [];
   const eventMap: string[] = [];
-  const atlasRef = normalImagePath ? `SubResource("CanvasTexture_sheet")` : `ExtResource("1_sheet")`;
-  if (normalImagePath) {
-    subs.push(
-      [
-        `[sub_resource type="CanvasTexture" id="CanvasTexture_sheet"]`,
-        `diffuse_texture = ExtResource("1_sheet")`,
-        `normal_texture = ExtResource("2_normal")`,
-        "",
-      ].join("\n"),
-    );
+  const useCanvasTex = Boolean(normalImagePath || emissiveImagePath);
+  const atlasRef = useCanvasTex ? `SubResource("CanvasTexture_sheet")` : `ExtResource("1_sheet")`;
+  if (useCanvasTex) {
+    const ctLines = [
+      `[sub_resource type="CanvasTexture" id="CanvasTexture_sheet"]`,
+      `diffuse_texture = ExtResource("1_sheet")`,
+    ];
+    if (normalImagePath) ctLines.push(`normal_texture = ExtResource("2_normal")`);
+    if (emissiveImagePath) ctLines.push(`specular_texture = ExtResource("3_emissive")`);
+    ctLines.push("");
+    subs.push(ctLines.join("\n"));
   }
   let texIndex = 0;
 
@@ -981,7 +1016,13 @@ export function packedGodotSpriteFrames(atlas: PackedAtlas, imagePath: string, n
   if (normalImagePath) {
     extLines.push(`[ext_resource type="Texture2D" path=${JSON.stringify(normalImagePath)} id="2_normal"]`);
   }
+  if (emissiveImagePath) {
+    extLines.push(`[ext_resource type="Texture2D" path=${JSON.stringify(emissiveImagePath)} id="3_emissive"]`);
+  }
   const resourceLines = ["[resource]", `animations = [${animBlocks.join(", ")}]`];
+  if (emissiveImagePath) {
+    resourceLines.push(`metadata/fxgraph_emissive = ${JSON.stringify(emissiveImagePath)}`);
+  }
   if (eventMap.length > 0) {
     resourceLines.push(`metadata/fxgraph_events = {${eventMap.join(", ")}}`);
   }
@@ -1026,12 +1067,13 @@ export function packedUnityTpsheet(atlas: PackedAtlas, image: string): string {
 }
 
 /** 統合アトラスの Unity メタ JSON（`<atlas>.unity.json`）。 */
-export function packedUnityMetaJson(atlas: PackedAtlas, image: string, normalImage?: string): string {
+export function packedUnityMetaJson(atlas: PackedAtlas, image: string, normalImage?: string, emissiveImage?: string): string {
   const payload = {
     version: 1,
     atlas: atlas.name,
     texture: image,
     ...(normalImage ? { normalTexture: normalImage } : {}),
+    ...(emissiveImage ? { emissiveTexture: emissiveImage } : {}),
     tpsheet: `${atlas.name}.tpsheet`,
     size: [atlas.width, atlas.height],
     trimmed: atlas.trimmed,
@@ -1079,35 +1121,41 @@ export function packedExportFiles(format: ExportFormat, atlas: PackedAtlas, opti
   };
   if (format === "unity") {
     const normalName = atlas.normalPng ? `${name}-normal.png` : undefined;
+    const emissiveName = atlas.emissivePng ? `${name}-emissive.png` : undefined;
     return [
       { name: `${name}.png`, data: atlas.png, note: `統合アトラス（unity）。${countText}` },
       ...(normalName && atlas.normalPng ? [{ name: normalName, data: atlas.normalPng, note: "統合アトラス（unity）。同期ペア法線マップ" }] : []),
+      ...(emissiveName && atlas.emissivePng ? [{ name: emissiveName, data: atlas.emissivePng, note: "統合アトラス（unity）。同期ペア発光マップ" }] : []),
       ...flowFiles("unity"),
       ...(atlas.webp ? [{ name: `${name}.webp`, data: atlas.webp, note: "統合アトラス（unity）。WebP 版" }] : []),
       { name: `${name}.tpsheet`, data: packedUnityTpsheet(atlas, `${name}.png`), note: "統合アトラス（unity）。Unity TexturePacker Importer 互換シート定義" },
-      { name: `${name}.unity.json`, data: packedUnityMetaJson(atlas, `${name}.png`, normalName), note: "統合アトラス（unity）。クリップ・イベント・アニメーション一覧 JSON" },
+      { name: `${name}.unity.json`, data: packedUnityMetaJson(atlas, `${name}.png`, normalName, emissiveName), note: "統合アトラス（unity）。クリップ・イベント・アニメーション一覧 JSON" },
       ...hitboxFiles,
     ];
   }
   if (format === "texturepacker") {
     const normalName = atlas.normalPng ? `${name}-normal.png` : undefined;
+    const emissiveName = atlas.emissivePng ? `${name}-emissive.png` : undefined;
     return [
       { name: `${name}.png`, data: atlas.png, note: `統合アトラス（texturepacker）。${countText}` },
       ...(normalName && atlas.normalPng ? [{ name: normalName, data: atlas.normalPng, note: "統合アトラス（texturepacker）。同期ペア法線マップ" }] : []),
+      ...(emissiveName && atlas.emissivePng ? [{ name: emissiveName, data: atlas.emissivePng, note: "統合アトラス（texturepacker）。同期ペア発光マップ" }] : []),
       ...flowFiles("texturepacker"),
       ...(atlas.webp ? [{ name: `${name}.webp`, data: atlas.webp, note: "統合アトラス（texturepacker）。WebP 版" }] : []),
-      { name: `${name}.json`, data: packedTexturePackerJson(atlas, `${name}.png`, normalName), note: "統合アトラス（texturepacker）。Phaser / PixiJS 向けマルチアニメーション JSON" },
+      { name: `${name}.json`, data: packedTexturePackerJson(atlas, `${name}.png`, normalName, emissiveName), note: "統合アトラス（texturepacker）。Phaser / PixiJS 向けマルチアニメーション JSON" },
       ...hitboxFiles,
     ];
   }
   if (format === "aseprite") {
     const normalName = atlas.normalPng ? `${name}-normal.png` : undefined;
+    const emissiveName = atlas.emissivePng ? `${name}-emissive.png` : undefined;
     return [
       { name: `${name}.png`, data: atlas.png, note: `統合アトラス（aseprite）。${countText}` },
       ...(normalName && atlas.normalPng ? [{ name: normalName, data: atlas.normalPng, note: "統合アトラス（aseprite）。同期ペア法線マップ" }] : []),
+      ...(emissiveName && atlas.emissivePng ? [{ name: emissiveName, data: atlas.emissivePng, note: "統合アトラス（aseprite）。同期ペア発光マップ" }] : []),
       ...flowFiles("aseprite"),
       ...(atlas.webp ? [{ name: `${name}.webp`, data: atlas.webp, note: "統合アトラス（aseprite）。WebP 版" }] : []),
-      { name: `${name}.json`, data: packedAsepriteJson(atlas, `${name}.png`, normalName), note: "統合アトラス（aseprite）。frameTags・slices・duration 付き JSON" },
+      { name: `${name}.json`, data: packedAsepriteJson(atlas, `${name}.png`, normalName, emissiveName), note: "統合アトラス（aseprite）。frameTags・slices・duration 付き JSON" },
       ...hitboxFiles,
     ];
   }
@@ -1117,22 +1165,27 @@ export function packedExportFiles(format: ExportFormat, atlas: PackedAtlas, opti
     const imagePath = `${base}${name}.png`;
     const normalName = atlas.normalPng ? `${name}-normal.png` : undefined;
     const normalPath = normalName ? `${base}${normalName}` : undefined;
+    const emissiveName = atlas.emissivePng ? `${name}-emissive.png` : undefined;
+    const emissivePath = emissiveName ? `${base}${emissiveName}` : undefined;
     return [
       { name: `${name}.png`, data: atlas.png, note: `統合アトラス（godot）。${countText}` },
       ...(normalName && atlas.normalPng ? [{ name: normalName, data: atlas.normalPng, note: "統合アトラス（godot）。CanvasTexture 用同期ペア法線マップ" }] : []),
+      ...(emissiveName && atlas.emissivePng ? [{ name: emissiveName, data: atlas.emissivePng, note: "統合アトラス（godot）。CanvasTexture 用同期ペア発光マップ" }] : []),
       ...flowFiles("godot"),
       ...(atlas.webp ? [{ name: `${name}.webp`, data: atlas.webp, note: "統合アトラス（godot）。WebP 版" }] : []),
-      { name: `${name}.tres`, data: packedGodotSpriteFrames(atlas, imagePath, normalPath), note: `統合アトラス（godot）。複数アニメーション入り SpriteFrames（${imagePath}）` },
+      { name: `${name}.tres`, data: packedGodotSpriteFrames(atlas, imagePath, normalPath, emissivePath), note: `統合アトラス（godot）。複数アニメーション入り SpriteFrames（${imagePath}）` },
       ...hitboxFiles,
     ];
   }
   const normalName = atlas.normalPng ? `${name}-normal.sheet.png` : undefined;
+  const emissiveName = atlas.emissivePng ? `${name}-emissive.sheet.png` : undefined;
   return [
     { name: `${name}.sheet.png`, data: atlas.png, note: `統合アトラス（sheet）。${countText}` },
     ...(normalName && atlas.normalPng ? [{ name: normalName, data: atlas.normalPng, note: "統合アトラス（sheet）。同期ペア法線マップ" }] : []),
+    ...(emissiveName && atlas.emissivePng ? [{ name: emissiveName, data: atlas.emissivePng, note: "統合アトラス（sheet）。同期ペア発光マップ" }] : []),
     ...flowFiles("sheet"),
     ...(atlas.webp ? [{ name: `${name}.sheet.webp`, data: atlas.webp, note: "統合アトラス（sheet）。WebP 版" }] : []),
-    { name: `${name}.sheet.json`, data: packedSheetJson(atlas, `${name}.sheet.png`, normalName), note: "統合アトラス（sheet）。アニメーションごとの rects 一覧" },
+    { name: `${name}.sheet.json`, data: packedSheetJson(atlas, `${name}.sheet.png`, normalName, emissiveName), note: "統合アトラス（sheet）。アニメーションごとの rects 一覧" },
     ...hitboxFiles,
   ];
 }

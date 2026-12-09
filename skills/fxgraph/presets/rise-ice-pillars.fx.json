@@ -1,0 +1,83 @@
+{
+  "version": 1,
+  "description": "氷柱の隆起。足元から鋭い氷晶の柱が 3 本勢いよくせり上がり、Voronoi 結晶ファセット（distort.mosaic）とベベル・クロス閃光で凍てつく輝きを放つ。氷属性範囲攻撃・防壁出現。サンプル集の「上昇 × 氷」",
+  "canvas": { "size": [128, 128], "frames": 14, "fps": 22, "loop": false },
+  "params": {
+    "iceColor": { "type": "color", "value": "#48ccff", "label": "氷の色" },
+    "deepColor": { "type": "color", "value": "#12429c", "label": "陰の青" },
+    "cells": { "type": "number", "value": 12, "min": 5, "max": 28, "label": "結晶の細かさ" }
+  },
+  "events": [
+    { "frame": 4, "name": "erupt", "comment": "氷柱が最大高度へ達した瞬間" }
+  ],
+  "nodes": {
+    "mid": {
+      "type": "shape.rect",
+      "center": { "keys": [[0, [0.5, 0.84]], [0.28, [0.5, 0.52], "outBack"], [0.74, [0.5, 0.54]], [1, [0.5, 0.86], "inCubic"]] },
+      "width": 0.15,
+      "height": { "keys": [[0, 0.06], [0.28, 0.58, "outBack"], [0.74, 0.54], [1, 0.04, "inCubic"]] },
+      "cornerRadius": 0.04,
+      "softness": 0.01
+    },
+    "left": {
+      "type": "shape.rect",
+      "center": { "keys": [[0, [0.33, 0.84]], [0.34, [0.33, 0.62], "outBack"], [0.74, [0.33, 0.64]], [1, [0.33, 0.86], "inCubic"]] },
+      "width": 0.11,
+      "height": { "keys": [[0, 0.04], [0.34, 0.38, "outBack"], [0.74, 0.35], [1, 0.03, "inCubic"]] },
+      "cornerRadius": 0.03,
+      "rotate": -12,
+      "softness": 0.01
+    },
+    "right": {
+      "type": "shape.rect",
+      "center": { "keys": [[0, [0.67, 0.84]], [0.32, [0.67, 0.6], "outBack"], [0.74, [0.67, 0.62]], [1, [0.67, 0.86], "inCubic"]] },
+      "width": 0.11,
+      "height": { "keys": [[0, 0.04], [0.32, 0.42, "outBack"], [0.74, 0.38], [1, 0.03, "inCubic"]] },
+      "cornerRadius": 0.03,
+      "rotate": 11,
+      "softness": 0.01
+    },
+    "lr": { "type": "composite.blend", "a": "left", "b": "right", "mode": "add" },
+    "pillars": { "type": "composite.blend", "a": "lr", "b": "mid", "mode": "add" },
+    "grad": { "type": "gradient.linear", "start": [0.5, 0.18], "end": [0.5, 0.88] },
+    "col": {
+      "type": "color.ramp",
+      "in": "grad",
+      "stops": [[0, "#ddfaff"], [0.42, "$iceColor"], [0.85, "$deepColor"], [1, "#0a1c4a"]]
+    },
+    "masked": { "type": "composite.mask", "in": "col", "mask": "pillars" },
+    "mosaic": {
+      "type": "distort.mosaic",
+      "in": "masked",
+      "cells": "$cells",
+      "jitter": 0.85,
+      "refract": 0.025,
+      "cellSample": 0.62,
+      "edgeWidth": 0.055,
+      "edgeColor": "#e6fbffcc",
+      "edgeMode": "highlight",
+      "seed": 14
+    },
+    "bevel": {
+      "type": "filter.bevel",
+      "in": "mosaic",
+      "widthPx": 2.5,
+      "angle": 125,
+      "strength": 0.55,
+      "highlight": "#e4fcff",
+      "shadow": "#0c2254"
+    },
+    "glint": {
+      "type": "filter.glint",
+      "in": "bevel",
+      "threshold": 0.78,
+      "intensity": 1.0,
+      "lengthPx": 20,
+      "spikes": 4,
+      "angle": 15,
+      "chromatic": 0.25
+    },
+    "fade": { "type": "color.opacity", "in": "glint", "opacity": { "keys": [[0, 0.15], [0.16, 1], [0.78, 0.95], [1, 0, "inQuad"]] } },
+    "out": { "type": "output.spritesheet", "in": "fade" }
+  }
+}

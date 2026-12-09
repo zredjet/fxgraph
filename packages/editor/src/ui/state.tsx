@@ -106,6 +106,10 @@ export interface UiState {
   screenShake: boolean;
   /** 手触りプレイテスト用：イベントフレームで一時停止感（2.5× 溜め）をプレビュー再現（UI 専用・Wave 18）。 */
   hitstop: boolean;
+  /** 「グラフ」画面の左サイドバー・ノードパレット開閉（UI 専用・ファイルには書かない・Wave 19）。 */
+  showPalette: boolean;
+  /** 「グラフ」画面で折りたたんでいるグループ ID 一覧（UI 専用・ファイルには書かない・Wave 19）。 */
+  collapsedGroups: readonly string[];
 }
 
 const THEME_KEY = "fxgraph.editor.theme";
@@ -168,6 +172,8 @@ export class UiStore {
     audioClip: null,
     screenShake: false,
     hitstop: false,
+    showPalette: false,
+    collapsedGroups: [],
   };
   private readonly listeners = new Set<() => void>();
   private timer: ReturnType<typeof setTimeout> | undefined;

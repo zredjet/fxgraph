@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "description": "shape.rune のサンプル。多重リング・六芒星・目盛り・幾何ルーン帯を 1 ノードで描く回転魔法陣（シームレスループ・emissive 出力つき）。",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 20, "loop": true },
+  "params": {
+    "runeColor": { "type": "color", "value": "#64e0ff", "label": "魔法陣の色" },
+    "coreColor": { "type": "color", "value": "#f2fdff", "label": "芯の輝き" },
+    "rings": { "type": "int", "value": 3, "min": 1, "max": 5, "label": "リング数" }
+  },
+  "nodes": {
+    "sigil": {
+      "type": "shape.rune",
+      "radius": 0.39,
+      "rings": "$rings",
+      "sides": 6,
+      "starStep": 2,
+      "ticks": 24,
+      "spokes": 6,
+      "glyphs": 12,
+      "lineWidth": 0.0115,
+      "softness": 0.004,
+      "rotation": { "from": 0, "to": 60, "ease": "linear" },
+      "innerSpin": -2.0,
+      "seed": 42
+    },
+    "pulse": {
+      "type": "color.opacity",
+      "in": "sigil",
+      "opacity": { "keys": [[0, 0.88], [0.5, 1.0], [1, 0.88]], "ease": "inOutQuad" }
+    },
+    "colored": {
+      "type": "color.ramp",
+      "in": "pulse",
+      "stops": [[0, "#00000000"], [0.3, "#1f64ddcc"], [0.72, "$runeColor"], [1, "$coreColor"]]
+    },
+    "glow": {
+      "type": "filter.glow",
+      "in": "colored",
+      "radiusPx": 7,
+      "strength": 0.65,
+      "color": "$runeColor",
+      "mode": "behind"
+    },
+    "glint": {
+      "type": "filter.glint",
+      "in": "glow",
+      "threshold": 0.82,
+      "intensity": 0.7,
+      "lengthPx": 16,
+      "spikes": 4,
+      "angle": { "from": 0, "to": 90, "ease": "linear" },
+      "chromatic": 0.18
+    },
+    "out": { "type": "output.spritesheet", "in": "glint", "emissive": "colored" }
+  }
+}

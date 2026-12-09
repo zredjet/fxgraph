@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "description": "sim.wave のサンプル。2D 浅水波シミュレーションで中央の水滴インパルスから広がった波紋が障害物で反射・干渉し、集光コースティクスと発光マップ（emissive）を同時に生成する。",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 20, "loop": false },
+  "params": {
+    "waterColor": { "type": "color", "value": "#1c98f0", "label": "水の色" },
+    "foamColor": { "type": "color", "value": "#dff8ff", "label": "波頭の色" },
+    "speed": { "type": "number", "value": 0.42, "min": 0.1, "max": 0.45, "label": "波の速さ" }
+  },
+  "nodes": {
+    "drop": {
+      "type": "shape.circle",
+      "center": [0.5, 0.5],
+      "radius": { "keys": [[0, 0.085], [0.15, 0.06], [0.25, 0.0], [1, 0.0]] },
+      "softness": 0.03
+    },
+    "pillarA": { "type": "shape.circle", "center": [0.3, 0.38], "radius": 0.05, "softness": 0.006 },
+    "pillarB": { "type": "shape.circle", "center": [0.7, 0.62], "radius": 0.05, "softness": 0.006 },
+    "obstacles": { "type": "composite.blend", "a": "pillarA", "b": "pillarB", "mode": "add" },
+    "waveHeight": {
+      "type": "sim.wave",
+      "in": "drop",
+      "obstacle": "obstacles",
+      "speed": "$speed",
+      "damping": 0.975,
+      "impulse": 1.45,
+      "substeps": 6,
+      "reflect": false,
+      "outputMode": "height",
+      "gain": 1.65
+    },
+    "waveCaustics": {
+      "type": "sim.wave",
+      "in": "drop",
+      "obstacle": "obstacles",
+      "speed": "$speed",
+      "damping": 0.975,
+      "impulse": 1.45,
+      "substeps": 6,
+      "reflect": false,
+      "outputMode": "caustics",
+      "gain": 1.85
+    },
+    "waterTint": {
+      "type": "color.ramp",
+      "in": "waveHeight",
+      "stops": [[0, "#00000000"], [0.22, "#0c3c7ecc"], [0.58, "$waterColor"], [0.94, "$foamColor"]]
+    },
+    "causticTint": {
+      "type": "color.ramp",
+      "in": "waveCaustics",
+      "stops": [[0, "#00000000"], [0.42, "#48ceffaa"], [1, "$foamColor"]]
+    },
+    "merged": { "type": "composite.blend", "a": "waterTint", "b": "causticTint", "mode": "screen" },
+    "maskShape": { "type": "shape.circle", "radius": 0.44, "softness": 0.09 },
+    "masked": { "type": "composite.mask", "in": "merged", "mask": "maskShape" },
+    "emissiveMask": { "type": "composite.mask", "in": "causticTint", "mask": "maskShape" },
+    "fade": { "type": "color.opacity", "in": "masked", "opacity": { "keys": [[0, 0.2], [0.16, 1.0], [0.76, 0.95], [1, 0.0, "inQuad"]] } },
+    "emissiveFade": { "type": "color.opacity", "in": "emissiveMask", "opacity": { "keys": [[0, 0.2], [0.16, 0.9], [0.76, 0.85], [1, 0.0, "inQuad"]] } },
+    "out": { "type": "output.spritesheet", "in": "fade", "emissive": "emissiveFade" }
+  }
+}

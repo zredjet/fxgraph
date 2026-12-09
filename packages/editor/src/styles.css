@@ -5652,3 +5652,560 @@ svg.fx-ref {
   color: var(--primary-text);
   font-weight: 600;
 }
+
+/* ---- Wave 19: シェーダ書き出しモーダル・ノードパレットサイドバー・グループ折りたたみ・タイムラインカーブエディタ ---- */
+
+.fx-shader-modal__targets {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fx-shader-modal__stats {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.fx-shader-modal__stats strong {
+  color: var(--text);
+}
+
+.fx-shader-modal__uniforms {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.fx-shader-uniform {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  font-size: 11px;
+  color: var(--text);
+}
+
+.fx-shader-uniform__swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  flex: none;
+}
+
+.fx-shader-uniform__type {
+  font-size: 10px;
+  color: var(--primary-text);
+  background: var(--primary-soft);
+  padding: 0 4px;
+  border-radius: 3px;
+}
+
+.fx-shader-modal__warnings {
+  margin: 0;
+  padding: 6px 10px 6px 24px;
+  border: 1px solid var(--warning, #d99b26);
+  border-radius: var(--radius-sm);
+  background: var(--warning-soft);
+  font-size: 11px;
+  color: var(--text);
+}
+
+.fx-shader-modal__code {
+  margin: 0;
+  padding: 10px 12px;
+  max-height: 280px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre;
+  tab-size: 2;
+  user-select: text;
+}
+
+.fx-shader-modal__error {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--danger, #e5484d);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--danger, #e5484d) 10%, transparent);
+  font-size: 12px;
+}
+
+.fx-shader-modal__list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+}
+
+.fx-shader-modal__list li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* グラフ画面: 左ノードパレットサイドバー */
+
+.fx-graph-shell {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: row;
+}
+
+.fx-palette-side {
+  flex: none;
+  width: 236px;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--border);
+  background: var(--surface);
+  min-height: 0;
+}
+
+.fx-palette-side__head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 6px 0 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.fx-palette-side__title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.fx-palette-side__count {
+  padding: 0 5px;
+  border-radius: 99px;
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
+.fx-palette-side__search {
+  flex: none;
+  padding: 8px 8px 6px;
+}
+
+.fx-palette-side__search input {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.fx-palette-side__cats {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 0 8px 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.fx-palette-side__cat {
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.fx-palette-side__cat:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.fx-palette-side__cat--active {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  color: var(--primary-text);
+  font-weight: 600;
+}
+
+.fx-palette-side__list {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.fx-palette-side__empty {
+  margin: 0;
+  padding: 16px 8px;
+  text-align: center;
+}
+
+.fx-palette-side__item {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: grab;
+}
+
+.fx-palette-side__item:hover:not(:disabled) {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+
+.fx-palette-side__item:active:not(:disabled) {
+  cursor: grabbing;
+}
+
+.fx-palette-side__item:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.fx-palette-side__item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.fx-palette-side__type {
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.fx-palette-side__tag {
+  padding: 0 4px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--warning, #d99b26) 22%, transparent);
+  color: var(--warning-text, #ffd166);
+  font-size: 9px;
+  font-weight: 600;
+}
+
+.fx-palette-side__desc {
+  font-size: 10px;
+  line-height: 14px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* グラフ画面: グループ折りたたみ＆展開 */
+
+.fx-group-frame__collapse {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 18px;
+  cursor: pointer;
+  opacity: 0.72;
+}
+
+.fx-group-frame__collapse:hover {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.fx-group-collapsed {
+  width: 188px;
+  padding: 8px 10px;
+  border: 2px solid var(--primary);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  color: var(--text);
+}
+
+.fx-group-collapsed__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.fx-group-collapsed__dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.fx-group-collapsed__label {
+  flex: 1 1 0;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fx-group-collapsed__expand {
+  flex: none;
+  height: 20px;
+  padding: 0 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.fx-group-collapsed__expand:hover {
+  border-color: var(--primary);
+  color: var(--primary-text);
+}
+
+.fx-group-collapsed__meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.fx-graph .react-flow__edge.fx-edge--group .react-flow__edge-path {
+  stroke: var(--primary);
+  stroke-dasharray: 5 3;
+  stroke-width: 1.75;
+}
+
+/* タイムライン: 展開式カーブエディタ */
+
+.fx-tl__rows {
+  max-height: 248px;
+}
+
+.fx-tl__track-wrap {
+  border-bottom: 1px solid var(--border);
+}
+
+.fx-tl__track-wrap:last-child {
+  border-bottom: 0;
+}
+
+.fx-tl__track-wrap > .fx-tl__row {
+  border-bottom: 0;
+}
+
+.fx-tl__label-wrap {
+  flex: none;
+  width: 184px;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  border-right: 1px solid var(--border);
+  box-sizing: border-box;
+}
+
+.fx-tl__label-wrap > .fx-tl__label {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+  border-right: 0;
+  padding: 0 8px 0 4px;
+}
+
+.fx-tl__curve-btn {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin-left: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 20px;
+  cursor: pointer;
+}
+
+.fx-tl__curve-btn:hover,
+.fx-tl__curve-btn--open {
+  background: var(--primary-soft);
+  color: var(--primary-text);
+}
+
+.fx-tl__curve-spacer {
+  flex: none;
+  width: 24px;
+}
+
+.fx-tl__curve {
+  display: flex;
+  align-items: stretch;
+  height: 84px;
+  border-top: 1px dashed var(--border);
+  background: var(--bg-subtle);
+}
+
+.fx-tl__curve-ctrl {
+  flex: none;
+  width: 184px;
+  box-sizing: border-box;
+  padding: 6px 8px;
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.fx-tl__curve-range {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.fx-tl__curve-ease {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.fx-tl__curve-ease > select {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 22px;
+  padding: 0 4px;
+  font-size: 10px;
+}
+
+.fx-tl__curve-readout {
+  font-size: 10px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fx-tl__curve-lane {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  margin: 0 12px;
+}
+
+.fx-tl__curve-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.fx-tl__curve-grid {
+  stroke: var(--border);
+  stroke-width: 1;
+  opacity: 0.5;
+}
+
+.fx-tl__curve-grid--mid {
+  stroke-dasharray: 3 3;
+}
+
+.fx-tl__curve-area--tween {
+  fill: color-mix(in srgb, var(--primary) 16%, transparent);
+}
+
+.fx-tl__curve-area--keys {
+  fill: color-mix(in srgb, var(--warning, #d99b26) 16%, transparent);
+}
+
+.fx-tl__curve-path {
+  fill: none;
+  stroke-width: 1.75;
+}
+
+.fx-tl__curve-path--tween {
+  stroke: var(--primary);
+}
+
+.fx-tl__curve-path--keys {
+  stroke: var(--warning, #d99b26);
+}
+
+.fx-tl__curve-pt {
+  position: absolute;
+  z-index: 4;
+  width: 10px;
+  height: 10px;
+  margin-left: -5px;
+  margin-top: -5px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid var(--surface);
+  cursor: move;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+}
+
+.fx-tl__curve-pt--tween {
+  background: var(--primary);
+}
+
+.fx-tl__curve-pt--keys {
+  background: var(--warning, #d99b26);
+}
+
+.fx-tl__curve-pt:hover:not(:disabled),
+.fx-tl__curve-pt--dragging {
+  transform: scale(1.3);
+  box-shadow: 0 0 0 3px var(--primary-soft);
+}
+
+.fx-tl__curve-pt:disabled {
+  cursor: default;
+  opacity: 0.6;
+}

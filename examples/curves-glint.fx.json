@@ -1,0 +1,77 @@
+{
+  "version": 1,
+  "description": "color.curves と filter.glint のサンプル。宝石の星芯から 6 本の色分散クロス閃光が弾け、arcane トーンカーブで深い紫と黄金のハイライトへ整える。",
+  "canvas": { "size": [128, 128], "frames": 12, "fps": 20, "loop": false },
+  "params": {
+    "look": {
+      "type": "enum",
+      "value": "arcane",
+      "options": ["none", "warmFilm", "coolNoir", "cyber", "retroGB", "pico8", "snes", "arcane"],
+      "label": "カラールック"
+    },
+    "gemColor": { "type": "color", "value": "#b85cff", "label": "宝石の色" },
+    "glintStrength": { "type": "number", "value": 1.85, "min": 0, "max": 3.5, "label": "閃光の強さ" }
+  },
+  "nodes": {
+    "star": {
+      "type": "shape.star",
+      "points": 4,
+      "outerRadius": { "keys": [[0, 0.04], [0.25, 0.26, "outBack"], [0.7, 0.21], [1, 0.005, "inCubic"]] },
+      "innerRadius": { "keys": [[0, 0.015], [0.25, 0.085, "outBack"], [0.7, 0.07], [1, 0.002, "inCubic"]] },
+      "softness": 0.012,
+      "rotation": { "from": -12, "to": 32, "ease": "outCubic" }
+    },
+    "gemGrad": { "type": "gradient.radial", "radius": 0.26 },
+    "gemCol": {
+      "type": "color.ramp",
+      "in": "gemGrad",
+      "stops": [[0, "#fff8e8"], [0.28, "#e69aff"], [0.6, "$gemColor"], [1, "#381274"]]
+    },
+    "gemStar": { "type": "composite.mask", "in": "gemCol", "mask": "star" },
+    "starFade": {
+      "type": "color.opacity",
+      "in": "gemStar",
+      "opacity": { "keys": [[0, 0.2], [0.15, 1.0], [0.82, 0.9], [1, 0.0, "inQuad"]] }
+    },
+    "ring": {
+      "type": "shape.ring",
+      "radius": { "from": 0.07, "to": 0.37, "start": 0.1, "end": 0.88, "ease": "outCubic" },
+      "width": { "from": 0.026, "to": 0.005, "start": 0.1, "end": 0.88, "ease": "outQuad" },
+      "softness": 0.01
+    },
+    "ringCol": {
+      "type": "color.ramp",
+      "in": "ring",
+      "stops": [[0, "#00000000"], [0.45, "$gemColor"], [1, "#ffd8ff"]]
+    },
+    "ringFade": {
+      "type": "color.opacity",
+      "in": "ringCol",
+      "opacity": { "keys": [[0, 0], [0.14, 0.85], [0.88, 0]] }
+    },
+    "base": { "type": "composite.blend", "a": "ringFade", "b": "starFade", "mode": "screen" },
+    "glint": {
+      "type": "filter.glint",
+      "in": "base",
+      "threshold": 0.68,
+      "intensity": "$glintStrength",
+      "lengthPx": 34,
+      "spikes": 6,
+      "angle": { "from": 0, "to": 45, "ease": "outQuad" },
+      "falloff": 1.8,
+      "chromatic": 0.6
+    },
+    "graded": {
+      "type": "color.curves",
+      "in": "glint",
+      "look": "$look",
+      "shadow": -0.05,
+      "midtone": 0.05,
+      "highlight": 0.05,
+      "shadowTint": "#584c96",
+      "highlightTint": "#ffe8c0",
+      "contrast": 1.08
+    },
+    "out": { "type": "output.spritesheet", "in": "graded" }
+  }
+}

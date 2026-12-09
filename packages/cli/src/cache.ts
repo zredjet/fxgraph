@@ -35,6 +35,7 @@ export interface CachedFrames {
   front: Uint8Array[];
   back: Uint8Array[] | null;
   normal: Uint8Array[] | null;
+  emissive?: Uint8Array[] | null;
 }
 
 /** グラフと参照画像・オプションから決定的なキャッシュキー（32 文字 hex）を算出する。 */
@@ -75,10 +76,11 @@ export function readRenderCache(cacheDir: string, key: string): CachedFrames | n
       frames: number;
       hasBack: boolean;
       hasNormal: boolean;
+      hasEmissive?: boolean;
     };
     if (header.v !== CACHE_FORMAT_VERSION) return null;
     const frameBytes = header.width * header.height * 4;
-    const layers = 1 + (header.hasBack ? 1 : 0) + (header.hasNormal ? 1 : 0);
+    const layers = 1 + (header.hasBack ? 1 : 0) + (header.hasNormal ? 1 : 0) + (header.hasEmissive ? 1 : 0);
     const expected = 8 + headerLen + frameBytes * header.frames * layers;
     if (raw.length !== expected) return null;
 
@@ -96,7 +98,8 @@ export function readRenderCache(cacheDir: string, key: string): CachedFrames | n
     const front = readLayer();
     const back = header.hasBack ? readLayer() : null;
     const normal = header.hasNormal ? readLayer() : null;
-    return { width: header.width, height: header.height, front, back, normal };
+    const emissive = header.hasEmissive ? readLayer() : null;
+    return { width: header.width, height: header.height, front, back, normal, emissive };
   } catch {
     return null;
   }
@@ -113,6 +116,7 @@ export function writeRenderCache(cacheDir: string, key: string, data: CachedFram
       frames: data.front.length,
       hasBack: data.back !== null,
       hasNormal: data.normal !== null,
+      hasEmissive: data.emissive !== undefined && data.emissive !== null,
     }),
     "utf8",
   );
@@ -123,6 +127,7 @@ export function writeRenderCache(cacheDir: string, key: string, data: CachedFram
   for (const frame of data.front) chunks.push(Buffer.from(frame.buffer, frame.byteOffset, frame.byteLength));
   if (data.back) for (const frame of data.back) chunks.push(Buffer.from(frame.buffer, frame.byteOffset, frame.byteLength));
   if (data.normal) for (const frame of data.normal) chunks.push(Buffer.from(frame.buffer, frame.byteOffset, frame.byteLength));
+  if (data.emissive) for (const frame of data.emissive) chunks.push(Buffer.from(frame.buffer, frame.byteOffset, frame.byteLength));
   const compressed = deflateSync(Buffer.concat(chunks), { level: 6 });
   writeFileSync(join(cacheDir, `${key}.fxcache`), compressed);
 }
@@ -144,6 +149,7 @@ export function frameSliceHash(
   srcW: number,
   srcH: number,
   normalRgba?: Uint8Array | null,
+  emissiveRgba?: Uint8Array | null,
 ): string {
   const h = createHash("sha256");
   h.update(`${srcW}x${srcH}\0`);
@@ -156,6 +162,13 @@ export function frameSliceHash(
     for (let y = 0; y < srcH; y++) {
       const start = ((srcY + y) * srcWidth + srcX) * 4;
       h.update(normalRgba.subarray(start, start + srcW * 4));
+    }
+  }
+  if (emissiveRgba) {
+    h.update("\0E\0");
+    for (let y = 0; y < srcH; y++) {
+      const start = ((srcY + y) * srcWidth + srcX) * 4;
+      h.update(emissiveRgba.subarray(start, start + srcW * 4));
     }
   }
   return h.digest("hex");

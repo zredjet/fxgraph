@@ -1,0 +1,72 @@
+{
+  "version": 1,
+  "description": "color params uniform 化（compile-shader）と 2D ライティング発光マップ（emissive）を同時に実演するステートレス魔法紋章。Godot / GLSL / Unity へそのまま変換可能。",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 24, "loop": true },
+  "params": {
+    "primary": { "type": "color", "value": "#ff5eb8", "label": "主色" },
+    "core": { "type": "color", "value": "#fff0c4", "label": "発光芯色" },
+    "speed": { "type": "number", "value": 1.0, "min": 0.25, "max": 3.0, "label": "回転倍率" }
+  },
+  "nodes": {
+    "rune": {
+      "type": "shape.rune",
+      "radius": 0.38,
+      "rings": 2,
+      "sides": 5,
+      "starStep": 2,
+      "ticks": 20,
+      "spokes": 5,
+      "glyphs": 10,
+      "lineWidth": 0.0115,
+      "softness": 0.004,
+      "rotation": "t * 72.0 * $speed",
+      "innerSpin": -2.0,
+      "seed": 5
+    },
+    "body": {
+      "type": "color.ramp",
+      "in": "rune",
+      "stops": [[0, "#00000000"], [0.32, "darken($primary, 0.35)"], [0.74, "$primary"], [1, "$core"]]
+    },
+    "mosaic": {
+      "type": "distort.mosaic",
+      "in": "body",
+      "cells": 14,
+      "jitter": 0.8,
+      "refract": 0.003,
+      "cellSample": 0.12,
+      "edgeWidth": 0.02,
+      "edgeColor": "#ffffff44",
+      "edgeMode": "highlight",
+      "seed": 3
+    },
+    "glint": {
+      "type": "filter.glint",
+      "in": "mosaic",
+      "threshold": 0.72,
+      "intensity": 1.05,
+      "lengthPx": 18,
+      "spikes": 4,
+      "angle": "t * 90.0",
+      "chromatic": 0.25
+    },
+    "graded": {
+      "type": "color.curves",
+      "in": "glint",
+      "look": "arcane",
+      "contrast": 1.08,
+      "highlight": 0.08
+    },
+    "emissiveCore": {
+      "type": "filter.glint",
+      "in": "body",
+      "threshold": 0.65,
+      "intensity": 1.15,
+      "lengthPx": 16,
+      "spikes": 4,
+      "angle": "t * 90.0",
+      "only": false
+    },
+    "out": { "type": "output.spritesheet", "in": "graded", "emissive": "emissiveCore" }
+  }
+}

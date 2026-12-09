@@ -133,7 +133,7 @@ interface Memory {
   current: Snapshot;
 }
 
-/** `renderLayers` の結果。2 層出力（output.*.back）、同期法線（normal）、同期フロー（flow）があれば併せて返す。 */
+/** `renderLayers` の結果。2 層出力（output.*.back）、同期法線（normal）、同期フロー（flow）、同期発光（emissive）があれば併せて返す。 */
 export interface FrameLayers {
   /** 手前の絵（output.*.in）。RGBA、8 ビット、ストレートアルファ、行 0 が上端。 */
   front: Uint8Array;
@@ -143,6 +143,8 @@ export interface FrameLayers {
   normal: Uint8Array | null;
   /** モーションベクター／フローマップ（output.*.flow）。接続されていなければ null。 */
   flow: Uint8Array | null;
+  /** 発光マップ（output.*.emissive）。2D ライティング用の発光領域。接続されていなければ null。 */
+  emissive: Uint8Array | null;
 }
 
 /** `renderFrameWithThumbnails` の結果。どれも RGBA（8 ビット、ストレートアルファ）で、行 0 が上端。 */
@@ -385,6 +387,9 @@ export class Renderer {
     if (this.graph.flowSource !== null) {
       consumers.set(this.graph.flowSource, (consumers.get(this.graph.flowSource) ?? 0) + 1);
     }
+    if (this.graph.emissiveSource !== null) {
+      consumers.set(this.graph.emissiveSource, (consumers.get(this.graph.emissiveSource) ?? 0) + 1);
+    }
     const stateful = order.filter((id) => this.registry.get(nodes[id]!.type)?.stateful === true && nodes[id]!.disabled !== true);
     // 状態を持つノードと、その上流。order は評価順なので、後ろからたどれば、上流を 1 回で拾える。
     const needed = new Set(stateful);
@@ -584,7 +589,8 @@ export class Renderer {
       const back = this.graph.backSource !== null ? readTarget(this.graph.backSource) : null;
       const normal = this.graph.normalSource !== null ? readTarget(this.graph.normalSource) : null;
       const flow = this.graph.flowSource !== null ? readTarget(this.graph.flowSource) : null;
-      layers = { front, back, normal, flow };
+      const emissive = this.graph.emissiveSource !== null ? readTarget(this.graph.emissiveSource) : null;
+      layers = { front, back, normal, flow, emissive };
     }
 
     for (const target of outputs.values()) this.release(target);

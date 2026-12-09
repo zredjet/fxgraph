@@ -2,6 +2,7 @@ import { runAnalyze } from "./commands/analyze";
 import { runAudit } from "./commands/audit";
 import { runBuild } from "./commands/build";
 import { runClean } from "./commands/clean";
+import { runCompare } from "./commands/compare";
 import { runCompileShader } from "./commands/compileShader";
 import { runCompose } from "./commands/compose";
 import { runDaemon } from "./commands/daemon";
@@ -77,12 +78,14 @@ const USAGE = `使い方:
   fxgraph diff <before> <after> [--structure] [--out <dir>] [--scale <n>] [--bg <color>] [--json]
   fxgraph diff <file> --set <名前>=<値>... [--structure] [--out <dir>] [--scale <n>] [--bg <color>] [--json]
                                           2 つのグラフ（または --set 前後）の視覚差分シートと統計 JSON を出す（--structure で高速な構造差分のみ表示）
+  fxgraph compare <file または フォルダ>... --out <grid.png> [--mode peak|strip] [--all-variants] [--cols <n>] [--scale <n>] [--jobs <n>] [--json]
+                                          複数エフェクトやバリアントのピーク／代表 4 コマを 1 枚の一覧 PNG へ並べて比較する
   fxgraph optimize <file または フォルダ>... [--threshold <%>] [--collapse-holds] [--write] [--json]
                                           trim / dedupe / 連続同一コマの frameDurations 畳み込みで VRAM・容量を最適化する
   fxgraph score <file または フォルダ>... [--min-score <0-100>] [--jobs <n>] [--json]
                                           明暗コントラスト・時間リズム・シルエット明瞭度・余白・連続性を 0〜100 点で定量評価する
-  fxgraph recolor <file> (--theme <属性> | --palette <#hex,...> | --from-image <png|gif>) [--variant <名前>] [--out <file>] [--write] [--json]
-                                          既存グラフの色構造を別属性テーマや抽出パレットへ明度順で安全に転写・バリアント化する
+  fxgraph recolor <file> (--theme <属性> | --themes <属性1,...|all> | --palette <#hex,...> | --from-image <png|gif> | --from-chara <hero.chara.json>) [--variant <名前>] [--out <file>] [--write] [--json]
+                                          既存グラフの色構造を別属性テーマ・抽出パレット・charagraph キャラ色へ安全に転写する
   fxgraph compose <a.fx.json> <b.fx.json>... --out <merged.fx.json> [--mode screen|add|normal|...] [--delay 0,2,4] [--json]
                                           複数の既存グラフを衝突自動回避＋フレーム遅延＋グループ枠付きで 1 ファイルへ統合する
   fxgraph evolve <file> [--count <2-24>] [--mutate <0.05-1>] [--seed <n>] [--out <dir>] [--save-variants <k>] [--jobs <n>] [--json]
@@ -99,8 +102,8 @@ const USAGE = `使い方:
                                           現在の描画結果を基準スナップショットと照合し、差分や予算違反があれば HTML / Markdown レポートを出す（--update で基準更新）
   fxgraph analyze <file.png|file.gif> [--cols <n>] [--rows <n>] [--fps <n>] [--json]
                                           参考 GIF / スプライトシートから尺・パレット・重心軌跡・イベント候補を定量抽出する
-  fxgraph draft <out.fx.json> --from-ref <file.gif|file.png> [--preset <名前>] [--fit] [--fit-count <2-12>] [--cols <n>] [--rows <n>] [--fps <n>] [--size <W>x<H>] [--force] [--json]
-                                          参考 GIF / スプライトシートを解析し、全プリセット照合・参照フィッティング付きで .fx.json たたき台を自動生成する
+  fxgraph draft <out.fx.json> --from-ref <file.gif|file.png> [--preset <名前>] [--embed-image] [--sprite-grid <列>x<行>] [--from-chara <hero.chara.json>] [--fit] [--fit-count <2-12>] [--cols <n>] [--rows <n>] [--fps <n>] [--size <W>x<H>] [--force] [--json]
+                                          参考 GIF / スプライトシート / 静止コンセプト PNG から .fx.json たたき台を自動生成する（--embed-image / --sprite-grid で image.atlas 粒子化可）
   fxgraph compile-shader <file> [--target glsl|godot|unity] [--out <file>] [--json]
                                           ステートレスグラフを Godot 4 .gdshader / GLSL / Unity HLSL へ直接トランスパイルする
   fxgraph daemon start|status|stop [--idle <秒>] [--json]
@@ -141,6 +144,8 @@ async function main(argv: string[]): Promise<number> {
       return runPreview(rest);
     case "diff":
       return runDiff(rest);
+    case "compare":
+      return runCompare(rest);
     case "optimize":
       return runOptimize(rest);
     case "score":

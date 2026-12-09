@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "description": "渦潮メイルストロム。二重螺旋の水流とコースティクスの光の網が渦巻きながらシームレスに回転し続ける。水渦フィールド・吸引トラップ。サンプル集の「回転 × 水」",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 20, "loop": true },
+  "params": {
+    "seaColor": { "type": "color", "value": "#1ea4f0", "label": "海水の色" },
+    "foamColor": { "type": "color", "value": "#e2faff", "label": "白波の色" },
+    "turns": { "type": "number", "value": 2.4, "min": 1, "max": 4, "label": "渦の巻き数" }
+  },
+  "nodes": {
+    "spiral": {
+      "type": "shape.spiral",
+      "arms": 3,
+      "turns": "$turns",
+      "innerRadius": 0.05,
+      "outerRadius": 0.4,
+      "width": 0.04,
+      "taper": 0.85,
+      "softness": 0.02,
+      "rotation": { "from": 0, "to": 120, "ease": "linear" }
+    },
+    "caustics": {
+      "type": "pattern.caustics",
+      "scale": 5,
+      "phase": { "from": 0, "to": 1, "ease": "linear" },
+      "contrast": 2.4,
+      "seed": 8
+    },
+    "disc": { "type": "shape.circle", "radius": 0.41, "softness": 0.1 },
+    "caustMask": { "type": "composite.mask", "in": "caustics", "mask": "disc" },
+    "caustDim": { "type": "color.opacity", "in": "caustMask", "opacity": 0.5 },
+    "water": { "type": "composite.blend", "a": "caustDim", "b": "spiral", "mode": "add" },
+    "swirled": { "type": "distort.swirl", "in": "water", "angle": 42, "radius": 0.42 },
+    "colored": {
+      "type": "color.ramp",
+      "in": "swirled",
+      "stops": [[0, "#00000000"], [0.22, "#0b3a7ecc"], [0.6, "$seaColor"], [0.94, "$foamColor"]]
+    },
+    "graded": { "type": "color.curves", "in": "colored", "look": "coolNoir", "midtone": 0.1, "contrast": 1.08 },
+    "out": { "type": "output.spritesheet", "in": "graded" }
+  }
+}

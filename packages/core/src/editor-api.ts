@@ -129,6 +129,7 @@ export interface EngineExportRequest {
   backFrames?: readonly string[];
   normalFrames?: readonly string[];
   flowFrames?: readonly string[];
+  emissiveFrames?: readonly string[];
   premultiplied?: boolean;
   additive?: boolean;
 }

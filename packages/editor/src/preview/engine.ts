@@ -29,6 +29,8 @@ export interface PreviewInfo {
   anchor: readonly [number, number];
   /** 奥の層（output.*.back）がつながっているか。 */
   hasBack: boolean;
+  /** 同期発光マップ層（output.*.emissive）がつながっているか。 */
+  hasEmissive: boolean;
 }
 
 /** 2 層出力（back + front）を合成して統計用の画素配列を作る。 */
@@ -71,6 +73,7 @@ export class PreviewEngine {
   private images: ReadonlyMap<string, SourceImage> | null = null;
   private frames: (ImageData | undefined)[] = [];
   private backFrames: (ImageData | null | undefined)[] = [];
+  private emissiveFrames: (ImageData | null | undefined)[] = [];
   private combinedPixels: (Uint8Array | undefined)[] = [];
   private statsCache: (FrameStats | undefined)[] = [];
   private warningsCache: RenderWarning[] = [];
@@ -105,7 +108,9 @@ export class PreviewEngine {
 
   /** 今出している絵の、キャンバスの設定。まだ 1 度も描けていなければ null。 */
   get info(): PreviewInfo | null {
-    return this.graph ? { ...this.graph.canvas, hasBack: this.graph.backSource !== null } : null;
+    return this.graph
+      ? { ...this.graph.canvas, hasBack: this.graph.backSource !== null, hasEmissive: this.graph.emissiveSource !== null }
+      : null;
   }
 
   /** 現在ロード済みのソース画像マップ（バリアントマトリクス等の補助描画用）。 */
@@ -136,6 +141,7 @@ export class PreviewEngine {
     this.images = images;
     this.frames = [];
     this.backFrames = [];
+    this.emissiveFrames = [];
     this.combinedPixels = [];
     this.statsCache = [];
     this.warningsCache = [];
@@ -155,7 +161,7 @@ export class PreviewEngine {
     if (cached) return cached;
     try {
       const layers = this.renderer.renderLayers(index);
-      return this.store(index, layers.front, layers.back);
+      return this.store(index, layers.front, layers.back, layers.emissive);
     } catch (error) {
       this.fail(error);
       return null;
@@ -177,6 +183,21 @@ export class PreviewEngine {
     if (!this.renderer || !this.graph || this.graph.backSource === null || index < 0 || index >= this.graph.canvas.frames) return null;
     if (this.backFrames[index] === undefined) this.frame(index);
     return this.backFrames[index] ?? null;
+  }
+
+  /** 1 フレームの同期発光マップ層（output.*.emissive）。未接続なら null。 */
+  emissiveFrame(index: number): ImageData | null {
+    if (!this.renderer || !this.graph || this.graph.emissiveSource === null || index < 0 || index >= this.graph.canvas.frames) return null;
+    if (this.emissiveFrames[index] === undefined) {
+      try {
+        const layers = this.renderer.renderLayers(index);
+        this.store(index, layers.front, layers.back, layers.emissive);
+      } catch (error) {
+        this.fail(error);
+        return null;
+      }
+    }
+    return this.emissiveFrames[index] ?? null;
   }
 
   /** 指定した 1 ノードの出力（ソロプレビュー用）。キャッシュして返す。 */
@@ -237,11 +258,14 @@ export class PreviewEngine {
     }
   }
 
-  private store(index: number, pixels: Uint8Array, backPixels: Uint8Array | null): ImageData {
+  private store(index: number, pixels: Uint8Array, backPixels: Uint8Array | null, emissivePixels?: Uint8Array | null): ImageData {
     const { width, height, frames: totalFrames, loop } = this.graph!.canvas;
     const image = new ImageData(new Uint8ClampedArray(pixels.buffer as ArrayBuffer), width, height);
     this.frames[index] = image;
     this.backFrames[index] = backPixels ? new ImageData(new Uint8ClampedArray(backPixels.buffer as ArrayBuffer), width, height) : null;
+    if (emissivePixels !== undefined) {
+      this.emissiveFrames[index] = emissivePixels ? new ImageData(new Uint8ClampedArray(emissivePixels.buffer as ArrayBuffer), width, height) : null;
+    }
     if (this.statsCache[index] === undefined) {
       const combined = backPixels ? compositeOverRgba(backPixels, pixels) : pixels;
       this.combinedPixels[index] = combined;
@@ -282,6 +306,7 @@ export class PreviewEngine {
     this.images = null;
     this.frames = [];
     this.backFrames = [];
+    this.emissiveFrames = [];
     this.combinedPixels = [];
     this.statsCache = [];
     this.warningsCache = [];

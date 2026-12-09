@@ -2030,7 +2030,7 @@ describe("Wave 9（新 5 ノード / blend 4 種 / hsl 式 / --show-anchor / pac
     const docJson = JSON.parse(docRes.stdout) as { ok: boolean; checks: { name: string; status: string; detail: string }[] };
     expect(docJson.ok).toBe(true);
     const byName = Object.fromEntries(docJson.checks.map((c) => [c.name, c]));
-    expect(byName.registry?.detail).toContain("102");
+    expect(byName.registry?.detail).toContain("109");
     expect(byName.chromium?.status).toBe("ok");
     expect(byName.float_texture?.status).toBe("ok");
   });

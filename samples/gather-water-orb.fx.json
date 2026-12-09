@@ -1,0 +1,73 @@
+{
+  "version": 1,
+  "description": "水玉の凝縮。2D 浅水波（sim.wave）の水面波紋が外縁から中心へ寄り集まり、透明感のある水球コアとコースティクスの閃きを結ぶ。水魔法詠唱・回復溜め。サンプル集の「収束 × 水」",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 22, "loop": false },
+  "params": {
+    "waterColor": { "type": "color", "value": "#26a6ff", "label": "水の色" },
+    "highlightColor": { "type": "color", "value": "#e2fbff", "label": "水面の光" },
+    "speed": { "type": "number", "value": 0.4, "min": 0.1, "max": 0.45, "label": "波の速さ" }
+  },
+  "events": [
+    { "frame": 9, "name": "orb_formed", "comment": "水球が中心で凝縮した瞬間" }
+  ],
+  "nodes": {
+    "ringIn": {
+      "type": "shape.ring",
+      "radius": { "keys": [[0, 0.36], [0.42, 0.14, "inQuad"], [0.6, 0.06], [1, 0.04]] },
+      "width": 0.03,
+      "softness": 0.015
+    },
+    "ringFade": {
+      "type": "color.opacity",
+      "in": "ringIn",
+      "opacity": { "keys": [[0, 0.85], [0.45, 0.95], [0.6, 0]] }
+    },
+    "wave": {
+      "type": "sim.wave",
+      "in": "ringFade",
+      "speed": "$speed",
+      "damping": 0.97,
+      "impulse": 1.3,
+      "substeps": 5,
+      "outputMode": "caustics",
+      "gain": 1.7
+    },
+    "waveTint": {
+      "type": "color.ramp",
+      "in": "wave",
+      "stops": [[0, "#00000000"], [0.3, "#0d4a9ecc"], [0.68, "$waterColor"], [0.96, "$highlightColor"]]
+    },
+    "coreShape": {
+      "type": "shape.circle",
+      "radius": { "keys": [[0, 0.02], [0.58, 0.18, "outBack"], [0.8, 0.16], [1, 0.005, "inCubic"]] },
+      "softness": 0.03
+    },
+    "coreGrad": { "type": "gradient.radial", "radius": 0.2 },
+    "coreCol": {
+      "type": "color.ramp",
+      "in": "coreGrad",
+      "stops": [[0, "$highlightColor"], [0.45, "$waterColor"], [1, "#0c3a80"]]
+    },
+    "coreMasked": { "type": "composite.mask", "in": "coreCol", "mask": "coreShape" },
+    "coreFade": {
+      "type": "color.opacity",
+      "in": "coreMasked",
+      "opacity": { "keys": [[0, 0], [0.28, 0.95], [0.78, 0.95], [1, 0, "inQuad"]] }
+    },
+    "merged": { "type": "composite.blend", "a": "waveTint", "b": "coreFade", "mode": "screen" },
+    "bounds": { "type": "shape.circle", "radius": 0.43, "softness": 0.08 },
+    "clipped": { "type": "composite.mask", "in": "merged", "mask": "bounds" },
+    "glint": {
+      "type": "filter.glint",
+      "in": "clipped",
+      "threshold": 0.78,
+      "intensity": 1.0,
+      "lengthPx": 20,
+      "spikes": 4,
+      "angle": 20,
+      "chromatic": 0.2
+    },
+    "fadeOut": { "type": "color.opacity", "in": "glint", "opacity": { "keys": [[0, 0.2], [0.16, 1], [0.78, 0.95], [1, 0, "inQuad"]] } },
+    "out": { "type": "output.spritesheet", "in": "fadeOut" }
+  }
+}

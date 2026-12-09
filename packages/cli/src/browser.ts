@@ -39,6 +39,7 @@ export interface RenderedLayers {
   back: Uint8Array | null;
   normal: Uint8Array | null;
   flow: Uint8Array | null;
+  emissive: Uint8Array | null;
 }
 
 export interface RenderedAllLayers {
@@ -46,6 +47,7 @@ export interface RenderedAllLayers {
   back: Uint8Array[] | null;
   normal: Uint8Array[] | null;
   flow: Uint8Array[] | null;
+  emissive: Uint8Array[] | null;
 }
 
 export interface RenderWorker {
@@ -92,6 +94,7 @@ class PageWorker implements RenderWorker {
       back: layers.back !== null ? new Uint8Array(Buffer.from(layers.back, "base64")) : null,
       normal: layers.normal !== null ? new Uint8Array(Buffer.from(layers.normal, "base64")) : null,
       flow: layers.flow !== null ? new Uint8Array(Buffer.from(layers.flow, "base64")) : null,
+      emissive: layers.emissive !== null ? new Uint8Array(Buffer.from(layers.emissive, "base64")) : null,
     };
   }
 
@@ -104,6 +107,7 @@ class PageWorker implements RenderWorker {
       back: all.back !== null ? splitFrames(all.back, width, height, frames) : null,
       normal: all.normal !== null ? splitFrames(all.normal, width, height, frames) : null,
       flow: all.flow !== null ? splitFrames(all.flow, width, height, frames) : null,
+      emissive: all.emissive !== null ? splitFrames(all.emissive, width, height, frames) : null,
     };
   }
 
@@ -155,24 +159,26 @@ class DaemonWorker implements RenderWorker {
   }
 
   async renderLayers(frame: number): Promise<RenderedLayers> {
-    const layers = await this.rpc<{ front: string; back: string | null; normal: string | null; flow: string | null }>("/worker/layers", { frame });
+    const layers = await this.rpc<{ front: string; back: string | null; normal: string | null; flow: string | null; emissive: string | null }>("/worker/layers", { frame });
     return {
       front: new Uint8Array(Buffer.from(layers.front, "base64")),
       back: layers.back !== null ? new Uint8Array(Buffer.from(layers.back, "base64")) : null,
       normal: layers.normal !== null ? new Uint8Array(Buffer.from(layers.normal, "base64")) : null,
       flow: layers.flow !== null ? new Uint8Array(Buffer.from(layers.flow, "base64")) : null,
+      emissive: layers.emissive !== null ? new Uint8Array(Buffer.from(layers.emissive, "base64")) : null,
     };
   }
 
   async renderAllLayers(): Promise<RenderedAllLayers> {
     if (!this.meta) throw new CliError("E_RENDER", "", "グラフを開く前に描画しようとしました。", undefined, 2);
     const { width, height, frames } = this.meta;
-    const all = await this.rpc<{ front: string; back: string | null; normal: string | null; flow: string | null }>("/worker/all", {});
+    const all = await this.rpc<{ front: string; back: string | null; normal: string | null; flow: string | null; emissive: string | null }>("/worker/all", {});
     return {
       front: splitFrames(all.front, width, height, frames),
       back: all.back !== null ? splitFrames(all.back, width, height, frames) : null,
       normal: all.normal !== null ? splitFrames(all.normal, width, height, frames) : null,
       flow: all.flow !== null ? splitFrames(all.flow, width, height, frames) : null,
+      emissive: all.emissive !== null ? splitFrames(all.emissive, width, height, frames) : null,
     };
   }
 

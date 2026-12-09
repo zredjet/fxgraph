@@ -466,6 +466,7 @@ export async function startEditorServer(options: EditorServerOptions): Promise<E
       const backFrames = decodeFrames(reqPayload.backFrames);
       const normalFrames = decodeFrames(reqPayload.normalFrames);
       const flowFrames = decodeFrames(reqPayload.flowFrames);
+      const emissiveFrames = decodeFrames(reqPayload.emissiveFrames);
 
       const targetDir = resolve(dir, rawOutDir);
       const resDir = format === "godot" ? (findGodotProject(targetDir)?.resDir ?? "res://") : null;
@@ -515,10 +516,10 @@ export async function startEditorServer(options: EditorServerOptions): Promise<E
         const manifestEntries = [];
         const layersToWrite = backFrames
           ? [
-              { sheet: buildSheet({ params: sheetParams, frames: frontFrames, normalFrames, flowFrames, canvas, events, clips, name: `${baseName}-front`, ...extra }).sheet, layer: "front" as const },
+              { sheet: buildSheet({ params: sheetParams, frames: frontFrames, normalFrames, flowFrames, emissiveFrames, canvas, events, clips, name: `${baseName}-front`, ...extra }).sheet, layer: "front" as const },
               { sheet: buildSheet({ params: sheetParams, frames: backFrames, canvas, events, clips, name: `${baseName}-back`, ...extra }).sheet, layer: "back" as const },
             ]
-          : [{ sheet: buildSheet({ params: sheetParams, frames: frontFrames, normalFrames, flowFrames, canvas, events, clips, name: baseName, ...extra }).sheet, layer: undefined }];
+          : [{ sheet: buildSheet({ params: sheetParams, frames: frontFrames, normalFrames, flowFrames, emissiveFrames, canvas, events, clips, name: baseName, ...extra }).sheet, layer: undefined }];
 
         for (const { sheet, layer } of layersToWrite) {
           const items = exportFiles(format, sheet, { source, resDir });

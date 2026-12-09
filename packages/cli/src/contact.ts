@@ -982,3 +982,115 @@ export function composeDiffSheet(
 
   return { width, height, data, scale };
 }
+
+export interface CompareTile {
+  label: string;
+  sublabel?: string;
+  frame: Uint8Array;
+  width: number;
+  height: number;
+  warned?: boolean;
+}
+
+export interface CompareGridOptions {
+  cellWidth: number;
+  cellHeight: number;
+  columns?: number;
+  scale?: number;
+  theme?: "dark" | "light";
+  background?: readonly [number, number, number];
+}
+
+/**
+ * 複数エフェクト・バリアントの代表（ピーク）フレームを均一グリッドへ並べる比較シート（`fxgraph compare`・Wave 19）。
+ * 1 セル = 1 グラフ／バリアント。見出しに名前、下帯に解像度・スコア等を表示する。
+ */
+export function composeCompareGrid(tiles: readonly CompareTile[], options: CompareGridOptions): Image & { scale: number; columns: number; rows: number } {
+  const count = Math.max(1, tiles.length);
+  const columns = Math.max(1, Math.min(count, options.columns ?? Math.ceil(Math.sqrt(count))));
+  const rows = Math.ceil(count / columns);
+  const { cellWidth: srcW, cellHeight: srcH } = options;
+  const fitW = Math.floor((TARGET_LONG_SIDE - MARGIN * 2 - GAP * (columns - 1)) / (columns * srcW));
+  const scale = options.scale ?? Math.max(1, Math.min(2, fitW));
+  const cellW = srcW * scale;
+  const cellH = srcH * scale;
+  const k = cellW >= 180 ? 2 : 1;
+  const headerH = GLYPH_HEIGHT * k + 8;
+  const footerH = GLYPH_HEIGHT * k + 6;
+  const tileH = headerH + cellH + footerH;
+  const width = MARGIN * 2 + columns * cellW + GAP * (columns - 1);
+  const height = MARGIN * 2 + rows * tileH + GAP * (rows - 1);
+  const isLight = options.theme === "light";
+  const theme = THEMES[isLight ? "light" : "dark"];
+
+  const data = new Uint8Array(width * height * 4);
+  for (let i = 0; i < width * height; i++) {
+    const o = i * 4;
+    data[o] = theme.sheet[0];
+    data[o + 1] = theme.sheet[1];
+    data[o + 2] = theme.sheet[2];
+    data[o + 3] = 255;
+  }
+
+  const fillRect = (x0: number, y0: number, rw: number, rh: number, color: Rgb): void => {
+    for (let y = y0; y < y0 + rh; y++) {
+      if (y < 0 || y >= height) continue;
+      for (let x = x0; x < x0 + rw; x++) {
+        if (x < 0 || x >= width) continue;
+        const o = (y * width + x) * 4;
+        data[o] = color[0];
+        data[o + 1] = color[1];
+        data[o + 2] = color[2];
+        data[o + 3] = 255;
+      }
+    }
+  };
+
+  const headBg: Rgb = isLight ? [210, 214, 222] : [26, 30, 40];
+  const footBg: Rgb = isLight ? [222, 226, 232] : [20, 24, 33];
+  const titleColor: Rgb = isLight ? [24, 28, 36] : [234, 240, 248];
+  const subColor: Rgb = isLight ? [76, 84, 98] : [148, 160, 178];
+  const warnColor: Rgb = isLight ? [190, 74, 16] : [250, 170, 70];
+  const solid = options.background;
+
+  tiles.forEach((tile, idx) => {
+    const col = idx % columns;
+    const row = Math.floor(idx / columns);
+    const x0 = MARGIN + col * (cellW + GAP);
+    const y0 = MARGIN + row * (tileH + GAP);
+
+    fillRect(x0, y0, cellW, headerH, headBg);
+    drawAscii(data, width, height, x0 + 4, y0 + 4, cellW - 8, tile.label, k, tile.warned ? warnColor : titleColor);
+
+    const frameY = y0 + headerH;
+    const fitted = tile.width === srcW && tile.height === srcH ? tile.frame : padFrameCenter(tile.frame, tile.width, tile.height, srcW, srcH);
+    for (let sy = 0; sy < srcH; sy++) {
+      for (let sx = 0; sx < srcW; sx++) {
+        const si = (sy * srcW + sx) * 4;
+        const sr = fitted[si]!;
+        const sg = fitted[si + 1]!;
+        const sb = fitted[si + 2]!;
+        const sa = fitted[si + 3]! / 255;
+        for (let dy = 0; dy < scale; dy++) {
+          const py = frameY + sy * scale + dy;
+          for (let dx = 0; dx < scale; dx++) {
+            const px = x0 + sx * scale + dx;
+            const bg = solid ?? theme.checker[(Math.floor((px - x0) / 8) + Math.floor((py - frameY) / 8)) % 2]!;
+            const di = (py * width + px) * 4;
+            data[di] = Math.round(sr * sa + bg[0] * (1 - sa));
+            data[di + 1] = Math.round(sg * sa + bg[1] * (1 - sa));
+            data[di + 2] = Math.round(sb * sa + bg[2] * (1 - sa));
+            data[di + 3] = 255;
+          }
+        }
+      }
+    }
+
+    fillRect(x0, frameY + cellH, cellW, footerH, footBg);
+    if (tile.sublabel) {
+      drawAscii(data, width, height, x0 + 4, frameY + cellH + 3, cellW - 8, tile.sublabel, k, tile.warned ? warnColor : subColor);
+    }
+  });
+
+  return { width, height, data, scale, columns, rows };
+}

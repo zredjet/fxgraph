@@ -472,6 +472,7 @@ class Compiler {
     let backSource: string | null = null;
     let normalSource: string | null = null;
     let flowSource: string | null = null;
+    let emissiveSource: string | null = null;
     if (outputs.length === 0) {
       this.error("E_OUTPUT", "nodes", "出力ノードがありません。", '"out": { "type": "output.spritesheet", "in": "<最後のノードの ID>" } を足す。');
     } else {
@@ -523,18 +524,33 @@ class Compiler {
         this.error("E_OUTPUT", `nodes.${otherFlow.id}.flow`, `出力ノードの flow がそろっていません（${list}）。flow を持つ出力ノードは、同じノードを flow にします。`);
         consistent = false;
       }
+      const emissiveOutputs = outputs.filter((output) => Object.hasOwn(this.registry.get(output.type)?.inputs ?? {}, "emissive"));
+      const emissives = emissiveOutputs.map((output) => ({ id: output.id, emissive: output.inputs.emissive ?? null }));
+      const firstEmissive = emissives[0];
+      const otherEmissive = emissives.find(({ emissive }) => emissive !== firstEmissive?.emissive);
+      if (otherEmissive) {
+        const list = emissives.map(({ id, emissive }) => `"${id}" は ${emissive ? `"${emissive}"` : "なし"}`).join("、");
+        this.error(
+          "E_OUTPUT",
+          `nodes.${otherEmissive.id}.emissive`,
+          `出力ノードの emissive がそろっていません（${list}）。emissive を持つ出力ノードは、同じノードを emissive にします。`,
+        );
+        consistent = false;
+      }
       if (consistent && first) {
         source = first.input;
         backSource = firstBack?.back ?? null;
         normalSource = firstNormal?.normal ?? null;
         flowSource = firstFlow?.flow ?? null;
+        emissiveSource = firstEmissive?.emissive ?? null;
       }
     }
-    /** 出力ノードの in、back、normal、flow。途中のノードを描くとき（target）も、ここは変えない。 */
+    /** 出力ノードの in、back、normal、flow、emissive。途中のノードを描くとき（target）も、ここは変えない。 */
     const outputSource = source;
     const outputBackSource = backSource;
     const outputNormalSource = normalSource;
     const outputFlowSource = flowSource;
+    const outputEmissiveSource = emissiveSource;
     const { target } = this.options;
     if (target !== undefined) {
       // 部品を使っているノードの ID（または "ID.出力名"）なら、その部品の出力にするノード。
@@ -549,6 +565,7 @@ class Compiler {
       backSource = null;
       normalSource = null;
       flowSource = null;
+      emissiveSource = null;
     }
 
     const hasCycle = this.cycles(compiled, (id) => byId.get(id)?.path ?? `nodes.${id}`);
@@ -571,13 +588,18 @@ class Compiler {
     let order: string[] = [];
     let pacers: string[] = [];
     if (source !== null && !hasCycle) {
-      const roots = [backSource, normalSource, flowSource, source].filter((id): id is string => id !== null);
+      const roots = [backSource, normalSource, flowSource, emissiveSource, source].filter((id): id is string => id !== null);
       const reached = orderFrom(roots);
       order = reached.order;
       const { visited } = reached;
-      // 出力につながる、状態を持つノード。途中のノードを描くときも、出力（in・back・normal・flow）からたどって決める。
-      const outputRoots = [outputBackSource, outputNormalSource, outputFlowSource, outputSource].filter((id): id is string => id !== null);
-      const sameRoots = outputSource === source && outputBackSource === backSource && outputNormalSource === normalSource && outputFlowSource === flowSource;
+      // 出力につながる、状態を持つノード。途中のノードを描くときも、出力（in・back・normal・flow・emissive）からたどって決める。
+      const outputRoots = [outputBackSource, outputNormalSource, outputFlowSource, outputEmissiveSource, outputSource].filter((id): id is string => id !== null);
+      const sameRoots =
+        outputSource === source &&
+        outputBackSource === backSource &&
+        outputNormalSource === normalSource &&
+        outputFlowSource === flowSource &&
+        outputEmissiveSource === emissiveSource;
       const toOutput = outputRoots.length === 0 ? [] : sameRoots ? order : orderFrom(outputRoots).order;
       pacers = toOutput.filter((id) => this.registry.get(compiled[id]!.type)?.stateful === true);
       // エラーがあるときは調べない。接続先の打ち間違いなどで、つながるはずのノードまで警告になる。
@@ -624,7 +646,7 @@ class Compiler {
     }
 
     if (!canvas || source === null || this.hasErrors()) return null;
-    return { canvas, nodes: compiled, order, outputs, source, backSource, normalSource, flowSource, pacers, instances, events, clips, variants, groups };
+    return { canvas, nodes: compiled, order, outputs, source, backSource, normalSource, flowSource, emissiveSource, pacers, instances, events, clips, variants, groups };
   }
 
   // ---- 部品（SPEC 2.6） ----
