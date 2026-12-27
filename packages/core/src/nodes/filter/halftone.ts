@@ -26,23 +26,23 @@ export default defineNode({
   },
   example: { sizePx: 6, angle: 30, shape: "dot", mode: "mono", softness: 0.12, contrast: 1.15 },
   fragment: /* glsl */ `
-float ht_shapeMetric(vec2 cellPos) {
+float ht_shapeMetric(vec2 cellPos, int shape) {
   vec2 d = cellPos - 0.5;
-  if (u_shape == SHAPE_LINE) return abs(d.y) * 2.0;
-  if (u_shape == SHAPE_DIAMOND) return (abs(d.x) + abs(d.y)) * 1.41421356;
+  if (shape == 1) return abs(d.y) * 2.0;
+  if (shape == 2) return (abs(d.x) + abs(d.y)) * 1.41421356;
   return length(d) * 1.41421356;
 }
 
-float ht_screen(vec2 px, float deg, float level) {
+float ht_screen(vec2 px, float deg, float level, int shape, float sizePx, float contrast, float softness) {
   float rad = radians(deg);
   float c = cos(rad);
   float s = sin(rad);
   mat2 rot = mat2(c, -s, s, c);
   vec2 rpx = rot * px;
-  vec2 cellPos = fract(rpx / u_sizePx);
-  float metric = ht_shapeMetric(cellPos);
-  float radius = sqrt(clamp(pow(clamp(level, 0.0, 1.0), 1.0 / max(u_contrast, 0.01)), 0.0, 1.0));
-  float aa = max(1.0 / u_sizePx, u_softness * 0.5);
+  vec2 cellPos = fract(rpx / sizePx);
+  float metric = ht_shapeMetric(cellPos, shape);
+  float radius = sqrt(clamp(pow(clamp(level, 0.0, 1.0), 1.0 / max(contrast, 0.01)), 0.0, 1.0));
+  float aa = max(1.0 / sizePx, softness * 0.5);
   return 1.0 - smoothstep(radius - aa, radius + aa, metric);
 }
 
@@ -55,15 +55,15 @@ vec4 node(vec2 uv) {
 
   if (u_mode == MODE_MONO) {
     float luma = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
-    float dotMask = ht_screen(px, u_angle, luma * alpha);
+    float dotMask = ht_screen(px, u_angle, luma * alpha, u_shape, u_sizePx, u_contrast, u_softness);
     float outA = clamp(alpha * dotMask, 0.0, 1.0);
     return vec4(rgb * outA, outA);
   }
 
   if (u_mode == MODE_COLOR) {
-    float r = ht_screen(px, u_angle, rgb.r * alpha);
-    float g = ht_screen(px, u_angle + 15.0, rgb.g * alpha);
-    float b = ht_screen(px, u_angle + 30.0, rgb.b * alpha);
+    float r = ht_screen(px, u_angle, rgb.r * alpha, u_shape, u_sizePx, u_contrast, u_softness);
+    float g = ht_screen(px, u_angle + 15.0, rgb.g * alpha, u_shape, u_sizePx, u_contrast, u_softness);
+    float b = ht_screen(px, u_angle + 30.0, rgb.b * alpha, u_shape, u_sizePx, u_contrast, u_softness);
     vec3 outRgb = vec3(r, g, b);
     float outA = clamp(max(max(r, g), b) * alpha, 0.0, 1.0);
     return vec4(outRgb * outA, outA);
@@ -75,10 +75,10 @@ vec4 node(vec2 uv) {
   float cVal = (1.0 - rgb.r - k) / invK;
   float mVal = (1.0 - rgb.g - k) / invK;
   float yVal = (1.0 - rgb.b - k) / invK;
-  float cDot = ht_screen(px, u_angle + 15.0, cVal);
-  float mDot = ht_screen(px, u_angle + 75.0, mVal);
-  float yDot = ht_screen(px, u_angle, yVal);
-  float kDot = ht_screen(px, u_angle + 45.0, k);
+  float cDot = ht_screen(px, u_angle + 15.0, cVal, u_shape, u_sizePx, u_contrast, u_softness);
+  float mDot = ht_screen(px, u_angle + 75.0, mVal, u_shape, u_sizePx, u_contrast, u_softness);
+  float yDot = ht_screen(px, u_angle, yVal, u_shape, u_sizePx, u_contrast, u_softness);
+  float kDot = ht_screen(px, u_angle + 45.0, k, u_shape, u_sizePx, u_contrast, u_softness);
   vec3 paper = (1.0 - vec3(cDot, mDot, yDot)) * (1.0 - kDot);
   return vec4(paper * alpha, alpha);
 }

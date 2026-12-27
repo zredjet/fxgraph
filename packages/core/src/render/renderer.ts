@@ -6,7 +6,7 @@
 
 import type { Registry } from "../graph/compile";
 import { PREROLL_LAPS, frameMoments, frameSlices, type Moment } from "../graph/pace";
-import { gradientLut, resolveParams } from "../graph/resolve";
+import { canvasPxScale, gradientLut, resolveParams, scalePxParams } from "../graph/resolve";
 import type { CompiledGraph, FileRef, Gradient, ResolvedValue, Vec2 } from "../graph/types";
 import type { ColliderData, Filter, ForceFieldData, NodeDef, PassInput, RenderContext, StepContext, Tex, UniformValue, Wrap } from "../nodes/define";
 import { VERTEX_SHADER, fragmentSource, uniformDeclarations } from "../nodes/glsl";
@@ -561,7 +561,9 @@ export class Renderer {
           this.draw(this.program(fragmentSource(CLEAR_SHADER), `バイパス "${id}"`), output, builtins, {});
         }
       } else {
-        output = this.runNode(def, id, resolveParams(node, time), inputs, builtins, { frame, t, dt, continuing, last });
+        const pxScale = canvasPxScale(canvas);
+        const resolved = scalePxParams(def, resolveParams(node, time), pxScale);
+        output = this.runNode(def, id, resolved, inputs, builtins, { frame, t, dt, continuing, last });
       }
       if (profiling) {
         this.gl.finish();
@@ -830,6 +832,14 @@ export class Renderer {
         this.draw(this.program(fragmentSource(fragment), label), target, { ...builtins, ...uniforms }, textures);
         return target as unknown as Tex;
       };
+      const release = (tex: Tex): void => {
+        const target = tex as unknown as Target;
+        const idx = created.indexOf(target);
+        if (idx >= 0) {
+          created.splice(idx, 1);
+          this.pool.push(target);
+        }
+      };
       const images: Record<string, { texture: WebGLTexture }> = {};
       for (const [name, paramDef] of Object.entries(def.params)) {
         if (paramDef.kind === "file") images[name] = { texture: this.image(params[name] as FileRef, label) };
@@ -876,6 +886,7 @@ export class Renderer {
           nextState = next;
         },
         pass,
+        release,
         data,
         gradient,
       } as unknown as RenderContext;

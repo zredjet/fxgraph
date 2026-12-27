@@ -23,7 +23,7 @@ export {
   type FrameTime,
 } from "./graph/expr";
 export { parseJson, type JsonParseResult } from "./graph/json";
-export { evalExpr, frameTime, gradientLut, resolveParams, timeAt } from "./graph/resolve";
+export { canvasPxScale, evalExpr, frameTime, gradientLut, resolveParams, scalePxParams, timeAt } from "./graph/resolve";
 export { MAX_SLICES, PREROLL_LAPS, frameMoments, frameSlices, frameStep, type Moment } from "./graph/pace";
 export { traceGuides, type GuideTrace } from "./graph/trace";
 export {
@@ -47,10 +47,13 @@ export {
   type TrimmedSheetLayout,
 } from "./graph/sheet";
 export {
+  SCORE_PROFILES,
   evaluateVisualScore,
   gradeOfScore,
   type QualityBreakdown,
   type QualityGrade,
+  type ScoreProfile,
+  type VisualScoreOptions,
   type VisualScoreResult,
 } from "./graph/score";
 export { extractAllHitboxes, extractFrameHitbox, type FrameHitbox } from "./graph/hitbox";
@@ -64,7 +67,7 @@ export {
   type ShaderTarget,
   type ShaderUniformMeta,
 } from "./graph/shaderExport";
-export { lintGraphText, type LintIssue, type LintReport, type LintSeverity } from "./graph/lint";
+export { lintGraphText, suggestPartClusters, type LintIssue, type LintReport, type LintSeverity, type PartClusterSuggestion } from "./graph/lint";
 export {
   formatFrameRanges,
   frameDifference,

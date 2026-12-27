@@ -13,6 +13,7 @@ import {
   exportGraphShader,
   parseJson,
   registry,
+  suggest,
   validateText,
   type CompiledGraph,
   type JsonObject,
@@ -33,6 +34,7 @@ import { ImageStore } from "../images";
 import type { Override } from "../overrides";
 import { frameStats, loopSeam, renderWarnings } from "../stats";
 import type { VariantSpec } from "../variants";
+import { WEBP_MODES, estimateTrimSavingsPercent, formatByteReductionGuide, prepareWebpEncode, resolveWebpMode, type WebpMode } from "../webp";
 import { parsePackFormat, parsePackerOption, writePackedAtlases, type RawPackEntry } from "./pack";
 import { applyOverrides, buildSheet, expandPaths, extractGraphVariants, graphName, type BuiltSheetResult } from "./render";
 
@@ -49,6 +51,8 @@ interface BuildTargetConfig {
   trim: boolean;
   dedupe: boolean;
   webp: boolean;
+  webpQuality?: number;
+  webpMode?: WebpMode;
   maxSize: number;
   padding: number;
   margin: number;
@@ -194,6 +198,32 @@ function parseConfigFile(configPath: string): BuildConfig {
         ? raw.hitboxThreshold
         : 0.2;
 
+    let webpQuality: number | undefined;
+    if (raw.webpQuality !== undefined) {
+      if (typeof raw.webpQuality !== "number" || !Number.isInteger(raw.webpQuality) || raw.webpQuality < 1 || raw.webpQuality > 100) {
+        throw new CliError(
+          "E_ARGS",
+          `${tPath}.webpQuality`,
+          `${tPath}.webpQuality は 1〜100 の整数です（実際は ${JSON.stringify(raw.webpQuality)}）。`,
+          `"webpQuality": 80 のように指定する。`,
+        );
+      }
+      webpQuality = raw.webpQuality;
+    }
+    let webpMode: WebpMode | undefined;
+    if (raw.webpMode !== undefined) {
+      if (typeof raw.webpMode !== "string" || !(WEBP_MODES as readonly string[]).includes(raw.webpMode)) {
+        const near = typeof raw.webpMode === "string" ? suggest(raw.webpMode, WEBP_MODES) : null;
+        throw new CliError(
+          "E_ARGS",
+          `${tPath}.webpMode`,
+          `${tPath}.webpMode に ${JSON.stringify(raw.webpMode)} は使えません。使えるのは ${WEBP_MODES.join("、")} です。`,
+          near ? `"webpMode": "${near}" と書く。` : `"webpMode": "lossy" / "near-lossless" / "lossless" のいずれかを書く。`,
+        );
+      }
+      webpMode = raw.webpMode as WebpMode;
+    }
+
     targets.push({
       name,
       kind,
@@ -205,6 +235,8 @@ function parseConfigFile(configPath: string): BuildConfig {
       trim: raw.trim === true,
       dedupe: raw.dedupe === true,
       webp: raw.webp === true,
+      ...(webpQuality !== undefined ? { webpQuality } : {}),
+      ...(webpMode !== undefined ? { webpMode } : {}),
       maxSize,
       padding,
       margin,
@@ -519,6 +551,8 @@ async function runBuildOnce(
             trim: target.trim,
             dedupe: target.dedupe,
             webp: target.webp,
+            ...(target.webpQuality !== undefined ? { webpQuality: target.webpQuality } : {}),
+            ...(target.webpMode !== undefined ? { webpMode: target.webpMode } : {}),
             maxSize: target.maxSize,
             padding: target.padding,
             margin: target.margin,
@@ -533,7 +567,7 @@ async function runBuildOnce(
             codegen: multiScale ? null : target.codegen,
             ...(multiScale ? {} : target.codegenOut ? { codegenOut: target.codegenOut } : {}),
             ...(multiScale ? {} : { runtime: target.runtime }),
-            encodeWebp: async (rgba, w, h) => (await ensureSession()).encodeWebp(rgba, w, h),
+            encodeWebp: async (rgba, w, h, q) => (await ensureSession()).encodeWebp(rgba, w, h, q),
           });
           totalPages += packed.pages.length;
           for (const entry of packed.manifestEntries) {
@@ -605,10 +639,13 @@ async function runBuildOnce(
             };
             const source = basename(job.file);
             const wantWebp = target.webp || effectiveParams.webp === true;
+            const sheetWebpQuality = target.webpQuality ?? (typeof effectiveParams.webpQuality === "number" ? effectiveParams.webpQuality : 95);
+            const sheetWebpMode = target.webpMode ?? resolveWebpMode(effectiveParams.webpMode, "lossy");
             const attachWebp = async (built: BuiltSheetResult): Promise<ExportSheet> => {
               if (!wantWebp) return built.sheet;
               const sess = await ensureSession();
-              return { ...built.sheet, webp: await sess.encodeWebp(built.rgba, built.sheet.width, built.sheet.height) };
+              const prepared = prepareWebpEncode(built.rgba, sheetWebpQuality, sheetWebpMode);
+              return { ...built.sheet, webp: await sess.encodeWebp(prepared.rgba, built.sheet.width, built.sheet.height, prepared.quality) };
             };
             const sheetExtra = {
               ...(target.quantize !== undefined ? { quantize: target.quantize } : {}),
@@ -679,6 +716,18 @@ async function runBuildOnce(
                 frames: sheet.rects.length,
                 avgCoverage,
               });
+              if (sheet.webp) {
+                const guide = formatByteReductionGuide({
+                  label: `${target.name}/${sheet.name}.sheet.webp`,
+                  bytes: sheet.webp.byteLength,
+                  trimmed: sheet.trimmed === true,
+                  trimSavingsPercent: sheet.trimmed === true ? 0 : estimateTrimSavingsPercent(frames.front, job.graph.canvas.width, job.graph.canvas.height, sheet.additive),
+                  deduped: target.dedupe,
+                  webpQuality: sheetWebpQuality,
+                  webpMode: sheetWebpMode,
+                });
+                if (guide) console.log(`  ${guide}`);
+              }
             }
           }
         }

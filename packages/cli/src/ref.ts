@@ -9,7 +9,7 @@ import { decodePng } from "./png";
 
 export type RefSpec =
   | { kind: "silhouette" }
-  | { kind: "frames"; path: string; frames: Image[] };
+  | { kind: "frames"; path: string; frames: Image[]; delaysMs?: number[] };
 
 /** スプライトシート PNG を cols × rows のコマ配列へ切り出す。 */
 export function sliceSpriteSheet(image: Image, cols: number, rows: number): Image[] {
@@ -48,7 +48,12 @@ export function parseRefGrid(text: string | undefined): [number, number] | null 
 
 /** `--ref <silhouette|PNG|GIF>` を読み込む。GIF は全コマ展開、PNG は grid 指定または横並び正方形コマを自動分割する。 */
 export function loadRefSpec(text: string | undefined, grid: readonly [number, number] | null = null): RefSpec | null {
-  if (text === undefined) return null;
+  if (text === undefined) {
+    if (grid !== null) {
+      throw new CliError("E_ARGS", "--ref-grid", "--ref-grid は --ref と一緒に使います。", "`--ref <PNG> --ref-grid 4x1` のように指定する。");
+    }
+    return null;
+  }
   if (text === "silhouette") return { kind: "silhouette" };
   let bytes: Uint8Array;
   try {
@@ -69,6 +74,7 @@ export function loadRefSpec(text: string | undefined, grid: readonly [number, nu
         kind: "frames",
         path: text,
         frames: gif.frames.map((data) => ({ width: gif.width, height: gif.height, data })),
+        ...(gif.delaysMs.length > 0 ? { delaysMs: gif.delaysMs } : {}),
       };
     } catch (error) {
       throw new CliError(

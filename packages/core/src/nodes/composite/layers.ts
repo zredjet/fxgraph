@@ -17,7 +17,8 @@ export default defineNode({
     mode: p.enum({
       default: "normal",
       options: ["normal", "add", "screen", "max"],
-      doc: "重ね方。normal は上書き。add は加算（光を足す。重なった所が白く飛びやすい）。screen は明るく重ねる（加算より白く飛びにくい）。max は明るいほうを採る（色もアルファも、大きいほう。白い図形どうしなら、重なっても濃くならない）",
+      aliases: { lighten: "max" },
+      doc: "重ね方。normal は上書き。add は加算（光を足す。重なった所が白く飛びやすい）。screen は明るく重ねる（加算より白く飛びにくい）。max は明るいほうを採る（色もアルファも、大きいほう。白い図形どうしなら、重なっても濃くならない。lighten は max の別名として指定可）",
     }),
   },
   example: { in2: "<2 枚目のノード ID>", in3: "<3 枚目のノード ID>", mode: "add" },

@@ -9,11 +9,12 @@
 - 動かせる: ○ のパラメータには、定数の代わりに { "from": a, "to": b, "ease": "outCubic" } や { "keys": [[0, a], [0.5, b], [1, c]] }、
 - t（0〜1 の時間）、frame（フレーム番号）、同じノードの別のパラメータ名を使った式（"0.8 + 0.2 * sin(t * TAU)"、"radius * 0.5"、色なら "alpha($color, 1 - t)"）を書ける。
 - 数値を書く場所（from、to、start、end、keys の時刻と値、vec2 の要素を含む）には、"$名前" と式（"$size * 0.5"）を書ける。
-- 式で使える関数: min、max、clamp、mix、remap、abs、sign、floor、ceil、round、fract、mod、pingpong、sqrt、pow、sin、cos、atan2、step、smoothstep、hash。定数: PI、TAU。
+- 式で使える関数: min、max、clamp、mix、remap、abs、sign、floor、ceil、round、fract、mod、pingpong、sqrt、pow、sin、cos、atan2、step、smoothstep、hash。定数: PI、TAU、shortSide、canvasWidth、canvasHeight。
 - 色を書く場所（color のパラメータ、from、to、keys の値、gradient の色の 1 つずつ）には、色の値、"$名前"、色の式（"darken($color, 0.4)"）を書ける。
 - 色の式の関数: mix(色, 色, 割合)、darken(色, 量)、lighten(色, 量)、alpha(色, 倍率)、hue(色, 度)、saturate(色, 倍率)、rgb(赤, 緑, 青)、hsl(度, 彩度, 明度)。数値の引数には、数値の式を書ける。
 - mix、darken、lighten、alpha の割合、量、倍率は 0〜1（外は丸める）。hue の度は、色相を回す角度（負も書ける）。saturate の倍率は、彩度に掛ける値（0 で灰色、1 でそのまま、1 より大きくてもよい）。rgb の各成分と hsl の彩度・明度は 0〜1、hsl の度は色相角。
-- int、bool の場所には "$名前" だけを書ける。
+- int の場所には "$名前" や定数整数式（"$seed + 13"、"floor($scale * 2)" など）を書ける。bool の場所には "$名前" だけを書ける。
+- px 単位の描画パラメータは、canvas.refSize を指定すると短辺比（min(size) / min(refSize)）で自動スケールされる。
 - 値の書き方の全体は `docs/SPEC.md` の 3 章。
 
 ## 一覧
@@ -944,15 +945,15 @@ Nano Banana 3 等で生成した複数モチーフ入り透過スプライトシ
 
 | 名前 | 型 | 既定 | 範囲 | 動かせる | 説明 |
 |---|---|---|---|---|---|
-| `path` | file | 必須 |  | × | 透過スプライトシート画像の相対パス（"assets/petals-sheet.png" 等）。PNG / APNG / GIF / WebP に対応 |
+| `path` | file | 必須 |  | × | 画像のパス。透過スプライトシート画像の相対パス（"assets/petals-sheet.png" 等）。PNG / APNG / GIF / WebP に対応 |
 | `columns` | int | `4` | 厳密 1〜64 | × | シートの横タイル数（列数）。particle.simulate の cellCols と同じ値にする |
 | `rows` | int | `2` | 厳密 1〜64 | × | シートの縦タイル数（行数）。particle.simulate の cellRows と同じ値にする |
-| `mode` | enum | `"sheet"` | "sheet" \| "tile" | × | sheet は全タイルをキャンバス全体の等分割グリッドへ再配置し particle.simulate / particle.emit の入力へ直結できる。tile は tile 番号の 1 枚だけを縦横比を保って中央へ取り出す |
-| `tile` | number | `0` | -1〜64 | ○ | mode=tile のときに表示するタイル番号（0 始まり）。負の値にするとフレーム番号で自動送りされる |
-| `pad` | number | `0.04` | 0〜0.25 | ○ | 各セル内側に確保する透明余白の割合。粒子を回転・縮小したときの隣セル色滲みを防ぐ |
-| `alphaCutoff` | number | `0.03` | 0〜0.5 | ○ | このアルファ未満の微弱な背景ゴミを 0 へ切り落とす |
-| `defringe` | number | `0.5` | 0〜1 | ○ | AI 生成 PNG の半透明縁に残る白・黒マット色を周囲の不透明色へ寄せて除去する強さ（0 で無効） |
-| `emissiveThreshold` | number | `0` | 0〜1 | ○ | 0 より大きくすると、この輝度を超える明るい画素だけを発光（emissive）マップとして抽出する |
+| `mode` | enum | `"sheet"` | "sheet" \| "tile" | × | 読み込み形式。sheet は全タイルをキャンバス全体の等分割グリッドへ再配置し particle.simulate / particle.emit の入力へ直結できる。tile は tile 番号の 1 枚だけを縦横比を保って中央へ取り出す |
+| `tile` | number | `0` | -1〜64 | ○ | タイル番号。mode=tile のときに表示する番号（0 始まり）。負の値にするとフレーム番号で自動送りされる |
+| `pad` | number | `0.04` | 0〜0.25 | ○ | セル内余白。各セル内側に確保する透明余白の割合。粒子を回転・縮小したときの隣セル色滲みを防ぐ |
+| `alphaCutoff` | number | `0.03` | 0〜0.5 | ○ | 背景ゴミ除去。このアルファ未満の微弱な背景ゴミを 0 へ切り落とす |
+| `defringe` | number | `0.5` | 0〜1 | ○ | 縁マット除去。AI 生成 PNG の半透明縁に残る白・黒マット色を周囲の不透明色へ寄せて除去する強さ（0 で無効） |
+| `emissiveThreshold` | number | `0` | 0〜1 | ○ | 発光抽出のしきい値。0 より大きくすると、この輝度を超える明るい画素だけを発光（emissive）マップとして抽出する |
 | `filter` | enum | `"linear"` | "linear" \| "nearest" | × | 拡大縮小時の補間。ドット絵タイルには nearest、手描き・水彩タイルには linear を選ぶ |
 
 使用例:
@@ -2115,7 +2116,7 @@ Voronoi 結晶セル単位で屈折・ステンドグラス化・ファセット
 
 | 名前 | 型 | 既定 | 範囲 | 動かせる | 説明 |
 |---|---|---|---|---|---|
-| `offsetPx` | vec2 | `[4, 4]` |  | ○ | 影のずれ（px。右と下が正） |
+| `offsetPx` | vec2（px） | `[4, 4]` |  | ○ | 影のずれ（px。右と下が正） |
 | `radiusPx` | number（px） | `3` | 厳密 0〜32、0〜16 | ○ | 影のぼかし（px。0 でくっきりした影） |
 | `color` | color | `"#000000"` |  | ○ | 影の色 |
 | `opacity` | number | `0.65` | 厳密 0〜1 | ○ | 影の濃さ |
@@ -2859,7 +2860,7 @@ Bayer 行列による組織的ディザリングで色を減らす。filter.pixe
 | `matrix` | enum | `"4x4"` | "2x2" \| "4x4" \| "8x8" | × | ディザの模様。2x2 は粗い網点、4x4 は標準のドット絵、8x8 はなめらかな階調 |
 | `levels` | int | `4` | 厳密 2〜16 | × | 色ごとの階調数。小さいほどレトロなドット絵の質感になる |
 | `spread` | number | `1` | 厳密 0〜2 | ○ | ディザの強さ。0 で単純な減色、1 で標準の組織的ディザリング |
-| `pixelSize` | int | `1` | 厳密 1〜16 | × | ディザの粒度（px。filter.pixelate と同じサイズにするとドットが揃う） |
+| `pixelSize` | int（px） | `1` | 厳密 1〜16 | × | ディザの粒度（px。filter.pixelate と同じサイズにするとドットが揃う） |
 | `alphaDither` | bool | `false` |  | × | アルファもディザで抜く（半透明のにじみをドット絵の網点抜きにする） |
 
 使用例:
@@ -2938,7 +2939,7 @@ Bayer 行列による組織的ディザリングで色を減らす。filter.pixe
 
 | 名前 | 型 | 既定 | 範囲 | 動かせる | 説明 |
 |---|---|---|---|---|---|
-| `mode` | enum | `"normal"` | "normal" \| "add" \| "multiply" \| "screen" \| "subtract" \| "overlay" \| "darken" \| "lighten" | × | 重ね方。normal は上書き。add は加算。screen は明るく重ねる。multiply は乗算。subtract は減算（暗く削る）。overlay はコントラスト強調。darken / lighten は暗い側・明るい側を残す |
+| `mode` | enum | `"normal"` | "normal" \| "add" \| "multiply" \| "screen" \| "subtract" \| "overlay" \| "darken" \| "lighten"（別名: "max"→"lighten"） | × | 重ね方。normal は上書き。add は加算。screen は明るく重ねる。multiply は乗算。subtract は減算（暗く削る）。overlay はコントラスト強調。darken / lighten は暗い側・明るい側を残す（max は lighten の別名として指定可） |
 | `opacity` | number | `1` | 厳密 0〜1 | ○ | b の不透明度。multiply では掛ける強さ（0 で a のまま） |
 
 使用例:
@@ -2969,7 +2970,7 @@ Bayer 行列による組織的ディザリングで色を減らす。filter.pixe
 
 | 名前 | 型 | 既定 | 範囲 | 動かせる | 説明 |
 |---|---|---|---|---|---|
-| `mode` | enum | `"normal"` | "normal" \| "add" \| "screen" \| "max" | × | 重ね方。normal は上書き。add は加算（光を足す。重なった所が白く飛びやすい）。screen は明るく重ねる（加算より白く飛びにくい）。max は明るいほうを採る（色もアルファも、大きいほう。白い図形どうしなら、重なっても濃くならない） |
+| `mode` | enum | `"normal"` | "normal" \| "add" \| "screen" \| "max"（別名: "lighten"→"max"） | × | 重ね方。normal は上書き。add は加算（光を足す。重なった所が白く飛びやすい）。screen は明るく重ねる（加算より白く飛びにくい）。max は明るいほうを採る（色もアルファも、大きいほう。白い図形どうしなら、重なっても濃くならない。lighten は max の別名として指定可） |
 
 使用例:
 
@@ -3062,6 +3063,8 @@ mask の形で in を切り抜く。mask のある所だけ in が残る。図�
 | `packer` | enum | `"shelf"` | "shelf" \| "maxrects" | × | 詰め方。shelf は従来の棚詰め、maxrects はトリム時の面積をさらに小さく詰める |
 | `dedupe` | bool | `false` |  | × | 重複フレームの共有（デデュープ）。内容が完全に一致するフレームをシート上に 1 回だけ配置し、rects で同じ矩形を参照して面積を削減する |
 | `webp` | bool | `false` |  | × | WebP も出力。PNG に加えて *.sheet.webp も書き出す（Web 向けの容量削減） |
+| `webpQuality` | int | `95` | 厳密 1〜100、50〜100 | × | WebP の品質（1〜100）。既定 95。75〜85 で HD スプライトシートを大幅に軽量化できる |
+| `webpMode` | enum | `"lossy"` | "lossy" \| "near-lossless" \| "lossless" | × | WebP の圧縮方式。lossy は webpQuality に従う非可逆圧縮（最軽量）、near-lossless は色滲みを抑えた VP8L 準可逆圧縮、lossless は VP8L 可逆圧縮（極低アルファ画素は Canvas 乗算経由の微小丸めあり） |
 | `opticalFlow` | bool | `false` |  | × | フローマップも出力。オプティカルフローを自動推定して *.flow.png を同期書き出しする（ゲーム内 60fps 滑らか補間シェーダ用） |
 | `powerOfTwo` | bool | `false` |  | × | 2 のべき乗に切り上げる（シートの幅と高さ）。増えた分は右と下の余白になる |
 
@@ -3141,6 +3144,7 @@ mask の形で in を切り抜く。mask のある所だけ in が残る。図�
 | 名前 | 型 | 既定 | 範囲 | 動かせる | 説明 |
 |---|---|---|---|---|---|
 | `scale` | int | `1` | 厳密 1〜8 | × | 拡大する倍率（整数倍に拡大する。最近傍） |
+| `background` | color | `"#00000000"` |  | × | 背景色。既定の #00000000 はフルアルファ透過のまま書き出す。色を指定するとその背景へ合成して書き出す（ダーク／ライト環境での共有確認に使う） |
 | `repeat` | bool | `true` |  | × | 繰り返し再生する（オフなら 1 回だけ） |
 
 使用例:
@@ -3165,6 +3169,9 @@ mask の形で in を切り抜く。mask のある所だけ in が残る。図�
 | 名前 | 型 | 既定 | 範囲 | 動かせる | 説明 |
 |---|---|---|---|---|---|
 | `scale` | int | `1` | 厳密 1〜8 | × | 拡大倍率。整数倍に最近傍拡大して書き出す |
+| `background` | color | `"#00000000"` |  | × | 背景色。既定の #00000000 はフルアルファ透過のまま書き出す。色を指定するとその背景へ合成して書き出す（白背景 UI 共有確認などに使う） |
+| `webpQuality` | int | `95` | 厳密 1〜100、50〜100 | × | WebP の品質（1〜100）。既定 95。75〜85 で高解像度アニメ WebP を大幅に軽量化できる |
+| `webpMode` | enum | `"lossy"` | "lossy" \| "near-lossless" \| "lossless" | × | WebP の圧縮方式。lossy は webpQuality に従う非可逆圧縮（最軽量）、near-lossless は色滲みを抑えた VP8L 準可逆圧縮、lossless は VP8L 可逆圧縮（極低アルファ画素は Canvas 乗算経由の微小丸めあり） |
 | `repeat` | bool | `true` |  | × | 繰り返し再生。オフなら 1 回だけ再生して止まる |
 
 使用例:

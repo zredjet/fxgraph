@@ -22,7 +22,14 @@ function paramDefault(def: ParamDef): string {
 
 /** 範囲の列。かっこなしがスライダーの目安、「厳密」と付くものは外れるとエラー。 */
 function paramRange(def: ParamDef): string {
-  if (def.kind === "enum") return def.options.map((option) => `"${option}"`).join(" | ");
+  if (def.kind === "enum") {
+    const opts = def.options.map((option) => `"${option}"`).join(" | ");
+    if (!def.aliases || Object.keys(def.aliases).length === 0) return opts;
+    const aliasText = Object.entries(def.aliases)
+      .map(([from, to]) => `"${from}"→"${to}"`)
+      .join("、");
+    return `${opts}（別名: ${aliasText}）`;
+  }
   if (def.kind !== "number" && def.kind !== "int") return "";
   const hard = rangeText(def.hardMin, def.hardMax);
   const soft = rangeText(def.min, def.max);
@@ -48,11 +55,12 @@ const VALUE_NOTES = [
   '動かせる: ○ のパラメータには、定数の代わりに { "from": a, "to": b, "ease": "outCubic" } や { "keys": [[0, a], [0.5, b], [1, c]] }、',
   '          t（0〜1 の時間）、frame（フレーム番号）、同じノードの別のパラメータ名を使った式（"0.8 + 0.2 * sin(t * TAU)"、"radius * 0.5"、色なら "alpha($color, 1 - t)"）を書ける。',
   '数値を書く場所（from、to、start、end、keys の時刻と値、vec2 の要素を含む）には、"$名前" と式（"$size * 0.5"）を書ける。',
-  `式で使える関数: ${EXPR_FUNCTIONS.join("、")}。定数: PI、TAU。`,
+  `式で使える関数: ${EXPR_FUNCTIONS.join("、")}。定数: PI、TAU、shortSide、canvasWidth、canvasHeight。`,
   '色を書く場所（color のパラメータ、from、to、keys の値、gradient の色の 1 つずつ）には、色の値、"$名前"、色の式（"darken($color, 0.4)"）を書ける。',
   `色の式の関数: ${COLOR_EXPR_FUNCTIONS.map((name) => COLOR_SIGNATURES[name]).join("、")}。数値の引数には、数値の式を書ける。`,
   "          mix、darken、lighten、alpha の割合、量、倍率は 0〜1（外は丸める）。hue の度は、色相を回す角度（負も書ける）。saturate の倍率は、彩度に掛ける値（0 で灰色、1 でそのまま、1 より大きくてもよい）。rgb の各成分と hsl の彩度・明度は 0〜1、hsl の度は色相角。",
-  'int、bool の場所には "$名前" だけを書ける。',
+  'int の場所には "$名前" や定数整数式（"$seed + 13"、"floor($scale * 2)" など）を書ける。bool の場所には "$名前" だけを書ける。',
+  "px 単位の描画パラメータは、canvas.refSize を指定すると短辺比（min(size) / min(refSize)）で自動スケールされる。",
 ];
 
 /** 状態を持つノード（SPEC 14.2）に付ける注記。 */

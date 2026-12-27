@@ -86,7 +86,7 @@ const TOP_KEYS = ["version", "description", "canvas", "params", "variants", "eve
 const PART_KEYS = ["label", "comment", "inputs", "params", "nodes", "out", "outputs", "groups", "layout"];
 /** 部品を使うノードの種類の、先頭。`part.<部品の名前>`。 */
 const PART_PREFIX = "part.";
-const CANVAS_KEYS = ["size", "frames", "fps", "loop", "anchor", "frameDurations"];
+const CANVAS_KEYS = ["size", "refSize", "frames", "fps", "loop", "anchor", "frameDurations"];
 const PARAM_KEYS = ["type", "value", "min", "max", "options", "label"];
 const EVENT_KEYS = ["frame", "name", "comment"];
 const CLIP_KEYS = ["name", "from", "to", "loop"];
@@ -277,6 +277,8 @@ class Compiler {
   private readonly nodeAliases = new Map<string, string>();
   /** 読めた部品の、仮のノード定義。キーは、部品の名前。 */
   readonly partDefs = new Map<string, NodeDef>();
+  /** 式の評価時に参照できるキャンバス定数（shortSide / canvasWidth / canvasHeight）。 */
+  private exprConstants: Record<string, number> | undefined;
 
   constructor(
     private readonly registry: Registry,
@@ -324,6 +326,9 @@ class Compiler {
     // layout は GUI だけが使う。中身は見ない（SPEC 2.5）。
 
     const canvas = this.canvas(json.canvas);
+    this.exprConstants = canvas
+      ? { shortSide: Math.min(canvas.width, canvas.height), canvasWidth: canvas.width, canvasHeight: canvas.height }
+      : undefined;
     this.readParams(json.params);
     const variants = this.readVariants(json.variants);
     const events = this.readEvents(json.events, canvas);
@@ -1089,6 +1094,15 @@ class Compiler {
     } else {
       bad("size", " [幅, 高さ] で、各 1〜2048 の整数です");
     }
+    let refSize: readonly [number, number] | undefined;
+    if (raw.refSize !== undefined) {
+      const rs = raw.refSize;
+      if (Array.isArray(rs) && rs.length === 2 && isIntIn(rs[0], 1, 2048) && isIntIn(rs[1], 1, 2048)) {
+        refSize = [rs[0], rs[1]];
+      } else {
+        bad("refSize", " [基準幅, 基準高さ] で、各 1〜2048 の整数です");
+      }
+    }
     let frames = 0;
     if (isIntIn(raw.frames, 1, 256)) frames = raw.frames;
     else bad("frames", " 1〜256 の整数です");
@@ -1142,7 +1156,9 @@ class Compiler {
         if (fdOk && list.some((v) => v !== 1)) frameDurations = list;
       }
     }
-    return ok ? { width, height, frames, fps, loop, anchor, ...(frameDurations ? { frameDurations } : {}) } : null;
+    return ok
+      ? { width, height, ...(refSize ? { refSize } : {}), frames, fps, loop, anchor, ...(frameDurations ? { frameDurations } : {}) }
+      : null;
   }
 
   // ---- events / variants / groups ----
@@ -1816,6 +1832,12 @@ class Compiler {
         return { kind: "const", value };
       }
       case "enum": {
+        const resolveEnumOption = (val: string): string | null => {
+          if (def.options.includes(val)) return val;
+          const aliased = def.aliases?.[val];
+          if (aliased && def.options.includes(aliased)) return aliased;
+          return null;
+        };
         let resolved: JsonValue = raw;
         if (typeof raw === "string" && raw.startsWith("$")) {
           if (!PLAIN_REF.test(raw)) {
@@ -1828,8 +1850,8 @@ class Compiler {
           // params 側で宣言した全選択肢のうち、このノードで無効なものがあれば警告する。
           const paramInfo = this.params.get(refName);
           if (paramInfo?.options) {
-            const badOpts = paramInfo.options.filter((opt) => !def.options.includes(opt));
-            if (badOpts.length > 0 && def.options.includes(refVal)) {
+            const badOpts = paramInfo.options.filter((opt) => resolveEnumOption(opt) === null);
+            if (badOpts.length > 0 && resolveEnumOption(refVal) !== null) {
               this.warn(
                 "W_PARAM_RANGE",
                 path,
@@ -1839,13 +1861,16 @@ class Compiler {
           }
           resolved = refVal;
         }
-        if (typeof resolved !== "string" || !def.options.includes(resolved)) {
+        const canonical = typeof resolved === "string" ? resolveEnumOption(resolved) : null;
+        if (canonical === null) {
           const options = def.options.map((option) => `"${option}"`).join("、");
-          const near = typeof resolved === "string" ? suggest(resolved, def.options) : null;
-          this.error("E_TYPE", path, `"${name}" に書けるのは ${options} です（実際は ${show(resolved)}）。`, near ? `"${near}" を使う。` : undefined);
+          const aliasKeys = def.aliases ? Object.keys(def.aliases) : [];
+          const near = typeof resolved === "string" ? suggest(resolved, [...def.options, ...aliasKeys]) : null;
+          const suggested = near ? (def.aliases?.[near] ?? near) : null;
+          this.error("E_TYPE", path, `"${name}" に書けるのは ${options} です（実際は ${show(resolved)}）。`, suggested ? `"${suggested}" を使う。` : undefined);
           return null;
         }
-        return { kind: "const", value: def.options.indexOf(resolved) };
+        return { kind: "const", value: def.options.indexOf(canonical) };
       }
       case "gradient": {
         if (typeof raw === "string" && raw.startsWith("$")) {
@@ -1911,6 +1936,7 @@ class Compiler {
       },
       isParam: (refName) => this.params.has(refName),
       locals,
+      ...(this.exprConstants ? { constants: this.exprConstants } : {}),
     });
     if (!result.ok) {
       for (const problem of result.problems) {
@@ -1955,6 +1981,7 @@ class Compiler {
       },
       isParam: (refName) => this.params.has(refName),
       locals,
+      ...(this.exprConstants ? { constants: this.exprConstants } : {}),
     });
     if (!result.ok) {
       for (const problem of result.problems) {
@@ -2182,15 +2209,16 @@ class Compiler {
    * allowRef が false なら、どれも書けない（params の定義の中）。
    */
   private constant(kind: ParamType, raw: JsonValue, path: string, allowRef: boolean, name = ""): ConstValue | null {
-    if (typeof raw === "string" && raw.startsWith("$")) {
+    const trimmedStr = typeof raw === "string" ? raw.trim() : null;
+    if (trimmedStr !== null && trimmedStr.startsWith("$")) {
       if (!allowRef) {
         this.error("E_TYPE", path, "params の値から、ほかの params は参照できません。");
         return null;
       }
       if (kind !== "number") {
-        if (PLAIN_REF.test(raw)) return this.reference(kind, raw.slice(1), path);
-        // color の場所には、色の式を書ける（下で読む）。
-        if (kind !== "color") {
+        if (PLAIN_REF.test(trimmedStr)) return this.reference(kind, trimmedStr.slice(1), path);
+        // color の場所には色の式、int の場所には定数整数式を書ける（下で読む）。
+        if (kind !== "color" && kind !== "int") {
           const hint = kind === "vec2" ? '[x の式, y の式] のように、要素ごとに式を書く。' : undefined;
           this.error("E_TYPE", path, `${kind} の場所に式は書けません。書けるのは "$名前" だけです（実際は ${show(raw)}）。`, hint);
           return null;
@@ -2206,7 +2234,25 @@ class Compiler {
         }
         break;
       case "int":
-        if (typeof raw === "number" && Number.isInteger(raw)) return raw;
+        if (typeof raw === "number" && Number.isSafeInteger(raw)) return raw;
+        // 定数整数式（"$seed + 13"、"floor($scale * 2)" 等）を許容する。
+        // 単なる数字文字列（"5"、"1e2" 等）は引用符外しのヒントへ落とす。
+        if (
+          typeof raw === "string" &&
+          allowRef &&
+          !raw.startsWith("#") &&
+          !/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(trimmedStr!)
+        ) {
+          const value = this.expression(raw, path, null);
+          if (value === null || typeof value !== "number") return null;
+          if (!Number.isSafeInteger(value)) {
+            const subject = name === "" ? "ここには" : `"${name}" には`;
+            const hint = Number.isInteger(value) ? "安全な整数範囲（±9007199254740991）に収める。" : "floor(...) や round(...) で整数にする。";
+            this.error("E_TYPE", path, `${subject}安全な整数が必要です（式 ${show(raw)} の結果は ${fmt(value)}）。`, hint);
+            return null;
+          }
+          return value;
+        }
         break;
       case "bool":
         if (typeof raw === "boolean") return raw;

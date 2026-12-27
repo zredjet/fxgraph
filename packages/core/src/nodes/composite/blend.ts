@@ -11,7 +11,8 @@ export default defineNode({
     mode: p.enum({
       default: "normal",
       options: ["normal", "add", "multiply", "screen", "subtract", "overlay", "darken", "lighten"],
-      doc: "重ね方。normal は上書き。add は加算。screen は明るく重ねる。multiply は乗算。subtract は減算（暗く削る）。overlay はコントラスト強調。darken / lighten は暗い側・明るい側を残す",
+      aliases: { max: "lighten" },
+      doc: "重ね方。normal は上書き。add は加算。screen は明るく重ねる。multiply は乗算。subtract は減算（暗く削る）。overlay はコントラスト強調。darken / lighten は暗い側・明るい側を残す（max は lighten の別名として指定可）",
     }),
     opacity: p.number({ default: 1, hardMin: 0, hardMax: 1, doc: "b の不透明度。multiply では掛ける強さ（0 で a のまま）" }),
   },

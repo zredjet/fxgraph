@@ -8,9 +8,9 @@ import { ImageStore } from "../images";
 import { parseOverrides } from "../overrides";
 
 const USAGE =
-  "`fxgraph set <file.fx.json> <名前>=<値>...` の形で実行する（例: `fxgraph set slash.fx.json color='#3090ff' canvas.size=128x128 canvas.frames=16`）。";
+  "`fxgraph set <file.fx.json> <名前>=<値>...` の形で実行する（例: `fxgraph set slash.fx.json color='#3090ff' canvas.size=512x288 canvas.refSize=256x144 canvas.frames=16`）。";
 
-const CANVAS_KEYS = ["size", "frames", "fps", "loop", "anchor"] as const;
+const CANVAS_KEYS = ["size", "refSize", "frames", "fps", "loop", "anchor"] as const;
 type CanvasKey = (typeof CANVAS_KEYS)[number];
 
 interface Assignment {
@@ -18,14 +18,22 @@ interface Assignment {
   kind: "canvas" | "param";
   key: string;
   text: string;
-  value: JsonValue;
+  value: JsonValue | undefined;
 }
 
-function parseCanvasValue(key: CanvasKey, text: string): JsonValue {
-  if (key === "size") {
+function parseCanvasValue(key: CanvasKey, text: string): JsonValue | undefined {
+  if (key === "size" || key === "refSize") {
+    if (key === "refSize" && (text === "none" || text === "unset" || text === "null")) {
+      return undefined;
+    }
     const match = /^(\d+)[xX,](\d+)$/.exec(text);
     if (!match) {
-      throw new CliError("E_ARGS", "canvas.size", `canvas.size は <幅>x<高さ>（または <幅>,<高さ>）の整数で書きます（実際は ${text}）。`, "`canvas.size=128x128` のように書く。");
+      throw new CliError(
+        "E_ARGS",
+        `canvas.${key}`,
+        `canvas.${key} は <幅>x<高さ>（または <幅>,<高さ>）の整数で書きます（実際は ${text}）。`,
+        key === "refSize" ? "`canvas.refSize=256x144`（解除は `canvas.refSize=none`）のように書く。" : "`canvas.size=128x128` のように書く。",
+      );
     }
     return [Number(match[1]), Number(match[2])];
   }
@@ -103,7 +111,7 @@ export function runSet(args: string[]): number {
   let next = original;
   for (const item of assignments) {
     try {
-      next = item.kind === "canvas" ? setCanvasValue(next, item.key, item.value) : setGraphParamValue(next, item.key, item.value);
+      next = item.kind === "canvas" ? setCanvasValue(next, item.key, item.value) : setGraphParamValue(next, item.key, item.value!);
     } catch (error) {
       if (error instanceof EditError) {
         if (item.kind === "param" && error.code === "E_EDIT_TARGET") {

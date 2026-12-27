@@ -35,10 +35,18 @@ import { countIssues, formatIssue, formatTable, readGraphFile } from "../format"
 import { ImageStore } from "../images";
 import { encodeIndexedPng, encodePng } from "../png";
 import { parseVariants, type VariantSpec } from "../variants";
+import {
+  estimateTrimSavingsPercent,
+  formatByteReductionGuide,
+  parseWebpModeOption,
+  parseWebpQualityOption,
+  prepareWebpEncode,
+  type WebpMode,
+} from "../webp";
 import { applyOverrides, expandPaths, extractGraphVariants, graphName, parseHitboxThreshold, parseQuantizeOption, parseScale } from "./render";
 
 const USAGE =
-  "`fxgraph pack <file または フォルダ>... --out <dir> [--name <atlas>] [--format sheet|texturepacker|godot|aseprite|unity] [--variant <名前>:<k>=<v>,...]... [--all-variants] [--trim] [--dedupe] [--webp] [--packer shelf|maxrects] [--extrude <px>] [--max-size <n>] [--padding <n>] [--margin <n>] [--pot] [--scale <n>] [--jobs <n>] [--manifest <file>] [--codegen ts|gd [--codegen-out <file>]]` の形で実行する。";
+  "`fxgraph pack <file または フォルダ>... --out <dir> [--name <atlas>] [--format sheet|texturepacker|godot|aseprite|unity] [--variant <名前>:<k>=<v>,...]... [--all-variants] [--trim] [--dedupe] [--webp] [--webp-quality <1-100>] [--webp-mode lossy|near-lossless|lossless] [--packer shelf|maxrects] [--extrude <px>] [--max-size <n>] [--padding <n>] [--margin <n>] [--pot] [--scale <n>] [--jobs <n>] [--manifest <file>] [--codegen ts|gd|cs [--codegen-out <file>]]` の形で実行する。";
 
 export function parsePackerOption(text: string | undefined): SheetPacker {
   if (text === undefined || text === "shelf") return "shelf";
@@ -125,6 +133,8 @@ export interface PackWriteOptions {
   trim: boolean;
   dedupe: boolean;
   webp: boolean;
+  webpQuality?: number;
+  webpMode?: WebpMode;
   maxSize: number;
   padding: number;
   margin: number;
@@ -140,7 +150,7 @@ export interface PackWriteOptions {
   codegen: CodegenTarget | null;
   codegenOut?: string;
   runtime?: boolean;
-  encodeWebp?: (rgba: Uint8Array, width: number, height: number) => Promise<Buffer>;
+  encodeWebp?: (rgba: Uint8Array, width: number, height: number, quality?: number) => Promise<Buffer>;
 }
 
 interface BuiltPage {
@@ -396,8 +406,11 @@ export async function writePackedAtlases(
   }
 
   if (webp && options.encodeWebp) {
+    const q = options.webpQuality ?? 95;
+    const mode = options.webpMode ?? "lossy";
     for (const page of builtPages) {
-      const encoded = await options.encodeWebp(page.rgba, page.atlas.width, page.atlas.height);
+      const prepared = prepareWebpEncode(page.rgba, q, mode);
+      const encoded = await options.encodeWebp(prepared.rgba, page.atlas.width, page.atlas.height, prepared.quality);
       page.atlas = { ...page.atlas, webp: encoded };
     }
   }
@@ -495,6 +508,8 @@ export async function runPack(args: string[]): Promise<number> {
       trim: { type: "boolean" },
       dedupe: { type: "boolean" },
       webp: { type: "boolean" },
+      "webp-quality": { type: "string" },
+      "webp-mode": { type: "string" },
       "max-size": { type: "string" },
       padding: { type: "string" },
       margin: { type: "string" },
@@ -547,6 +562,8 @@ export async function runPack(args: string[]): Promise<number> {
   const trim = values.trim === true;
   const dedupe = values.dedupe === true;
   const webp = values.webp === true;
+  const webpQuality = parseWebpQualityOption(values["webp-quality"]);
+  const webpMode = parseWebpModeOption(values["webp-mode"]);
   const maxSize = parseMaxSize(values["max-size"]);
   const padding = parseNonNegInt(values.padding, "--padding", 1);
   const margin = parseNonNegInt(values.margin, "--margin", 0);
@@ -713,6 +730,8 @@ export async function runPack(args: string[]): Promise<number> {
       trim,
       dedupe,
       webp,
+      ...(webpQuality !== undefined ? { webpQuality } : {}),
+      ...(webpMode !== undefined ? { webpMode } : {}),
       maxSize,
       padding,
       margin,
@@ -728,7 +747,7 @@ export async function runPack(args: string[]): Promise<number> {
       codegen,
       codegenOut: values["codegen-out"],
       runtime: values.runtime === true,
-      encodeWebp: (rgba, w, h) => session.encodeWebp(rgba, w, h),
+      encodeWebp: (rgba, w, h, q) => session.encodeWebp(rgba, w, h, q),
     });
   } finally {
     await session.close();
@@ -751,6 +770,26 @@ export async function runPack(args: string[]): Promise<number> {
     ]),
   );
   console.log("");
+  if (!trim || webp || !dedupe) {
+    const avgTrimSavings =
+      !trim && rawEntries.length > 0
+        ? Math.round(rawEntries.reduce((sum, e) => sum + estimateTrimSavingsPercent(e.frames, e.width, e.height, false), 0) / rawEntries.length)
+        : 0;
+    for (const page of packResult.pages) {
+      const targetBytes = page.atlas.webp ? page.atlas.webp.byteLength : page.atlas.png.byteLength;
+      const targetLabel = page.atlas.webp ? `${page.atlas.name}.webp` : `${page.atlas.name}.png`;
+      const guide = formatByteReductionGuide({
+        label: targetLabel,
+        bytes: targetBytes,
+        trimmed: trim,
+        trimSavingsPercent: avgTrimSavings,
+        deduped: dedupe,
+        ...(page.atlas.webp ? { webpQuality: webpQuality ?? 95, webpMode: webpMode ?? "lossy" } : {}),
+        isPack: true,
+      });
+      if (guide) console.log(guide);
+    }
+  }
   console.log(`所要時間: ${seconds(ended - started)}（起動 ${seconds(drawStarted - launchStarted)}、描画 ${seconds(drawEnded - drawStarted)}、書き出し ${seconds(ended - drawEnded)}）。描画: ${rendererName}`);
   return 0;
 }

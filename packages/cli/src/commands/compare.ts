@@ -23,9 +23,10 @@ import { encodePng } from "../png";
 import { frameStats, loopSeam, renderWarnings } from "../stats";
 import type { VariantSpec } from "../variants";
 import { applyOverrides, expandPaths, extractGraphVariants, graphName } from "./render";
+import { parseScoreProfile } from "./score";
 
 const USAGE =
-  "`fxgraph compare <file または フォルダ>... --out <grid.png> [--mode peak|strip] [--all-variants] [--cols <n>] [--scale <n>] [--jobs <n>] [--json]` の形で実行する。";
+  "`fxgraph compare <file または フォルダ>... --out <grid.png> [--mode peak|strip] [--all-variants] [--profile default|ui-glass|light-bg] [--cols <n>] [--scale <n>] [--jobs <n>] [--json]` の形で実行する。";
 
 interface CompareJob {
   label: string;
@@ -62,6 +63,7 @@ export async function runCompare(args: string[]): Promise<number> {
       out: { type: "string" },
       mode: { type: "string" },
       "all-variants": { type: "boolean" },
+      profile: { type: "string" },
       cols: { type: "string" },
       scale: { type: "string" },
       jobs: { type: "string" },
@@ -79,6 +81,7 @@ export async function runCompare(args: string[]): Promise<number> {
   }
   const outPath = values.out?.trim() || "out/compare.png";
   const allVariants = values["all-variants"] === true;
+  const profile = parseScoreProfile(values.profile);
   const asJson = values.json === true;
   const jobsCount = parseJobsOption(values.jobs);
 
@@ -144,7 +147,7 @@ export async function runCompare(args: string[]): Promise<number> {
       const stats = combined.map((frame, i) => frameStats(i, frame, width, height));
       const seam = loop ? loopSeam(combined) : null;
       const warnings = renderWarnings(stats, loop, seam);
-      const score = evaluateVisualScore(combined, width, height, loop);
+      const score = evaluateVisualScore(combined, width, height, loop, { profile });
       let peakFrame = 0;
       let bestMetric = -1;
       for (const st of stats) {
@@ -223,6 +226,7 @@ export async function runCompare(args: string[]): Promise<number> {
 
     const summary = {
       mode,
+      profile,
       out: outPath,
       light: lightPath,
       size: [gridW, gridH],
@@ -247,7 +251,8 @@ export async function runCompare(args: string[]): Promise<number> {
     if (asJson) {
       console.log(JSON.stringify(summary, null, 2));
     } else {
-      console.log(`compared ${rendered.length} 件（mode=${mode}、${gridW}×${gridH}）`);
+      const profileNote = profile !== "default" ? `、profile=${profile}` : "";
+      console.log(`compared ${rendered.length} 件（mode=${mode}${profileNote}、${gridW}×${gridH}）`);
       console.log(`  暗背景: ${outPath}`);
       console.log(`  明背景: ${lightPath}`);
       console.log(`  一覧 JSON: ${metaPath}\n`);

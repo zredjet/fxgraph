@@ -23,6 +23,12 @@ export default defineNode({
     packer: p.enum({ default: "shelf", options: ["shelf", "maxrects"], doc: "詰め方。shelf は従来の棚詰め、maxrects はトリム時の面積をさらに小さく詰める" }),
     dedupe: p.bool({ default: false, doc: "重複フレームの共有（デデュープ）。内容が完全に一致するフレームをシート上に 1 回だけ配置し、rects で同じ矩形を参照して面積を削減する" }),
     webp: p.bool({ default: false, doc: "WebP も出力。PNG に加えて *.sheet.webp も書き出す（Web 向けの容量削減）" }),
+    webpQuality: p.int({ default: 95, hardMin: 1, hardMax: 100, min: 50, max: 100, doc: "WebP の品質（1〜100）。既定 95。75〜85 で HD スプライトシートを大幅に軽量化できる" }),
+    webpMode: p.enum({
+      default: "lossy",
+      options: ["lossy", "near-lossless", "lossless"],
+      doc: "WebP の圧縮方式。lossy は webpQuality に従う非可逆圧縮（最軽量）、near-lossless は色滲みを抑えた VP8L 準可逆圧縮、lossless は VP8L 可逆圧縮（極低アルファ画素は Canvas 乗算経由の微小丸めあり）",
+    }),
     opticalFlow: p.bool({ default: false, doc: "フローマップも出力。オプティカルフローを自動推定して *.flow.png を同期書き出しする（ゲーム内 60fps 滑らか補間シェーダ用）" }),
     powerOfTwo: p.bool({ default: false, doc: "2 のべき乗に切り上げる（シートの幅と高さ）。増えた分は右と下の余白になる" }),
   },

@@ -40,7 +40,17 @@ import {
   type SweepRow,
 } from "../contact";
 import { fitRefSpec, loadRefSpec, parseRefGrid, type RefSpec } from "../ref";
-import { encodeAnimatedWebp } from "../webp";
+import {
+  encodeAnimatedWebp,
+  estimateTrimSavingsPercent,
+  flattenFrameOnBackground,
+  formatByteReductionGuide,
+  parseWebpModeOption,
+  parseWebpQualityOption,
+  prepareWebpEncode,
+  resolveWebpMode,
+  type WebpMode,
+} from "../webp";
 import { CliError } from "../errors";
 import {
   EXPORT_FORMATS,
@@ -586,6 +596,9 @@ function writeSequence({ node, params, frames, normalFrames, emissiveFrames, can
   }
   const width = canvas.width * scale;
   const height = canvas.height * scale;
+  if (!Number.isSafeInteger(start + frames.length)) {
+    throw new CliError("E_RANGE", `nodes.${node.id}.startIndex`, `連番の開始番号（${start}）が大きすぎてフレーム番号が安全に計算できません。`, "startIndex を安全な整数範囲に収める。");
+  }
   const files = frames.map((frame, index) => {
     const fileName = `${name}_${String(start + index).padStart(digits, "0")}.png`;
     const scaled = scaleFrame(frame, canvas.width, canvas.height, scale);
@@ -652,24 +665,28 @@ function writeSequence({ node, params, frames, normalFrames, emissiveFrames, can
   return written;
 }
 
-/** output.apng。フルカラー・フルアルファのアニメーション PNG。 */
+/** output.apng。フルカラー・フルアルファ（または背景合成）のアニメーション PNG。 */
 function writeApng({ node, params, frames, canvas, outDir, name }: OutputContext): Written[] {
   const scale = int(params, "scale", 1);
   const width = canvas.width * scale;
   const height = canvas.height * scale;
   const repeat = params.repeat !== false;
+  const bgColor = Array.isArray(params.background) ? (params.background as readonly number[]) : undefined;
+  const hasBg = (bgColor?.[3] ?? 0) > 0;
   const path = join(outDir, `${name}.apng`);
   const apng = encodeApng({
     width,
     height,
-    frames: frames.map((frame) => scaleFrame(frame, canvas.width, canvas.height, scale)),
+    frames: frames.map((frame) => flattenFrameOnBackground(scaleFrame(frame, canvas.width, canvas.height, scale), bgColor)),
     fps: canvas.fps,
     ...(canvas.frameDurations ? { frameDurations: canvas.frameDurations } : {}),
     repeat,
   });
   writeFileSync(path, apng);
-  const extra = [scale > 1 ? `${scale} 倍` : "", `${canvas.fps} fps`, repeat ? "繰り返し" : "1 回のみ"].filter(Boolean).join("、");
-  return [{ path, size: `${width}×${height}`, note: `アニメーション PNG（${node.type} "${node.id}"）。フルアルファ、${extra}` }];
+  const extra = [hasBg ? "背景つき" : "フルアルファ", scale > 1 ? `${scale} 倍` : "", `${canvas.fps} fps`, repeat ? "繰り返し" : "1 回のみ"]
+    .filter(Boolean)
+    .join("、");
+  return [{ path, size: `${width}×${height}`, note: `アニメーション PNG（${node.type} "${node.id}"）。${extra}` }];
 }
 
 const WRITERS: Record<string, (context: OutputContext) => Written[]> = {
@@ -789,25 +806,45 @@ class Sessions {
   }
 }
 
-/** output.webp。フルカラー・フルアルファのアニメーション WebP（Wave 12）。 */
+/** output.webp。フルカラー・フルアルファ（または背景合成）のアニメーション WebP（Wave 12 / Wave 21）。 */
 async function writeAnimatedWebp(
   session: RenderWorker,
   { node, params, frames, canvas, outDir, name }: OutputContext,
-): Promise<Written[]> {
+  overrides: { webpQuality?: number; webpMode?: WebpMode } = {},
+): Promise<{ written: Written[]; bytes: number; quality: number; mode: WebpMode }> {
   const scale = int(params, "scale", 1);
   const w = canvas.width * scale;
   const h = canvas.height * scale;
-  const baseMs = Math.max(10, Math.round(1000 / canvas.fps));
-  const durationsMs = frames.map((_, i) => Math.max(10, Math.round(baseMs * (canvas.frameDurations?.[i] ?? 1))));
+  if (w > 16383 || h > 16383) {
+    throw new CliError(
+      "E_RANGE",
+      `nodes.${node.id}.scale`,
+      `アニメーション WebP の出力サイズ（${w}×${h}）が WebP 上限（16383×16383 px）を超えています。`,
+      "canvas.size または output.webp.scale を小さくする。",
+    );
+  }
+  const durationsMs = frames.map((_, i) => Math.max(10, Math.round((1000 / canvas.fps) * (canvas.frameDurations?.[i] ?? 1))));
+  const bgColor = Array.isArray(params.background) ? (params.background as readonly number[]) : undefined;
+  const hasBg = (bgColor?.[3] ?? 0) > 0;
+  const quality = overrides.webpQuality ?? int(params, "webpQuality", 95);
+  const mode = overrides.webpMode ?? resolveWebpMode(params.webpMode, "lossy");
   const encodedFrames: Uint8Array[] = [];
   for (const frame of frames) {
-    const scaled = scaleFrame(frame, canvas.width, canvas.height, scale);
-    encodedFrames.push(await session.encodeWebp(scaled, w, h));
+    const scaled = flattenFrameOnBackground(scaleFrame(frame, canvas.width, canvas.height, scale), bgColor);
+    const prepared = prepareWebpEncode(scaled, quality, mode);
+    encodedFrames.push(await session.encodeWebp(prepared.rgba, w, h, prepared.quality));
   }
   const webp = encodeAnimatedWebp(encodedFrames, w, h, durationsMs, params.repeat !== false);
   const path = join(outDir, `${name}.webp`);
   writeFileSync(path, webp);
-  return [{ path, size: `${w}×${h}`, note: `アニメーション WebP（${node.type} "${node.id}"）。フルアルファ、${frames.length} フレーム` }];
+  const modeLabel = mode === "lossless" ? "lossless" : mode === "near-lossless" ? `near-lossless q=${quality}` : `q=${quality}`;
+  const kind = hasBg ? "背景つき" : "フルアルファ";
+  return {
+    written: [{ path, size: `${w}×${h}`, note: `アニメーション WebP（${node.type} "${node.id}"）。${kind}、${frames.length} フレーム、${modeLabel}` }],
+    bytes: webp.byteLength,
+    quality,
+    mode,
+  };
 }
 
 /** 描き方の指定。どのグラフにも、同じものを使う。 */
@@ -818,8 +855,10 @@ interface RenderOptions {
   targets: readonly string[];
   overrides: readonly Override[];
   sweeps: readonly SweepSpec[];
-  /** --out。グラフが 1 つのときだけ。なければ、out/<名前>/。 */
+  /** --out。グラフが 1 つのときだけ直下に出す。なければ、<outDir または out>/<名前>/。 */
   out: string | undefined;
+  /** --out-dir。複数ファイル・--all-variants・単体のすべてで使える出力ベースフォルダ（既定 "out"）。 */
+  outDir: string | undefined;
   exportTo: ExportTarget | null;
   /** --manifest。書き出したシート一覧を 1 つの JSON にまとめる先。 */
   manifest: string | undefined;
@@ -843,6 +882,10 @@ interface RenderOptions {
   diagnose: boolean;
   /** --webp。WebP 版シート画像もあわせて書き出す。 */
   webp: boolean;
+  /** --webp-quality。WebP 品質の上書き（1〜100）。 */
+  webpQuality?: number;
+  /** --webp-mode。WebP 圧縮方式の上書き（lossy / near-lossless / lossless）。 */
+  webpMode?: WebpMode;
   /** --quantize。PNG パレット減色の色数（16〜256）。 */
   quantize?: number;
   /** --hitboxes。フレーム別タイト当たり判定 JSON＆カタログ同梱を有効にする。 */
@@ -1080,7 +1123,7 @@ async function renderGraph(
   const drawEnded = performance.now();
 
   // 3. 書き出し。
-  const outDir = options.out ?? join("out", name);
+  const outDir = options.out ?? join(options.outDir ?? "out", name);
   const fittedRef = fitRefSpec(options.ref, width, height);
   const showEvents = options.showEvents || graph.events.length > 0;
   const contactOptions = {
@@ -1106,6 +1149,7 @@ async function renderGraph(
     warnings: RenderWarning[];
     seam: LoopSeam | null;
     diagnostics: DiagnoseEntry[];
+    byteGuides: string[];
   }[] = [];
   const manifestEntries: ExportManifestEntry[] = [];
   const isConfirmRun = overrides.length > 0 || disabledNodes.length > 0;
@@ -1159,15 +1203,45 @@ async function renderGraph(
         written.push({ path: diagPath, size: "", note: `警告の原因ノード診断（${diagnostics.length} 件）` });
       }
 
+      const byteGuides: string[] = [];
       if (node === null && !isConfirmRun) {
         const source = basename(file);
         const sheetNode = graph.outputs.find((output) => output.type === "output.spritesheet");
         const sheetParams = sheetNode ? constParams(sheetNode.params) : null;
         const wantWebp = options.webp || sheetParams?.webp === true;
+        const sheetWebpQuality = options.webpQuality ?? (sheetParams ? int(sheetParams, "webpQuality", 95) : 95);
+        const sheetWebpMode = options.webpMode ?? resolveWebpMode(sheetParams?.webpMode, "lossy");
         const attachWebp = async (built: BuiltSheetResult): Promise<ExportSheet> => {
           if (!wantWebp) return built.sheet;
-          const webp = await session.encodeWebp(built.rgba, built.sheet.width, built.sheet.height);
+          const prepared = prepareWebpEncode(built.rgba, sheetWebpQuality, sheetWebpMode);
+          const webp = await session.encodeWebp(prepared.rgba, built.sheet.width, built.sheet.height, prepared.quality);
           return { ...built.sheet, webp };
+        };
+        const collectSheetGuides = (sheet: ExportSheet | null, layerFrames: readonly Uint8Array[], labelPrefix: string): void => {
+          if (!sheet) return;
+          const isTrimmed = sheet.trimmed === true;
+          const isDeduped = sheetParams?.dedupe === true;
+          const trimSavings = !isTrimmed ? estimateTrimSavingsPercent(layerFrames, width, height, sheet.additive) : 0;
+          const pngGuide = formatByteReductionGuide({
+            label: `${labelPrefix}.sheet.png`,
+            bytes: sheet.png.byteLength,
+            trimmed: isTrimmed,
+            trimSavingsPercent: trimSavings,
+            deduped: isDeduped,
+          });
+          if (pngGuide) byteGuides.push(pngGuide);
+          if (sheet.webp) {
+            const webpGuide = formatByteReductionGuide({
+              label: `${labelPrefix}.sheet.webp`,
+              bytes: sheet.webp.byteLength,
+              trimmed: isTrimmed,
+              trimSavingsPercent: trimSavings,
+              deduped: isDeduped,
+              webpQuality: sheetWebpQuality,
+              webpMode: sheetWebpMode,
+            });
+            if (webpGuide) byteGuides.push(webpGuide);
+          }
         };
 
         const sheetExtra = {
@@ -1184,10 +1258,26 @@ async function renderGraph(
             ? await attachWebp(buildSheet({ params: sheetParams, frames: backFrames, canvas, events: graph.events, clips: graph.clips, name: `${name}-back`, ...sheetExtra }))
             : null;
           if (frontSheet && backSheet) exportedSheets.push({ sheet: frontSheet, layer: "front" }, { sheet: backSheet, layer: "back" });
+          collectSheetGuides(frontSheet, frames, `${name}-front`);
+          collectSheetGuides(backSheet, backFrames, `${name}-back`);
           for (const output of graph.outputs) {
             const params = constParams(output.params);
             if (output.type === "output.webp") {
-              written.push(...(await writeAnimatedWebp(session, { node: output, params, frames: combined, canvas, events: graph.events, clips: graph.clips, outDir, name, source, sheet: null })));
+              const res = await writeAnimatedWebp(
+                session,
+                { node: output, params, frames: combined, canvas, events: graph.events, clips: graph.clips, outDir, name, source, sheet: null },
+                { ...(options.webpQuality !== undefined ? { webpQuality: options.webpQuality } : {}), ...(options.webpMode !== undefined ? { webpMode: options.webpMode } : {}) },
+              );
+              written.push(...res.written);
+              const g = formatByteReductionGuide({
+                label: `${name}.webp`,
+                bytes: res.bytes,
+                trimmed: true,
+                webpQuality: res.quality,
+                webpMode: res.mode,
+                isAnimated: true,
+              });
+              if (g) byteGuides.push(g);
               continue;
             }
             const writer = WRITERS[output.type];
@@ -1231,10 +1321,25 @@ async function renderGraph(
             ? await attachWebp(buildSheet({ params: sheetParams, frames, normalFrames, flowFrames, emissiveFrames, canvas, events: graph.events, clips: graph.clips, name, ...sheetExtra }))
             : null;
           if (sheet) exportedSheets.push({ sheet });
+          collectSheetGuides(sheet, frames, name);
           for (const output of graph.outputs) {
             const params = constParams(output.params);
             if (output.type === "output.webp") {
-              written.push(...(await writeAnimatedWebp(session, { node: output, params, frames, normalFrames, flowFrames, emissiveFrames, canvas, events: graph.events, clips: graph.clips, outDir, name, source, sheet })));
+              const res = await writeAnimatedWebp(
+                session,
+                { node: output, params, frames, normalFrames, flowFrames, emissiveFrames, canvas, events: graph.events, clips: graph.clips, outDir, name, source, sheet },
+                { ...(options.webpQuality !== undefined ? { webpQuality: options.webpQuality } : {}), ...(options.webpMode !== undefined ? { webpMode: options.webpMode } : {}) },
+              );
+              written.push(...res.written);
+              const g = formatByteReductionGuide({
+                label: `${name}.webp`,
+                bytes: res.bytes,
+                trimmed: true,
+                webpQuality: res.quality,
+                webpMode: res.mode,
+                isAnimated: true,
+              });
+              if (g) byteGuides.push(g);
               continue;
             }
             const writer = WRITERS[output.type];
@@ -1269,7 +1374,7 @@ async function renderGraph(
       const type = node === null ? "" : instance ? `part.${instance.part}` : graph.nodes[node]!.type;
       const what = node === null ? `rendered ${label}` : `rendered ${file} のノード "${node}"（${type}）の出力`;
       const withSet = [overrides.length > 0 ? `、--set ${overrideText}` : "", disabledNodes.length > 0 ? `、--disable ${disabledNodes.join(",")}` : ""].join("");
-      sections.push({ title: `${what}（${width}×${height}、${frameCount} フレーム、loop ${loop}${withSet}）`, written, stats, warnings, seam, diagnostics });
+      sections.push({ title: `${what}（${width}×${height}、${frameCount} フレーム、loop ${loop}${withSet}）`, written, stats, warnings, seam, diagnostics, byteGuides });
     }
   } catch (error) {
     if (error instanceof CliError) throw error;
@@ -1312,6 +1417,9 @@ async function renderGraph(
           ...section.diagnostics.map((d) => [d.warning, String(d.frame), d.nodeId, d.nodeType, d.detail, d.hint]),
         ]),
       );
+    }
+    for (const guide of section.byteGuides) {
+      console.log(guide);
     }
     console.log("");
   }
@@ -1434,7 +1542,7 @@ async function runSweep(job: Job, options: RenderOptions, sessions: Sessions): P
   }
   const drawEnded = performance.now();
 
-  const outDir = options.out ?? join("out", name);
+  const outDir = options.out ?? join(options.outDir ?? "out", name);
   const written: Written[] = [];
   try {
     mkdirSync(outDir, { recursive: true });
@@ -1522,7 +1630,7 @@ const POLL_MS = 250;
 const SETTLE_MS = 60;
 
 const USAGE =
-  "`fxgraph render <file または フォルダ>... [--out <dir>] [--scale <n>] [--bg <color>] [--ref <silhouette | PNG>] [--show-anchor] [--node <id>] [--set <名前>=<値>] [--variant <名前>:<k>=<v>,...] [--sweep <bounds | 名前=値…>] [--strict] [--export <dir> [--format <形式>] [--manifest <file>] [--codegen <ts|gd> [--codegen-out <file>]]] [--image <PNG または フォルダ>] [--watch]` の形で実行する。";
+  "`fxgraph render <file または フォルダ>... [--out <dir> | --out-dir <baseDir>] [--scale <n>] [--bg <color>] [--ref <silhouette | PNG>] [--show-anchor] [--node <id>] [--set <名前>=<値>] [--variant <名前>:<k>=<v>,...] [--all-variants] [--sweep <bounds | 名前=値…>] [--strict] [--webp] [--webp-quality <1-100>] [--webp-mode lossy|near-lossless|lossless] [--export <dir> [--format <形式>] [--manifest <file>] [--codegen <ts|gd|cs> [--codegen-out <file>]]] [--image <PNG または フォルダ>] [--watch]` の形で実行する。";
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolvePromise) => setTimeout(resolvePromise, ms));
@@ -1600,12 +1708,27 @@ function expandJobs(
     }));
   }
   const byName = new Map<string, Job>();
+  const byResolved = new Map<string, Job>();
+  const baseRoot = resolve("out");
   for (const job of jobs) {
-    const other = byName.get(job.name);
+    if (!job.name || job.name === "." || job.name === ".." || /[\\/]/.test(job.name)) {
+      throw new CliError(
+        "E_ARGS",
+        job.file,
+        `ファイル "${job.file}" から安全な出力名（"${job.name}"）を作れません。`,
+        "先頭がドットだけのファイル名（.fx.json 等）を避け、英数字などの名前を付ける。",
+      );
+    }
+    const candidate = resolve(baseRoot, job.name);
+    if (candidate === baseRoot || !candidate.startsWith(`${baseRoot}${sep}`)) {
+      throw new CliError("E_ARGS", job.file, `出力先 "${job.name}" がベースフォルダの外を指しています。`, "安全なファイル名に変更する。");
+    }
+    const other = byName.get(job.name) ?? byResolved.get(candidate);
     if (other) {
       throw new CliError("E_ARGS", "render", `出力するファイルの名前（${job.name}）が同じになるものが、2 つあります（${jobLabel(other)}、${jobLabel(job)}）。`, "どちらかのファイルの名前を変える。");
     }
     byName.set(job.name, job);
+    byResolved.set(candidate, job);
   }
   return jobs;
 }
@@ -1762,6 +1885,7 @@ export async function runRender(args: string[]): Promise<number> {
     args,
     options: {
       out: { type: "string" },
+      "out-dir": { type: "string" },
       scale: { type: "string" },
       bg: { type: "string" },
       ref: { type: "string" },
@@ -1777,6 +1901,8 @@ export async function runRender(args: string[]): Promise<number> {
       "show-anchor": { type: "boolean" },
       "show-events": { type: "boolean" },
       webp: { type: "boolean" },
+      "webp-quality": { type: "string" },
+      "webp-mode": { type: "string" },
       quantize: { type: "string" },
       hitboxes: { type: "boolean" },
       "hitbox-threshold": { type: "string" },
@@ -1827,6 +1953,15 @@ export async function runRender(args: string[]): Promise<number> {
   if (values.runtime === true && codegen === null) {
     throw new CliError("E_ARGS", "--runtime", "--runtime は --codegen と一緒に使います。", "`--export <フォルダ> --codegen gd --runtime` のように書く。");
   }
+  if (values.out !== undefined && values["out-dir"] !== undefined) {
+    throw new CliError("E_ARGS", "--out-dir", "--out と --out-dir は同時には使えません。", "単一フォルダ直下なら --out、ベースフォルダ指定（複数ファイル・--all-variants 可）なら --out-dir を選ぶ。");
+  }
+  if (values.out !== undefined && values.out.trim() === "") {
+    throw new CliError("E_ARGS", "--out", "--out に空のパスは指定できません。", "`--out out/my-fx` のように出力先フォルダを指定する。");
+  }
+  if (values["out-dir"] !== undefined && values["out-dir"].trim() === "") {
+    throw new CliError("E_ARGS", "--out-dir", "--out-dir に空のパスは指定できません。", "`--out-dir dist/fx` のように出力ベースフォルダを指定する。");
+  }
   const options: RenderOptions = {
     scale: parseScale(values.scale),
     background: parseBackground(values.bg),
@@ -1835,6 +1970,7 @@ export async function runRender(args: string[]): Promise<number> {
     overrides,
     sweeps,
     out: values.out,
+    outDir: values["out-dir"],
     exportTo,
     manifest: values.manifest,
     codegen,
@@ -1847,6 +1983,8 @@ export async function runRender(args: string[]): Promise<number> {
     disabledNodes,
     diagnose: values.diagnose === true,
     webp: values.webp === true,
+    webpQuality: parseWebpQualityOption(values["webp-quality"]),
+    webpMode: parseWebpModeOption(values["webp-mode"]),
     quantize: parseQuantizeOption(values.quantize),
     hitboxes: values.hitboxes === true,
     hitboxThreshold: parseHitboxThreshold(values["hitbox-threshold"]),
@@ -1863,7 +2001,12 @@ export async function runRender(args: string[]): Promise<number> {
   const jobs = expandJobs(positionals, imageInputs, variants, allVariants);
   const single = jobs.length === 1 && imageInputs.length === 0 && variants.length === 0 && !allVariants && !positionals.some(isDirectory);
   if (!single && values.out !== undefined) {
-    throw new CliError("E_ARGS", "--out", "--out は、グラフを 1 つだけ描くときに使います。複数のグラフ、フォルダ、--image、--variant で描くときの出力先は、out/<名前>/ です。", "--out を外す。");
+    throw new CliError(
+      "E_ARGS",
+      "--out",
+      "--out は、グラフを 1 つだけ描くときに使います。複数のグラフ、フォルダ、--image、--variant / --all-variants で出力ベースフォルダを変えるには --out-dir を使います。",
+      "`--out-dir <dir>` に変える（既定の out/<名前>/ でよければ --out を外す）。",
+    );
   }
   if (confirming && (!single || watch)) {
     const flag = sweeps.length > 0 ? "--sweep" : targets.length > 0 ? "--node" : "--set";

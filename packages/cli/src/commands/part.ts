@@ -1,9 +1,9 @@
-// 部品（parts）の一覧と別ファイルからの取り込み（`fxgraph part list` / `fxgraph part import`）。
+// 部品（parts）の一覧・別ファイルからの取り込み・既存ノード群の部品抽出（`fxgraph part list|import|extract`）。
 
 import { writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { parseJson, registry, suggest, validateText, type JsonObject, type JsonValue } from "@fxgraph/core";
-import { EditError, importPart } from "@fxgraph/core/edit";
+import { parseJson, registry, suggest, suggestPartClusters, validateText, type JsonObject, type JsonValue, type NodeDef } from "@fxgraph/core";
+import { EditError, createPart, importPart, partPlan } from "@fxgraph/core/edit";
 import { CliError } from "../errors";
 import { countIssues, formatIssue, formatTable, readGraphFile } from "../format";
 import { ImageStore } from "../images";
@@ -140,7 +140,159 @@ function runImport(args: string[]): number {
   return 0;
 }
 
-/** `fxgraph part <list|import> ...` */
+function runExtract(args: string[]): number {
+  const { values, positionals } = parseArgs({
+    args,
+    options: {
+      nodes: { type: "string" },
+      auto: { type: "boolean" },
+      label: { type: "string" },
+      write: { type: "boolean" },
+      json: { type: "boolean" },
+    },
+    allowPositionals: true,
+  });
+  const file = positionals[0];
+  let partName = positionals[1];
+  const usage = "`fxgraph part extract <file.fx.json> [partName] (--nodes <id1,id2,...> | --auto) [--label <表示名>] [--write] [--json]` の形で実行する。";
+  if (!file || positionals.length > 2) {
+    throw new CliError("E_ARGS", "part extract", "対象ファイルと（任意の）部品名を指定してください。", usage);
+  }
+  const auto = values.auto === true;
+  const rawNodeArg = values.nodes?.trim();
+  if (!auto && !rawNodeArg) {
+    throw new CliError("E_ARGS", "part extract", "--nodes <id1,id2,...> または --auto のどちらかを指定してください。", usage);
+  }
+  if (auto && rawNodeArg) {
+    throw new CliError("E_ARGS", "part extract", "--nodes と --auto は同時には使えません。", "どちらか一方を指定する。");
+  }
+
+  const original = readGraphFile(file);
+  const parsed = parseJson(original);
+  if (!isObject(parsed.value) || !isObject(parsed.value.nodes)) {
+    throw new CliError("E_PARSE", file, `${file} を有効なグラフ JSON として読めません。`, "`fxgraph validate` で構文エラーを確かめる。");
+  }
+  const rawNodes = parsed.value.nodes;
+  const rawParts = isObject(parsed.value.parts) ? parsed.value.parts : {};
+  const images = new ImageStore(file);
+  const preValidated = validateText(original, registry, { image: images.info });
+  if (!preValidated.ok) {
+    for (const issue of preValidated.issues) console.error(formatIssue(issue));
+    const { errors, warnings } = countIssues(preValidated.issues);
+    throw new CliError(
+      "E_VALIDATE",
+      file,
+      `元のグラフに検証エラーがあるため部品抽出できません（エラー ${errors} 件、警告 ${warnings} 件）。`,
+      "先に `fxgraph validate` のエラーを直してから `part extract` を実行する。",
+    );
+  }
+  const extendedRegistry = new Map<string, NodeDef>(registry);
+  for (const [name, def] of preValidated.parts) extendedRegistry.set(`part.${name}`, def);
+
+  let selectedIds: string[];
+  if (auto) {
+    const clusters = suggestPartClusters(rawNodes, rawParts, extendedRegistry);
+    if (clusters.length === 0) {
+      throw new CliError(
+        "E_ARGS",
+        file,
+        "自動抽出できる単一出口の連結ノード群（3〜10 ノード）が見つかりませんでした。",
+        "`--nodes <id1,id2,...>` で抽出したいノード ID を明示指定する。",
+      );
+    }
+    const chosen = clusters[0]!;
+    selectedIds = chosen.nodes;
+    if (!partName) partName = chosen.name;
+  } else {
+    selectedIds = [
+      ...new Set(
+        rawNodeArg!
+          .split(",")
+          .map((s) => s.trim())
+          .filter((s) => s.length > 0),
+      ),
+    ];
+    if (selectedIds.length === 0) {
+      throw new CliError("E_ARGS", "--nodes", "--nodes に 1 つ以上のノード ID をカンマ区切りで指定してください。", usage);
+    }
+    if (!partName) {
+      const base = selectedIds[selectedIds.length - 1]!.replace(/[^a-zA-Z0-9_]/g, "");
+      const head = base ? base[0]!.toLowerCase() + base.slice(1) : "subfx";
+      const safeHead = /^[a-z]/.test(head) ? head : `part_${head}`;
+      partName = `${safeHead}Part`;
+      for (let i = 2; partName in rawParts; i++) partName = `${safeHead}Part${i}`;
+    }
+  }
+  if (partName.startsWith("part.")) partName = partName.slice("part.".length);
+
+  let plan: ReturnType<typeof partPlan>;
+  let extracted: { text: string; id: string };
+  try {
+    plan = partPlan(original, extendedRegistry, selectedIds);
+    extracted = createPart(original, extendedRegistry, selectedIds, partName, values.label);
+  } catch (error) {
+    if (error instanceof EditError) {
+      throw new CliError(error.code, file, error.message, "単一出口のノード群（出力ノード除外）と有効な英小文字始まりの部品名を指定する。");
+    }
+    throw error;
+  }
+
+  const afterValidated = validateText(extracted.text, registry, { image: images.info });
+  if (!afterValidated.ok) {
+    for (const issue of afterValidated.issues) console.error(formatIssue(issue));
+    const { errors, warnings } = countIssues(afterValidated.issues);
+    throw new CliError(
+      "E_VALIDATE",
+      file,
+      `部品抽出後の検証でエラーが出たため、${file} は書き換えていません（エラー ${errors} 件、警告 ${warnings} 件）。`,
+      "抽出するノードの組み合わせを見直してから再実行する。",
+    );
+  }
+
+  const afterParsed = parseJson(extracted.text);
+  const afterNodesCount =
+    isObject(afterParsed.value) && isObject(afterParsed.value.nodes)
+      ? Object.keys(afterParsed.value.nodes).length
+      : Object.keys(rawNodes).length - selectedIds.length + 1;
+
+  const doWrite = values.write === true;
+  if (doWrite) {
+    try {
+      writeFileSync(file, extracted.text, "utf8");
+    } catch (error) {
+      throw new CliError("E_WRITE", file, `ファイルを書き込めませんでした（${error instanceof Error ? error.message : String(error)}）。`, "出力先の書き込み権限を確認する。", 2);
+    }
+  }
+
+  const report = {
+    file,
+    written: doWrite,
+    partName,
+    partType: `part.${partName}`,
+    instanceId: extracted.id,
+    extractedNodes: selectedIds,
+    inputs: plan.inputs,
+    out: plan.out,
+    topLevelNodesBefore: Object.keys(rawNodes).length,
+    topLevelNodesAfter: afterNodesCount,
+  };
+  if (values.json === true) {
+    process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+    return 0;
+  }
+  const verb = doWrite ? "extracted" : "dry-run extract";
+  console.log(
+    `${verb} part.${partName}（${selectedIds.length} ノード → 1 ノード "${extracted.id}"、トップレベル ${report.topLevelNodesBefore} → ${report.topLevelNodesAfter}）`,
+  );
+  console.log(`  抽出ノード: ${selectedIds.join(", ")}`);
+  console.log(`  入力: ${plan.inputs.length > 0 ? plan.inputs.map((i) => `${i.name} ← ${i.source}`).join("、") : "なし"} / 出力: ${plan.out}`);
+  if (!doWrite) {
+    console.log(`  適用するには --write を付けて再実行してください。`);
+  }
+  return 0;
+}
+
+/** `fxgraph part <list|import|extract> ...` */
 export function runPart(args: string[]): number {
   const [sub, ...rest] = args;
   switch (sub) {
@@ -148,12 +300,14 @@ export function runPart(args: string[]): number {
       return runList(rest);
     case "import":
       return runImport(rest);
+    case "extract":
+      return runExtract(rest);
     default:
       throw new CliError(
         "E_ARGS",
         sub ?? "part",
-        sub ? `part に "${sub}" というサブコマンドはありません。` : "part のサブコマンド（list / import）を指定してください。",
-        "`fxgraph part list <file>` または `fxgraph part import <target> <source> <partName>` を使う。",
+        sub ? `part に "${sub}" というサブコマンドはありません。` : "part のサブコマンド（list / import / extract）を指定してください。",
+        "`fxgraph part list <file>`、`fxgraph part import <target> <source> <partName>`、または `fxgraph part extract <file> --auto --write` を使う。",
       );
   }
 }

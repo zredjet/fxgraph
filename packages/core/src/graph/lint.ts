@@ -114,6 +114,184 @@ function checkNodeLoopPeriodicity(
   }
 }
 
+export interface PartClusterSuggestion {
+  /** 提案する部品名（英小文字始まり）。 */
+  name: string;
+  /** 抽出対象となるトップレベルノード ID 群（評価順・単一出口）。 */
+  nodes: string[];
+  /** 部品の外部入力となる上流ノード ID 群。 */
+  inputs: string[];
+  /** 部品の出口となるノード ID。 */
+  out: string;
+}
+
+const COMMON_PART_MATCHERS: readonly {
+  part: string;
+  label: string;
+  match: (types: ReadonlySet<string>) => boolean;
+}[] = [
+  {
+    part: "glassHalo",
+    label: "白背景向けガラス光輪",
+    match: (t) => (t.has("shape.ring") || t.has("shape.circle")) && (t.has("filter.iridescence") || t.has("filter.chromatic") || t.has("filter.glint")),
+  },
+  {
+    part: "hexBokehParticles",
+    label: "六角玉ボケ粒子",
+    match: (t) => (t.has("particle.simulate") || t.has("particle.emit")) && (t.has("filter.bokeh") || t.has("shape.polygon")),
+  },
+  {
+    part: "prismCaustics",
+    label: "透明プリズムコースティクス＆光条",
+    match: (t) => t.has("pattern.caustics") && (t.has("filter.iridescence") || t.has("filter.glint") || t.has("filter.chromatic")),
+  },
+  {
+    part: "bloomFinish",
+    label: "ブルーム＋トーンマップ仕上げ",
+    match: (t) => t.has("filter.bloom") && t.has("color.tonemap"),
+  },
+  {
+    part: "bokehSparkle",
+    label: "六角玉ボケグロー仕上げ",
+    match: (t) => t.has("filter.bokeh") && !t.has("particle.simulate"),
+  },
+  {
+    part: "iridescentRim",
+    label: "薄膜玉虫コート",
+    match: (t) => t.has("filter.iridescence") && !t.has("shape.ring") && !t.has("pattern.caustics"),
+  },
+];
+
+function sanitizePartName(raw: string, used: ReadonlySet<string>): string {
+  const cleaned = raw.replace(/[^a-zA-Z0-9_]/g, "");
+  let base = cleaned ? cleaned[0]!.toLowerCase() + cleaned.slice(1) : "subfx";
+  if (!/^[a-z]/.test(base)) base = `part_${base}`;
+  let name = `${base}Part`;
+  for (let i = 2; used.has(name); i++) name = `${base}Part${i}`;
+  return name;
+}
+
+/**
+ * グラフのトップレベル nodes から、単一出口で `parts` へ安全に抽出できるまとまったサブグラフ候補（3〜10 ノード）を検出する。
+ * `L_HIGH_NODE_COUNT` の提案および `fxgraph part extract --auto` で共有する。
+ */
+export function suggestPartClusters(rawNodes: JsonObject, rawParts: JsonObject, registry: Registry): PartClusterSuggestion[] {
+  const nodeIds = Object.keys(rawNodes);
+  const typeOf = new Map<string, string>();
+  const inputsOf = new Map<string, string[]>();
+  const consumersOf = new Map<string, Set<string>>();
+
+  for (const id of nodeIds) consumersOf.set(id, new Set());
+  for (const [id, raw] of Object.entries(rawNodes)) {
+    if (!isObj(raw) || typeof raw.type !== "string") continue;
+    typeOf.set(id, raw.type);
+    const def = registry.get(raw.type);
+    const deps: string[] = [];
+    const inputKeys = def ? Object.keys(def.inputs) : Object.keys(raw).filter((k) => k !== "type" && k !== "comment" && k !== "disabled");
+    for (const key of inputKeys) {
+      const target = raw[key];
+      if (typeof target === "string" && target in rawNodes) {
+        deps.push(target);
+        consumersOf.get(target)?.add(id);
+      }
+    }
+    inputsOf.set(id, deps);
+  }
+
+  const isExtractable = (id: string): boolean => {
+    const t = typeOf.get(id);
+    if (!t) return false;
+    if (t.startsWith("output.") || t.startsWith("part.")) return false;
+    return true;
+  };
+
+  // 出力ノードから到達可能なノード集合に限定し、未使用ブランチを自動抽出候補にしない。
+  const outputIds = nodeIds.filter((id) => typeOf.get(id)?.startsWith("output.") === true);
+  const reachable = new Set<string>();
+  if (outputIds.length > 0) {
+    const stack = [...outputIds];
+    while (stack.length > 0) {
+      const cur = stack.pop()!;
+      if (reachable.has(cur)) continue;
+      reachable.add(cur);
+      for (const dep of inputsOf.get(cur) ?? []) stack.push(dep);
+    }
+  } else {
+    for (const id of nodeIds) reachable.add(id);
+  }
+  const totalExtractable = nodeIds.filter((id) => reachable.has(id) && isExtractable(id)).length;
+
+  // 単一出口になる連結ブランチ候補を探索する（出力ノード直前や合成ノードの入力枝を起点に上流へ辿る）
+  const rawCandidates: { nodes: string[]; inputs: string[]; out: string; truncated: boolean }[] = [];
+  for (const outId of nodeIds) {
+    if (!reachable.has(outId) || !isExtractable(outId)) continue;
+    const consumers = consumersOf.get(outId);
+    if (!consumers || consumers.size === 0) continue;
+
+    // outId から上流へ、「集めた集合の外から参照されないノード」を貪欲に吸い上げる
+    const cluster = new Set<string>([outId]);
+    let truncated = false;
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const cur of [...cluster]) {
+        for (const dep of inputsOf.get(cur) ?? []) {
+          if (cluster.has(dep) || !reachable.has(dep) || !isExtractable(dep)) continue;
+          const depConsumers = consumersOf.get(dep);
+          if (!depConsumers || depConsumers.size === 0) continue;
+          const allInside = [...depConsumers].every((c) => cluster.has(c));
+          if (allInside) {
+            if (cluster.size >= 10) {
+              truncated = true;
+              continue;
+            }
+            cluster.add(dep);
+            changed = true;
+          }
+        }
+      }
+    }
+    if (cluster.size < 3) continue;
+    // 小規模グラフで「出力以外の全ノードを丸ごと 1 部品化」するような過大な切り出しを防ぐ。
+    if (totalExtractable <= 10 && cluster.size >= totalExtractable) continue;
+
+    // 外部出口が outId ちょうど 1 つか再確認
+    const externalOuts = [...cluster].filter((id) => [...(consumersOf.get(id) ?? [])].some((c) => !cluster.has(c)));
+    if (externalOuts.length !== 1 || externalOuts[0] !== outId) continue;
+
+    const extInputs: string[] = [];
+    for (const id of cluster) {
+      for (const dep of inputsOf.get(id) ?? []) {
+        if (!cluster.has(dep) && !extInputs.includes(dep)) extInputs.push(dep);
+      }
+    }
+    const orderedNodes = nodeIds.filter((id) => cluster.has(id));
+    rawCandidates.push({ nodes: orderedNodes, inputs: extInputs, out: outId, truncated });
+  }
+
+  // 境界が綺麗な候補（途中打ち切りなし・外部入力 0〜1 個の独立レイヤー枝）を最優先に並べ、重複しない上位 3 件を選ぶ。
+  rawCandidates.sort(
+    (a, b) =>
+      Number(a.truncated) - Number(b.truncated) ||
+      (a.inputs.length <= 1 ? 0 : 1) - (b.inputs.length <= 1 ? 0 : 1) ||
+      a.inputs.length - b.inputs.length ||
+      b.nodes.length - a.nodes.length ||
+      a.out.localeCompare(b.out),
+  );
+  const picked: PartClusterSuggestion[] = [];
+  const usedNodes = new Set<string>();
+  const usedPartNames = new Set<string>(Object.keys(rawParts));
+  for (const cand of rawCandidates) {
+    if (cand.nodes.some((id) => usedNodes.has(id))) continue;
+    const name = sanitizePartName(cand.out, usedPartNames);
+    usedPartNames.add(name);
+    for (const id of cand.nodes) usedNodes.add(id);
+    picked.push({ name, nodes: cand.nodes, inputs: cand.inputs, out: cand.out });
+    if (picked.length >= 3) break;
+  }
+  return picked;
+}
+
 /** `.fx.json` 本文を静的解析し、検証結果・ループ周期性・パラメータ衛生・未使用要素を報告する。 */
 export function lintGraphText(text: string, registry: Registry): LintReport {
   const issues: LintIssue[] = [];
@@ -245,14 +423,36 @@ export function lintGraphText(text: string, registry: Registry): LintReport {
     }
   }
 
-  // 5. 展開ノード過多（保守性ヒント）
+  // 5. 展開ノード過多（保守性ヒント + 自動パーツ化・共通部品推薦）
   if (validated.graph && validated.graph.order.length > 32) {
+    const extendedRegistry = new Map(registry);
+    for (const [pName, pDef] of validated.parts) extendedRegistry.set(`part.${pName}`, pDef);
+    const clusters = suggestPartClusters(rawNodes, rawParts, extendedRegistry);
+    const usedTypes = new Set<string>();
+    for (const rawNode of Object.values(rawNodes)) {
+      if (isObj(rawNode) && typeof rawNode.type === "string") usedTypes.add(rawNode.type);
+    }
+    const matchedCommon = COMMON_PART_MATCHERS.filter((m) => !(m.part in rawParts) && m.match(usedTypes)).slice(0, 3);
+    const hintParts: string[] = [];
+    if (clusters.length > 0) {
+      const top = clusters[0]!;
+      hintParts.push(
+        `自動パーツ化候補: ${top.nodes.join(",")}（${top.nodes.length} ノード → \`fxgraph part extract <file> ${top.name} --nodes ${top.nodes.join(",")} --write\` または \`--auto --write\`）`,
+      );
+    }
+    if (matchedCommon.length > 0) {
+      const list = matchedCommon.map((m) => `part.${m.part}（${m.label}）`).join("、");
+      hintParts.push(`共通部品ライブラリ（skills/fxgraph/parts/common.fx.json）の ${list} も利用できます`);
+    }
+    if (hintParts.length === 0) {
+      hintParts.push("繰り返しパターンや仕上げ処理を `parts`（共通部品）へまとめると見通しが良くなります");
+    }
     issues.push({
       code: "L_HIGH_NODE_COUNT",
       severity: "info",
       path: "nodes",
       message: `到達ノード数が ${validated.graph.order.length} 個あります。`,
-      hint: "繰り返しパターンや仕上げ処理を `parts`（共通部品）へまとめると見通しが良くなります。",
+      hint: `${hintParts.join("。")}。`,
     });
   }
 

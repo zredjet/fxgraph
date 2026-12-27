@@ -253,7 +253,7 @@ describe("検証エラー（コードごとの最小のグラフ）", () => {
   it.each([
     ["数値の場所に色", { type: "shape.circle", radius: "#fff" }, "nodes.circle.radius", undefined],
     ["数値の場所に真偽値", { type: "shape.circle", radius: true }, "nodes.circle.radius", undefined],
-    ["int の場所に式", { type: "noise.fbm", octaves: "$detail + 1" }, "nodes.circle.octaves", undefined],
+    ["int の場所に小数の式", { type: "noise.fbm", octaves: "$detail + 0.5" }, "nodes.circle.octaves", "floor(...) や round(...) で整数にする。"],
     // color の場所には、色の式を書ける（SPEC 3.6）。その誤りは E_EXPR で、color-expr.test.ts で調べる。
     ["bool の場所に式", { type: "noise.fbm", tile: "$detail * 1" }, "nodes.circle.tile", undefined],
     ["color の場所に、$名前 だけを書いて型が違う", { type: "color.ramp", in: "circle", stops: ["#000", "$detail"] }, "nodes.circle.stops[1]", undefined],

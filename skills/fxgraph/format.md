@@ -27,7 +27,7 @@
 |---|---|
 | `version` | 必ず `1` |
 | `description` | 何のエフェクトか。任意 |
-| `canvas` | `size` は `[幅, 高さ]`（px、各 1〜2048）。`frames` はフレーム数（1〜256）。`fps` は再生速度（既定 24）。`loop` はループ素材なら `true`。`anchor` は配置の基準点 `[x, y]`（各 0〜1、省略時 `[0.5, 0.5]`、足元基準なら `[0.5, 0.85]` など）。`frameDurations` は各フレームの表示倍率（長さ `frames` の正の数値配列。ヒットストップ等に使う。任意） |
+| `canvas` | `size` は `[幅, 高さ]`（px、各 1〜2048）。`refSize` は基準解像度 `[基準幅, 基準高さ]`（任意。指定すると全描画ノードの `px` 単位パラメータを短辺比で自動スケール）。`frames` はフレーム数（1〜256）。`fps` は再生速度（既定 24）。`loop` はループ素材なら `true`。`anchor` は配置の基準点 `[x, y]`（各 0〜1、省略時 `[0.5, 0.5]`、足元基準なら `[0.5, 0.85]` など）。`frameDurations` は各フレームの表示倍率（長さ `frames` の正の数値配列。ヒットストップ等に使う。任意） |
 | `params` | 人間が後から調整する値。ノードから `"$名前"` で参照する |
 | `variants` | グラフ内の名前付きバリアント（`{ "ice": { "color": "#45d4ff" } }`）。`--all-variants` やエディタのバリアント切替・`audit` で使われる。任意 |
 | `clips` | マルチクリップ区間（`[{ "name": "intro", "from": 0, "to": 3 }, { "name": "loop", "from": 4, "to": 11, "loop": true }]`）。全書き出し形式・`--codegen`・エディタに反映される。任意 |
@@ -63,7 +63,7 @@
 | 型 | 書き方 | 例 |
 |---|---|---|
 | `number` | 数値か、式 | `0.5`、`"$size * 0.5"` |
-| `int` | 整数 | `4` |
+| `int` | 整数か、定数整数式 | `4`、`"$seed + 13"`、`"floor($scale * 2)"` |
 | `bool` | 真偽値 | `true` |
 | `vec2` | 2 要素の配列。要素は数値か式 | `[0.5, 0.5]`、`["0.5 + $size", 0.5]` |
 | `color` | `#rgb`、`#rgba`、`#rrggbb`、`#rrggbbaa` か、色の式 | `"#ffb347"`、`"#00000000"`（透明）、`"darken($color, 0.4)"` |
@@ -106,7 +106,7 @@
 
 - 数値を書く場所には `"$名前"` と、それを使った式を書ける（次の節）。`int` の params も数値の場所で使える。
 - 色を書く場所には `"$名前"` と、それを使った色の式を書ける（「色の式」の節）。gradient は、色の 1 つずつに書ける。
-- `int`、`bool`、`enum`、`gradient` の場所には `"$名前"` だけを書ける。型は一致が必要（`int` の場所に `number` の params は書けない）。`enum` の場合は、`params` の `options` がすべて接続先パラメータの許可値に含まれている必要がある。
+- `int` の場所には `"$名前"` に加えて定数整数式（`"$seed + 13"`、`"floor($scale * 2)"` など、結果が整数になる `t` 非依存の式）を書ける（単一参照 `"$名前"` は `int` 型の `params` のみ許可）。`bool`、`enum`、`gradient` の場所には `"$名前"` だけを書ける。`enum` の場合は、`params` の `options` がすべて接続先パラメータの許可値（別名含む）に含まれている必要がある。
 - 入力（接続先ノード ID）には書けない。
 
 ## parts（部品）
@@ -175,7 +175,7 @@
 |---|---|
 | 数値、`$名前` | `$名前` は `number` か `int` の params |
 | `+ - * /`、かっこ | 四則演算。数値や `$名前` の前の `-` も書ける（`"$size * -0.5"`、`"-$rise"`） |
-| `PI`、`TAU` | 円周率と、その 2 倍 |
+| `PI`、`TAU`、`shortSide`、`canvasWidth`、`canvasHeight` | 円周率とその 2 倍、および現在のキャンバス短辺・幅・高さ（px）。`canvas.refSize` を使わず個別に短辺比で `*Px` を書くときに `shortSide * 0.05` のように使える |
 | `min(a, b, ...)`、`max(a, b, ...)`、`clamp(x, 下限, 上限)` | 範囲に収める |
 | `mix(a, b, 割合)`、`remap(x, 元下限, 元上限, 先下限, 先上限)` | a から b へ混ぜる / 範囲を線形に写す |
 | `abs(x)`、`sign(x)`、`floor(x)`、`ceil(x)`、`round(x)`、`fract(x)`、`mod(x, 周期)`、`pingpong(x)` | `pingpong` は 0〜1 を往復する三角波（周期 2） |
@@ -184,7 +184,7 @@
 | `step(境界, x)`、`smoothstep(下端, 上端, x)` | x が境界以上なら 1。smoothstep はなめらかに 0→1 |
 | `hash(x)` | `floor(x)` から 0 以上 1 未満の決定的な疑似乱数を作る |
 
-式を書ける場所: `number` のパラメータ、vec2 の要素、tween の `from`、`to`、`start`、`end`、keys の時刻と値、gradient の位置。
+式を書ける場所: `number` のパラメータ、`int` のパラメータ（定数整数式のみ）、vec2 の要素、tween の `from`、`to`、`start`、`end`、keys の時刻と値、gradient の位置。
 
 **時間と、同じノードのパラメータを使う式**。「動かせる」パラメータ（`fxgraph nodes <type>` の表で ○）に、定数の代わりとして式を書くときだけ、次の名前も使える。
 
@@ -241,7 +241,7 @@
 
   2 つ目は炎。橙（`#ff7a1a`）なら、暗い縁が赤（`#7a1200` の近く）へ、明るい芯が黄（`#ffe9a0` の近く）へ寄る。主役の色を青にすれば、同じずらし方で、青の濃淡になる。
 - `hue` と `saturate` は、ノードの `color.hsv` と同じ計算。絵の全体の色を変えるなら `color.hsv`、色 1 つを作るなら色の式。
-- 書ける場所: `color` のパラメータ、tween の `from` と `to`、keys の値、gradient の色の 1 つずつ、`output.gif` の `background`。params の値には書けない。
+- 書ける場所: `color` のパラメータ、tween の `from` と `to`、keys の値、gradient の色の 1 つずつ、`output.gif` / `output.webp` / `output.apng` の `background`。params の値には書けない。
 - 「動かせる」`color` のパラメータに、定数の代わりとして書くときは、量の式で `t`、`frame`、同じノードの数値のパラメータ名も使える（`"alpha($color, 1 - t)"`、`"mix($color, #ffffff, 0.5 + 0.5 * sin(t * TAU))"`）。tween や keys、gradient の中では使えない。
 
 ## アニメーション

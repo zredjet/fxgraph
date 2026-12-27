@@ -23,9 +23,10 @@ import { ImageStore } from "../images";
 import type { Override } from "../overrides";
 import { encodePng } from "../png";
 import { applyOverrides, graphName } from "./render";
+import { parseScoreProfile } from "./score";
 
 const USAGE =
-  "`fxgraph evolve <file> [--count <2-24>] [--mutate <0.05-1>] [--seed <n>] [--out <dir>] [--save-variants <k>] [--jobs <n>] [--json]` の形で実行する。";
+  "`fxgraph evolve <file> [--count <2-24>] [--mutate <0.05-1>] [--seed <n>] [--profile default|ui-glass|light-bg] [--out <dir>] [--save-variants <k>] [--jobs <n>] [--json]` の形で実行する。";
 
 function mutateCandidate(specs: readonly MutableParamSpec[], seed: number, candidateIndex: number, mutate: number): Override[] {
   const map = mutateParamOverrides(specs, seed, candidateIndex, mutate);
@@ -54,6 +55,7 @@ export async function runEvolve(args: string[]): Promise<number> {
       count: { type: "string" },
       mutate: { type: "string" },
       seed: { type: "string" },
+      profile: { type: "string" },
       out: { type: "string" },
       "save-variants": { type: "string" },
       jobs: { type: "string" },
@@ -82,6 +84,7 @@ export async function runEvolve(args: string[]): Promise<number> {
   if (!Number.isInteger(saveVariantsCount) || saveVariantsCount < 0 || saveVariantsCount > count) {
     throw new CliError("E_ARGS", "--save-variants", `--save-variants は 0〜${count} の整数です（実際は ${values["save-variants"]}）。`);
   }
+  const profile = parseScoreProfile(values.profile);
   const parallelJobs = parseJobsOption(values.jobs);
   const asJson = values.json === true;
 
@@ -148,7 +151,7 @@ export async function runEvolve(args: string[]): Promise<number> {
         isBaseline: cand.isBaseline,
         overrides: cand.overrides,
         frames,
-        evalRes: evaluateVisualScore(frames, width, height, loop),
+        evalRes: evaluateVisualScore(frames, width, height, loop, { profile }),
       };
     });
   } finally {
@@ -218,6 +221,7 @@ export async function runEvolve(args: string[]): Promise<number> {
   const payload = {
     version: 1,
     file,
+    profile,
     seed,
     mutate,
     count: variantsRanked.length,
@@ -231,7 +235,8 @@ export async function runEvolve(args: string[]): Promise<number> {
   if (asJson) {
     process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`);
   } else {
-    console.log(`evolve ${file}（${variantsRanked.length} 案生成・seed=${seed}・mutate=${mutate}）`);
+    const profileNote = profile !== "default" ? `・profile=${profile}` : "";
+    console.log(`evolve ${file}（${variantsRanked.length} 案生成・seed=${seed}・mutate=${mutate}${profileNote}）`);
     console.log(`  ${darkPath}  比較シート（暗い背景）`);
     console.log(`  ${lightPath}  比較シート（明るい背景）`);
     console.log(`  ${jsonPath}  採点＆パラメータ一覧 JSON`);

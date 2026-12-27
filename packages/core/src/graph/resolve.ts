@@ -2,7 +2,8 @@
 
 import { ease } from "./easing";
 import { evalAst, evalColorAst, type FrameTime } from "./expr";
-import type { CompiledNode, Gradient, Lerpable, ResolvedValue, ValueExpr } from "./types";
+import type { CompiledCanvas, CompiledNode, Gradient, Lerpable, ResolvedValue, ValueExpr } from "./types";
+import type { NodeDef } from "../nodes/define";
 
 /** フレーム番号から正規化時間 t を求める（SPEC 4 章）。 */
 export function frameTime(frame: number, frames: number, loop: boolean): number {
@@ -98,6 +99,52 @@ export function resolveParams(node: CompiledNode, time: number | FrameTime): Rec
   };
   for (const name of Object.keys(node.params)) resolve(name);
   return result;
+}
+
+/**
+ * `canvas.refSize` が指定されているとき、基準解像度から現在解像度への短辺比を返す。
+ * 未指定または短辺が等しいときは 1（既存動作と完全一致）。
+ */
+export function canvasPxScale(canvas: Pick<CompiledCanvas, "width" | "height" | "refSize">): number {
+  if (!canvas.refSize) return 1;
+  const refShort = Math.min(canvas.refSize[0], canvas.refSize[1]);
+  if (refShort <= 0) return 1;
+  return Math.min(canvas.width, canvas.height) / refShort;
+}
+
+/**
+ * 描画ノードの `unit: "px"` パラメータに `canvas.refSize` 比率（pxScale）を適用する。
+ * pxScale === 1 または出力ノードでは入力をそのまま返す（100% バイト互換）。
+ */
+export function scalePxParams(
+  def: NodeDef,
+  params: Record<string, ResolvedValue>,
+  pxScale: number,
+): Record<string, ResolvedValue> {
+  if (pxScale === 1 || def.impl.kind === "output") return params;
+  let changed = false;
+  const scaled: Record<string, ResolvedValue> = { ...params };
+  for (const [name, paramDef] of Object.entries(def.params)) {
+    if (!("unit" in paramDef) || paramDef.unit !== "px") continue;
+    const raw = params[name];
+    if (paramDef.kind === "number" && typeof raw === "number") {
+      if (raw === 0) continue;
+      let next = raw * pxScale;
+      if (paramDef.hardMin !== undefined && raw > 0) next = Math.max(paramDef.hardMin, next);
+      scaled[name] = next;
+      changed = true;
+    } else if (paramDef.kind === "int" && typeof raw === "number") {
+      if (raw === 0) continue;
+      let next = Math.round(raw * pxScale);
+      if (paramDef.hardMin !== undefined && raw > 0) next = Math.max(paramDef.hardMin, next);
+      scaled[name] = next;
+      changed = true;
+    } else if (paramDef.kind === "vec2" && Array.isArray(raw) && raw.length === 2) {
+      scaled[name] = [(raw[0] as number) * pxScale, (raw[1] as number) * pxScale];
+      changed = true;
+    }
+  }
+  return changed ? scaled : params;
 }
 
 /**

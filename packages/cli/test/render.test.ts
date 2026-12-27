@@ -2984,9 +2984,9 @@ describe("Wave 14（4 軸一括機能：新 6 ノード＋障害物衝突・extr
       expect(evolvedSaved.variants[vName]).toBeDefined();
     }
 
-    // 5. 共通部品ライブラリ 20 部品すべてが part list で取得できる
+    // 5. 共通部品ライブラリ 20 部品以上すべてが part list で取得できる
     const commonParts = JSON.parse(runCli("part", "list", "skills/fxgraph/parts/common.fx.json", "--json").stdout) as { name: string }[];
-    expect(commonParts).toHaveLength(20);
+    expect(commonParts.length).toBeGreaterThanOrEqual(20);
   });
 });
 
@@ -3690,9 +3690,9 @@ describe("Wave 16（新 6 ノード＋軌跡リボン/エッジ放出・ヒッ�
     expect(dirtyLint.status).toBe(1);
     expect(dirtyLint.stdout).toContain("L_LOOP_NON_PERIODIC");
 
-    // 7. 共通部品 20 種 & 新スプライト加工プリセット 3 種（計 18 種）
+    // 7. 共通部品 20 種以上 & 新スプライト加工プリセット 3 種（計 18 種）
     const commonParts = JSON.parse(runCli("part", "list", "skills/fxgraph/parts/common.fx.json", "--json").stdout) as { name: string }[];
-    expect(commonParts).toHaveLength(20);
+    expect(commonParts.length).toBeGreaterThanOrEqual(20);
     for (const name of ["sdfAura", "relightRim", "warpMist", "bokehSparkle", "crackImpact"]) {
       expect(commonParts.some((p) => p.name === name), name).toBe(true);
     }
@@ -4086,9 +4086,9 @@ describe("Wave 17（新 7 ノード計 100 ノード＋Plexus 連結・mutate-st
     expect(runCli("validate", inPlace).status).toBe(0);
     expect(readFileSync(inPlace, "utf8")).toContain('"type": "filter.shade"');
 
-    // 2. 共通部品ライブラリ 20 種（新 5 部品含む）
+    // 2. 共通部品ライブラリ 20 種以上（新 5 部品含む）
     const commonParts = JSON.parse(runCli("part", "list", "skills/fxgraph/parts/common.fx.json", "--json").stdout) as { name: string }[];
-    expect(commonParts).toHaveLength(20);
+    expect(commonParts.length).toBeGreaterThanOrEqual(20);
     for (const name of ["gearSeal", "iridescentRim", "sparkleField", "pixelCleanFinish", "plexusSparks"]) {
       expect(commonParts.some((p) => p.name === name), name).toBe(true);
     }

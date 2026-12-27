@@ -109,6 +109,8 @@ export function composeGraphs(sources: readonly ComposeSource[], registry: Regis
     root: JsonObject;
     width: number;
     height: number;
+    refSize?: readonly [number, number];
+    pxScale: number;
     frames: number;
     fps: number;
     loop: boolean;
@@ -124,6 +126,9 @@ export function composeGraphs(sources: readonly ComposeSource[], registry: Regis
       throw new Error(`"${src.name}" の検証に失敗しました: ${check.issues[0]?.message ?? ""}`);
     }
     const prefix = uniqueName(sanitizeIdent(src.name, `fx${i + 1}`), usedPrefixes);
+    const refSize = check.graph.canvas.refSize;
+    const refShort = refSize ? Math.min(refSize[0], refSize[1]) : 0;
+    const pxScale = refShort > 0 ? Math.min(check.graph.canvas.width, check.graph.canvas.height) / refShort : 1;
     parsed.push({
       name: src.name,
       prefix,
@@ -131,6 +136,8 @@ export function composeGraphs(sources: readonly ComposeSource[], registry: Regis
       root: check.json,
       width: check.graph.canvas.width,
       height: check.graph.canvas.height,
+      ...(refSize ? { refSize } : {}),
+      pxScale,
       frames: check.graph.canvas.frames,
       fps: check.graph.canvas.fps,
       loop: check.graph.canvas.loop,
@@ -140,6 +147,18 @@ export function composeGraphs(sources: readonly ComposeSource[], registry: Regis
 
   const width = Math.max(...parsed.map((p) => p.width));
   const height = Math.max(...parsed.map((p) => p.height));
+  const mergedShort = Math.min(width, height);
+  // 全ソースが同じ refSize を持ち、かつ合成後キャンバスでも各ソースの px スケールが一致するときは refSize をそのまま引き継ぐ。
+  const firstRef = parsed[0]?.refSize;
+  const preserveRefSize =
+    firstRef !== undefined &&
+    parsed.every(
+      (p) =>
+        p.refSize !== undefined &&
+        p.refSize[0] === firstRef[0] &&
+        p.refSize[1] === firstRef[1] &&
+        Math.abs(mergedShort / Math.min(firstRef[0], firstRef[1]) - p.pxScale) < 1e-6,
+    );
   const fps = parsed[0]!.fps;
   const loop = parsed.every((p) => p.loop && p.delay === 0);
   const frames = Math.max(...parsed.map((p) => p.frames + p.delay));
@@ -231,6 +250,31 @@ export function composeGraphs(sources: readonly ComposeSource[], registry: Regis
           continue;
         }
         let nextVal = rewriteParamRefs(v, paramMap);
+        // ソース間で refSize が異なり refSize を引き継げない場合は、リテラルの unit: "px" 値を元の pxScale で焼き込んで見た目を保つ。
+        if (!preserveRefSize && src.pxScale !== 1 && def) {
+          const pDef = def.params[k];
+          if (pDef && "unit" in pDef && pDef.unit === "px") {
+            if (pDef.kind === "number" && typeof nextVal === "number" && nextVal !== 0) {
+              let scaled = Number((nextVal * src.pxScale).toFixed(4));
+              if (pDef.hardMin !== undefined && nextVal > 0) scaled = Math.max(pDef.hardMin, scaled);
+              if (pDef.hardMax !== undefined) scaled = Math.min(pDef.hardMax, scaled);
+              nextVal = scaled;
+            } else if (pDef.kind === "int" && typeof nextVal === "number" && nextVal !== 0) {
+              let scaled = Math.round(nextVal * src.pxScale);
+              if (pDef.hardMin !== undefined && nextVal > 0) scaled = Math.max(pDef.hardMin, scaled);
+              if (pDef.hardMax !== undefined) scaled = Math.min(pDef.hardMax, scaled);
+              nextVal = scaled;
+            } else if (
+              pDef.kind === "vec2" &&
+              Array.isArray(nextVal) &&
+              nextVal.length === 2 &&
+              typeof nextVal[0] === "number" &&
+              typeof nextVal[1] === "number"
+            ) {
+              nextVal = [Number((nextVal[0] * src.pxScale).toFixed(4)), Number((nextVal[1] * src.pxScale).toFixed(4))];
+            }
+          }
+        }
         if (needsTimeRemap) {
           if ((rawNode.type === "particle.emit" || rawNode.type === "particle.simulate") && k === "start" && typeof nextVal === "number") {
             nextVal = Number(Math.max(0, Math.min(0.99, delayRatio + nextVal * spanRatio)).toFixed(4));
@@ -321,7 +365,7 @@ export function composeGraphs(sources: readonly ComposeSource[], registry: Regis
   const composed: JsonObject = {
     version: 1,
     description: options.description ?? `${parsed.map((p) => p.name).join(" + ")} を統合した複合エフェクト`,
-    canvas: { size: [width, height], frames, fps, loop },
+    canvas: { size: [width, height], ...(preserveRefSize && firstRef ? { refSize: [firstRef[0], firstRef[1]] } : {}), frames, fps, loop },
     ...(Object.keys(mergedParams).length > 0 ? { params: mergedParams } : {}),
     ...(Object.keys(mergedParts).length > 0 ? { parts: mergedParts } : {}),
     ...(mergedEvents.length > 0 ? { events: mergedEvents } : {}),

@@ -31,6 +31,7 @@ export default defineNode({
   params: {
     offsetPx: p.vec2({
       default: [4, 4],
+      unit: "px",
       doc: "影のずれ（px。右と下が正）",
     }),
     radiusPx: p.number({

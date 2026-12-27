@@ -132,13 +132,7 @@ export default defineNode({
     const bright = threshold > 0 ? ctx.pass(EXTRACT, { u_threshold: threshold, u_knee: knee }, { u_src: source }) : source;
 
     // 幾何級数的にスケールする多段ぼかし（狭い芯 → 中域 → 広いハロー）。
-    // 64px を超える広域ハローは 2 回連続ガウス（分散の和）でアーティファクトなく広げる。
-    const blurWide = (tex: Tex, radius: number): Tex => {
-      if (radius <= 64) return gaussianBlur(ctx, tex, radius);
-      const step = radius / Math.SQRT2;
-      return gaussianBlur(ctx, gaussianBlur(ctx, tex, Math.min(64, step)), Math.min(64, step));
-    };
-
+    // 64px を超える広域ハローは gaussianBlur 側の帯域制限多段分割で上限キャップなくスケールする。
     let accum: Tex | null = null;
     let totalWeight = 0;
     const scales: { radius: number; weight: number }[] = [];
@@ -150,14 +144,20 @@ export default defineNode({
       totalWeight += w;
     }
     for (const { radius, weight } of scales) {
-      const layer = blurWide(bright, radius);
+      const layer = gaussianBlur(ctx, bright, radius);
       const normW = weight / totalWeight;
       if (accum === null) {
         accum = ctx.pass(SCALE, { u_weight: normW }, { u_src: layer });
       } else {
-        accum = ctx.pass(ACCUM, { u_weight: normW }, { u_a: accum, u_b: layer });
+        const prevAccum = accum;
+        accum = ctx.pass(ACCUM, { u_weight: normW }, { u_a: prevAccum, u_b: layer });
+        ctx.release?.(prevAccum);
       }
+      ctx.release?.(layer);
     }
-    return ctx.pass(COMBINE, { u_strength: strength, u_tint: tint, u_mode: mode }, { u_src: source, u_bloom: accum! });
+    if (bright !== source) ctx.release?.(bright);
+    const out = ctx.pass(COMBINE, { u_strength: strength, u_tint: tint, u_mode: mode }, { u_src: source, u_bloom: accum! });
+    ctx.release?.(accum!);
+    return out;
   },
 });

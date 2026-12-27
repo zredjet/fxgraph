@@ -95,6 +95,8 @@ export type ResolvedValue = number | boolean | readonly number[] | Gradient | Fi
 export interface CompiledCanvas {
   width: number;
   height: number;
+  /** 基準解像度 [refWidth, refHeight]（任意）。指定すると描画ノードの px 単位パラメータを短辺比で自動スケールする。 */
+  refSize?: Vec2;
   frames: number;
   fps: number;
   loop: boolean;

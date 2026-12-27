@@ -242,7 +242,8 @@ describe("値の種類", () => {
     expect(kindsFor(glow.params.color!)).toEqual(["const", "param", "tween", "keys", "expr"]);
     expect(kindsFor(glow.params.mode!)).toEqual(["const", "param"]);
     // seed は int。アニメーションを書けない number には、tween と keys を出さない。
-    expect(kindsFor(fbm.params.seed!)).toEqual(["const", "param"]);
+    expect(kindsFor(fbm.params.seed!)).toEqual(["const", "param", "expr"]);
+    expect(classify(fbm.params.seed!, "$seed + 13")).toBe("expr");
     for (const def of registry.values()) {
       for (const param of Object.values(def.params)) {
         const kinds = kindsFor(param);

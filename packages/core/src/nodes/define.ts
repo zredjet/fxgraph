@@ -37,6 +37,8 @@ export interface Vec2Param {
   kind: "vec2";
   default: Vec2;
   animatable: boolean;
+  /** GUI に表示する単位および解像度スケーリング基準（"px" は canvas.refSize 比率で自動スケール）。 */
+  unit?: string;
   doc: string;
 }
 export interface ColorParam {
@@ -50,6 +52,8 @@ export interface EnumParam {
   kind: "enum";
   default: string;
   options: readonly string[];
+  /** 互換・対称性のための別名マップ（例: { max: "lighten" }）。検証時に正規の選択肢へ解決する。 */
+  aliases?: Readonly<Record<string, string>>;
   doc: string;
 }
 export interface GradientParam {
@@ -75,7 +79,7 @@ export const p = {
   }),
   int: (options: NumericOptions & { default: number; doc: string }): IntParam => ({ kind: "int", ...options }),
   bool: (options: { default: boolean; doc: string }): BoolParam => ({ kind: "bool", ...options }),
-  vec2: (options: { default: Vec2; animatable?: boolean; doc: string }): Vec2Param => ({
+  vec2: (options: { default: Vec2; animatable?: boolean; unit?: string; doc: string }): Vec2Param => ({
     kind: "vec2",
     animatable: true,
     ...options,
@@ -85,7 +89,10 @@ export const p = {
     animatable: true,
     ...options,
   }),
-  enum: (options: { default: string; options: readonly string[]; doc: string }): EnumParam => ({ kind: "enum", ...options }),
+  enum: (options: { default: string; options: readonly string[]; aliases?: Readonly<Record<string, string>>; doc: string }): EnumParam => ({
+    kind: "enum",
+    ...options,
+  }),
   gradient: (options: { default: JsonValue; doc: string }): GradientParam => ({ kind: "gradient", ...options }),
   file: (options: { doc: string }): FileParam => ({ kind: "file", default: "", ...options }),
 };
@@ -257,6 +264,11 @@ export interface RenderContext<
    * 組み込みの uniform と共通関数（SPEC 7 章）はそのまま使える。
    */
   pass(fragment: string, uniforms: Record<string, UniformValue>, inputs: Record<string, Tex | PassInput>): Tex;
+  /**
+   * 同一ノード内で `pass` が作った一時テクスチャを早めにプールへ戻す。
+   * 多段ぼかしや JFA などで中間テクスチャの同時確保数を抑えるのに使う（入力テクスチャは解放しない）。
+   */
+  release?(tex: Tex): void;
   /**
    * 数値の表を、テクスチャにする（幅 × 高さ × 4 個の float。RGBA32F）。`pass` の入力に渡し、シェーダーでは `texelFetch` で読む。
    * JavaScript で計算した値（粒の位置など）を、シェーダーへ渡すのに使う。補間はしない。このノードの実行が終わると消える。返り値にはできない。
@@ -457,7 +469,15 @@ export function defineNode<const I extends Record<string, InputSpec>, const P ex
         fail(type, `"${name}" の既定値が hardMin〜hardMax の外にある。`);
       }
     }
-    if (def.kind === "enum" && !def.options.includes(def.default)) fail(type, `"${name}" の既定値が選択肢にない。`);
+    if (def.kind === "enum") {
+      if (!def.options.includes(def.default)) fail(type, `"${name}" の既定値が選択肢にない。`);
+      if (def.aliases) {
+        for (const [alias, target] of Object.entries(def.aliases)) {
+          if (def.options.includes(alias)) fail(type, `"${name}" のエイリアス "${alias}" が選択肢と重複している。`);
+          if (!def.options.includes(target)) fail(type, `"${name}" のエイリアス "${alias}" の先 "${target}" が選択肢にない。`);
+        }
+      }
+    }
   }
 
   let impl: NodeImpl;

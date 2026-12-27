@@ -41,7 +41,7 @@ export function parseVariants(list: readonly string[]): VariantSpec[] {
     const parts = body.split(/,(?=[a-zA-Z_][a-zA-Z0-9_]*=)/).map((part) => part.trim());
     let overrides: Override[];
     try {
-      overrides = parseOverrides(parts);
+      overrides = parseOverrides(parts, { allowEnum: true });
     } catch (error) {
       if (error instanceof CliError) {
         throw new CliError("E_ARGS", "--variant", `--variant ${name} の指定が正しくありません: ${error.message}`, USAGE);

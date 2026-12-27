@@ -25,6 +25,7 @@ vec4 node(vec2 uv) {
   if (u_mix <= 1e-5) return src;
   vec2 px = 1.0 / max(u_size, vec2(1.0));
   int rad = clamp(u_radiusPx, 1, 6);
+  float stepPx = u_radiusPx > 6 ? (float(u_radiusPx) / 6.0) : 1.0;
 
   vec4 means[4];
   float vars[4];
@@ -40,7 +41,7 @@ vec4 node(vec2 uv) {
       if (dy < sy || dy > ey) continue;
       for (int dx = -6; dx <= 6; dx++) {
         if (dx < sx || dx > ex) continue;
-        vec4 s = paint_sample(uv + vec2(float(dx), float(dy)) * px);
+        vec4 s = paint_sample(uv + vec2(float(dx), float(dy)) * stepPx * px);
         sum += s;
         sumSq += s * s;
         count += 1.0;

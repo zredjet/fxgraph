@@ -244,7 +244,9 @@ describe("グラフの中の式（SPEC 3.4）", () => {
   it("アニメーション不可のパラメータには、t を使う式を書けない", () => {
     const graph = base();
     graph.nodes.circle = { type: "noise.fbm", seed: "t" };
-    expect(find(check(graph), "E_TYPE").path).toBe("nodes.circle.seed");
+    const issue = find(check(graph), "E_EXPR");
+    expect(issue.path).toBe("nodes.circle.seed");
+    expect(issue.message).toContain("ここでは t を使えません");
   });
 
   it("E_RANGE: 式の値は、全フレームで調べる", () => {

@@ -7,7 +7,7 @@ export default defineNode({
   inputs: {},
   params: {
     path: p.file({
-      doc: '透過スプライトシート画像の相対パス（"assets/petals-sheet.png" 等）。PNG / APNG / GIF / WebP に対応',
+      doc: '画像のパス。透過スプライトシート画像の相対パス（"assets/petals-sheet.png" 等）。PNG / APNG / GIF / WebP に対応',
     }),
     columns: p.int({
       default: 4,
@@ -24,37 +24,37 @@ export default defineNode({
     mode: p.enum({
       default: "sheet",
       options: ["sheet", "tile"],
-      doc: "sheet は全タイルをキャンバス全体の等分割グリッドへ再配置し particle.simulate / particle.emit の入力へ直結できる。tile は tile 番号の 1 枚だけを縦横比を保って中央へ取り出す",
+      doc: "読み込み形式。sheet は全タイルをキャンバス全体の等分割グリッドへ再配置し particle.simulate / particle.emit の入力へ直結できる。tile は tile 番号の 1 枚だけを縦横比を保って中央へ取り出す",
     }),
     tile: p.number({
       default: 0,
       min: -1,
       max: 64,
-      doc: "mode=tile のときに表示するタイル番号（0 始まり）。負の値にするとフレーム番号で自動送りされる",
+      doc: "タイル番号。mode=tile のときに表示する番号（0 始まり）。負の値にするとフレーム番号で自動送りされる",
     }),
     pad: p.number({
       default: 0.04,
       min: 0,
       max: 0.25,
-      doc: "各セル内側に確保する透明余白の割合。粒子を回転・縮小したときの隣セル色滲みを防ぐ",
+      doc: "セル内余白。各セル内側に確保する透明余白の割合。粒子を回転・縮小したときの隣セル色滲みを防ぐ",
     }),
     alphaCutoff: p.number({
       default: 0.03,
       min: 0,
       max: 0.5,
-      doc: "このアルファ未満の微弱な背景ゴミを 0 へ切り落とす",
+      doc: "背景ゴミ除去。このアルファ未満の微弱な背景ゴミを 0 へ切り落とす",
     }),
     defringe: p.number({
       default: 0.5,
       min: 0,
       max: 1,
-      doc: "AI 生成 PNG の半透明縁に残る白・黒マット色を周囲の不透明色へ寄せて除去する強さ（0 で無効）",
+      doc: "縁マット除去。AI 生成 PNG の半透明縁に残る白・黒マット色を周囲の不透明色へ寄せて除去する強さ（0 で無効）",
     }),
     emissiveThreshold: p.number({
       default: 0,
       min: 0,
       max: 1,
-      doc: "0 より大きくすると、この輝度を超える明るい画素だけを発光（emissive）マップとして抽出する",
+      doc: "発光抽出のしきい値。0 より大きくすると、この輝度を超える明るい画素だけを発光（emissive）マップとして抽出する",
     }),
     filter: p.enum({
       default: "linear",

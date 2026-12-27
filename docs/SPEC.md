@@ -63,6 +63,7 @@
 | キー | 既定 | 内容 |
 |---|---|---|
 | `size` | 必須 | `[幅, 高さ]`（px）。各 1〜2048 の整数 |
+| `refSize` | 省略 | `[基準幅, 基準高さ]`（px）。正の整数ペア。指定すると描画ノードの `unit: "px"` パラメータ（`filter.glow.radiusPx`、`filter.dropShadow.offsetPx`、`color.dither.pixelSize` 等）を短辺比 `min(size) / min(refSize)` で自動スケールする。省略時または `min(size) == min(refSize)` のときは倍率 1（既存と完全一致） |
 | `frames` | 必須 | フレーム数。1〜256 |
 | `fps` | `24` | 1〜60 の数値。再生速度のメタデータで、描画結果には影響しない |
 | `loop` | `false` | ループ素材なら `true`。時間の進み方が変わる（4 章） |
@@ -232,7 +233,7 @@ gradient の色や、アニメーションの `from`、`to`、`keys` の値に�
 - 型は一致が必要。例外として、`int` の params は `number` の場所にも書ける。逆（`number` の params を `int` の場所へ）は書けない。
 - 数値を書く場所（`number` のパラメータ、vec2 の要素、tween の `from`、`to`、`start`、`end`、keys の時刻と値、gradient の位置）では、`"$名前"` は式（3.4）の最も単純な形として読む。`"$size * 0.3"` のように計算も書ける。
 - 色を書く場所（`color` のパラメータ、tween の `from`、`to`、keys の値、gradient の色）では、`"$名前"` は色の式（3.6）の最も単純な形として読む。`"darken($color, 0.4)"` のように計算も書ける。
-- `int`、`bool`、vec2 の全体には、`"$名前"` だけを書ける（式は書けない）。
+- `int` パラメータには、`"$名前"` の単一参照に加えて `t` 非依存の定数整数式（`"$seed + 13"`、`"floor($scale * 2)"` 等）も書ける（結果が安全な整数でなければ `E_TYPE`。単一 `"$名前"` 参照の型厳格性は維持）。`bool`、`vec2` の全体には `"$名前"` だけを書ける。
 - 書けない場所: 入力（`image`）、`enum`、`file`、gradient の全体。
 - params はアニメーションしないので、`$` の参照先はフレームによらず同じ値になる。
 
@@ -301,7 +302,7 @@ keys はキーフレーム。`[時刻, 値]` を時刻の昇順に並べる。`e
 | 数値 | `0.5`、`.5`、`1e-3` |
 | `$名前` | `number` か `int` の params |
 | 演算子 | `+`、`-`、`*`、`/`、かっこ、単項の `-` と `+`。`*` と `/` が先。同じ優先順位は左から |
-| 定数 | `PI`、`TAU`（2π） |
+| 定数 | `PI`、`TAU`（2π）、`shortSide`（`min(canvasWidth, canvasHeight)`）、`canvasWidth`、`canvasHeight` |
 | 関数 | `min`、`max`（引数は 2 個以上）、`clamp(x, 下限, 上限)`、`mix(a, b, 割合)`、`remap(x, 元下限, 元上限, 先下限, 先上限)`、`abs`、`sign`、`floor`、`ceil`、`round`、`fract`、`mod(x, 周期)`、`pingpong(x)`、`sqrt`、`pow(x, 指数)`、`sin`、`cos`、`atan2(y, x)`（ラジアン）、`step(境界, x)`、`smoothstep(下端, 上端, x)`、`hash(x)`（`floor(x)` からの決定的 0〜1 未満ハッシュ） |
 
 式には 2 種類ある。
@@ -325,7 +326,7 @@ keys はキーフレーム。`[時刻, 値]` を時刻の昇順に並べる。`e
 細かい規則:
 
 - `round(x)` は `floor(x + 0.5)`。`mod(x, y)` は `x − y × floor(x / y)`（負の x でも 0〜y になる）。`step(境界, x)` は x が境界以上なら 1。
-- `int`、`bool`、`enum` の場所には書けない。整数の場所に小数が入るのを避けるため。`color` の場所には、色の式（3.6）を書く。
+- `bool`、`enum` の場所には式を書けない。`int` の場所には `t` 非依存で結果が安全な整数になる定数式だけ書ける（小数の結果や `t` 依存式はエラー）。`color` の場所には、色の式（3.6）を書く。
 - 評価は JavaScript の倍精度で行い、結果を uniform として渡す。GLSL では計算しないので、GPU によって値が変わらない（6 章）。
 - 定数の式の結果が数値にならなければ（0 での割り算など）エラー。時間を使う式は、全フレームで計算して調べる。結果が数値にならないフレームがあれば `E_EXPR`、厳密な範囲を外れるフレームがあれば `E_RANGE`、目安を外れれば `W_RANGE`。どれも、最初に外れたフレームを示す。
 - 文字列の数値（`"0.5"`）も式として読める。
@@ -1035,17 +1036,16 @@ Claude が `validate` の出力だけで直せるように、次の規則で出�
 ### 10.2 render
 
 ```sh
-fxgraph render <file または フォルダ>... [--out <dir>] [--scale <n>] [--bg <color>] [--ref <silhouette | PNG>] [--node <id>]... [--set <名前>=<値>]... [--sweep <bounds | 名前=値…>]... [--export <dir> [--format <形式>]] [--watch] [--image <PNG または フォルダ>]... [--image-node <id>]
+fxgraph render <file または フォルダ>... [--out <dir> | --out-dir <baseDir>] [--scale <n>] [--bg <color>] [--ref <silhouette | PNG | GIF>] [--ref-grid <列>x<行>] [--node <id>]... [--set <名前>=<値>]... [--sweep <bounds | 名前=値…>]... [--export <dir> [--format <形式>]] [--watch] [--image <PNG または フォルダ>]... [--image-node <id>]
 ```
 
-検証してから描画する。出力先の既定は `out/<ファイル名から .fx.json を除いた名前>/`。出力するファイルは 11 章。
+検証してから描画する。出力先の既定は `out/<ファイル名から .fx.json を除いた名前>/`。`--out-dir <baseDir>` を指定すると `<baseDir>/<名前>/` へ出力する（複数ファイル・フォルダ・`--all-variants`・`--image`・`--sweep`・単体のすべてで使用可、`--out` とは排他）。出力するファイルは 11 章。
 
 グラフは、いくつでも並べて書ける。フォルダを書くと、その直下の `*.fx.json` を、名前の順に、全部描く（下のフォルダは見ない）。
 
 - ブラウザは、1 回だけ起動して、使い回す。出力は、1 つずつ描いたときと、1 バイトも変わらない。
 - 1 つが失敗しても、残りを描く。終了コードは、いちばん重いもの（10.5）。最後に、描いた数と、失敗した数を出す。
-- `--out`、`--node`、`--set` は、グラフを 1 つだけ指定したときにだけ使える（`E_ARGS`）。複数のグラフ、フォルダの出力先は、`out/<名前>/`。
-  `--out` を親のフォルダとして使う形にしなかった。グラフが 1 つのときと、意味が変わるため。
+- `--out`、`--node`、`--set` は、グラフを 1 つだけ指定したときにだけ使える（`E_ARGS`）。複数ファイルや `--all-variants` で出力親フォルダを変えたいときは `--out-dir <baseDir>` を使う（`--out` は単一グラフ直下出力のまま意味を変えない）。
 - 名前が同じグラフが 2 つあれば、描かずにエラー（`E_ARGS`）。出力するファイルの名前が、同じになる。フォルダに `*.fx.json` が 1 つもなければ、エラー（`--watch` のときは、置かれるのを待つ）。
 標準出力には、書き出したパス、フレームごとの要約、警告を出す。Claude がこの出力とコンタクトシートだけで次の修正を決められるようにする。
 
@@ -2707,3 +2707,4 @@ Godot の、PNG の取り込みの既定（`process/fix_alpha_border`。Fix Alph
 - 2026-12-09 Wave 19（11 件厳選拡張：項目 1〜8・12〜14）を実装した。① 新 6 ノードを追加して**計 108 ノード**とした：`sim.wave`（`stateful: true`、決定的 2D 浅水波方程式シミュレーション、`in` 衝撃ソース・任意 `obstacle` 障害物反射・`substeps` 1〜12・`outputMode: height|normal|caustics|foam`）、`sim.reaction`（`stateful: true`、決定的 2D Gray-Scott 反応拡散シミュレーション、`in` 種マスク・任意 `mask` 境界・6 プリセット `coral|mitosis|maze|spots|waves|custom`・3px ブロック決定ハッシュ初期摂動で数フレームから有機パターンが成長）、`shape.rune`（フォント不要のプロシージャル魔法陣・幾何学ルーン文字帯、`layout: ring|line|grid`・`style: elder|arcane|geometric|hex`・`ringLines`・`phase`・ギズモ対応）、`color.curves`（RGB＋輝度トーンカーブ・シャドウ／ハイライトティント・7 種組み込みルック `warmFilm|coolNoir|cyber|retroGB|pico8|snes|arcane`・`mix`）、`filter.glint`（単一パス 2〜8 条ダイヤモンドスター閃光、`threshold`・`lengthPx`・`rays`・`angle`・`chromatic` 色収差・`only`）、`distort.mosaic`（単一パス Voronoi ステンドグラス／結晶ファセット屈折＋エッジ強調 `edgeMode: none|darken|brighten|color`）。② 2D ライティング用 `emissive` 発光マスク同期書き出し：`output.spritesheet` と `output.sequence` に任意入力 `emissive` を追加し、`render`・`pack`・`build`・`export` 全 5 形式（Godot `CanvasTexture` `specular_texture`＋`metadata/fxgraph_emissive`、Unity `emissiveTexture`、TexturePacker `meta.emissive_map`、Aseprite `meta.fxgraph.emissiveImage`、`sheet.json`、`manifest.json`）・`codegen`（`ts`/`gd`/`cs`）・GUI `EngineExportModal` まで一貫対応した。③ `compile-shader` 大幅強化：`color` 型 `params` をネイティブ GPU uniform（Godot `uniform vec4 ... : source_color`、Unity `Color` プロパティ、GLSL `uniform vec4`）へコンパイルし、動的 `$color` 色式およびグラデーション停止点も GPU 側でリアルタイム評価するように拡張した。あわせて `fxgraph build` のターゲット種別に `"kind": "shader"`（Chromium 起動なしで `.gdshader`/`.frag`/`.shader` とシェーダマニフェストを一括生成）を追加し、エディタ「書き出し」メニューからオフライン動作する GUI `ShaderExportModal`（Godot/GLSL/Unity 切替・コードプレビュー・コピー・ファイル保存、ローカル版と静的 Web プレイグラウンド両対応）を追加した。④ エディタ UX 飛躍：`GraphScreen` に検索・カテゴリピル付きの折りたたみ式ノードパレットサイドバー（クリック／ドラッグ＆ドロップ配置、1 Undo）と、ノードグループ `groups` の折りたたみ／展開（外部境界エッジを折りたたみカードへ破線付け替え、`showPalette`・`collapsedGroups` は UI 専用で `.fx.json` へ一切書かない）を追加した。`TimelinePanel` の数値 `tween`/`keys` トラックには展開式のインタラクティブ SVG 2D カーブエディタ（時刻×値の 2D ハンドルドラッグ・イージング切替、ドラッグ中は `doc.preview()`、離した瞬間に 1 回の CST 書き込み・1 Undo）を追加した。⑤ AI 協業＆コンテンツ：`fxgraph recolor --themes <t1,t2,...|all>` による複数属性テーマの一括 `variants` 生成、`fxgraph compare <file|dir>... --out <grid.png> [--mode peak|strip] [--all-variants]` による決定的な複数エフェクト並列比較グリッド（暗・明 PNG＋JSON）を追加。新見本 6 種（`examples/wave-ripples.fx.json`、`examples/reaction-coral.fx.json`、`examples/rune-circle.fx.json`、`examples/curves-glint.fx.json`、`examples/mosaic-crystal.fx.json`、`examples/emissive-shader.fx.json`＋基準画像 6 枚で計 76 見本）、手薄な型×属性の升を埋める新サンプル 8 種（`samples/gather-thunder-charge.fx.json`、`gather-water-orb.fx.json`、`rise-ice-pillars.fx.json`、`rise-earth-spikes.fx.json`、`fall-dark-meteor.fx.json`、`spin-water-maelstrom.fx.json`、`line-poison-breath.fx.json`、`linger-earth-quake.fx.json` で計 61 プリセット、`pnpm skill:sync` 同期済み）を追加した。
 - 2026-12-09 Wave 20（外部生成マルチモチーフ透過シート連携 & charagraph 配色同期）を実装した。新規ノード `image.atlas`（**計 109 ノード**、複数モチーフ入り透過スプライトシートを縦横比保持のまま `sheet`/`tile` へ正規化・`defringe` マット色除去・`emissiveThreshold` 輝度発光抽出）、`fxgraph recolor --from-chara <hero.chara.json>`（`*.chara.json` の `params` / `palette` からキャラ固有パレットを決定的に抽出して CST 転写）、`fxgraph draft --from-ref <static.png> [--embed-image] [--sprite-grid <列>x<行>] [--from-chara <hero.chara.json>]`（静止 PNG の 16 コマ自動補完および `image.atlas`＋`particle.simulate`＋`emissive` グラフ自動生成）、`fxgraph new --image` の `image.atlas` 対応を追加した。見本は `examples/painterly-atlas.fx.json`（計 77 見本）。
 - 2026-12-09 Wave 20（Nano Banana 3 連携 & `charagraph` 配色同期）を実装した。① 新ノード `image.atlas`（計 **109 ノード**、見本 `examples/painterly-atlas.fx.json`＋`examples/assets/painterly-sparks.png`、`shaderExport`/`--image` 両対応）：Nano Banana 3 等の複数モチーフ透過シートを各タイルの縦横比保持＋余白パディング＋半透明エッジデフリンジ（`defringe`）＋輝度ベース発光抽出（`emissiveThreshold`）付きで読み込み、`mode: "sheet"` で `particle.simulate`（`cellCols`/`cellRows`）へ直結または `mode: "tile"` で単一タイル抽出できる。② `fxgraph draft --from-ref <concept.png>` の静止コンセプト 1 枚 PNG 対応を強化（自動で 16 フレーム・シルエット縦横比からのモーション種別推定、さらに `--embed-image` / `--sprite-grid <列>x<行>` による `image.atlas`＋`emissive` 出力付きグラフ直接生成、`--from-chara <hero.chara.json>` 配色同期を追加）。③ `fxgraph recolor --from-chara <hero.chara.json>` を追加し、`charagraph` の `params` / `palette`（`animeRamp($param)` 解決＋肌色自動除外＋VFX 映え輝度ブースト＆発光芯生成）からキャラクター固有配色を直接転写できるようにした。
+- 2026-12-27 Wave 21（高解像度 × 透明感 × モダン Web UI 演出向け実戦フィードバック対応）を実装した。① `canvas.refSize`（`[基準幅, 基準高さ]`）を追加し、描画ノードの `unit: "px"` パラメータ（`filter.dropShadow.offsetPx` の `vec2` や `color.dither.pixelSize` 含む全 27 パラメータ）を短辺比 `min(size) / min(refSize)` で自動スケール（未指定時は倍率 1 で 100% バイト互換、`gaussianBlur` の 64px 超帯域制限多段分割＋`ctx.release` による中間 VRAM 抑制、`bloom` の広域上限撤廃、`outline` の 32px 超 JFA+1 厳密距離、`morphology` の 16px 超 Minkowski 多段連鎖、`painterly`/`pixelSort` の大半径対応、`compile-shader` の `fx_pxScale()`/`fx_scalePx()`・`compose` での `refSize` 継承・`info`/`set canvas.refSize` 対応）。あわせて式とエディタで `shortSide` / `canvasWidth` / `canvasHeight` 定数を参照可能にした。② `render --out-dir <baseDir>` を追加し、複数ファイル・`--all-variants`・`--image`・`--sweep`・単体すべてでカレントディレクトリ固定を解消（`--out` 併用・空文字・ベース外パスは `E_ARGS` で拒否）。③ `preview` に `--all-variants` / `--variant`（ファイル単位 `groupId` 分離のプレイグラウンド内バリアント切替チップ）・`--bg <color>`（初期カスタム背景色＋カラーピッカー）・`--ref` / `--ref-grid`（参照画像重ね・GIF コマ尺保持・アンカー整列・前後/濃さ切替・2 層挟み込み）・`--jobs` を追加。④ `evaluateVisualScore` と `score`/`compare`/`evolve` に `--profile default|ui-glass|light-bg` を追加し、淡いガラス・プリズム光や白背景 UI 演出を背景合成後 RGB 視認差と視認性上限キャップで正当評価できるようにした（`default` は既存計算と 100% 同一）。⑤ `output.spritesheet` / `output.webp` に `webpQuality`（既定 95 で 100% 互換）と `webpMode`（`lossy` / `near-lossless` / `lossless`）を追加し、`render`/`pack` の `--webp-quality` / `--webp-mode`・`build` の `fxgraph.config.json` ターゲット設定（不正値検証付き）・256 KB 超時の自動バイト削減ガイドを実装。⑥ グラフ言語の非対称性を解消：`EnumParam.aliases` を導入して `composite.blend` で `"max"`→`"lighten"`、`composite.layers` で `"lighten"`→`"max"` を許容（`--variant`・`replaceNodeType`・GUI エディタ含む）。さらに `int` パラメータで `t` 非依存の定数安全整数式（`"$seed + 13"`、`"floor($scale * 2)"` 等。非整数・安全範囲外は `E_TYPE`、単一 `"$名前"` 参照の型厳格性と引用符外しヒントは維持）を許容し GUI エディタへも同期した。⑦ `output.webp` / `output.apng` に任意 `background`（既定 `#00000000` 透過）を追加し Porter-Duff 合成によるダーク／ライト共有確認出力に対応。⑧ `L_HIGH_NODE_COUNT` で到達ノードのクリーン境界単一出口クラスタ自動検出（`suggestPartClusters`）と共通部品推薦を提示し、`fxgraph part extract <file> [partName] (--nodes ... | --auto) [--write]`（`groups` 追従・展開後 `$param` シェーダ uniform 維持）と `skills/fxgraph/parts/common.fx.json` の UI 透明プリズム部品 3 種（`glassHalo`・`hexBokehParticles`・`prismCaustics`、計 23 部品）を追加した。

@@ -116,7 +116,7 @@ export function ParamField({ name, def }: { name: string; def: ParamDef }): Reac
         </div>
       );
     }
-    const value = typeof raw === "string" ? raw : def.default;
+    const value = typeof raw === "string" ? (def.options.includes(raw) ? raw : (def.aliases?.[raw] ?? raw)) : def.default;
     if (def.options.length > 4) {
       return (
         <div className="fx-field" data-field={name} title={def.doc}>
@@ -251,6 +251,7 @@ function ParamBody(props: BodyProps): ReactNode {
       );
     }
     case "int": {
+      if (kind === "expr") return <ExpressionEditor {...props} />;
       const value = typeof raw === "number" ? raw : def.default;
       const ranged = def.min !== undefined || def.max !== undefined || def.hardMin !== undefined || def.hardMax !== undefined;
       const [min, max] = sliderRange(def, value);
@@ -758,6 +759,9 @@ function ExprAutocompleteInput({
       list.push({ label: "frames", insert: "frames", hint: "総フレーム数", kind: "const" });
     }
     for (const c of EXPR_CONSTANTS) list.push({ label: c, insert: c, hint: c === "PI" ? "円周率 π" : "2π", kind: "const" });
+    list.push({ label: "shortSide", insert: "shortSide", hint: "キャンバス短辺（px）", kind: "const" });
+    list.push({ label: "canvasWidth", insert: "canvasWidth", hint: "キャンバス幅（px）", kind: "const" });
+    list.push({ label: "canvasHeight", insert: "canvasHeight", hint: "キャンバス高さ（px）", kind: "const" });
     for (const fn of EXPR_FUNCTIONS) {
       if (mode === "color" && fn === "mix") continue;
       list.push({ label: fn, insert: `${fn}(`, hint: EXPR_SIGNATURES[fn], kind: "fn" });
@@ -795,6 +799,7 @@ function ExprAutocompleteInput({
       ref: (paramName) => (numSet.has(paramName) ? 1 : { pos: -1, message: `$${paramName} は数値の調整値に見つかりません。` }),
       isParam: (paramName) => allSet.has(paramName),
       locals,
+      constants: { shortSide: 128, canvasWidth: 128, canvasHeight: 128 },
     };
     if (mode === "color") {
       const colorScope: ColorExprScope = {

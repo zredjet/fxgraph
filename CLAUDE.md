@@ -13,7 +13,7 @@ Claude（CLI 経由）と人間（GUI エディタ経由）が、同じグラフ
 Phase 4（ゲーム連携）は終えた。2026-11-14 に人間の指示で着手し、作る物は同日に出そろい、完了条件の 2 つは 2026-12-05 に人間が OK と判定した（ROADMAP の Phase 4、SPEC 14.6）。
 取り込み形式を作るエンジンは、人間が 2026-11-14 に決めた（Godot 4 と、Web の Phaser、PixiJS）。完了条件は、確認用の小さいゲームを、このリポジトリの隣のフォルダに作って確かめた（場所は `../fxgraph-demo-game`、SPEC 14.6「確認用のゲーム」）。
 成果物を、ゲームの素材のフォルダへ、取り込み形式で書き出す（`render --export`、`--format`）、ファイルを見張って書き出し直す（`render --watch`）、複数画像への一括適用（`render --image`）、プリセット集（`skills/fxgraph/presets/`）を実装した。MCP サーバーは、CLI とスキルだけで足りるため作らない（人間が決定）。
-サンプル集の十字 16 個（`samples/`）も、2026-12-05 に人間が OK と判定した（ROADMAP の「サンプル集」）。さらに同日以降、拡張候補の Wave 1〜19 に続き、Wave 20（Nano Banana 3 連携 & `charagraph` 配色同期：新ノード `image.atlas` で**計 109 ノード**・`defringe`/`emissiveThreshold`/縦横比保持タイル正規化、`draft --from-ref` の静止コンセプト PNG 自動 16 コマ化＆`--embed-image`/`--sprite-grid`/`--from-chara`、`recolor --from-chara <hero.chara.json>` による `charagraph` パレット自動同期、見本 `examples/painterly-atlas.fx.json`）を実装し終えた。
+サンプル集の十字 16 個（`samples/`）も、2026-12-05 に人間が OK と判定した（ROADMAP の「サンプル集」）。さらに同日以降、拡張候補の Wave 1〜20 に続き、Wave 21（高解像度 × 透明感 × モダン Web UI 演出向け実戦改善：`canvas.refSize` による `*Px` 短辺比自動スケール＆`shortSide` 定数、`render --out-dir`、`preview --all-variants`/`--bg`/`--ref`、`score --profile ui-glass|light-bg`、WebP 品質／圧縮モード＆自動バイト削減ガイド、`composite.blend`/`layers` `max`↔`lighten` エイリアス＆`int` 定数整数式、`output.webp`/`apng` の `background` 合成、`L_HIGH_NODE_COUNT` クラスタ提案＆`fxgraph part extract`、`common.fx.json` UI 透明プリズム部品 3 種で計 23 部品）を実装し終えた。
 Phase 3（表現力）は終えた。状態を持つノード（`particle.simulate`、`filter.trail`。規則は SPEC 14.2、ノードごとの式は SPEC 8.5）、曲線と色の帯のつまみ（SPEC 14.3）、粒の補助線（SPEC 14.4）、サブグラフ（部品。形式は SPEC 2.6、画面は SPEC 14.5）を、2026-11-14 に作った。完了条件と、人間が確かめた内容は、ROADMAP の Phase 3。
 サンプル集（属性と、動きの型を軸にした、見本の集まり）は、エディタの作業と並行して進める。軸は、人間が 2026-11-14 に決めた（動きの型 7 つと、属性 10 個。最初は、十字に 16 個。ROADMAP の「サンプル集」）。見本は、`samples/` に置く（人間が、同じ日に決めた）。作った見本と、人間が絵を見たかは、ROADMAP の「サンプル集」の「作る順」。
 Phase 2（エディタ）は終えた。画面（`packages/editor`）は 2026-11-13 に実装し、人間が確かめた（「基本的に OK」。ROADMAP の Phase 2）。設計キャンバスにない操作（行を消す、`comment` と `description` を直す、複数のノードをまとめて扱う）と、Aizome の書体のファイルは、人間の指示で 2026-11-14 に足した。
@@ -66,8 +66,8 @@ pnpm fxgraph new out/try/spark.fx.json             # ひな形を作る（--temp
 pnpm fxgraph presets [検索語]                      # 組み込みプリセット・レシピの一覧・検索
 pnpm fxgraph validate examples/shockwave.fx.json
 pnpm fxgraph info examples/hex-glitch.fx.json [--json | --mermaid]       # ブラウザなしで構造・コスト・params 使用箇所・Mermaid 図を表示
-pnpm fxgraph set out/try/spark.fx.json color='#3090ff' canvas.frames=12  # params や canvas.* を CST パッチで安全に書き換える
-pnpm fxgraph render examples/shockwave.fx.json    # out/shockwave/ に出力（--show-anchor、--show-events、--diagnose、--disable <id>、--all-variants、--webp 可）
+pnpm fxgraph set out/try/spark.fx.json color='#3090ff' canvas.refSize=256x144 canvas.size=512x288  # params や canvas.*（refSize 含む）を CST パッチで安全に書き換える
+pnpm fxgraph render examples/shockwave.fx.json    # out/shockwave/ に出力（--out-dir <baseDir>、--show-anchor、--show-events、--diagnose、--disable <id>、--all-variants、--webp --webp-quality 80 --webp-mode lossy|near-lossless|lossless 可）
 pnpm fxgraph render examples/wrap-aura.fx.json --ref silhouette   # 参照キャラ（silhouette または PNG）をコンタクトシートに重ねて確認
 pnpm fxgraph render examples/shockwave.fx.json --node ring   # 途中のノードの出力を描く
 pnpm fxgraph render examples/shockwave.fx.json --set power=2 # params を一時的に変えて描く（ファイルは変えない）
@@ -78,7 +78,7 @@ pnpm fxgraph daemon start|status|stop [--json]     # 常駐 Chromium レンダ�
 pnpm fxgraph pack examples/sunburst-rim.fx.json --all-variants --out out/atlas --name orbs --format texturepacker --trim --extrude 2 --packer maxrects --dedupe --max-size 2048 --hitboxes --quantize 128 --webp --jobs 2 --codegen cs  # 複数グラフやバリアントを統合アトラスへ棚詰め（MaxRects・エッジ押し出し・自動マルチページ分割・重複排除・同期法線／発光・当たり判定・減色 PNG・WebP・Unity C#/Godot 対応）
 pnpm fxgraph build [fxgraph.config.json] [--target <名前>] [--jobs <1-8>] [--no-cache] [--clean-cache] [--strict] [--watch]  # プロジェクト設定に従い export/pack/shader ターゲットをフレームキャッシュ・並列描画・マルチ解像度 scales LOD 付きで一括ビルド
 pnpm fxgraph optimize samples [--threshold 5] [--collapse-holds] [--write] [--json]  # trim/dedupe 削減試算と連続同一フレームの frameDurations 圧縮
-pnpm fxgraph score samples [--min-score 75] [--jobs 2] [--json]      # 5 軸 100 点定量品質評価（明暗・リズム・明瞭度・構図・連続性）＋S〜D グレード＋改善提案
+pnpm fxgraph score samples [--profile default|ui-glass|light-bg] [--min-score 75] [--jobs 2] [--json]      # 5 軸 100 点定量品質評価（明暗・リズム・明瞭度・構図・連続性）＋S〜D グレード＋改善提案
 pnpm fxgraph recolor out/try/spark.fx.json --theme ice [--variant ice] [--themes ice,thunder,poison|all] [--from-chara hero.chara.json] [--out out/ice.fx.json | --write]  # 10 テーマ（複数テーマ一括 variants 生成可）・パレット・参照画像・charagraph から一括カラーリマッピング
 pnpm fxgraph compare samples --out out/compare.png [--mode peak|strip] [--all-variants] [--cols 4] [--scale 1] [--jobs 2] [--json]  # 複数グラフやバリアントを 1 枚の並列比較グリッド（暗・明 PNG＋JSON）へ決定的に合成
 pnpm fxgraph mutate-style out/try/spark.fx.json --style pixel|anime|painterly|holo|ink [--out out/styled.fx.json | --write] [--json]  # 既存グラフの出力直前に画風変換チェーンを自動挿入して一括スタイライズ
@@ -94,7 +94,7 @@ pnpm fxgraph verify samples [--dir .fxgraph-snapshots] [--budget ...] [--report 
 pnpm fxgraph analyze ref.gif [--cols 4 --rows 4 --fps 24] [--json] # 参照 GIF / PNG / シートを定量解析（パレット・重心軌跡・ピークフレーム・ループ連続性）
 pnpm fxgraph clean samples [--write] [--no-layout] [--no-groups]  # 未接続ノード・未使用 params・孤立 layout/groups を CST 編集で安全に掃除
 pnpm fxgraph doctor [--json]                             # Node・登録ノード・バンドル・フォント・ヘッドレス Chromium WebGL2/RGBA16F 環境を診断
-pnpm fxgraph preview examples/ribbon-slash.fx.json --interactive --out out/gallery.html  # 外部 URL ゼロの HTML ギャラリー＆クリック発射プレイグラウンドを生成
+pnpm fxgraph preview examples/ribbon-slash.fx.json --interactive --all-variants --bg '#fafbfd' --ref silhouette --out out/gallery.html  # 外部 URL ゼロの HTML ギャラリー＆クリック発射プレイグラウンドを生成
 pnpm fxgraph diff examples/shockwave.fx.json --set color='#3090ff' # 2 ファイル、または --set 前後の視覚差分シートと diff.json を出力（--structure でブラウザレス構造差分）
 pnpm fxgraph render samples --watch                # フォルダのグラフを全部描き、変わったら描き直す（Ctrl+C で終わる。--export と一緒に使う）
 pnpm fxgraph render examples/sprite-recolor.fx.json --image <PNG のフォルダ>   # 1 つのグラフを、画像ごとに描く（image.load が読む画像を差し替える）
@@ -102,6 +102,7 @@ pnpm fxgraph nodes                                 # ノード一覧
 pnpm fxgraph nodes shape.ring                      # 1 ノードの詳細（種類をいくつでも並べて書ける）
 pnpm fxgraph part list examples/parts.fx.json      # グラフ内の部品（parts）の一覧
 pnpm fxgraph part import target.fx.json source.fx.json orb [--as <別名>] [--force]  # 別ファイルの部品を取り込む
+pnpm fxgraph part extract out/try/fx.fx.json [partName] (--nodes a,b,c | --auto) [--write] [--json]  # まとまったノード群を parts.<partName> へ安全に抽出する
 pnpm fxgraph editor out/try/spark.fx.json          # エディタを起動して、ブラウザで開く（フォルダ指定でファイル切替可、--ref silhouette|<png>、--no-open 可）
 FXGRAPH_EDITOR_DEV=1 pnpm build                    # エディタの画面を、縮めずに、React の開発用の検査つきでまとめる（不具合を調べるとき）
 ```

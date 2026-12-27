@@ -28,6 +28,7 @@ export default defineNode({
       default: 1,
       hardMin: 1,
       hardMax: 16,
+      unit: "px",
       doc: "ディザの粒度（px。filter.pixelate と同じサイズにするとドットが揃う）",
     }),
     alphaDither: p.bool({

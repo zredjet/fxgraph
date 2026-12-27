@@ -45,12 +45,13 @@ const USAGE = `使い方:
                                           複数グラフを一括検証・描画監査し、警告・境界耐性・予算・trim 削減見込を集計する
   fxgraph doctor [--json]                 Node・バンドル・Chromium・WebGL2 / RGBA16F 環境を一発診断する
   fxgraph set <file> <名前>=<値>...        params や canvas.* を安全に書き換える（未編集行を保持し、検証してから保存）
-  fxgraph render <file または フォルダ>... [--out <dir>] [--scale <n>] [--bg <color>] [--ref <silhouette|PNG|GIF>] [--ref-grid <列>x<行>] [--show-anchor] [--show-events]
+  fxgraph render <file または フォルダ>... [--out <dir> | --out-dir <baseDir>] [--scale <n>] [--bg <color>] [--ref <silhouette|PNG|GIF>] [--ref-grid <列>x<行>] [--show-anchor] [--show-events]
                         [--node <id>]... [--disable <id>]... [--set <名前>=<値>]... [--variant <名前>:<k>=<v>,...]... [--all-variants]
-                        [--sweep <bounds|名前=値…>]... [--diagnose] [--strict] [--webp] [--quantize <16-256>] [--hitboxes] [--hitbox-threshold <0-1>] [--flow] [--jobs <n>]
+                        [--sweep <bounds|名前=値…>]... [--diagnose] [--strict] [--webp] [--webp-quality <1-100>] [--webp-mode lossy|near-lossless|lossless] [--quantize <16-256>] [--hitboxes] [--hitbox-threshold <0-1>] [--flow] [--jobs <n>]
                         [--export <dir> [--format sheet|texturepacker|godot|aseprite|unity] [--manifest <file>] [--codegen ts|gd|cs [--codegen-out <file>] [--runtime]]] [--watch]
                         [--image <PNG/GIF/APNG/WebP または フォルダ>]... [--image-node <id>]
                                           検証して描画する。フォルダを指定すると、直下の *.fx.json を全部描く。
+                                          --out-dir は、複数ファイルや --all-variants でも使える出力ベースフォルダを指定する（既定 out）。
                                           --ref は、確認用コンタクトシートに参照キャラを重ねる（成果物には入らない）。
                                           --show-anchor / --show-events は、コンタクトシートに基準点十字やイベントバッジを重ねる。
                                           --node は、途中のノードの出力を描く。--disable は指定ノードを一時バイパスして描く。
@@ -59,7 +60,7 @@ const USAGE = `使い方:
                                           --sweep は、params の境界（bounds）や範囲（seed=0..9 等）を一括検証し、比較シートを出す。
                                           --diagnose は、描画警告が出たフレームの上流ノードを自動計測し、初発の原因ノードを特定する。
                                           --strict は、描画時の警告（端切れ等）が 1 件でもあれば終了コード 1 で終わる（CI 用）。
-                                          --webp は、WebP 版のスプライトシート画像もあわせて書き出す。
+                                          --webp は、WebP 版のスプライトシート画像もあわせて書き出す（--webp-quality / --webp-mode で品質・圧縮方式を指定可）。
                                           --quantize は、PNG シートを 16〜256 色のインデックス PNG へ減色圧縮する。
                                           --hitboxes は、フレーム別のタイト当たり判定（*.hitboxes.json・カタログ同梱）を書き出す。
                                           --export は、成果物を、ゲームの素材のフォルダへ、取り込み形式で書き出す。
@@ -68,27 +69,27 @@ const USAGE = `使い方:
                                           --watch は、グラフと、読み込む画像を見張って、変わったら描き直す（Ctrl+C で終わる）。
                                           --image は、1 つのグラフを、画像ごとに描く（image.load が読む画像を差し替える）
   fxgraph pack <file または フォルダ>... --out <dir> [--name <atlas>] [--format sheet|texturepacker|godot|aseprite|unity]
-                        [--variant <名前>:<k>=<v>,...]... [--all-variants] [--trim] [--dedupe] [--webp] [--quantize <16-256>] [--hitboxes] [--packer shelf|maxrects] [--extrude <px>] [--max-size <n>]
+                        [--variant <名前>:<k>=<v>,...]... [--all-variants] [--trim] [--dedupe] [--webp] [--webp-quality <1-100>] [--webp-mode lossy|near-lossless|lossless] [--quantize <16-256>] [--hitboxes] [--packer shelf|maxrects] [--extrude <px>] [--max-size <n>]
                         [--padding <n>] [--margin <n>] [--pot] [--scale <n>] [--jobs <n>] [--manifest <file>] [--codegen ts|gd|cs [--codegen-out <file>]]
                                           複数グラフを 1 枚（または --max-size 超過時はマルチページ）の共有アトラスへ決定的にパックする
   fxgraph build [fxgraph.config.json] [--target <名前>]... [--jobs <n>] [--no-cache] [--clean-cache] [--strict] [--watch]
                                           プロジェクト設定ファイルに従い、決定的フレームキャッシュ付きで複数ターゲットを一括ビルドする
-  fxgraph preview <file または フォルダ>... [--out <file.html>] [--scale <n>] [--title <題名>] [--interactive]
-                                          外部通信ゼロの単一 HTML 確認ギャラリー（＋インゲーム風プレイグラウンド）を書き出す
+  fxgraph preview <file または フォルダ>... [--out <file.html>] [--scale <n>] [--title <題名>] [--interactive] [--all-variants] [--variant <名前>:<k>=<v>,...]... [--bg <color>] [--ref <silhouette|PNG|GIF>] [--ref-grid <列>x<行>] [--jobs <n>]
+                                          外部通信ゼロの単一 HTML 確認ギャラリー（＋バリアント切替・背景色・参照画像重ね対応プレイグラウンド）を書き出す
   fxgraph diff <before> <after> [--structure] [--out <dir>] [--scale <n>] [--bg <color>] [--json]
   fxgraph diff <file> --set <名前>=<値>... [--structure] [--out <dir>] [--scale <n>] [--bg <color>] [--json]
                                           2 つのグラフ（または --set 前後）の視覚差分シートと統計 JSON を出す（--structure で高速な構造差分のみ表示）
-  fxgraph compare <file または フォルダ>... --out <grid.png> [--mode peak|strip] [--all-variants] [--cols <n>] [--scale <n>] [--jobs <n>] [--json]
+  fxgraph compare <file または フォルダ>... --out <grid.png> [--mode peak|strip] [--all-variants] [--profile default|ui-glass|light-bg] [--cols <n>] [--scale <n>] [--jobs <n>] [--json]
                                           複数エフェクトやバリアントのピーク／代表 4 コマを 1 枚の一覧 PNG へ並べて比較する
   fxgraph optimize <file または フォルダ>... [--threshold <%>] [--collapse-holds] [--write] [--json]
                                           trim / dedupe / 連続同一コマの frameDurations 畳み込みで VRAM・容量を最適化する
-  fxgraph score <file または フォルダ>... [--min-score <0-100>] [--jobs <n>] [--json]
-                                          明暗コントラスト・時間リズム・シルエット明瞭度・余白・連続性を 0〜100 点で定量評価する
+  fxgraph score <file または フォルダ>... [--profile default|ui-glass|light-bg] [--min-score <0-100>] [--jobs <n>] [--json]
+                                          明暗コントラスト・時間リズム・シルエット明瞭度・余白・連続性を 0〜100 点で定量評価する（--profile ui-glass / light-bg で透明感・白 UI 評価可）
   fxgraph recolor <file> (--theme <属性> | --themes <属性1,...|all> | --palette <#hex,...> | --from-image <png|gif> | --from-chara <hero.chara.json>) [--variant <名前>] [--out <file>] [--write] [--json]
                                           既存グラフの色構造を別属性テーマ・抽出パレット・charagraph キャラ色へ安全に転写する
   fxgraph compose <a.fx.json> <b.fx.json>... --out <merged.fx.json> [--mode screen|add|normal|...] [--delay 0,2,4] [--json]
                                           複数の既存グラフを衝突自動回避＋フレーム遅延＋グループ枠付きで 1 ファイルへ統合する
-  fxgraph evolve <file> [--count <2-24>] [--mutate <0.05-1>] [--seed <n>] [--out <dir>] [--save-variants <k>] [--jobs <n>] [--json]
+  fxgraph evolve <file> [--count <2-24>] [--mutate <0.05-1>] [--seed <n>] [--profile default|ui-glass|light-bg] [--out <dir>] [--save-variants <k>] [--jobs <n>] [--json]
                                           params を決定的に変異探索して一括描画・score 採点し、比較シート＆上位 variants を出力する
   fxgraph parametrize <file> [--write | --out <file>] [--json]
                                           直書きの色・主要サイズ・強度・seed を解析し、GUI で調整しやすい params へ自動昇格する
@@ -114,6 +115,8 @@ const USAGE = `使い方:
   fxgraph part list <file> [--json]       ファイル内の部品（parts）の一覧
   fxgraph part import <target> <source> <partName> [--as <別名>] [--force]
                                           別ファイルの部品を <target> へ取り込む
+  fxgraph part extract <file> [partName] (--nodes <id1,id2,...> | --auto) [--label <表示名>] [--write] [--json]
+                                          既存グラフのノード群を parts.<partName> へ安全に抽出して 1 ノードへ置き換える
   fxgraph editor <file または フォルダ> [--port <n>] [--ref <silhouette|PNG|GIF>] [--ref-grid <列>x<行>] [--no-open]
                                           エディタのサーバーを起動する。ファイルの変更を見張り、ブラウザへ反映する
 

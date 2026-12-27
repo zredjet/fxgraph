@@ -143,6 +143,8 @@ export interface ExprScope {
    * 一覧にない名前を書かれたときの説明に使うので、数値でないパラメータは others に入れて渡す。
    */
   locals: { numeric: readonly string[]; others: readonly string[] } | null;
+  /** キャンバス依存の読み取り専用定数（shortSide / canvasWidth / canvasHeight 等）。 */
+  constants?: Readonly<Record<string, number>>;
 }
 
 /** 色の式を読むときの scope。数値の引数は、ExprScope の規則で読む。 */
@@ -492,6 +494,9 @@ class Parser {
 
   private name(name: string, pos: number): ExprAst {
     if (Object.hasOwn(CONSTANTS, name)) return { op: "num", value: CONSTANTS[name]! };
+    if (this.scope.constants && Object.hasOwn(this.scope.constants, name)) {
+      return { op: "num", value: this.scope.constants[name]! };
+    }
     const { locals } = this.scope;
     if (name === "t" || name === "frame" || name === "frames") {
       if (locals) return { op: name };
@@ -503,24 +508,29 @@ class Parser {
     if (Object.hasOwn(COLOR_FUNCTIONS, name)) {
       throw new ExprError(pos, `${name} は色の関数です。ここには数値が必要です。`);
     }
-    const constant = sameIgnoringCase(name, EXPR_CONSTANTS);
-    if (constant) throw new ExprError(pos, `"${name}" という名前はありません。`, `"${constant}" と書く（大文字）。`);
+    const allConstants = [...EXPR_CONSTANTS, ...Object.keys(this.scope.constants ?? {})];
+    const constant = sameIgnoringCase(name, allConstants);
+    if (constant) {
+      const hint = constant === constant.toUpperCase() ? `"${constant}" と書く（大文字）。` : `"${constant}" と書く。`;
+      throw new ExprError(pos, `"${name}" という名前はありません。`, hint);
+    }
     if (locals?.numeric.includes(name)) return { op: "local", name };
     // `$` を付け忘れた params の名前かもしれない。
     if (this.scope.isParam(name)) {
       throw new ExprError(pos, `"${name}" という名前はありません。params の値は "$" を付けて参照します。`, `"$${name}" と書く。`);
     }
+    const constList = allConstants.join("、");
     if (!locals) {
       throw new ExprError(
         pos,
-        `ここでは "${name}" を使えません。同じノードのパラメータ名を使えるのは、動かせるパラメータに、定数の代わりとして式を書くときだけです。使えるのは数値、$名前、PI、TAU、関数（${EXPR_FUNCTIONS.join("、")}）です。`,
+        `ここでは "${name}" を使えません。同じノードのパラメータ名を使えるのは、動かせるパラメータに、定数の代わりとして式を書くときだけです。使えるのは数値、$名前、${constList}、関数（${EXPR_FUNCTIONS.join("、")}）です。`,
       );
     }
     if (locals.others.includes(name)) {
       throw new ExprError(pos, `"${name}" は数値のパラメータではないので、式では使えません。式で使えるのは、同じノードの number と int のパラメータです。`);
     }
     const list = `このノードで使える名前は ${["t", "frame", "frames", ...locals.numeric].join("、")} です。`;
-    throw new ExprError(pos, `"${name}" という名前はありません。${list}関数は ${EXPR_FUNCTIONS.join("、")}、定数は PI、TAU です。`);
+    throw new ExprError(pos, `"${name}" という名前はありません。${list}関数は ${EXPR_FUNCTIONS.join("、")}、定数は ${constList} です。`);
   }
 }
 

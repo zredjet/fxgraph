@@ -115,9 +115,14 @@ export function partValues(def: NodeDef, raw: JsonObject, params: readonly { nam
       try {
         if (reference !== null) {
           value = constantValue(param.kind, byName.get(reference)?.value);
-        } else if (param.kind === "number") {
+        } else if (param.kind === "number" || param.kind === "int") {
           const parsed = parseExpr(written, scope);
-          if (parsed.ok) value = evalExpr({ kind: "expr", parts: [parsed.ast] }, 0);
+          if (parsed.ok) {
+            const evaluated = evalExpr({ kind: "expr", parts: [parsed.ast] }, 0);
+            if (typeof evaluated === "number" && (param.kind === "number" || Number.isSafeInteger(evaluated))) {
+              value = evaluated;
+            }
+          }
         } else if (param.kind === "color") {
           const parsed = parseColorExpr(written, scope);
           if (parsed.ok) value = evalExpr({ kind: "colorExpr", color: parsed.ast }, 0);

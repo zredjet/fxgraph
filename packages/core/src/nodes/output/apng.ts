@@ -9,6 +9,11 @@ export default defineNode({
   },
   params: {
     scale: p.int({ default: 1, hardMin: 1, hardMax: 8, doc: "拡大する倍率（整数倍に拡大する。最近傍）" }),
+    background: p.color({
+      default: "#00000000",
+      animatable: false,
+      doc: "背景色。既定の #00000000 はフルアルファ透過のまま書き出す。色を指定するとその背景へ合成して書き出す（ダーク／ライト環境での共有確認に使う）",
+    }),
     repeat: p.bool({ default: true, doc: "繰り返し再生する（オフなら 1 回だけ）" }),
   },
   output: true,

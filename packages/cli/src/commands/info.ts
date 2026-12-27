@@ -51,6 +51,7 @@ export interface GraphInfoReport {
   description: string;
   canvas: {
     size: [number, number];
+    refSize?: [number, number];
     frames: number;
     fps: number;
     durationSec: number;
@@ -270,7 +271,7 @@ export function runInfo(args: string[]): number {
     }
   }
 
-  const { width, height, frames, fps, frameDurations, loop, anchor } = graph.canvas;
+  const { width, height, refSize, frames, fps, frameDurations, loop, anchor } = graph.canvas;
   const totalUnits = frameDurations ? frameDurations.reduce((s, v) => s + v, 0) : frames;
   const frameBytes = width * height * 4;
   const allFramesBytes = frameBytes * frames;
@@ -281,6 +282,7 @@ export function runInfo(args: string[]): number {
     description: typeof rawJson.description === "string" ? rawJson.description : "",
     canvas: {
       size: [width, height],
+      ...(refSize ? { refSize: [refSize[0], refSize[1]] as [number, number] } : {}),
       frames,
       fps,
       durationSec: Math.round((totalUnits / fps) * 1000) / 1000,
@@ -322,8 +324,9 @@ export function runInfo(args: string[]): number {
   }
 
   console.log(`info ${file}${report.description ? ` — ${report.description}` : ""}`);
+  const refSizeNote = refSize ? `（refSize ${refSize[0]}×${refSize[1]}）` : "";
   console.log(
-    `キャンバス: ${width}×${height}、${frames} フレーム、${fps} fps（${report.canvas.durationSec.toFixed(2)} 秒${frameDurations ? "、可変フレーム時間" : ""}）、loop ${loop}、anchor [${anchor[0]}, ${anchor[1]}]`,
+    `キャンバス: ${width}×${height}${refSizeNote}、${frames} フレーム、${fps} fps（${report.canvas.durationSec.toFixed(2)} 秒${frameDurations ? "、可変フレーム時間" : ""}）、loop ${loop}、anchor [${anchor[0]}, ${anchor[1]}]`,
   );
   const catSummary = Object.entries(byCategory)
     .map(([cat, count]) => `${cat} ${count}`)

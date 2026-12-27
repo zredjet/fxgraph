@@ -404,6 +404,64 @@
         "sim": { "type": "particle.simulate", "in": "dotCol", "count": 16, "origin": [0.5, 0.5], "area": [0.16, 0.16], "emitShape": "circle", "radial": true, "spread": 360, "speed": 0.32, "life": 0.65, "stagger": 0.25, "drag": 2.0, "fadeIn": 0.1, "fadeOut": 0.4, "edgeFade": 0.1, "linkDistance": "$linkDist", "linkWidth": 0.009, "linkMax": 3, "linkOpacity": 0.9, "mode": "add", "seed": "$seed" }
       },
       "out": "sim"
+    },
+    "glassHalo": {
+      "label": "白背景向けガラス光輪",
+      "comment": "透明感のある二重プリズム光輪に薄膜干渉・放射色収差・クロス閃光を重ねた白背景 UI 向け透明光輪部品",
+      "params": {
+        "radius": { "type": "number", "value": 0.32, "min": 0.12, "max": 0.44, "label": "光輪の半径" },
+        "thickness": { "type": "number", "value": 0.032, "min": 0.008, "max": 0.09, "label": "輪の太さ" },
+        "iridStrength": { "type": "number", "value": 0.95, "min": 0.1, "max": 1.5, "label": "虹光の強さ" }
+      },
+      "nodes": {
+        "outer": { "type": "shape.ring", "radius": { "from": "$radius * 0.48", "to": "$radius", "ease": "outCubic" }, "width": "$thickness", "softness": 0.018 },
+        "inner": { "type": "shape.ring", "radius": { "from": "$radius * 0.38", "to": "$radius * 0.86", "ease": "outCubic" }, "width": "$thickness * 0.45", "softness": 0.01 },
+        "rings": { "type": "composite.layers", "in1": "outer", "in2": "inner", "mode": "max" },
+        "tinted": { "type": "color.ramp", "in": "rings", "stops": [[0, "#00000000"], [0.35, "saturate($color, 1.15)"], [0.76, "lighten($color, 0.55)"], [1, "#ffffff"]] },
+        "irid": { "type": "filter.iridescence", "in": "tinted", "strength": "$iridStrength", "thickness": 2.4, "shift": "t", "fresnel": 1.5, "saturation": 1.35, "mode": "overlay", "smoothPx": 3 },
+        "chroma": { "type": "filter.chromatic", "in": "irid", "mode": "radial", "amount": 0.012 },
+        "glint": { "type": "filter.glint", "in": "chroma", "threshold": 0.55, "intensity": 1.05, "lengthPx": 14, "spikes": 4, "angle": 45, "chromatic": 0.35 },
+        "fade": { "type": "color.opacity", "in": "glint", "opacity": { "keys": [[0, 0], [0.18, 0.85], [0.72, 0.6], [1, 0]] } }
+      },
+      "out": "fade"
+    },
+    "hexBokehParticles": {
+      "label": "六角玉ボケ粒子",
+      "comment": "柔らかな六角形ガラス片と玉ボケを舞い上げる UI 透明パーティクル部品（パック開封・カード演出向け）",
+      "params": {
+        "count": { "type": "int", "value": 14, "min": 6, "max": 48, "label": "粒の数" },
+        "spreadRadius": { "type": "number", "value": 0.36, "min": 0.08, "max": 0.5, "label": "広がる速さ" },
+        "seed": { "type": "int", "value": 11, "min": 0, "max": 99, "label": "乱数の種" }
+      },
+      "nodes": {
+        "hex": { "type": "shape.polygon", "sides": 6, "radius": 0.048, "softness": 0.004, "rotate": 15 },
+        "hexFill": { "type": "color.fill", "in": "hex", "color": "alpha($color, 0.42)" },
+        "rim": { "type": "filter.innerGlow", "in": "hexFill", "radiusPx": 2.5, "strength": 1.4, "color": "lighten($color, 0.55)", "mode": "add" },
+        "irid": { "type": "filter.iridescence", "in": "rim", "strength": 0.75, "thickness": 2.1, "shift": "t", "fresnel": 1.4, "saturation": 1.35, "mode": "overlay", "smoothPx": 2 },
+        "sim": { "type": "particle.simulate", "in": "irid", "count": "$count", "origin": [0.5, 0.5], "area": [0.36, 0.36], "emitShape": "circle", "radial": true, "spread": 360, "speed": "$spreadRadius", "speedJitter": 0.35, "life": 0.72, "stagger": 0.42, "drag": 1.5, "scaleStart": 0.35, "scaleEnd": 0.25, "scalePeak": 0.65, "scaleJitter": 0.45, "fadeIn": 0.16, "fadeOut": 0.44, "twinkle": 0.25, "edgeFade": 0.12, "colorOverLife": [[0, "lighten($color, 0.35)"], [0.45, "$color"], [1, "hue($color, 40)"]], "mode": "normal", "seed": "$seed" },
+        "bokeh": { "type": "filter.bokeh", "in": "sim", "radiusPx": 3, "blades": 6, "rotation": 15, "threshold": 0.5, "boost": 1.15, "rings": 2 },
+        "mix": { "type": "composite.layers", "in1": "sim", "in2": "bokeh", "mode": "max" }
+      },
+      "out": "mix"
+    },
+    "prismCaustics": {
+      "label": "透明プリズムコースティクス",
+      "comment": "波紋コースティクスに薄膜虹光と六芒クロス閃光を重ねた透明ガラス UI・ガチャ開封向け光網部品",
+      "params": {
+        "scale": { "type": "number", "value": 4.5, "min": 2, "max": 10, "label": "波紋の細かさ" },
+        "radius": { "type": "number", "value": 0.34, "min": 0.12, "max": 0.44, "label": "広がる半径" },
+        "intensity": { "type": "number", "value": 0.75, "min": 0.2, "max": 2.5, "label": "閃光の強さ" },
+        "seed": { "type": "int", "value": 7, "min": 0, "max": 99, "label": "乱数の種" }
+      },
+      "nodes": {
+        "caustics": { "type": "pattern.caustics", "scale": "$scale", "phase": "t", "contrast": 4.2, "layers": 2, "seed": "$seed" },
+        "mask": { "type": "shape.circle", "center": [0.5, 0.5], "radius": "$radius", "softness": 0.12 },
+        "clipped": { "type": "composite.mask", "in": "caustics", "mask": "mask" },
+        "tinted": { "type": "color.ramp", "in": "clipped", "stops": [[0, "#00000000"], [0.38, "alpha(saturate($color, 1.25), 0.52)"], [0.8, "alpha(lighten($color, 0.2), 0.85)"], [1, "lighten($color, 0.65)"]] },
+        "irid": { "type": "filter.iridescence", "in": "tinted", "strength": 0.95, "thickness": 2.2, "shift": "t", "fresnel": 1.1, "saturation": 1.35, "mode": "overlay", "smoothPx": 3 },
+        "glint": { "type": "filter.glint", "in": "irid", "threshold": 0.68, "intensity": "$intensity", "lengthPx": 12, "spikes": 6, "angle": 15, "chromatic": 0.45 }
+      },
+      "out": "glint"
     }
   },
   "nodes": {
@@ -413,6 +471,9 @@
     "cracks": { "type": "part.crackImpact", "length": 0.3, "branches": 6 },
     "sparkle": { "type": "part.sparkleField", "density": 5, "radius": 0.3 },
     "plexus": { "type": "part.plexusSparks", "linkDist": 0.2, "seed": 5 },
+    "halo": { "type": "part.glassHalo", "radius": 0.32, "thickness": 0.03, "iridStrength": 0.9 },
+    "hexBokeh": { "type": "part.hexBokehParticles", "count": 14, "spreadRadius": 0.36, "seed": 11 },
+    "caustics": { "type": "part.prismCaustics", "scale": 4.5, "radius": 0.32, "intensity": 0.75, "seed": 7 },
     "flow": { "type": "part.curlFlow", "in": "core", "scale": 3, "strength": 0.03 },
     "cel": { "type": "part.celShade", "in": "flow", "steps": 4, "outlinePx": 1 },
     "ink": { "type": "part.comicInk", "in": "cel", "radiusPx": 2, "outlinePx": 1 },
@@ -423,7 +484,7 @@
     "ring": { "type": "part.shockRing" },
     "crt": { "type": "part.crtHologram", "in": "ring", "scanlines": 0.35, "chromatic": 1.2 },
     "mixA": { "type": "composite.layers", "in1": "mist", "in2": "cracks", "in3": "gear", "in4": "crt", "mode": "add" },
-    "mixB": { "type": "composite.layers", "in1": "mixA", "in2": "sdf", "in3": "sparkle", "in4": "plexus", "mode": "add" },
+    "mixB": { "type": "composite.layers", "in1": "mixA", "in2": "sdf", "in3": "sparkle", "in4": "plexus", "in5": "halo", "in6": "hexBokeh", "in7": "caustics", "mode": "add" },
     "pix": { "type": "part.pixelCleanFinish", "in": "mixB", "pixelPx": 2, "outlineDarken": 0.55 },
     "bokeh": { "type": "part.bokehSparkle", "in": "pix", "radiusPx": 5, "boost": 1.3 },
     "rays": { "type": "part.godRayBacklight", "in": "bokeh", "weight": 0.65, "density": 0.45 },

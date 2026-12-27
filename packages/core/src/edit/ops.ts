@@ -33,7 +33,7 @@ export class EditError extends Error {
 const NAME = /^[a-z][a-zA-Z0-9_]*$/;
 const VARIANT_NAME = /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/;
 const TOP_ORDER = ["version", "description", "canvas", "params", "variants", "events", "clips", "parts", "nodes", "groups", "layout"];
-const CANVAS_ORDER = ["size", "frames", "fps", "loop", "anchor", "frameDurations"];
+const CANVAS_ORDER = ["size", "refSize", "frames", "fps", "loop", "anchor", "frameDurations"];
 const PARAM_ORDER = ["type", "value", "min", "max", "options", "label"];
 const PART_ORDER = ["label", "comment", "inputs", "params", "nodes", "out", "outputs", "groups", "layout"];
 /** 部品を使うノードの種類の、先頭（SPEC 2.6）。 */
@@ -1071,6 +1071,37 @@ export function createPart(text: string, registry: Registry, nodeIds: readonly s
   for (const node of moved) result = removeLayoutEntry(result, node.id);
   if (outPosition) result = setLayout(result, { [id]: outPosition });
 
+  // groups に抽出対象ノードが含まれていれば、古い ID を消して新しい部品インスタンス ID へ置き換える（W_GROUP_NODE 防止）。
+  const groupsSec = section(result, "groups");
+  if (groupsSec) {
+    const groupIds = groupsSec.members.map((m) => m.key);
+    for (const gid of groupIds) {
+      const curGroups = section(result, "groups");
+      const gm = findMember(curGroups, gid);
+      if (!gm || gm.value.kind !== "object") continue;
+      const gNodesMember = findMember(gm.value, "nodes");
+      if (!gNodesMember || gNodesMember.value.kind !== "array") continue;
+      const list = valueOf(result, gNodesMember.value);
+      if (!Array.isArray(list)) continue;
+      const touched = list.some((item) => typeof item === "string" && selected.has(item));
+      if (!touched) continue;
+      const nextList: string[] = [];
+      let inserted = false;
+      for (const item of list) {
+        if (typeof item !== "string") continue;
+        if (selected.has(item)) {
+          if (!inserted) {
+            nextList.push(id);
+            inserted = true;
+          }
+        } else if (!nextList.includes(item)) {
+          nextList.push(item);
+        }
+      }
+      result = setMember(result, gm.value, ["label", "color", "nodes"], "nodes", nextList);
+    }
+  }
+
   // 部品を書く。要素ごとに改行する書き方にする。
   if (!section(result, "parts")) {
     const top = root(result);
@@ -1613,13 +1644,40 @@ export function replaceNodeType(
 
   const nextObj: Record<string, JsonValue> = { type: newType };
 
-  // 1. 入力配線の引き継ぎ（同名優先、なければ最初の接続済み入力を主入力へ）
+  // 1. 入力配線の引き継ぎ（同名優先、blend(a/b) ↔ layers(in1/in2) の対称マッピング、なければ最初の接続済み入力を主入力へ）
+  if (oldType === "composite.layers" && newType === "composite.blend") {
+    const extraLayers = [...connectedInputs.keys()].filter((k) => k !== "in1" && k !== "in2");
+    if (extraLayers.length > 0) {
+      throw new EditError(
+        "E_EDIT_TARGET",
+        `composite.layers に 3 層以上（${extraLayers.join("、")}）が接続されているため、2 入力の composite.blend へは変換できません。`,
+      );
+    }
+  }
+  const aliasInputMap: Readonly<Record<string, readonly string[]>> =
+    oldType === "composite.layers" && newType === "composite.blend"
+      ? { a: ["in1"], b: ["in2"] }
+      : oldType === "composite.blend" && newType === "composite.layers"
+        ? { in1: ["a"], in2: ["b"] }
+        : {};
   let mappedAny = false;
   for (const key of newInputs) {
     const exact = connectedInputs.get(key);
     if (exact !== undefined) {
       nextObj[key] = exact;
       mappedAny = true;
+      continue;
+    }
+    const fallbacks = aliasInputMap[key];
+    if (fallbacks) {
+      for (const fb of fallbacks) {
+        const ref = connectedInputs.get(fb);
+        if (ref !== undefined) {
+          nextObj[key] = ref;
+          mappedAny = true;
+          break;
+        }
+      }
     }
   }
   if (!mappedAny && firstConnected !== undefined && newInputs.length > 0) {
@@ -1636,7 +1694,14 @@ export function replaceNodeType(
     if (!rawMember) continue;
     const rawVal = valueOf(text, rawMember.value) as JsonValue;
     if (newParam.kind === "enum") {
-      if (typeof rawVal === "string" && newParam.options.includes(rawVal)) nextObj[key] = rawVal;
+      if (typeof rawVal === "string") {
+        if (/^\$[a-z][a-zA-Z0-9_]*$/.test(rawVal)) {
+          nextObj[key] = rawVal;
+          continue;
+        }
+        const canonical = newParam.options.includes(rawVal) ? rawVal : newParam.aliases?.[rawVal];
+        if (canonical && newParam.options.includes(canonical)) nextObj[key] = canonical;
+      }
       continue;
     }
     nextObj[key] = rawVal;

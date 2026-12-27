@@ -407,7 +407,7 @@ vec4 node(vec2 uv) {
     float w2 = smoothstep(u_threshold, u_threshold + max(u_knee, 0.01), fx_scalar(s2));
     bloom += s1 * w1 * 0.085 + s2 * w2 * 0.04;
   }
-  return src + bloom * u_intensity;
+  return src + bloom * u_strength;
 }
 `,
   "filter.outline": /* glsl */ `
@@ -426,10 +426,71 @@ vec4 node(vec2 uv) {
   "filter.dropShadow": /* glsl */ `
 vec4 node(vec2 uv) {
   vec4 src = texture(u_in, uv);
-  vec2 shUv = uv - fx_unitToUv(u_offset);
-  float shA = texture(u_in, shUv).a * u_opacity;
+  vec2 shUv = uv - u_offsetPx / max(u_size, vec2(1.0));
+  float shA = texture(u_in, shUv).a;
+  if (u_radiusPx > 0.0) {
+    vec2 rad = vec2(u_radiusPx) / max(u_size, vec2(1.0));
+    float accA = shA * 0.36;
+    for (int i = 0; i < 8; i++) {
+      float a = float(i) * (FX_PI * 0.25);
+      accA += texture(u_in, shUv + vec2(cos(a), sin(a)) * rad).a * 0.08;
+    }
+    shA = accA;
+  }
+  shA = clamp(shA * u_opacity, 0.0, 1.0);
   vec4 shadow = vec4(fx_straight(u_color) * shA, shA);
+  if (u_only) return shadow;
   return src + shadow * (1.0 - clamp(src.a, 0.0, 1.0));
+}
+`,
+  "filter.morphology": /* glsl */ `
+float morph_dist(vec2 d, int shape) {
+  if (shape == 1) return max(abs(d.x), abs(d.y));
+  if (shape == 2) return abs(d.x) + abs(d.y);
+  return length(d);
+}
+
+vec4 node(vec2 uv) {
+  vec4 center = texture(u_in, uv);
+  if (u_radiusPx <= 0.0) return center;
+  vec2 texel = 1.0 / max(u_size, vec2(1.0));
+  float stepPx = u_radiusPx > 16.0 ? (u_radiusPx / 16.0) : 1.0;
+  int r = min(16, int(ceil(u_radiusPx / stepPx)));
+  if (u_mode == MODE_ERODE) {
+    float minA = clamp(center.a, 0.0, 1.0);
+    if (minA <= 1e-5) return vec4(0.0);
+    for (int y = -16; y <= 16; y++) {
+      if (y < -r || y > r) continue;
+      for (int x = -16; x <= 16; x++) {
+        if (x < -r || x > r) continue;
+        vec2 offPx = vec2(float(x), float(y)) * stepPx;
+        if (morph_dist(offPx, u_shape) > u_radiusPx + 0.001) continue;
+        minA = min(minA, clamp(texture(u_in, uv + offPx * texel).a, 0.0, 1.0));
+      }
+    }
+    return vec4(fx_straight(center) * minA, minA);
+  }
+  float bestA = clamp(center.a, 0.0, 1.0);
+  float bestDist = 0.0;
+  vec4 bestColor = center;
+  for (int y = -16; y <= 16; y++) {
+    if (y < -r || y > r) continue;
+    for (int x = -16; x <= 16; x++) {
+      if (x < -r || x > r) continue;
+      if (x == 0 && y == 0) continue;
+      vec2 offPx = vec2(float(x), float(y)) * stepPx;
+      float dist = morph_dist(offPx, u_shape);
+      if (dist > u_radiusPx + 0.001) continue;
+      vec4 s = texture(u_in, uv + offPx * texel);
+      float a = clamp(s.a, 0.0, 1.0);
+      if (a > bestA + 1e-4 || (abs(a - bestA) <= 1e-4 && dist < bestDist)) {
+        bestA = a;
+        bestDist = dist;
+        bestColor = s;
+      }
+    }
+  }
+  return bestColor;
 }
 `,
 };
@@ -473,6 +534,28 @@ function rewriteTextureCalls(
       const replacement = upstreamId ? `fx_eval_${safeIdent(upstreamId)}(${wrappedUv})` : "vec4(0.0)";
       out = out.slice(0, idx) + replacement + out.slice(pos);
       searchFrom = idx + replacement.length;
+    }
+    // 3. texelFetch(u_<input>, <coordExpr>, <lod>) → upstream UV evaluation (e.g. filter.pixelate)
+    const fetchToken = `texelFetch(u_${inputName},`;
+    let fetchFrom = 0;
+    while (true) {
+      const idx = out.indexOf(fetchToken, fetchFrom);
+      if (idx < 0) break;
+      let depth = 1;
+      let pos = idx + fetchToken.length;
+      let splitComma = -1;
+      while (pos < out.length && depth > 0) {
+        const ch = out[pos]!;
+        if (ch === "(") depth++;
+        else if (ch === ")") depth--;
+        else if (ch === "," && depth === 1 && splitComma < 0) splitComma = pos;
+        pos++;
+      }
+      const coordExpr = out.slice(idx + fetchToken.length, splitComma >= 0 ? splitComma : pos - 1).trim();
+      const uvFromPx = `clamp((vec2(${coordExpr}) + 0.5) / max(u_size, vec2(1.0)), vec2(0.0), vec2(1.0))`;
+      const replacement = upstreamId ? `fx_eval_${safeIdent(upstreamId)}(${uvFromPx})` : "vec4(0.0)";
+      out = out.slice(0, idx) + replacement + out.slice(pos);
+      fetchFrom = idx + replacement.length;
     }
   }
   return out;
@@ -745,10 +828,47 @@ export function exportGraphShader(
   }
 
   const rawParams = extractRawParams(options.rawGraph);
-  const rawNodes =
-    options.rawGraph && typeof options.rawGraph === "object" && !Array.isArray(options.rawGraph) && (options.rawGraph as JsonObject).nodes && typeof (options.rawGraph as JsonObject).nodes === "object"
-      ? ((options.rawGraph as JsonObject).nodes as JsonObject)
+  const rawRoot =
+    options.rawGraph && typeof options.rawGraph === "object" && !Array.isArray(options.rawGraph)
+      ? (options.rawGraph as JsonObject)
       : null;
+  const rawNodes =
+    rawRoot && rawRoot.nodes && typeof rawRoot.nodes === "object" && !Array.isArray(rawRoot.nodes)
+      ? (rawRoot.nodes as JsonObject)
+      : null;
+  const rawParts =
+    rawRoot && rawRoot.parts && typeof rawRoot.parts === "object" && !Array.isArray(rawRoot.parts)
+      ? (rawRoot.parts as JsonObject)
+      : null;
+
+  /** 部品展開後のノード ID（例: `myPart.inner`）から元の raw ノード定義を辿って $param uniform 化を維持する。 */
+  const lookupRawNode = (nodeId: string): JsonObject | null => {
+    if (!rawNodes) return null;
+    const direct = rawNodes[nodeId];
+    if (direct && typeof direct === "object" && !Array.isArray(direct)) return direct as JsonObject;
+    if (!rawParts || !nodeId.includes(".")) return null;
+    const segments = nodeId.split(".");
+    let curNodes: JsonObject | null = rawNodes;
+    for (let s = 0; s < segments.length; s++) {
+      if (!curNodes) return null;
+      const entry = curNodes[segments[s]!];
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) return null;
+      const obj = entry as JsonObject;
+      if (s === segments.length - 1) return obj;
+      if (typeof obj.type !== "string" || !obj.type.startsWith("part.")) return null;
+      const partDef = rawParts[obj.type.slice("part.".length)];
+      if (!partDef || typeof partDef !== "object" || Array.isArray(partDef)) return null;
+      const pNodes = (partDef as JsonObject).nodes;
+      curNodes = pNodes && typeof pNodes === "object" && !Array.isArray(pNodes) ? (pNodes as JsonObject) : null;
+    }
+    return null;
+  };
+
+  const refShort = graph.canvas.refSize ? Math.min(graph.canvas.refSize[0], graph.canvas.refSize[1]) : null;
+  const pxScaleHelper =
+    refShort !== null
+      ? `\nfloat fx_pxScale() { return fx_shortSide() / ${fLit(refShort)}; }\nfloat fx_scalePx(float v, float minVal) { return v == 0.0 ? 0.0 : (minVal > 0.0 && v > 0.0 ? max(minVal, v * fx_pxScale()) : v * fx_pxScale()); }\n`
+      : "";
 
   const usedUniforms = new Map<string, ShaderUniformMeta>();
   const shaderBlocks: string[] = [];
@@ -767,7 +887,7 @@ export function exportGraphShader(
     }
 
     const def: NodeDef = registry.get(node.type)!;
-    const rawNodeObj = rawNodes && rawNodes[id] && typeof rawNodes[id] === "object" && !Array.isArray(rawNodes[id]) ? (rawNodes[id] as JsonObject) : null;
+    const rawNodeObj = lookupRawNode(id);
     const fragment = def.impl.kind === "fragment" ? def.impl.fragment : INLINE_MULTIPASS_FRAGMENTS[def.type]!;
     if (def.impl.kind === "render") {
       warnings.push(`ノード "${id}"（${def.type}）はリアルタイム実行向けに単一パス近似へ展開されました。`);
@@ -777,6 +897,7 @@ export function exportGraphShader(
     const gradFns = new Map<string, string>();
     const enumConsts: string[] = [];
     const localDecls: string[] = [];
+    const pxScaleStmts: string[] = [];
 
     for (const [paramName, paramDef] of Object.entries(def.params)) {
       const expr = node.params[paramName]!;
@@ -835,6 +956,23 @@ export function exportGraphShader(
                 : "float";
       const valCode = compileValueExpr(expr, paramDef, `u`, uniformOverride);
       localDecls.push(`  ${glslType} u_${paramName} = ${valCode};`);
+      // 兄弟パラメータの式（例: strength: "radiusPx * 0.1"）がスケール前の値を参照できるよう、
+      // 全パラメータ宣言を完了してから canvas.refSize による px スケールを後段で適用する（レンダラと完全一致）。
+      if (refShort !== null && "unit" in paramDef && paramDef.unit === "px") {
+        if (paramDef.kind === "number") {
+          const minBound = paramDef.hardMin !== undefined ? paramDef.hardMin : 0;
+          pxScaleStmts.push(`  u_${paramName} = fx_scalePx(u_${paramName}, ${fLit(minBound)});`);
+        } else if (paramDef.kind === "vec2") {
+          pxScaleStmts.push(`  u_${paramName} = u_${paramName} * fx_pxScale();`);
+        } else if (paramDef.kind === "int") {
+          const scaledInt = `int(floor(float(u_${paramName}) * fx_pxScale() + 0.5))`;
+          const guarded =
+            paramDef.hardMin !== undefined
+              ? `(u_${paramName} == 0 ? 0 : (u_${paramName} > 0 ? max(${Math.trunc(paramDef.hardMin)}, ${scaledInt}) : ${scaledInt}))`
+              : `(u_${paramName} == 0 ? 0 : ${scaledInt})`;
+          pxScaleStmts.push(`  u_${paramName} = ${guarded};`);
+        }
+      }
     }
 
     let rewritten = rewriteTextureCalls(fragment, node.inputs, def.inputs, gradFns);
@@ -844,7 +982,7 @@ export function exportGraphShader(
     const { helpers, mainBody } = prefixNodeBody(rewritten, prefix);
     if (helpers) shaderBlocks.push(helpers);
     shaderBlocks.push(
-      `vec4 fx_eval_${safeId}(vec2 uv) {\n${[...enumConsts, ...localDecls].join("\n")}\n${mainBody}\n}`,
+      `vec4 fx_eval_${safeId}(vec2 uv) {\n${[...enumConsts, ...localDecls, ...pxScaleStmts].join("\n")}\n${mainBody}\n}`,
     );
   }
 
@@ -893,7 +1031,7 @@ export function exportGraphShader(
       `  v_fx_frame = int(floor(v_fx_t * float(u_frames)));`,
       `}`,
       ``,
-      SHARED_HELPERS_GLSL.replace(/\bu_t\b/g, "v_fx_t").replace(/\bu_frame\b/g, "v_fx_frame"),
+      `${SHARED_HELPERS_GLSL}${pxScaleHelper}`.replace(/\bu_t\b/g, "v_fx_t").replace(/\bu_frame\b/g, "v_fx_frame"),
       ...shaderBlocks.map((b) => b.replace(/\bu_t\b/g, "v_fx_t").replace(/\bu_frame\b/g, "v_fx_frame")),
       ``,
       `void fragment() {`,
@@ -948,7 +1086,7 @@ export function exportGraphShader(
         hlslUniforms.push(`float4 ${u.name};`);
       }
     }
-    const bodyGlsl = [SHARED_HELPERS_GLSL, ...shaderBlocks].join("\n\n");
+    const bodyGlsl = [`${SHARED_HELPERS_GLSL}${pxScaleHelper}`, ...shaderBlocks].join("\n\n");
     const bodyHlsl = glslToHlsl(bodyGlsl);
     const code = [
       `// Generated by fxgraph compile-shader (--target unity).`,
@@ -1020,7 +1158,7 @@ export function exportGraphShader(
     ``,
     `float u_t;`,
     `int u_frame;`,
-    SHARED_HELPERS_GLSL,
+    `${SHARED_HELPERS_GLSL}${pxScaleHelper}`,
     ...shaderBlocks,
     ``,
     `void main() {`,

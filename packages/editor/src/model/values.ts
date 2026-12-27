@@ -36,6 +36,7 @@ export function kindsFor(def: ParamDef): ValueKind[] {
     case "vec2":
       return ["const", "param", ...animated];
     case "int":
+      return ["const", "param", "expr"];
     case "bool":
     case "enum":
     case "gradient":
@@ -51,7 +52,7 @@ export function classify(def: ParamDef, raw: JsonValue | undefined): ValueKind {
   if (typeof raw !== "string") return "const";
   if (referenceName(raw) !== null) return "param";
   if (def.kind === "color") return parseColor(raw) ? "const" : "expr";
-  return def.kind === "number" ? "expr" : "const";
+  return def.kind === "number" || def.kind === "int" ? "expr" : "const";
 }
 
 /** 調整値の型のうち、そのパラメータにつなげるもの（SPEC 3.2。int だけは number の場所にもつなげる）。 */
@@ -145,6 +146,7 @@ export function convertValue(def: ParamDef, raw: JsonValue | undefined, to: Valu
       return { keys: [[0, seed], [1, seed]] };
     case "expr":
       if (typeof raw === "string") return raw;
+      if (def.kind === "int") return `${constant} + 0`;
       return def.kind === "color" ? (constant as string) : String(constant);
     case "param":
       // つなぐ先は、呼び出す側が選ぶ。
