@@ -64,6 +64,17 @@ export interface OpenOptions {
   images?: Record<string, EncodedImage>;
 }
 
+export type RenderLayerName = "front" | "back" | "normal" | "flow" | "emissive";
+
+export interface RenderAllLayersOptions {
+  /** 開始フレーム（既定 0、含む）。大容量グラフの分割バッチ転送用。 */
+  startFrame?: number;
+  /** 終了フレーム（既定 frames、含まない）。 */
+  endFrame?: number;
+  /** 転送する層の一覧。省略時はグラフが持つ全層を返す。 */
+  layers?: readonly RenderLayerName[];
+}
+
 export interface BrowserApi {
   /** グラフ（パース済みの JSON）を開き、レンダラを用意する。 */
   open(graph: JsonValue, options?: OpenOptions): Promise<BrowserResult<OpenResult>> | BrowserResult<OpenResult>;
@@ -71,11 +82,13 @@ export interface BrowserApi {
   renderFrame(frame: number): BrowserResult<string>;
   /** 1 フレームを描き、手前・奥・法線マップ・フローマップ（なければ null）を base64 で返す。 */
   renderLayers(frame: number): BrowserResult<EncodedLayers>;
-  /** 全フレームを一括描画し、各層（front / back / normal / flow / emissive）の連結バッファを 1 回の IPC 往復で返す。 */
-  renderAllLayers(): BrowserResult<{ front: string; back: string | null; normal: string | null; flow: string | null; emissive: string | null }>;
+  /** 指定フレーム範囲・指定層を一括描画し、各層の連結バッファを 1 回の IPC 往復で返す。 */
+  renderAllLayers(options?: RenderAllLayersOptions): BrowserResult<{ front: string; back: string | null; normal: string | null; flow: string | null; emissive: string | null }>;
   /** 指定フレームの特定ノードの出力を base64 RGBA で返す（`--diagnose` 等の中間診断用）。 */
   renderNode(frame: number, nodeId: string): BrowserResult<string | null>;
   /** RGBA バッファ（base64）を WebP バイナリ（base64）へエンコードする。 */
   encodeWebp(rgbaBase64: string, width: number, height: number, quality?: number): BrowserResult<string>;
+  /** コンパイル済みシェーダーを保持したまま、直前のグラフ状態・画像リソースだけを解放する（常駐ワーカー再利用用）。 */
+  reset(): void;
   close(): void;
 }

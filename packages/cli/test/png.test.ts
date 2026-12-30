@@ -540,4 +540,19 @@ describe("Wave 16: 決定的 4D メディアンカット索引色 PNG (encodeInd
     // 角の完全透明画素は透明（alpha=0）のまま保たれる。
     expect(decoded.data[3]).toBe(0);
   });
+
+  it("encodePng は圧縮レベル 6/9 で決定的かつ画素完全一致し、範囲外 level を拒否する", () => {
+    const rgba = new Uint8Array([255, 80, 10, 255, 0, 128, 255, 180, 10, 20, 30, 0, 200, 200, 200, 255]);
+    const lv9a = encodePng(2, 2, rgba, 9);
+    const lv9b = encodePng(2, 2, rgba);
+    const lv6a = encodePng(2, 2, rgba, 6);
+    const lv6b = encodePng(2, 2, rgba, 6);
+    expect(lv9a.equals(lv9b)).toBe(true);
+    expect(lv6a.equals(lv6b)).toBe(true);
+    expect(Buffer.from(decodePng(lv6a).data).equals(Buffer.from(rgba))).toBe(true);
+    expect(Buffer.from(decodePng(lv9a).data).equals(Buffer.from(rgba))).toBe(true);
+    for (const bad of [-1, 10, 1.5, Number.NaN]) {
+      expect(() => encodePng(2, 2, rgba, bad)).toThrow(RangeError);
+    }
+  });
 });

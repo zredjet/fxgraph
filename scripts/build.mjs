@@ -5,11 +5,13 @@
 //                                  書体のファイル（IBMPlex*.woff2）と、そのライセンス文も、同じ場所に写す
 //
 // --if-stale を付けると、ソースがバンドルより新しいときだけ作り直す。
+// --typecheck を付けると、esbuild バンドルと並列に全 tsconfig の型検査を実行する。
 import { build } from "esbuild";
 import { copyFileSync, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tokensToCss } from "./aizome-tokens.mjs";
+import { runTypecheck } from "./typecheck.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const dist = join(root, "packages/cli/dist");
@@ -38,7 +40,14 @@ function isStale() {
   return sources > built;
 }
 
-if (process.argv.includes("--if-stale") && !isStale()) process.exit(0);
+const withTypecheck = process.argv.includes("--typecheck");
+const typecheckAbort = new AbortController();
+const typecheckPromise = withTypecheck ? runTypecheck(typecheckAbort.signal) : Promise.resolve(true);
+
+if (process.argv.includes("--if-stale") && !isStale()) {
+  const ok = await typecheckPromise;
+  if (!ok) process.exitCode = 1;
+} else {
 
 // FXGRAPH_EDITOR_DEV=1 を付けると、エディタの画面を、縮めずに、React の開発用の検査つきでまとめる（不具合を調べるとき用）。
 const editorDev = process.env.FXGRAPH_EDITOR_DEV === "1";
@@ -68,42 +77,52 @@ const aizomeTokens = {
   },
 };
 
-await Promise.all([
-  build({
-    ...common,
-    entryPoints: ["packages/core/src/render/browser-entry.ts"],
-    outfile: outputs[0],
-    format: "iife",
-    platform: "browser",
-    target: "es2022",
-  }),
-  build({
-    ...common,
-    entryPoints: ["packages/cli/src/main.ts"],
-    outfile: outputs[1],
-    format: "esm",
-    platform: "node",
-    target: "node22",
-    external: ["playwright"],
-    banner: { js: "#!/usr/bin/env node" },
-  }),
-  build({
-    ...common,
-    entryPoints: ["packages/editor/src/main.tsx"],
-    outfile: outputs[2],
-    format: "iife",
-    platform: "browser",
-    target: "es2022",
-    jsx: "automatic",
-    minify: !editorDev,
-    // React は、この値で開発用の検査を外す。ページは外部から何も読み込めないので、ここで 1 本にまとめる。
-    define: { "process.env.NODE_ENV": editorDev ? '"development"' : '"production"' },
-    plugins: [aizomeTokens],
-    // 書体のファイルは、中身も名前も変えずに、バンドルの隣へ写す（ライセンスの条件。SPEC 14.1）。
-    loader: { ".woff2": "file" },
-    assetNames: "[name]",
-  }),
-]);
+try {
+  await Promise.all([
+    build({
+      ...common,
+      entryPoints: ["packages/core/src/render/browser-entry.ts"],
+      outfile: outputs[0],
+      format: "iife",
+      platform: "browser",
+      target: "es2022",
+    }),
+    build({
+      ...common,
+      entryPoints: ["packages/cli/src/main.ts"],
+      outfile: outputs[1],
+      format: "esm",
+      platform: "node",
+      target: "node22",
+      external: ["playwright"],
+      banner: { js: "#!/usr/bin/env node" },
+    }),
+    build({
+      ...common,
+      entryPoints: ["packages/editor/src/main.tsx"],
+      outfile: outputs[2],
+      format: "iife",
+      platform: "browser",
+      target: "es2022",
+      jsx: "automatic",
+      minify: !editorDev,
+      // React は、この値で開発用の検査を外す。ページは外部から何も読み込めないので、ここで 1 本にまとめる。
+      define: { "process.env.NODE_ENV": editorDev ? '"development"' : '"production"' },
+      plugins: [aizomeTokens],
+      // 書体のファイルは、中身も名前も変えずに、バンドルの隣へ写す（ライセンスの条件。SPEC 14.1）。
+      loader: { ".woff2": "file" },
+      assetNames: "[name]",
+    }),
+  ]);
 
-// 書体を配るときは、著作権表示とライセンス文を添える（SIL Open Font License 1.1）。
-copyFileSync(join(root, "packages/editor/src/aizome/fonts/LICENSE.txt"), join(dist, "IBMPlex-LICENSE.txt"));
+  // 書体を配るときは、著作権表示とライセンス文を添える（SIL Open Font License 1.1）。
+  copyFileSync(join(root, "packages/editor/src/aizome/fonts/LICENSE.txt"), join(dist, "IBMPlex-LICENSE.txt"));
+} catch (error) {
+  typecheckAbort.abort();
+  await typecheckPromise.catch(() => undefined);
+  throw error;
+}
+
+const typecheckOk = await typecheckPromise;
+if (!typecheckOk) process.exitCode = 1;
+}

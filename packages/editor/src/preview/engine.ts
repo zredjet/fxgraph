@@ -65,7 +65,6 @@ function compositeOverRgba(bottom: Uint8Array, top: Uint8Array): Uint8Array {
 }
 
 export class PreviewEngine {
-  private readonly canvas = document.createElement("canvas");
   private readonly listeners = new Set<() => void>();
   private readonly statsListeners = new Set<() => void>();
   private renderer: Renderer | null = null;
@@ -120,16 +119,16 @@ export class PreviewEngine {
 
   /** 検証を通ったグラフを渡す。images は、グラフが読み込む画像。 */
   setGraph(graph: CompiledGraph, images: ReadonlyMap<string, SourceImage>): void {
-    if (graph === this.graph && images === this.images) return;
+    if (graph === this.graph && images === this.images && this.renderer && !this.renderer.contextLost) return;
     try {
-      const sameSize = this.graph !== null && this.graph.canvas.width === graph.canvas.width && this.graph.canvas.height === graph.canvas.height;
-      if (this.renderer && sameSize) {
-        // シェーダーを使い回す。スライダーを動かしている間も、すぐに描き直せる。
+      if (this.renderer && !this.renderer.contextLost) {
+        // シェーダーを使い回す。スライダー操作・キャンバスサイズ変更・ファイル切替でも再コンパイルを避ける。
         this.renderer.setGraph(graph, images === this.images ? undefined : images);
       } else {
         this.renderer?.dispose();
         this.renderer = null;
-        this.renderer = new Renderer(this.canvas, graph, registry, images);
+        // コンテキストロスト後の復旧では同一 canvas を再利用すると失われたコンテキストが返るため新規 canvas を作る。
+        this.renderer = new Renderer(document.createElement("canvas"), graph, registry, images);
       }
       this.currentError = null;
     } catch (error) {

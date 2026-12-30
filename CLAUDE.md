@@ -55,9 +55,13 @@ pnpm が入っていなければ、Node 同梱の corepack で有効にする（
 ```sh
 pnpm install
 pnpm --filter fxgraph exec playwright install --only-shell chromium   # 初回だけ。ヘッドレス Chromium を入れる
-pnpm build                                         # バンドル（esbuild。CLI、レンダラ、エディタの画面）と型検査
-pnpm typecheck                                     # 型検査だけ
+pnpm build                                         # バンドル（esbuild。CLI、レンダラ、エディタの画面）と型検査を並列実行
+pnpm typecheck                                     # 型検査だけ（5 プロジェクト並列）
 pnpm test                                          # バンドル、型検査、全テスト。描画のテストはヘッドレス Chromium を使う
+pnpm test:unit                                     # ブラウザ不要の単体テストのみ（core / editor / CLI エンコーダ等、数秒で完了）
+pnpm test:cli                                      # CLI 検証・サンプル検査テストのみ（ブラウザ不要）
+pnpm test:render                                   # 描画・状態ノード・Wave 統合テストのみ（共有テスト用常駐デーモン経由）
+pnpm test:editor                                   # エディタ関連テストのみ（サーバー／編集／CLI 連携＋ヘッドレス Chromium 画面 E2E）
 UPDATE_EXPECTED=1 pnpm test                        # 基準画像（examples/expected/）を作り直す
 pnpm docs:nodes                                    # docs/NODES.md を作り直す
 pnpm skill:sync                                    # スキルのレシピを examples/recipe-*.fx.json から、プリセットと一覧を samples/ から写す
@@ -74,7 +78,7 @@ pnpm fxgraph render examples/shockwave.fx.json --set power=2 # params を一時�
 pnpm fxgraph render examples/trim-additive.fx.json --sweep bounds --strict # params の境界を一括検証し、警告があれば終了コード 1（CI 用）
 pnpm fxgraph render examples/tonemap-bloom.fx.json --all-variants --export <ゲームの素材のフォルダ> --format godot --manifest <manifest.json> --codegen gd --runtime --flow --hitboxes --quantize 128  # 成果物＋型付きカタログ＆ゼロ依存プレイヤー（ts/gd/cs）＋モーションベクター＆補間シェーダ＋当たり判定 JSON＋減色 PNG を書き出す（--format godot|unity|texturepacker|aseprite|sheet、--variant / --all-variants / --webp / --jobs 可）
 pnpm fxgraph compile-shader examples/emissive-shader.fx.json --target godot|glsl|unity [--out <file>] [--json]  # ステートレスなグラフを color 型含む params uniform 付きのネイティブシェーダ（.gdshader/.frag/.shader）へコンパイル
-pnpm fxgraph daemon start|status|stop [--json]     # 常駐 Chromium レンダラを起動・確認・停止（連続 render/score 等のブラウザ起動オーバーヘッドを削減）
+pnpm fxgraph daemon start|status|stop [--browsers <1-8>] [--json]  # 常駐 Chromium レンダラを起動・確認・停止（WebGL2 シェーダー再利用＋マルチブラウザプールで連続 render/score 等を高速化）
 pnpm fxgraph pack examples/sunburst-rim.fx.json --all-variants --out out/atlas --name orbs --format texturepacker --trim --extrude 2 --packer maxrects --dedupe --max-size 2048 --hitboxes --quantize 128 --webp --jobs 2 --codegen cs  # 複数グラフやバリアントを統合アトラスへ棚詰め（MaxRects・エッジ押し出し・自動マルチページ分割・重複排除・同期法線／発光・当たり判定・減色 PNG・WebP・Unity C#/Godot 対応）
 pnpm fxgraph build [fxgraph.config.json] [--target <名前>] [--jobs <1-8>] [--no-cache] [--clean-cache] [--strict] [--watch]  # プロジェクト設定に従い export/pack/shader ターゲットをフレームキャッシュ・並列描画・マルチ解像度 scales LOD 付きで一括ビルド
 pnpm fxgraph optimize samples [--threshold 5] [--collapse-holds] [--write] [--json]  # trim/dedupe 削減試算と連続同一フレームの frameDurations 圧縮
@@ -116,7 +120,7 @@ FXGRAPH_EDITOR_DEV=1 pnpm build                    # エディタの画面を、
 
 - 描画に関わる変更をしたら `render` を実行し、出力されたコンタクトシート PNG を Read で開いて確認する。テストが通っただけでは完了にしない。
 - エディタの画面を変えたら、ヘッドレス Chromium で画面を開いてスクリーンショットを撮り、Read で開いて、設計キャンバスの絵と見比べる。
-  `EDITOR_SCREENSHOT=out/editor pnpm exec vitest run packages/cli/test/editor.test.ts` で、`out/editor-tune.png` などが出る。
+  `EDITOR_SCREENSHOT=out/editor pnpm test:editor`（または特定画面だけなら `EDITOR_SCREENSHOT=out/editor pnpm exec vitest run packages/cli/test/editor.test.ts`）で、`out/editor-tune.png` などが出る。
 - ノードを追加・変更するときは、定義ファイル、`examples/` のグラフ、テストをまとめて更新する。`docs/NODES.md` は生成物なので手で編集しない（`pnpm docs:nodes`）。
 - 形式、ノード、CLI を変えたら、スキル（`skills/fxgraph/`）の説明も同じ変更の中で直す。レシピ（`examples/recipe-*.fx.json`）か、サンプル集（`samples/`）を変えたら `pnpm skill:sync`。
 - 仕様と実装が食い違ったら、どちらを正とするか決め、同じ変更の中で `docs/SPEC.md` を直す。理由を SPEC 末尾の「決定の記録」に 1 行足す。

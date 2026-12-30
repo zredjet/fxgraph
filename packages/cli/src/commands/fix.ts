@@ -78,20 +78,10 @@ async function renderGraphFrames(
   json: JsonValue,
   images: ImageStore,
 ): Promise<{ frames: Uint8Array[]; stats: ReturnType<typeof frameStats>[]; warnings: ReturnType<typeof renderWarnings> }> {
-  const { width, height, frames: count, loop } = graph.canvas;
-  const opened = await session.open(json, { images: images.encoded() });
-  const front: Uint8Array[] = [];
-  const back: Uint8Array[] | null = opened.hasBack ? [] : null;
-  for (let i = 0; i < count; i++) {
-    if (back !== null) {
-      const layers = await session.renderLayers(i);
-      front.push(layers.front);
-      back.push(layers.back!);
-    } else {
-      front.push(await session.renderFrame(i));
-    }
-  }
-  const combined = back ? front.map((f, i) => compositeOver(back[i]!, f)) : front;
+  const { width, height, loop } = graph.canvas;
+  await session.open(json, { images: images.encoded() });
+  const all = await session.renderAllLayers({ layers: ["front", "back"] });
+  const combined = all.back ? all.front.map((f, i) => compositeOver(all.back![i]!, f)) : all.front;
   const stats = combined.map((f, i) => frameStats(i, f, width, height));
   const seam = loop ? loopSeam(combined) : null;
   const warnings = renderWarnings(stats, loop, seam);

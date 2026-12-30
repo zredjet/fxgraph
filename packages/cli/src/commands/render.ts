@@ -1176,8 +1176,8 @@ async function renderGraph(
       const light = composeContactSheet(frames, width, height, { ...contactOptions, ...layerContact, theme: "light" });
       const darkPath = join(outDir, `${prefix}.contact.png`);
       const lightPath = join(outDir, `${prefix}.contact.light.png`);
-      writeFileSync(darkPath, encodePng(dark.width, dark.height, dark.data));
-      writeFileSync(lightPath, encodePng(light.width, light.height, light.data));
+      writeFileSync(darkPath, encodePng(dark.width, dark.height, dark.data, 6));
+      writeFileSync(lightPath, encodePng(light.width, light.height, light.data, 6));
       const grid = `${dark.layout.columns} 列 × ${dark.layout.rows} 行、${dark.layout.scale} 倍。左上の数字がフレーム番号`;
       const layerNote = backFrames ? "、2 層合成" : "";
       const written: Written[] = [
@@ -1190,8 +1190,8 @@ async function renderGraph(
         const backContact = composeContactSheet(backFrames, width, height, { ...plainScale, ...(background ? { background } : {}) });
         const frontPath = join(outDir, `${prefix}-front.contact.png`);
         const backPath = join(outDir, `${prefix}-back.contact.png`);
-        writeFileSync(frontPath, encodePng(frontContact.width, frontContact.height, frontContact.data));
-        writeFileSync(backPath, encodePng(backContact.width, backContact.height, backContact.data));
+        writeFileSync(frontPath, encodePng(frontContact.width, frontContact.height, frontContact.data, 6));
+        writeFileSync(backPath, encodePng(backContact.width, backContact.height, backContact.data, 6));
         written.push(
           { path: frontPath, size: `${frontContact.width}×${frontContact.height}`, note: "確認用（手前の層のみ）" },
           { path: backPath, size: `${backContact.width}×${backContact.height}`, note: "確認用（奥の層のみ）" },
@@ -1498,17 +1498,9 @@ async function runSweep(job: Job, options: RenderOptions, sessions: Sessions): P
 
     const opened = await session.open(caseJson, { images: encoded });
     rendererName = opened.renderer;
-    const frames: Uint8Array[] = [];
-    const backFrames: Uint8Array[] | null = opened.hasBack ? [] : null;
-    for (let f = 0; f < frameCount; f++) {
-      if (backFrames !== null) {
-        const layers = await session.renderLayers(f);
-        frames.push(layers.front);
-        backFrames.push(layers.back!);
-      } else {
-        frames.push(await session.renderFrame(f));
-      }
-    }
+    const all = await session.renderAllLayers({ layers: ["front", "back"] });
+    const frames = all.front;
+    const backFrames = all.back;
     const combined = backFrames ? frames.map((front, i) => compositeOver(backFrames[i]!, front)) : frames;
     const stats = combined.map((frame, i) => frameStats(i, frame, width, height));
     const seam = loop ? loopSeam(combined) : null;
@@ -1571,8 +1563,8 @@ async function runSweep(job: Job, options: RenderOptions, sessions: Sessions): P
       const light = composeSweepSheet(rows, { ...sheetOpts, theme: "light" });
       const darkPath = join(outDir, `${name}.sweep.contact.png`);
       const lightPath = join(outDir, `${name}.sweep.contact.light.png`);
-      writeFileSync(darkPath, encodePng(dark.width, dark.height, dark.data));
-      writeFileSync(lightPath, encodePng(light.width, light.height, light.data));
+      writeFileSync(darkPath, encodePng(dark.width, dark.height, dark.data, 6));
+      writeFileSync(lightPath, encodePng(light.width, light.height, light.data, 6));
       const frameList = sampleIndices.join(",");
       const omitted = visuals.length > selected.length ? `（全 ${visuals.length} 件のうち警告優先で ${selected.length} 件）` : "";
       written.push(

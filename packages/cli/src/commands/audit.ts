@@ -76,17 +76,9 @@ async function renderAndMeasure(
 }> {
   const { width, height, frames: frameCount, loop } = graph.canvas;
   const opened = await session.open(json, { images: images.encoded() });
-  const frontFrames: Uint8Array[] = [];
-  const backFrames: Uint8Array[] | null = opened.hasBack ? [] : null;
-  for (let i = 0; i < frameCount; i++) {
-    if (backFrames !== null) {
-      const layers = await session.renderLayers(i);
-      frontFrames.push(layers.front);
-      backFrames.push(layers.back!);
-    } else {
-      frontFrames.push(await session.renderFrame(i));
-    }
-  }
+  const all = await session.renderAllLayers({ layers: ["front", "back"] });
+  const frontFrames = all.front;
+  const backFrames = all.back;
   const combined = backFrames ? frontFrames.map((f, i) => compositeOver(backFrames[i]!, f)) : frontFrames;
   const stats = combined.map((frame, i) => frameStats(i, frame, width, height));
   const avgCoverage = stats.length > 0 ? stats.reduce((s, st) => s + st.coverage, 0) / stats.length : 0;

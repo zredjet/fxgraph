@@ -91,23 +91,14 @@ export function planHoldCollapse(
 
 async function renderCombinedFrames(
   session: RenderSession,
-  graph: CompiledGraph,
+  _graph: CompiledGraph,
   json: JsonValue,
   images: ImageStore,
 ): Promise<{ front: Uint8Array[]; combined: Uint8Array[] }> {
-  const opened = await session.open(json, { images: images.encoded() });
-  const front: Uint8Array[] = [];
-  const back: Uint8Array[] | null = opened.hasBack ? [] : null;
-  for (let i = 0; i < graph.canvas.frames; i++) {
-    if (back !== null) {
-      const layers = await session.renderLayers(i);
-      front.push(layers.front);
-      back.push(layers.back!);
-    } else {
-      front.push(await session.renderFrame(i));
-    }
-  }
-  const combined = back ? front.map((f, i) => compositeOver(back[i]!, f)) : front;
+  await session.open(json, { images: images.encoded() });
+  const all = await session.renderAllLayers({ layers: ["front", "back"] });
+  const front = all.front;
+  const combined = all.back ? front.map((f, i) => compositeOver(all.back![i]!, f)) : front;
   return { front, combined };
 }
 

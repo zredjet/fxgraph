@@ -7,6 +7,8 @@ import { RenderError, Renderer, type SourceImage } from "./renderer";
 
 let renderer: Renderer | null = null;
 let currentMeta: { width: number; height: number; frames: number; hasBack: boolean; hasNormal: boolean; hasFlow: boolean; hasEmissive: boolean } | null = null;
+/** 非同期 open（WebP デコード等）の完了前に reset/別 open が走った場合に古い完了結果を破棄するための世代番号。 */
+let openGen = 0;
 
 function guard<T>(run: () => T): BrowserResult<T> {
   try {
@@ -88,9 +90,14 @@ function toBase64(bytes: Uint8Array): string {
 
 const api: BrowserApi = {
   open(json, options = {}) {
+    const myGen = ++openGen;
+    currentMeta = null;
     const entries = Object.entries(options.images ?? {});
     const hasWebp = entries.some(([, img]) => img.webpFrames && img.webpFrames.length > 0);
     const finish = (images: Map<string, SourceImage>) => {
+      if (myGen !== openGen) {
+        throw new RenderError("E_RENDER", "描画ワーカーがリセットされたため、古いグラフの読み込みを中断しました。");
+      }
       // Node 側で検証済みだが、同じ検証をここでも通して CompiledGraph を作る。規則を 2 か所に持たないため。
       // 画像はここでは読めないので、Node 側が読んで渡したものだけを使う。
       const { graph, issues } = compileGraph(json, registry, {
@@ -102,8 +109,20 @@ const api: BrowserApi = {
         const first = issues.find((issue) => issue.severity === "error");
         throw new RenderError("E_RENDER", `検証を通っていないグラフは描画できません。${first ? `${first.code} ${first.path}: ${first.message}` : ""}`);
       }
-      renderer?.dispose();
-      renderer = new Renderer(document.createElement("canvas"), graph, registry, images);
+      currentMeta = null;
+      if (renderer && !renderer.contextLost) {
+        try {
+          renderer.setGraph(graph, images);
+        } catch (error) {
+          renderer.dispose();
+          renderer = null;
+          throw error;
+        }
+      } else {
+        renderer?.dispose();
+        renderer = null;
+        renderer = new Renderer(document.createElement("canvas"), graph, registry, images);
+      }
       currentMeta = {
         width: graph.canvas.width,
         height: graph.canvas.height,
@@ -145,13 +164,13 @@ const api: BrowserApi = {
   },
   renderFrame(frame) {
     return guard(() => {
-      if (!renderer) throw new RenderError("E_RENDER", "グラフを開く前に描画しようとしました。");
+      if (!renderer || !currentMeta) throw new RenderError("E_RENDER", "グラフを開く前に描画しようとしました。");
       return toBase64(renderer.renderFrame(frame));
     });
   },
   renderLayers(frame) {
     return guard(() => {
-      if (!renderer) throw new RenderError("E_RENDER", "グラフを開く前に描画しようとしました。");
+      if (!renderer || !currentMeta) throw new RenderError("E_RENDER", "グラフを開く前に描画しようとしました。");
       const layers = renderer.renderLayers(frame);
       return {
         front: toBase64(layers.front),
@@ -162,23 +181,47 @@ const api: BrowserApi = {
       };
     });
   },
-  renderAllLayers() {
+  renderAllLayers(options = {}) {
     return guard(() => {
       if (!renderer || !currentMeta) throw new RenderError("E_RENDER", "グラフを開く前に描画しようとしました。");
       const { width, height, frames, hasBack, hasNormal, hasFlow, hasEmissive } = currentMeta;
+      const startFrame = options.startFrame ?? 0;
+      const endFrame = options.endFrame ?? frames;
+      if (!Number.isInteger(startFrame) || !Number.isInteger(endFrame) || startFrame < 0 || endFrame > frames || startFrame >= endFrame) {
+        throw new RenderError("E_RENDER", `フレーム範囲（${startFrame}..${endFrame}）が不正です（全 ${frames} フレーム）。`);
+      }
+      const want = options.layers ? new Set(options.layers) : null;
+      const wantBack = hasBack && (want === null || want.has("back"));
+      const wantNormal = hasNormal && (want === null || want.has("normal"));
+      const wantFlow = hasFlow && (want === null || want.has("flow"));
+      const wantEmissive = hasEmissive && (want === null || want.has("emissive"));
+      const count = endFrame - startFrame;
       const stride = width * height * 4;
-      const frontAll = new Uint8Array(stride * frames);
-      const backAll = hasBack ? new Uint8Array(stride * frames) : null;
-      const normalAll = hasNormal ? new Uint8Array(stride * frames) : null;
-      const flowAll = hasFlow ? new Uint8Array(stride * frames) : null;
-      const emissiveAll = hasEmissive ? new Uint8Array(stride * frames) : null;
-      for (let f = 0; f < frames; f++) {
+      const frontAll = new Uint8Array(stride * count);
+      const backAll = wantBack ? new Uint8Array(stride * count) : null;
+      const normalAll = wantNormal ? new Uint8Array(stride * count) : null;
+      const flowAll = wantFlow ? new Uint8Array(stride * count) : null;
+      const emissiveAll = wantEmissive ? new Uint8Array(stride * count) : null;
+      for (let i = 0; i < count; i++) {
+        const f = startFrame + i;
         const layers = renderer.renderLayers(f);
-        frontAll.set(layers.front, f * stride);
-        if (backAll && layers.back) backAll.set(layers.back, f * stride);
-        if (normalAll && layers.normal) normalAll.set(layers.normal, f * stride);
-        if (flowAll && layers.flow) flowAll.set(layers.flow, f * stride);
-        if (emissiveAll && layers.emissive) emissiveAll.set(layers.emissive, f * stride);
+        frontAll.set(layers.front, i * stride);
+        if (backAll) {
+          if (!layers.back) throw new RenderError("E_RENDER", `フレーム ${f} の奥の層（back）を取得できませんでした。`);
+          backAll.set(layers.back, i * stride);
+        }
+        if (normalAll) {
+          if (!layers.normal) throw new RenderError("E_RENDER", `フレーム ${f} の法線マップ層（normal）を取得できませんでした。`);
+          normalAll.set(layers.normal, i * stride);
+        }
+        if (flowAll) {
+          if (!layers.flow) throw new RenderError("E_RENDER", `フレーム ${f} のフロー層（flow）を取得できませんでした。`);
+          flowAll.set(layers.flow, i * stride);
+        }
+        if (emissiveAll) {
+          if (!layers.emissive) throw new RenderError("E_RENDER", `フレーム ${f} の発光マップ層（emissive）を取得できませんでした。`);
+          emissiveAll.set(layers.emissive, i * stride);
+        }
       }
       return {
         front: toBase64(frontAll),
@@ -191,7 +234,7 @@ const api: BrowserApi = {
   },
   renderNode(frame, nodeId) {
     return guard(() => {
-      if (!renderer) throw new RenderError("E_RENDER", "グラフを開く前に描画しようとしました。");
+      if (!renderer || !currentMeta) throw new RenderError("E_RENDER", "グラフを開く前に描画しようとしました。");
       const pixels = renderer.renderNode(frame, nodeId);
       return pixels ? toBase64(pixels) : null;
     });
@@ -214,7 +257,21 @@ const api: BrowserApi = {
       return url.slice("data:image/webp;base64,".length);
     });
   },
+  reset() {
+    openGen++;
+    currentMeta = null;
+    if (renderer) {
+      if (renderer.contextLost) {
+        renderer.dispose();
+        renderer = null;
+      } else {
+        renderer.releaseGraphResources();
+      }
+    }
+  },
   close() {
+    openGen++;
+    currentMeta = null;
     renderer?.dispose();
     renderer = null;
   },

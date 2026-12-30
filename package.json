@@ -8,10 +8,14 @@
     "node": ">=22.12"
   },
   "scripts": {
-    "build": "node scripts/build.mjs && node scripts/typecheck.mjs",
+    "build": "node scripts/build.mjs --typecheck",
     "build:playground": "node scripts/build-playground.mjs",
     "typecheck": "node scripts/typecheck.mjs",
-    "test": "node scripts/build.mjs && node scripts/typecheck.mjs && vitest run",
+    "test": "node scripts/build.mjs --typecheck && vitest run",
+    "test:unit": "vitest run --project unit",
+    "test:cli": "node scripts/build.mjs --if-stale && vitest run --project cli",
+    "test:render": "node scripts/build.mjs --if-stale && vitest run --project render",
+    "test:editor": "node scripts/build.mjs --if-stale && vitest run --project editor",
     "fxgraph": "node scripts/build.mjs --if-stale && node packages/cli/dist/fxgraph.js",
     "docs:nodes": "node scripts/build.mjs --if-stale && node packages/cli/dist/fxgraph.js nodes --markdown > docs/NODES.md",
     "skill:sync": "node scripts/sync-skill.mjs"

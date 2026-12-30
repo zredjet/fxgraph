@@ -30,8 +30,24 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Get Playwright version
+        id: playwright
+        run: echo "version=$(pnpm --filter fxgraph exec node -p "require('playwright/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Playwright Chromium
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
+
       - name: Install headless Chromium (Playwright)
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: pnpm --filter fxgraph exec playwright install --only-shell --with-deps chromium
+
+      - name: Install Playwright system dependencies (cache hit)
+        if: steps.playwright-cache.outputs.cache-hit == 'true'
+        run: pnpm --filter fxgraph exec playwright install-deps chromium-headless-shell
 
       - name: Build, typecheck, and test
         run: pnpm test

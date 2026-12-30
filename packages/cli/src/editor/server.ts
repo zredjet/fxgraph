@@ -7,7 +7,7 @@
 // Host と Origin を確かめる（DNS リバインディングと、別サイトからのリクエストへの対策）。
 
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, watch, writeFileSync, type FSWatcher } from "node:fs";
+import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, watch, writeFileSync, type FSWatcher } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -110,6 +110,83 @@ function findBundleDir(): string | null {
 const BUNDLE_FILES: Record<string, string> = { "/editor.js": "text/javascript", "/editor.css": "text/css", "/IBMPlex-LICENSE.txt": "text/plain" };
 /** 書体のファイル（IBM Plex。SPEC 14.1）。名前がこの形のものだけを渡す。 */
 const FONT_FILE = /^\/IBMPlex[A-Za-z]+-[A-Za-z]+\.woff2$/;
+
+/** 単一ファイル記述子からメタデータと中身を一貫取得し、同一タイムスタンプ上書きや書込み途中キャッシュを防ぐ。 */
+function createStaticFileCache(): {
+  readText(path: string): string | null;
+  readBuffer(path: string): Buffer | null;
+  clear(): void;
+} {
+  const textCache = new Map<string, { stamp: string; content: string }>();
+  const bufferCache = new Map<string, { stamp: string; content: Buffer }>();
+  const fileStamp = (st: ReturnType<typeof fstatSync>): string => `${st.mtimeMs}:${st.ctimeMs}:${st.size}:${st.ino}`;
+  const isMissing = (error: unknown): boolean =>
+    typeof error === "object" && error !== null && "code" in error && (error as NodeJS.ErrnoException).code === "ENOENT";
+
+  const readBuffer = (path: string): Buffer | null => {
+    let fd: number;
+    try {
+      fd = openSync(path, "r");
+    } catch (error) {
+      if (isMissing(error)) {
+        bufferCache.delete(path);
+        return null;
+      }
+      throw error;
+    }
+    try {
+      const st = fstatSync(fd);
+      const stamp = fileStamp(st);
+      const cached = bufferCache.get(path);
+      if (cached && cached.stamp === stamp) return cached.content;
+      const content = readFileSync(fd);
+      const after = fstatSync(fd);
+      if (fileStamp(after) === stamp && content.byteLength === st.size) {
+        bufferCache.set(path, { stamp, content });
+      }
+      return content;
+    } finally {
+      closeSync(fd);
+    }
+  };
+
+  const readText = (path: string): string | null => {
+    let fd: number;
+    try {
+      fd = openSync(path, "r");
+    } catch (error) {
+      if (isMissing(error)) {
+        textCache.delete(path);
+        return null;
+      }
+      throw error;
+    }
+    try {
+      const st = fstatSync(fd);
+      const stamp = fileStamp(st);
+      const cached = textCache.get(path);
+      if (cached && cached.stamp === stamp) return cached.content;
+      const buf = readFileSync(fd);
+      const content = buf.toString("utf8");
+      const after = fstatSync(fd);
+      if (fileStamp(after) === stamp && buf.byteLength === st.size) {
+        textCache.set(path, { stamp, content });
+      }
+      return content;
+    } finally {
+      closeSync(fd);
+    }
+  };
+
+  return {
+    readText,
+    readBuffer,
+    clear(): void {
+      textCache.clear();
+      bufferCache.clear();
+    },
+  };
+}
 
 /** ファイルを読む。なければ null。 */
 function load(file: string): Snapshot | null {
@@ -371,6 +448,8 @@ export async function startEditorServer(options: EditorServerOptions): Promise<E
     ...(refInfo !== undefined ? { ref: refInfo } : {}),
   });
 
+  const staticCache = createStaticFileCache();
+
   const handle = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
     const origins = [`http://127.0.0.1:${port}`, `http://localhost:${port}`];
     if (!origins.some((origin) => origin === `http://${request.headers.host}`)) {
@@ -383,15 +462,19 @@ export async function startEditorServer(options: EditorServerOptions): Promise<E
     const bundleType = method === "GET" ? BUNDLE_FILES[url.pathname] : undefined;
     if (bundleType !== undefined) {
       const path = bundleDir === null ? null : join(bundleDir, url.pathname.slice(1));
-      if (path === null || !existsSync(path)) return json(response, 404, { error: "画面のバンドルがありません。`pnpm build` を実行してください。" });
-      return text(response, 200, bundleType, readFileSync(path, "utf8"));
+      const content = path === null ? null : staticCache.readText(path);
+      if (content === null) return json(response, 404, { error: "画面のバンドルがありません。`pnpm build` を実行してください。" });
+      return text(response, 200, bundleType, content);
     }
 
     if (method === "GET" && FONT_FILE.test(url.pathname)) {
       const path = bundleDir === null ? null : join(bundleDir, url.pathname.slice(1));
-      if (path === null || !existsSync(path)) return json(response, 404, { error: "書体のファイルがありません。`pnpm build` を実行してください。" });
-      response.writeHead(200, { "Content-Type": "font/woff2", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
-      response.end(readFileSync(path));
+      // 読み込み完了前に 200 + immutable ヘッダを送らない（欠損・競合時の 0 バイト長期キャッシュを防ぐ）。
+      const buf = path === null ? null : staticCache.readBuffer(path);
+      if (buf === null) return json(response, 404, { error: "書体のファイルがありません。`pnpm build` を実行してください。" });
+      // IBM Plex 書体は不変のためブラウザキャッシュを許可し、再読込ごとの 7MB 再展開を避ける。
+      response.writeHead(200, { "Content-Type": "font/woff2", "Cache-Control": "public, max-age=86400, immutable", "X-Content-Type-Options": "nosniff" });
+      response.end(buf);
       return;
     }
 
@@ -856,6 +939,7 @@ export async function startEditorServer(options: EditorServerOptions): Promise<E
     close: () =>
       new Promise<void>((done) => {
         stopWatching();
+        staticCache.clear();
         for (const client of clients) client.end();
         clients.clear();
         server.close(() => done());

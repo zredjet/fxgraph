@@ -227,7 +227,7 @@ pnpm fxgraph score out/my-thunder.fx.json --profile ui-glass
 | `fxgraph pack <file\|dir>...` | 複数グラフ・バリアントを共有メガアトラスへ棚詰め（`--trim` / `--extrude` / `--packer maxrects` / `--dedupe` / 同期 `normal`・`emissive` / `--hitboxes` / `--quantize` / `--webp-quality`・`--webp-mode` / `--codegen --runtime` / マルチページ / `--jobs`） |
 | `fxgraph build [fxgraph.config.json]` | `export` / `pack` / `shader` ターゲットをフレームキャッシュ・並列描画・マルチ解像度 `scales` LOD・バイト予算ガード付きで一括ビルド |
 | `fxgraph preview <file\|dir>...` | 外部通信ゼロの単一 HTML ギャラリー＆クリック発射プレイグラウンド（`--interactive`・`--all-variants`・`--bg`・`--ref`）を生成 |
-| `fxgraph daemon start\|status\|stop` | 常駐 Chromium レンダラを起動・確認・停止して連続描画を高速化 |
+| `fxgraph daemon start\|status\|stop [--browsers <1-8>]` | 常駐 Chromium レンダラを起動・確認・停止して連続描画を高速化 |
 
 ### 比較・リカラー・AI 協業
 | コマンド | 概要 |

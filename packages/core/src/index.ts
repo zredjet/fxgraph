@@ -99,7 +99,7 @@ export type {
   Wrap,
 } from "./nodes/define";
 export { createRegistry, registry } from "./nodes/registry";
-export type { BrowserApi, BrowserResult, EncodedImage, EncodedLayers, EncodedWebpFrame, OpenOptions, OpenResult } from "./browser-api";
+export type { BrowserApi, BrowserResult, EncodedImage, EncodedLayers, EncodedWebpFrame, OpenOptions, OpenResult, RenderAllLayersOptions, RenderLayerName } from "./browser-api";
 export type {
   ChangeEvent,
   EditorPartLibraryEntry,

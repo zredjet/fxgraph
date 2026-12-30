@@ -244,18 +244,11 @@ async function renderAllFrames(
   session: RenderSession,
   json: JsonValue,
   images: ImageStore,
-  frameCount: number,
+  _frameCount: number,
 ): Promise<{ frames: Uint8Array[]; renderer: string }> {
   const opened = await session.open(json, { images: images.encoded() });
-  const frames: Uint8Array[] = [];
-  for (let i = 0; i < frameCount; i++) {
-    if (opened.hasBack) {
-      const layers = await session.renderLayers(i);
-      frames.push(compositeOver(layers.back!, layers.front));
-    } else {
-      frames.push(await session.renderFrame(i));
-    }
-  }
+  const all = await session.renderAllLayers({ layers: ["front", "back"] });
+  const frames = all.back ? all.front.map((front, i) => compositeOver(all.back![i]!, front)) : all.front;
   return { frames, renderer: opened.renderer };
 }
 

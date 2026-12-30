@@ -18,9 +18,12 @@ function chunk(type: string, data: Buffer): Buffer {
   return Buffer.concat([head, data, tail]);
 }
 
-/** RGBA（ストレートアルファ、行 0 が上端）を PNG にする。 */
-export function encodePng(width: number, height: number, rgba: Uint8Array): Buffer {
+/** RGBA（ストレートアルファ、行 0 が上端）を PNG にする。成果物は既定の level=9、確認用コンタクトシートは level=6 を指定可。 */
+export function encodePng(width: number, height: number, rgba: Uint8Array, level = 9): Buffer {
   if (rgba.length !== width * height * 4) throw new Error(`PNG: 画素データの長さが ${width}×${height} と合いません。`);
+  if (!Number.isInteger(level) || level < 0 || level > 9) {
+    throw new RangeError(`PNG: 圧縮レベル level は 0〜9 の整数です（実際は ${String(level)}）。`);
+  }
   const header = Buffer.alloc(13);
   header.writeUInt32BE(width, 0);
   header.writeUInt32BE(height, 4);
@@ -34,7 +37,7 @@ export function encodePng(width: number, height: number, rgba: Uint8Array): Buff
   for (let y = 0; y < height; y++) {
     raw.set(rgba.subarray(y * stride, (y + 1) * stride), y * (stride + 1) + 1);
   }
-  return Buffer.concat([SIGNATURE, chunk("IHDR", header), chunk("IDAT", deflateSync(raw, { level: 9 })), chunk("IEND", Buffer.alloc(0))]);
+  return Buffer.concat([SIGNATURE, chunk("IHDR", header), chunk("IDAT", deflateSync(raw, { level })), chunk("IEND", Buffer.alloc(0))]);
 }
 
 interface ColorEntry {

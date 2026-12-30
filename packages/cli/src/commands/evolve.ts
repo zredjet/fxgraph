@@ -136,16 +136,9 @@ export async function runEvolve(args: string[]): Promise<number> {
   }[];
   try {
     evaluated = await runParallel(session, candidates, parallelJobs, async (worker, cand) => {
-      const opened = await worker.open(cand.json, { images: encodedImages });
-      const frames: Uint8Array[] = [];
-      for (let f = 0; f < frameCount; f++) {
-        if (opened.hasBack) {
-          const layers = await worker.renderLayers(f);
-          frames.push(compositeOver(layers.back!, layers.front));
-        } else {
-          frames.push(await worker.renderFrame(f));
-        }
-      }
+      await worker.open(cand.json, { images: encodedImages });
+      const all = await worker.renderAllLayers({ layers: ["front", "back"] });
+      const frames = all.back ? all.front.map((front, i) => compositeOver(all.back![i]!, front)) : all.front;
       return {
         id: cand.id,
         isBaseline: cand.isBaseline,

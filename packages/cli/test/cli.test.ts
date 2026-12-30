@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { registry, validateText } from "@fxgraph/core";
 import { afterAll, describe, expect, it } from "vitest";
-import { root, runCli } from "./helpers";
+import { mapPool, root, runCli, runCliAsync, runCliWithEnv } from "./helpers";
 
 const temp = mkdtempSync(join(tmpdir(), "fxgraph-cli-"));
 afterAll(() => rmSync(temp, { recursive: true, force: true }));
@@ -86,13 +86,14 @@ describe("fxgraph validate", () => {
     expect(result.stderr).toContain("error E_FILE");
   });
 
-  it("examples のグラフは、どれもエラーも警告もない", () => {
+  it("examples のグラフは、どれもエラーも警告もない", async () => {
     const examples = readdirSync(join(root, "examples")).filter((name) => name.endsWith(".fx.json"));
     expect(examples.length).toBeGreaterThanOrEqual(2);
-    for (const name of examples) {
-      const result = runCli("validate", `examples/${name}`);
+    await mapPool(examples, 8, async (name) => {
+      const result = await runCliAsync("validate", `examples/${name}`);
+      expect(result.status, `${name}\n${result.stderr}`).toBe(0);
       expect(result.stdout, name).toBe(`ok examples/${name}（警告 0 件）\n`);
-    }
+    });
   });
 });
 
@@ -350,8 +351,9 @@ describe("レシピの色（色の式で作った影、縁、明るい色）", (
 });
 
 describe("Phase 1 の検証で作られたグラフ（examples/verification）", () => {
-  it.each(["heal", "poison", "ice", "thunder", "rock", "wind"])("%s は、エラーも警告もなく検証を通る", (name) => {
-    const result = runCli("validate", `examples/verification/${name}.fx.json`);
+  it.concurrent.each(["heal", "poison", "ice", "thunder", "rock", "wind"])("%s は、エラーも警告もなく検証を通る", async (name) => {
+    const result = await runCliAsync("validate", `examples/verification/${name}.fx.json`);
+    expect(result.status, `${name}\n${result.stderr}`).toBe(0);
     expect(result.stdout).toBe(`ok examples/verification/${name}.fx.json（警告 0 件）\n`);
   });
 });
@@ -361,9 +363,10 @@ describe("サンプル集（samples）", () => {
   const samples = readdirSync(join(root, "samples")).filter((name) => name.endsWith(".fx.json"));
   const pattern = /^(burst|gather|line|rise|fall|spin|linger)-(fire|water|ice|thunder|wind|earth|poison|light|dark|plain)(-[a-z0-9]+)*\.fx\.json$/;
 
-  it.each(samples)("%s は、名前が「型-属性」で、エラーも警告もなく検証を通る", (name) => {
+  it.concurrent.each(samples)("%s は、名前が「型-属性」で、エラーも警告もなく検証を通る", async (name) => {
     expect(name).toMatch(pattern);
-    const result = runCli("validate", `samples/${name}`);
+    const result = await runCliAsync("validate", `samples/${name}`);
+    expect(result.status, `${name}\n${result.stderr}`).toBe(0);
     expect(result.stdout).toBe(`ok samples/${name}（警告 0 件）\n`);
   });
 });
@@ -539,22 +542,25 @@ describe("fxgraph（その他）", () => {
     expect(existsSync(out)).toBe(false);
   });
 
-  it("render の引数の誤りは終了コード 1", () => {
-    expect(runCli("render", "examples/shockwave.fx.json", "--scale", "0").status).toBe(1);
-    expect(runCli("render", "examples/shockwave.fx.json", "--bg", "red").status).toBe(1);
-    expect(runCli("render", "examples/shockwave.fx.json", "--nope").status).toBe(1);
-    // --manifest は --export と併用必須、--strict は --watch と併用不可。
-    expect(runCli("render", "examples/shockwave.fx.json", "--manifest", join(temp, "m.json")).status).toBe(1);
-    expect(runCli("render", "examples/shockwave.fx.json", "--watch", "--strict").status).toBe(1);
-    // diff の引数不足・競合。
-    expect(runCli("diff", "examples/shockwave.fx.json").status).toBe(1);
-    expect(runCli("diff", "examples/shockwave.fx.json", "examples/orb.fx.json", "--set", "color=#ffffff").status).toBe(1);
-    // pack / preview の引数不足・誤り。
-    expect(runCli("pack").status).toBe(1);
-    expect(runCli("pack", "examples/orb.fx.json").status).toBe(1);
-    expect(runCli("pack", "examples/orb.fx.json", "--out", join(temp, "p"), "--format", "bad").status).toBe(1);
-    expect(runCli("preview").status).toBe(1);
-    expect(runCli("preview", "examples/orb.fx.json", "--scale", "0").status).toBe(1);
+  it("render の引数の誤りは終了コード 1", async () => {
+    const results = await Promise.all([
+      runCliAsync("render", "examples/shockwave.fx.json", "--scale", "0"),
+      runCliAsync("render", "examples/shockwave.fx.json", "--bg", "red"),
+      runCliAsync("render", "examples/shockwave.fx.json", "--nope"),
+      // --manifest は --export と併用必須、--strict は --watch と併用不可。
+      runCliAsync("render", "examples/shockwave.fx.json", "--manifest", join(temp, "m.json")),
+      runCliAsync("render", "examples/shockwave.fx.json", "--watch", "--strict"),
+      // diff の引数不足・競合。
+      runCliAsync("diff", "examples/shockwave.fx.json"),
+      runCliAsync("diff", "examples/shockwave.fx.json", "examples/orb.fx.json", "--set", "color=#ffffff"),
+      // pack / preview の引数不足・誤り。
+      runCliAsync("pack"),
+      runCliAsync("pack", "examples/orb.fx.json"),
+      runCliAsync("pack", "examples/orb.fx.json", "--out", join(temp, "p"), "--format", "bad"),
+      runCliAsync("preview"),
+      runCliAsync("preview", "examples/orb.fx.json", "--scale", "0"),
+    ]);
+    for (const r of results) expect(r.status).toBe(1);
   });
 });
 
@@ -852,5 +858,41 @@ describe("fxgraph info（Wave 9）", () => {
     expect(runCli("parametrize").status).toBe(1);
     expect(runCli("pack", "examples/shockwave.fx.json", "--out", join(temp, "bad-p"), "--packer", "invalid").status).toBe(1);
     expect(runCli("render", "examples/shockwave.fx.json", "--jobs", "99").status).toBe(1);
+  });
+
+  it("daemon start の --browsers / FXGRAPH_DAEMON_BROWSERS は 4 点エラー規約を満たし、空文字環境変数は未指定扱いとする", () => {
+    for (const bad of ["0", "9", "1.5", "NaN", "xx"]) {
+      const res = runCli("daemon", "start", "--browsers", bad);
+      expect(res.status, bad).toBe(1);
+      expect(res.stderr, bad).toContain("error E_ARGS");
+      expect(res.stderr, bad).toContain("--browsers");
+      expect(res.stderr, bad).toContain("直し方:");
+    }
+    const envBad = runCliWithEnv({ FXGRAPH_DAEMON_BROWSERS: "99" }, "daemon", "start");
+    expect(envBad.status).toBe(1);
+    expect(envBad.stderr).toContain("error E_ARGS");
+    expect(envBad.stderr).toContain("FXGRAPH_DAEMON_BROWSERS");
+    expect(envBad.stderr).toContain("直し方:");
+    // 空文字は未指定扱い（--idle の範囲外チェックへ到達して --browsers エラーにはならない）。
+    const envEmpty = runCliWithEnv({ FXGRAPH_DAEMON_BROWSERS: "" }, "daemon", "start", "--idle", "1");
+    expect(envEmpty.status).toBe(1);
+    expect(envEmpty.stderr).toContain("--idle");
+    expect(envEmpty.stderr).not.toContain("--browsers");
+  });
+
+  it("mapPool は例外発生後に未着手ジョブを新規実行せず、不正な concurrency でも安全に動作する", async () => {
+    const started: number[] = [];
+    await expect(
+      mapPool([0, 1, 2, 3, 4], 2, async (item) => {
+        started.push(item);
+        if (item === 0) throw new Error("boom");
+        await new Promise((r) => setTimeout(r, 20));
+        return item;
+      }),
+    ).rejects.toThrow("boom");
+    await new Promise((r) => setTimeout(r, 40));
+    expect(started).toEqual([0, 1]);
+    expect(await mapPool([10, 20], Number.NaN, async (n) => n * 2)).toEqual([20, 40]);
+    expect(await mapPool([10, 20], 0, async (n) => n + 1)).toEqual([11, 21]);
   });
 });

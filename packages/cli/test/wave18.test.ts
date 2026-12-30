@@ -7,19 +7,26 @@
 // - draft --from-ref（全プリセット照合・--preset・--fit）
 // - image.load のアニメ GIF / APNG 直接読み込み
 
+import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
 import { afterAll, describe, expect, it } from "vitest";
+import type { JsonValue } from "@fxgraph/core";
 import { decodeApng, isApngBytes } from "../src/apng-decode";
 import { encodeApng } from "../src/apng";
+import { CHROMIUM_ARGS, RenderSession } from "../src/browser";
 import { decodePng } from "../src/png";
-import { root, runCli } from "./helpers";
+import { root, runCli, runCliWithEnv } from "./helpers";
 
 const temp = mkdtempSync(join(tmpdir(), "fxgraph-wave18-"));
+// デーモン単体テスト用の隔離ロックファイル（並列実行中の他テストや開発者の常駐デーモンへ干渉させない）。
+const isolatedDaemonLock = join(temp, "wave18-daemon.json");
 afterAll(() => {
-  // テスト途中で失敗しても常駐ワーカーが残らないように止める。
-  runCli("daemon", "stop");
+  // テスト途中で失敗しても隔離デーモンが残らないように止める。
+  runCliWithEnv({ FXGRAPH_DAEMON_LOCK: isolatedDaemonLock }, "daemon", "stop");
   rmSync(temp, { recursive: true, force: true });
 });
 
@@ -155,35 +162,271 @@ describe("Wave 18: enum / gradient params の --set と fxgraph set", () => {
 });
 
 describe("Wave 18: 常駐レンダリングワーカー（fxgraph daemon）", () => {
-  it("daemon start → status → render（非 daemon とバイト一致）→ stop が動作する", () => {
-    const outDirect = join(temp, "daemon-direct");
-    const outDaemon = join(temp, "daemon-worker");
+  it("daemon start → status → render（ステートレス・状態ノード・2層で非 daemon とバイト一致＆renders 増加）→ stop が動作する", () => {
+    const daemonEnv = { FXGRAPH_DAEMON_LOCK: isolatedDaemonLock, FXGRAPH_NO_DAEMON: "0" };
+    const directEnv = { FXGRAPH_DAEMON_LOCK: isolatedDaemonLock, FXGRAPH_NO_DAEMON: "1" };
 
-    // まず daemon なしで描画
-    runCli("daemon", "stop");
-    const rDirect = runCli("render", "examples/orb.fx.json", "--out", outDirect);
-    expect(rDirect.status, rDirect.stdout + rDirect.stderr).toBe(0);
-
-    // daemon を起動してステータス確認＆描画
-    const rStart = runCli("daemon", "start", "--idle", "60");
+    // 隔離された daemon を起動してステータス確認
+    const rStart = runCliWithEnv(daemonEnv, "daemon", "start", "--idle", "60", "--browsers", "1");
     expect(rStart.status, rStart.stdout + rStart.stderr).toBe(0);
-    const rStatus = runCli("daemon", "status", "--json");
-    expect(rStatus.status).toBe(0);
-    const statusJson = JSON.parse(rStatus.stdout) as { running: boolean; pid?: number };
-    expect(statusJson.running).toBe(true);
+    const before = JSON.parse(runCliWithEnv(daemonEnv, "daemon", "status", "--json").stdout) as {
+      running: boolean;
+      fresh: boolean;
+      pid: number;
+      renders: number;
+      browsers: number;
+      browserCap: number;
+    };
+    expect(before.running).toBe(true);
+    expect(before.fresh).toBe(true);
+    expect(before.browsers).toBe(1);
+    expect(before.browserCap).toBe(1);
 
-    const rDaemon = runCli("render", "examples/orb.fx.json", "--out", outDaemon);
-    expect(rDaemon.status, rDaemon.stdout + rDaemon.stderr).toBe(0);
+    // 異なる --browsers 指定で再 start した場合は稼働中通知に上限差分が出る。
+    const rRestartWarn = runCliWithEnv(daemonEnv, "daemon", "start", "--browsers", "2", "--json");
+    expect(rRestartWarn.status).toBe(0);
+    expect(JSON.parse(rRestartWarn.stdout)).toMatchObject({ started: false, alreadyRunning: true, browserCap: 1, requestedBrowsers: 2 });
 
-    // 決定的バイト一致確認
-    expect(
-      readFileSync(join(outDaemon, "orb.sheet.png")).equals(readFileSync(join(outDirect, "orb.sheet.png"))),
-    ).toBe(true);
+    // ステートレス（orb）・状態ノード（trail）・2 層（wrap-aura）で非 daemon と daemon のバイト完全一致を確認。
+    let prevRenders = before.renders;
+    for (const [name, sheets] of [
+      ["orb", ["orb.sheet.png"]],
+      ["trail", ["trail.sheet.png"]],
+      ["wrap-aura", ["wrap-aura-front.sheet.png", "wrap-aura-back.sheet.png"]],
+    ] as const) {
+      const outDirect = join(temp, `daemon-direct-${name}`);
+      const outDaemon = join(temp, `daemon-worker-${name}`);
+      const rDirect = runCliWithEnv(directEnv, "render", `examples/${name}.fx.json`, "--out", outDirect);
+      expect(rDirect.status, rDirect.stdout + rDirect.stderr).toBe(0);
+      const rDaemon = runCliWithEnv(daemonEnv, "render", `examples/${name}.fx.json`, "--out", outDaemon);
+      expect(rDaemon.status, rDaemon.stdout + rDaemon.stderr).toBe(0);
+      for (const sheet of sheets) {
+        expect(readFileSync(join(outDaemon, sheet)).equals(readFileSync(join(outDirect, sheet))), `${name}/${sheet}`).toBe(true);
+      }
+      // 実際にデーモン側で描画されたことを renders カウンタ増分で裏付ける（ローカルフォールバックによる偽陽性を防ぐ）。
+      const after = JSON.parse(runCliWithEnv(daemonEnv, "daemon", "status", "--json").stdout) as { fresh: boolean; pid: number; renders: number };
+      expect(after.fresh).toBe(true);
+      expect(after.pid).toBe(before.pid);
+      expect(after.renders).toBeGreaterThan(prevRenders);
+      prevRenders = after.renders;
+    }
 
-    const rStop = runCli("daemon", "stop");
+    const rStop = runCliWithEnv(daemonEnv, "daemon", "stop");
     expect(rStop.status).toBe(0);
-    const rStatusAfter = runCli("daemon", "status", "--json");
+    const rStatusAfter = runCliWithEnv(daemonEnv, "daemon", "status", "--json");
     expect((JSON.parse(rStatusAfter.stdout) as { running: boolean }).running).toBe(false);
+  });
+
+  it("デーモンはワーカー隔離・期限切れ ID 拒否・不明ルート 404・同時返却のアイドル上限（<=2）・親 stdin EOF 自動停止を守る", async () => {
+    const cliPath = fileURLToPath(new URL("../dist/fxgraph.js", import.meta.url));
+    const lockPath = join(temp, "daemon-hardening.json");
+    const child = spawn(process.execPath, [cliPath, "daemon", "start", "--foreground", "--exit-on-stdin-eof", "--idle", "60", "--browsers", "1"], {
+      cwd: root,
+      stdio: ["pipe", "ignore", "pipe"],
+      env: { ...process.env, FXGRAPH_DAEMON_LOCK: lockPath },
+    });
+    const exited = new Promise<number | null>((resolve) => child.once("exit", (code) => resolve(code)));
+    try {
+      const deadline = Date.now() + 15_000;
+      let lock: { pid: number; port: number; token: string } | null = null;
+      while (Date.now() < deadline) {
+        if (existsSync(lockPath)) {
+          try {
+            const parsed = JSON.parse(readFileSync(lockPath, "utf8")) as { pid: number; port: number; token: string };
+            const h = await fetch(`http://127.0.0.1:${parsed.port}/health`, { headers: { "x-fxgraph-token": parsed.token } });
+            if (h.ok) {
+              lock = parsed;
+              break;
+            }
+          } catch {
+            // wait
+          }
+        }
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      expect(lock).not.toBeNull();
+      const post = (path: string, body: Record<string, unknown>) =>
+        fetch(`http://127.0.0.1:${lock!.port}${path}`, {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-fxgraph-token": lock!.token },
+          body: JSON.stringify(body),
+        });
+      const health = async () =>
+        (await (await fetch(`http://127.0.0.1:${lock!.port}/health`, { headers: { "x-fxgraph-token": lock!.token } })).json()) as {
+          ok: boolean;
+          workers: number;
+          browsers: number;
+          pooledPages: number;
+        };
+
+      // 1. Worker A で shockwave を描画して返却後、プールを再利用した Worker B が open() 前に描画しても前グラフが漏れない。
+      const shock = JSON.parse(readFileSync(join(root, "examples/shockwave.fx.json"), "utf8")) as JsonValue;
+      const w1 = ((await (await post("/worker/new", {})).json()) as { workerId: string }).workerId;
+      expect(((await (await post("/worker/open", { workerId: w1, graph: shock })).json()) as { result: { ok: boolean } }).result.ok).toBe(true);
+      expect(((await (await post("/worker/frame", { workerId: w1, frame: 3 })).json()) as { result: { ok: boolean } }).result.ok).toBe(true);
+      expect((await post("/worker/close", { workerId: w1 })).status).toBe(200);
+
+      const w2 = ((await (await post("/worker/new", {})).json()) as { workerId: string }).workerId;
+      for (const [ep, payload] of [
+        ["/worker/frame", { workerId: w2, frame: 3 }],
+        ["/worker/layers", { workerId: w2, frame: 3 }],
+        ["/worker/all", { workerId: w2 }],
+        ["/worker/node", { workerId: w2, frame: 3, nodeId: "ring" }],
+      ] as const) {
+        const res = (await (await post(ep, payload)).json()) as { result: { ok: boolean; code?: string } };
+        expect(res.result.ok, ep).toBe(false);
+        expect(res.result.code, ep).toBe("E_RENDER");
+      }
+      expect((await post("/worker/close", { workerId: w2 })).status).toBe(200);
+
+      // 2. 終了済み workerId への要求は 410 で拒否され、新ワーカーをリークしない。不明ルートも 404 でワーカーを増やさない。
+      expect((await post("/worker/all", { workerId: w1 })).status).toBe(410);
+      expect((await post("/worker/frame", { workerId: w1, frame: 0 })).status).toBe(410);
+      expect((await post("/worker/nope", { workerId: w1 })).status).toBe(404);
+      expect((await health()).workers).toBe(0);
+
+      // 3. 5 ワーカーを同時返却しても idlePages 上限（2）を超えない。
+      const ids = await Promise.all(Array.from({ length: 5 }, async () => ((await (await post("/worker/new", {})).json()) as { workerId: string }).workerId));
+      await Promise.all(ids.map((id) => post("/worker/close", { workerId: id })));
+      const hPool = await health();
+      expect(hPool.workers).toBe(0);
+      expect(hPool.pooledPages).toBeLessThanOrEqual(2);
+
+      // 4. 親プロセスの stdin EOF で自動停止しロックファイルも片付く。
+      child.stdin?.end();
+      const code = await Promise.race([exited, new Promise<string>((r) => setTimeout(() => r("timeout"), 8000))]);
+      expect(code).toBe(0);
+      expect(existsSync(lockPath)).toBe(false);
+    } finally {
+      child.kill("SIGKILL");
+      rmSync(lockPath, { force: true });
+    }
+  });
+
+  it("WebGL2 コンテキストロスト検知・リサイズ失敗のトランザクション復旧・大容量分割バッチ転送が正しく動作する", async () => {
+    const rendererBundle = readFileSync(fileURLToPath(new URL("../dist/renderer.js", import.meta.url)), "utf8");
+    const makeCircle = (size: number): JsonValue => ({
+      version: 1,
+      canvas: { size: [size, size], frames: 2 },
+      nodes: {
+        c: { type: "shape.circle", radius: 0.35, softness: 0 },
+        out: { type: "output.spritesheet", in: "c" },
+      },
+    });
+    const browser = await chromium.launch({ headless: true, args: CHROMIUM_ARGS });
+    try {
+      // 1. コンテキストロスト後に warm レンダラが透明フレームを ok: true で返さず E_WEBGL を返す。
+      const p1 = await browser.newPage();
+      await p1.addScriptTag({
+        content: `
+          const origGetContext = HTMLCanvasElement.prototype.getContext;
+          globalThis.__glList = [];
+          HTMLCanvasElement.prototype.getContext = function(...args) {
+            const ctx = origGetContext.apply(this, args);
+            if (args[0] === "webgl2" && ctx) globalThis.__glList.push(ctx);
+            return ctx;
+          };
+        `,
+      });
+      await p1.addScriptTag({ content: rendererBundle });
+      const lostResult = await p1.evaluate((jsonText: string) => {
+        const g = JSON.parse(jsonText) as JsonValue;
+        const api = globalThis.__fxgraph;
+        const o1 = api.open(g);
+        if (o1 instanceof Promise || !o1.ok) return { step: "open1", ok: false };
+        const f1 = api.renderFrame(0);
+        if (!f1.ok) return { step: "frame1", ok: false };
+        api.reset();
+        const o2 = api.open(g);
+        if (o2 instanceof Promise || !o2.ok) return { step: "open2", ok: false };
+        const gl = (globalThis as unknown as { __glList: { getExtension(name: string): { loseContext(): void } | null }[] }).__glList.at(-1)!;
+        gl.getExtension("WEBGL_lose_context")?.loseContext();
+        const afterLost = api.renderFrame(0);
+        return { step: "afterLost", ok: afterLost.ok, code: afterLost.ok ? undefined : afterLost.code };
+      }, JSON.stringify(makeCircle(32)));
+      expect(lostResult).toEqual({ step: "afterLost", ok: false, code: "E_WEBGL" });
+      await p1.close();
+
+      // 2. 16x16 → 32x32 リサイズで FBO 構築失敗しても破壊されず、後続の 32x32 再オープンで正常画素を返す。
+      const p2 = await browser.newPage();
+      await p2.addScriptTag({
+        content: `
+          globalThis.__failNextFbo = false;
+          const origCheck = WebGL2RenderingContext.prototype.checkFramebufferStatus;
+          WebGL2RenderingContext.prototype.checkFramebufferStatus = function(target) {
+            if (globalThis.__failNextFbo) {
+              globalThis.__failNextFbo = false;
+              return this.FRAMEBUFFER_INCOMPLETE_ATTACHMENT;
+            }
+            return origCheck.call(this, target);
+          };
+        `,
+      });
+      await p2.addScriptTag({ content: rendererBundle });
+      const resizeResult = await p2.evaluate(
+        ([g16Text, g32Text]: readonly [string, string]) => {
+          const g16 = JSON.parse(g16Text) as JsonValue;
+          const g32 = JSON.parse(g32Text) as JsonValue;
+          const api = globalThis.__fxgraph;
+          api.open(g16);
+          api.renderFrame(0);
+          (globalThis as unknown as { __failNextFbo: boolean }).__failNextFbo = true;
+          const failedResize = api.open(g32);
+          api.reset();
+          const recoveredOpen = api.open(g32);
+          const recoveredFrame = api.renderFrame(0);
+          return {
+            failedOk: failedResize instanceof Promise ? true : failedResize.ok,
+            failedCode: failedResize instanceof Promise || failedResize.ok ? undefined : failedResize.code,
+            recoveredOk: recoveredOpen instanceof Promise ? false : recoveredOpen.ok,
+            frameOk: recoveredFrame.ok,
+            frameB64: recoveredFrame.ok ? recoveredFrame.value : "",
+          };
+        },
+        [JSON.stringify(makeCircle(16)), JSON.stringify(makeCircle(32))] as const,
+      );
+      expect(resizeResult.failedOk).toBe(false);
+      expect(resizeResult.failedCode).toBe("E_WEBGL");
+      expect(resizeResult.recoveredOk).toBe(true);
+      expect(resizeResult.frameOk).toBe(true);
+
+      const pRef = await browser.newPage();
+      await pRef.addScriptTag({ content: rendererBundle });
+      const refB64 = await pRef.evaluate((g32Text: string) => {
+        const g32 = JSON.parse(g32Text) as JsonValue;
+        globalThis.__fxgraph.open(g32);
+        const f = globalThis.__fxgraph.renderFrame(0);
+        return f.ok ? f.value : "";
+      }, JSON.stringify(makeCircle(32)));
+      expect(resizeResult.frameB64).toBe(refB64);
+      expect(Buffer.from(resizeResult.frameB64, "base64").some((b) => b > 0)).toBe(true);
+      await p2.close();
+      await pRef.close();
+    } finally {
+      await browser.close();
+    }
+
+    // 3. 分割バッチ転送（maxBatchBytes=128KiB で 1 フレームずつ分割）と単一転送が状態付き 2 層グラフでバイト一致する。
+    const session = await RenderSession.launch();
+    try {
+      const wrapAura = JSON.parse(readFileSync(join(root, "examples/wrap-aura.fx.json"), "utf8")) as JsonValue;
+      await session.open(wrapAura);
+      const single = await session.renderAllLayers();
+      await session.open(wrapAura);
+      const chunked = await session.renderAllLayers({ layers: ["front", "back"], maxBatchBytes: 128 * 1024 });
+      expect(chunked.front).toHaveLength(single.front.length);
+      expect(chunked.back).not.toBeNull();
+      expect(chunked.back).toHaveLength(single.back!.length);
+      expect(chunked.normal).toBeNull();
+      expect(chunked.flow).toBeNull();
+      expect(chunked.emissive).toBeNull();
+      for (let i = 0; i < single.front.length; i++) {
+        expect(Buffer.from(chunked.front[i]!).equals(Buffer.from(single.front[i]!)), `front ${i}`).toBe(true);
+        expect(Buffer.from(chunked.back![i]!).equals(Buffer.from(single.back![i]!)), `back ${i}`).toBe(true);
+      }
+    } finally {
+      await session.close();
+    }
   });
 });
 

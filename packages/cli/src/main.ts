@@ -107,7 +107,7 @@ const USAGE = `使い方:
                                           参考 GIF / スプライトシート / 静止コンセプト PNG から .fx.json たたき台を自動生成する（--embed-image / --sprite-grid で image.atlas 粒子化可）
   fxgraph compile-shader <file> [--target glsl|godot|unity] [--out <file>] [--json]
                                           ステートレスグラフを Godot 4 .gdshader / GLSL / Unity HLSL へ直接トランスパイルする
-  fxgraph daemon start|status|stop [--idle <秒>] [--json]
+  fxgraph daemon start|status|stop [--idle <秒>] [--browsers <1-8>] [--json]
                                           ヘッドレス Chromium ワーカーをローカル常駐させて連続 render を高速化する
   fxgraph clean <file または フォルダ>... [--write] [--no-layout] [--no-groups] [--json]
                                           未使用ノード・未使用 params・孤立 layout / groups を CST 編集で安全に整理する

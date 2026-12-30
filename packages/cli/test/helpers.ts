@@ -18,10 +18,70 @@ export function runCli(...args: string[]): CliResult {
   return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 }
 
+/** 環境変数を上書きして CLI を別プロセスで実行する（デーモン隔離テスト等用）。 */
+export function runCliWithEnv(env: NodeJS.ProcessEnv, ...args: string[]): CliResult {
+  const result = spawnSync(process.execPath, [cli, ...args], { cwd: root, encoding: "utf8", env: { ...process.env, ...env } });
+  return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+}
+
 /** CLI を、別の作業ディレクトリで実行する。出力先の既定（out/<名前>/）が、そのフォルダの下になる。 */
 export function runCliIn(cwd: string, ...args: string[]): CliResult {
   const result = spawnSync(process.execPath, [cli, ...args], { cwd, encoding: "utf8" });
   return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+}
+
+/** CLI を別プロセスで非同期実行する（テストの並列実行でイベントループを止めない用）。 */
+export function runCliAsync(...args: string[]): Promise<CliResult> {
+  return runCliInAsync(root, ...args);
+}
+
+/** CLI を指定ディレクトリで非同期実行する。 */
+export function runCliInAsync(cwd: string, ...args: string[]): Promise<CliResult> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [cli, ...args], { cwd });
+    const out: Buffer[] = [];
+    const err: Buffer[] = [];
+    child.stdout.on("data", (chunk: Buffer) => out.push(chunk));
+    child.stderr.on("data", (chunk: Buffer) => err.push(chunk));
+    child.on("error", reject);
+    child.on("close", (status) => {
+      resolve({
+        status,
+        stdout: Buffer.concat(out).toString("utf8"),
+        stderr: Buffer.concat(err).toString("utf8"),
+      });
+    });
+  });
+}
+
+/** 配列の各要素を最大 concurrency 並列で処理し、入力順の結果配列を返す。失敗時は新規割り当てを止め、実行中ワーカーの収束を待ってから再送出する。 */
+export async function mapPool<T, R>(items: readonly T[], concurrency: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> {
+  if (items.length === 0) return [];
+  const normalized = Number.isFinite(concurrency) ? Math.trunc(concurrency) : 1;
+  const limit = Math.max(1, Math.min(normalized, items.length));
+  const results = new Array<R>(items.length);
+  let cursor = 0;
+  let failed = false;
+  let firstError: unknown;
+  await Promise.allSettled(
+    Array.from({ length: limit }, async () => {
+      while (!failed) {
+        const index = cursor++;
+        if (index >= items.length) return;
+        try {
+          results[index] = await fn(items[index]!, index);
+        } catch (error) {
+          if (!failed) {
+            failed = true;
+            firstError = error;
+          }
+          return;
+        }
+      }
+    }),
+  );
+  if (failed) throw firstError;
+  return results;
 }
 
 export interface RunningCli {

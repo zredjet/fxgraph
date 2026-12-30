@@ -163,18 +163,10 @@ async function renderSheetForSnapshot(
   avgCoverage: number;
 }> {
   const { width, height, frames: count, loop } = graph.canvas;
-  const opened = await session.open(json, { images: images.encoded() });
-  const front: Uint8Array[] = [];
-  const back: Uint8Array[] | null = opened.hasBack ? [] : null;
-  for (let i = 0; i < count; i++) {
-    if (back !== null) {
-      const layers = await session.renderLayers(i);
-      front.push(layers.front);
-      back.push(layers.back!);
-    } else {
-      front.push(await session.renderFrame(i));
-    }
-  }
+  await session.open(json, { images: images.encoded() });
+  const all = await session.renderAllLayers({ layers: ["front", "back"] });
+  const front = all.front;
+  const back = all.back;
   const combined = back ? front.map((f, i) => compositeOver(back[i]!, f)) : front;
   const stats = combined.map((f, i) => frameStats(i, f, width, height));
   const avgCoverage = stats.length > 0 ? stats.reduce((s, st) => s + st.coverage, 0) / stats.length : 0;

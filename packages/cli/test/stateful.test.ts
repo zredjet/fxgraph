@@ -4,21 +4,68 @@
 // それでも、あるフレームの絵は、グラフとフレーム番号だけで決まる（どの順に描いても同じ）ことを確かめる。
 
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { cpus, tmpdir } from "node:os";
 import { join } from "node:path";
 import { compileGraph, registry, traceGuides, type JsonValue } from "@fxgraph/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { RenderSession } from "../src/browser";
-import { root, runCli } from "./helpers";
+import { RenderSession, type RenderWorker } from "../src/browser";
+import { mapPool, root, runCliAsync } from "./helpers";
 
 const temp = mkdtempSync(join(tmpdir(), "fxgraph-stateful-"));
-let session: RenderSession;
+const MAX_WORKERS = cpus().length <= 4 ? 1 : 2;
+
+let session: RenderSession | undefined;
+const idleWorkers: RenderWorker[] = [];
+const extraClosers: (() => Promise<void>)[] = [];
+let createdWorkers = 0;
+const waiters: ((worker: RenderWorker) => void)[] = [];
+
+async function acquireWorker(): Promise<RenderWorker> {
+  const pooled = idleWorkers.pop();
+  if (pooled) return pooled;
+  if (createdWorkers < MAX_WORKERS) {
+    const slot = createdWorkers++;
+    if (slot === 0) return session!;
+    try {
+      const extra = await session!.openWorker();
+      extraClosers.push(extra.close);
+      return extra.worker;
+    } catch (error) {
+      createdWorkers--;
+      throw error;
+    }
+  }
+  return new Promise<RenderWorker>((resolve) => {
+    waiters.push(resolve);
+  });
+}
+
+function releaseWorker(worker: RenderWorker): void {
+  const next = waiters.shift();
+  if (next) next(worker);
+  else idleWorkers.push(worker);
+}
+
+/** 独立した WebGL2 ワーカーを 1 本排他利用して処理を実行する（最大 MAX_WORKERS 並列）。 */
+async function withWorker<T>(fn: (worker: RenderWorker) => Promise<T>): Promise<T> {
+  const worker = await acquireWorker();
+  try {
+    return await fn(worker);
+  } finally {
+    releaseWorker(worker);
+  }
+}
+
 beforeAll(async () => {
   session = await RenderSession.launch();
 });
 afterAll(async () => {
-  await session.close();
-  rmSync(temp, { recursive: true, force: true });
+  try {
+    await Promise.allSettled(extraClosers.map((close) => close()));
+    await session?.close();
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
 });
 
 function example(name: string): JsonValue {
@@ -27,10 +74,16 @@ function example(name: string): JsonValue {
 
 /** グラフを開き直して（状態を捨てて）、order の順にフレームを描く。 */
 async function render(graph: JsonValue, order: readonly number[], node?: string): Promise<Uint8Array[]> {
-  await session.open(graph, node !== undefined ? { node } : {});
-  const frames: Uint8Array[] = [];
-  for (const frame of order) frames.push(await session.renderFrame(frame));
-  return frames;
+  return withWorker(async (worker) => {
+    const opened = await worker.open(graph, node !== undefined ? { node } : {});
+    // 全フレームを 0..N-1 の昇順で描く場合は 1 回の IPC 往復（renderAllLayers）で一括取得する。
+    if (order.length === opened.frames && order.every((f, i) => f === i)) {
+      return (await worker.renderAllLayers()).front;
+    }
+    const frames: Uint8Array[] = [];
+    for (const frame of order) frames.push(await worker.renderFrame(frame));
+    return frames;
+  });
 }
 
 function same(a: Uint8Array, b: Uint8Array): boolean {
@@ -42,55 +95,177 @@ function alphaAt(pixels: Uint8Array, width: number, x: number, y: number): numbe
   return pixels[(y * width + x) * 4 + 3]!;
 }
 
-describe.each([
-  ["sparks", 20],
+const STATEFUL_EXAMPLES: readonly (readonly [string, number])[] = [
+  ["wrap-aura", 16],
+  ["fluid-smoke", 16],
   ["trail", 32],
   ["smoke", 24],
-  ["vortex", 16],
-  ["bounce", 20],
-  ["bolt", 16],
-  ["swirl", 16],
+  ["sparks", 20],
   ["rain-splash", 20],
   ["firework", 20],
+  ["bounce", 20],
+  ["vortex", 16],
+  ["bolt", 16],
+  ["swirl", 16],
   ["color-sparks", 16],
-  ["wrap-aura", 16],
   ["echo-mask", 16],
-  ["fluid-smoke", 16],
-])("examples/%s.fx.json（状態を持つノードを使う）", (name, frameCount) => {
-  const graph = example(name);
-  const all = Array.from({ length: frameCount }, (_, frame) => frame);
-  let sequential: Uint8Array[];
+];
 
+interface StatefulRunResult {
+  sequential: Uint8Array[];
+  again: Uint8Array[];
+  aloneChecks: { frame: number; pixels: Uint8Array }[];
+  order: readonly number[];
+  randomFrames: Uint8Array[];
+}
+
+interface WrapAuraLayersResult {
+  hasBack: boolean;
+  seqFront: Uint8Array[];
+  seqBack: Uint8Array[] | null;
+  randomChecks: { frame: number; front: Uint8Array; back: Uint8Array | null }[];
+}
+
+interface WaveRipplesResult {
+  hasEmissive: boolean;
+  seqFront: Uint8Array[];
+  seqEmissive: Uint8Array[] | null;
+  randomChecks: { frame: number; front: Uint8Array; emissive: Uint8Array | null }[];
+}
+
+interface ReactionCoralResult {
+  seq: Uint8Array[];
+  rand: Uint8Array[];
+}
+
+const statefulRunCache = new Map<string, Promise<StatefulRunResult>>();
+let wrapAuraLayersCache: Promise<WrapAuraLayersResult> | null = null;
+let waveRipplesCache: Promise<WaveRipplesResult> | null = null;
+let reactionCoralCache: Promise<ReactionCoralResult> | null = null;
+
+function runWrapAuraLayers(): Promise<WrapAuraLayersResult> {
+  if (!wrapAuraLayersCache) {
+    wrapAuraLayersCache = withWorker(async (worker) => {
+      const graph = example("wrap-aura");
+      const open = await worker.open(graph);
+      const all = await worker.renderAllLayers();
+      await worker.open(graph);
+      const randomChecks: { frame: number; front: Uint8Array; back: Uint8Array | null }[] = [];
+      for (const frame of [15, 7, 0, 7]) {
+        const layers = await worker.renderLayers(frame);
+        randomChecks.push({ frame, front: layers.front, back: layers.back });
+      }
+      return { hasBack: open.hasBack, seqFront: all.front, seqBack: all.back, randomChecks };
+    });
+  }
+  return wrapAuraLayersCache;
+}
+
+function runWaveRipples(): Promise<WaveRipplesResult> {
+  if (!waveRipplesCache) {
+    waveRipplesCache = withWorker(async (worker) => {
+      const graph = example("wave-ripples");
+      const open = await worker.open(graph);
+      const all = await worker.renderAllLayers();
+      await worker.open(graph);
+      const randomChecks: { frame: number; front: Uint8Array; emissive: Uint8Array | null }[] = [];
+      for (const frame of [14, 8, 0, 8]) {
+        const layers = await worker.renderLayers(frame);
+        randomChecks.push({ frame, front: layers.front, emissive: layers.emissive });
+      }
+      return { hasEmissive: open.hasEmissive, seqFront: all.front, seqEmissive: all.emissive, randomChecks };
+    });
+  }
+  return waveRipplesCache;
+}
+
+function runReactionCoral(): Promise<ReactionCoralResult> {
+  if (!reactionCoralCache) {
+    reactionCoralCache = withWorker(async (worker) => {
+      const graph = example("reaction-coral");
+      await worker.open(graph);
+      const seq: Uint8Array[] = [];
+      for (const f of [0, 4, 8, 12]) seq.push(await worker.renderFrame(f));
+      await worker.open(graph);
+      const rand: Uint8Array[] = [];
+      for (const f of [12, 4, 0, 8, 4]) rand.push(await worker.renderFrame(f));
+      return { seq, rand };
+    });
+  }
+  return reactionCoralCache;
+}
+
+function runStatefulChecks(name: string, frameCount: number): Promise<StatefulRunResult> {
+  let cached = statefulRunCache.get(name);
+  if (!cached) {
+    cached = withWorker(async (worker) => {
+      const graph = example(name);
+      // 同一ワーカー上で 4 検証を連続実行し、コンパイル済みシェーダーを 100% 再利用する。
+      await worker.open(graph, {});
+      const sequential = (await worker.renderAllLayers()).front;
+
+      await worker.open(graph, {});
+      const again = (await worker.renderAllLayers()).front;
+
+      const middle = Math.floor(frameCount / 2);
+      const aloneChecks: { frame: number; pixels: Uint8Array }[] = [];
+      for (const frame of [frameCount - 1, middle, 0]) {
+        await worker.open(graph, {});
+        aloneChecks.push({ frame, pixels: await worker.renderFrame(frame) });
+      }
+
+      const order = [3, 3, 4, 4, 2, 9, 10, 10, 0, 1, 1, frameCount - 1, 0];
+      await worker.open(graph, {});
+      const randomFrames: Uint8Array[] = [];
+      for (const frame of order) randomFrames.push(await worker.renderFrame(frame));
+
+      return { sequential, again, aloneChecks, order, randomFrames };
+    });
+    statefulRunCache.set(name, cached);
+  }
+  return cached;
+}
+
+describe("状態を持つノードの examples（並列決定性検証）", () => {
   beforeAll(async () => {
-    sequential = await render(graph, all);
-  });
+    // 重い見本（wrap-aura 2 層・reaction-coral・wave-ripples を含む全 16 本）を LPT 順で最大 MAX_WORKERS 並列先行描画する。
+    // 1 件の失敗で他スイート全体がフックエラーに巻き込まれないよう、ここではエラーを吸収し各 it() で個別に検証する。
+    const jobs: (() => Promise<unknown>)[] = [
+      () => runWrapAuraLayers(),
+      () => runReactionCoral(),
+      () => runWaveRipples(),
+      ...STATEFUL_EXAMPLES.map(([name, frameCount]) => () => runStatefulChecks(name, frameCount)),
+    ];
+    await mapPool(jobs, MAX_WORKERS, (job) => job().catch(() => undefined));
+  }, 240_000);
 
-  it("順に描いた絵は、開き直して描いても、バイト単位で一致する", async () => {
-    const again = await render(graph, all);
-    again.forEach((frame, i) => expect(same(frame, sequential[i]!), `フレーム ${i}`).toBe(true));
-  });
+  describe.each(STATEFUL_EXAMPLES)("examples/%s.fx.json（状態を持つノードを使う）", (name, frameCount) => {
+    it("順に描いた絵は、開き直して描いても、バイト単位で一致する", async () => {
+      const { sequential, again } = await runStatefulChecks(name, frameCount);
+      again.forEach((frame, i) => expect(same(frame, sequential[i]!), `フレーム ${i}`).toBe(true));
+    });
 
-  it("途中のフレームだけを描いても、順に描いたときと同じ絵になる", async () => {
-    const middle = Math.floor(frameCount / 2);
-    for (const frame of [frameCount - 1, middle, 0]) {
-      const [alone] = await render(graph, [frame]);
-      expect(same(alone!, sequential[frame]!), `フレーム ${frame}`).toBe(true);
-    }
-  });
+    it("途中のフレームだけを描いても、順に描いたときと同じ絵になる", async () => {
+      const { sequential, aloneChecks } = await runStatefulChecks(name, frameCount);
+      for (const { frame, pixels } of aloneChecks) {
+        expect(same(pixels, sequential[frame]!), `フレーム ${frame}`).toBe(true);
+      }
+    });
 
-  it("同じフレームを続けて描いても、戻っても、飛ばしても、同じ絵になる", async () => {
-    const order = [3, 3, 4, 4, 2, 9, 10, 10, 0, 1, 1, frameCount - 1, 0];
-    const frames = await render(graph, order);
-    order.forEach((frame, i) => expect(same(frames[i]!, sequential[frame]!), `${i} 番目（フレーム ${frame}）`).toBe(true));
-  });
+    it("同じフレームを続けて描いても、戻っても、飛ばしても、同じ絵になる", async () => {
+      const { sequential, order, randomFrames } = await runStatefulChecks(name, frameCount);
+      order.forEach((frame, i) => expect(same(randomFrames[i]!, sequential[frame]!), `${i} 番目（フレーム ${frame}）`).toBe(true));
+    });
 
-  it("絵が、フレームごとに変わる（前のフレームのままではない）", () => {
-    expect(same(sequential[2]!, sequential[3]!)).toBe(false);
-    expect(same(sequential[3]!, sequential[4]!)).toBe(false);
+    it("絵が、フレームごとに変わる（前のフレームのままではない）", async () => {
+      const { sequential } = await runStatefulChecks(name, frameCount);
+      expect(same(sequential[2]!, sequential[3]!)).toBe(false);
+      expect(same(sequential[3]!, sequential[4]!)).toBe(false);
+    });
   });
 });
 
-describe("ループ素材の継ぎ目", () => {
+describe.concurrent("ループ素材の継ぎ目", () => {
   it("先頭のフレームの前に空回しするので、先頭のフレームから粒が出ている", async () => {
     const [first] = await render(example("smoke"), [0]);
     let covered = 0;
@@ -98,9 +273,9 @@ describe("ループ素材の継ぎ目", () => {
     expect(covered / (128 * 128)).toBeGreaterThan(0.05);
   });
 
-  it("最後のフレームから先頭のフレームへの変化は、隣り合うフレームの変化と同じくらい", () => {
+  it("最後のフレームから先頭のフレームへの変化は、隣り合うフレームの変化と同じくらい", async () => {
     const out = join(temp, "smoke");
-    const result = runCli("render", "examples/smoke.fx.json", "--out", out);
+    const result = await runCliAsync("render", "examples/smoke.fx.json", "--out", out);
     expect(result.status, result.stdout + result.stderr).toBe(0);
     const stats = JSON.parse(readFileSync(join(out, "smoke.stats.json"), "utf8")) as { loopSeam?: { seam: number; typical: number } };
     expect(stats.loopSeam).toBeDefined();
@@ -439,27 +614,17 @@ describe("粒の位置を、絵を描かずに求める（SPEC 14.4）", () => {
   });
 });
 
-describe("2 層出力（output.*.back）の状態と決定性", () => {
+describe.concurrent("2 層出力（output.*.back）の状態と決定性", () => {
   it("examples/wrap-aura.fx.json: front と back が同じフレーム計算から得られ、順不同に描いてもバイト一致する", async () => {
-    const graph = example("wrap-aura");
-    const open = await session.open(graph);
-    expect(open.hasBack).toBe(true);
-    const seqFront: Uint8Array[] = [];
-    const seqBack: Uint8Array[] = [];
-    for (let f = 0; f < 16; f++) {
-      const layers = await session.renderLayers(f);
-      expect(layers.back).not.toBeNull();
-      seqFront.push(layers.front);
-      seqBack.push(layers.back!);
-    }
+    const { hasBack, seqFront, seqBack, randomChecks } = await runWrapAuraLayers();
+    expect(hasBack).toBe(true);
+    expect(seqBack).not.toBeNull();
     // 同じフレームで front と back は別の絵になっている。
-    expect(same(seqFront[4]!, seqBack[4]!)).toBe(false);
+    expect(same(seqFront[4]!, seqBack![4]!)).toBe(false);
     // 開き直して順不同（15 → 7 → 0 → 7）で描いても、両方ともバイト一致する。
-    await session.open(graph);
-    for (const f of [15, 7, 0, 7]) {
-      const layers = await session.renderLayers(f);
-      expect(same(layers.front, seqFront[f]!), `front frame ${f}`).toBe(true);
-      expect(same(layers.back!, seqBack[f]!), `back frame ${f}`).toBe(true);
+    for (const { frame, front, back } of randomChecks) {
+      expect(same(front, seqFront[frame]!), `front frame ${frame}`).toBe(true);
+      expect(same(back!, seqBack![frame]!), `back frame ${frame}`).toBe(true);
     }
   });
 });
@@ -522,35 +687,23 @@ describe("Wave 11: filter.echo・emitMask の動作と決定性", () => {
   });
 });
 
-describe("Wave 19: sim.wave・sim.reaction の決定性・障害物反射・emissive 同期出力", () => {
+describe.concurrent("Wave 19: sim.wave・sim.reaction の決定性・障害物反射・emissive 同期出力", () => {
   it("examples/wave-ripples.fx.json: sim.wave は順不同描画でも front・emissive ともにバイト一致する", async () => {
-    const graph = example("wave-ripples");
-    const open = await session.open(graph);
-    expect(open.hasEmissive).toBe(true);
-    const seqFront: Uint8Array[] = [];
-    const seqEmissive: Uint8Array[] = [];
-    for (let f = 0; f < 16; f++) {
-      const layers = await session.renderLayers(f);
-      expect(layers.emissive).not.toBeNull();
-      seqFront.push(layers.front);
-      seqEmissive.push(layers.emissive!);
-    }
+    const { hasEmissive, seqFront, seqEmissive, randomChecks } = await runWaveRipples();
+    expect(hasEmissive).toBe(true);
+    expect(seqEmissive).not.toBeNull();
     // 中盤フレームでは非空かつ front と emissive が異なる（caustics 成分のみが emissive）。
-    expect(same(seqFront[8]!, seqEmissive[8]!)).toBe(false);
+    expect(same(seqFront[8]!, seqEmissive![8]!)).toBe(false);
     // 開き直して順不同（14 → 8 → 0 → 8）で描いても 1 バイトも変わらない。
-    await session.open(graph);
-    for (const f of [14, 8, 0, 8]) {
-      const layers = await session.renderLayers(f);
-      expect(same(layers.front, seqFront[f]!), `wave front frame ${f}`).toBe(true);
-      expect(same(layers.emissive!, seqEmissive[f]!), `wave emissive frame ${f}`).toBe(true);
+    for (const { frame, front, emissive } of randomChecks) {
+      expect(same(front, seqFront[frame]!), `wave front frame ${frame}`).toBe(true);
+      expect(same(emissive!, seqEmissive![frame]!), `wave emissive frame ${frame}`).toBe(true);
     }
   });
 
   it("examples/reaction-coral.fx.json: sim.reaction はフレームごとに成長し、順不同描画でもバイト一致する", async () => {
-    const graph = example("reaction-coral");
-    const seq = await render(graph, [0, 4, 8, 12]);
+    const { seq, rand } = await runReactionCoral();
     expect(same(seq[1]!, seq[3]!)).toBe(false);
-    const rand = await render(graph, [12, 4, 0, 8, 4]);
     expect(same(rand[0]!, seq[3]!)).toBe(true);
     expect(same(rand[1]!, seq[1]!)).toBe(true);
     expect(same(rand[2]!, seq[0]!)).toBe(true);

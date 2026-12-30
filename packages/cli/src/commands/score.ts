@@ -114,16 +114,9 @@ export async function runScore(args: string[]): Promise<number> {
     const session = await RenderSession.launch();
     try {
       const evaluated = await runParallel(session, jobs, parallelJobs, async (worker, job) => {
-        const opened = await worker.open(job.json, { images: job.images.encoded() });
-        const frames: Uint8Array[] = [];
-        for (let i = 0; i < job.graph.canvas.frames; i++) {
-          if (opened.hasBack) {
-            const layers = await worker.renderLayers(i);
-            frames.push(compositeOver(layers.back!, layers.front));
-          } else {
-            frames.push(await worker.renderFrame(i));
-          }
-        }
+        await worker.open(job.json, { images: job.images.encoded() });
+        const all = await worker.renderAllLayers({ layers: ["front", "back"] });
+        const frames = all.back ? all.front.map((front, i) => compositeOver(all.back![i]!, front)) : all.front;
         return { job, evalRes: evaluateVisualScore(frames, job.graph.canvas.width, job.graph.canvas.height, job.graph.canvas.loop, { profile }) };
       });
       for (const { job, evalRes } of evaluated) {
