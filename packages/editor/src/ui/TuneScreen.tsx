@@ -54,6 +54,7 @@ import { useDoc, useEditor, usePreviewVersion, useSession, useUi, type Backgroun
 import { TimelinePanel } from "./TimelinePanel";
 import { AiReviewPopover, ComposeModal, EngineExportModal, StyleMutatePopover } from "./Wave18Tools";
 import { ShaderExportModal } from "./Wave19Tools";
+import { ReviewPinsOverlay, SIM_DEBUG_LAYERS, SimDebugOverlay, collectSimDebugNodes } from "./Wave22Tools";
 
 const BACKGROUNDS: { value: Background; label: string }[] = [
   { value: "dark", label: "暗" },
@@ -486,7 +487,7 @@ function PaletteBar({
   score: VisualScoreResult | null;
 }): ReactNode {
   const { ui } = useEditor();
-  const { playtest, seamCheck, tileCheck } = useUi();
+  const { playtest, seamCheck, tileCheck, reviewPins } = useUi();
   const doc = useDoc();
   const { model, editable, edit, transport } = useSession();
   const [copiedHex, setCopiedHex] = useState<string | null>(null);
@@ -583,7 +584,7 @@ function PaletteBar({
           data-testid="playtest-toggle"
           aria-pressed={playtest}
           title="クリック・ドラッグでインゲーム風に連続試し撃ち（ファイルは変えません）"
-          onClick={() => ui.set({ playtest: !playtest, ...(playtest ? {} : { variantMatrix: false, seamCheck: false, tileCheck: false, probe: false, normalLight: false, gizmos: false }) })}
+          onClick={() => ui.set({ playtest: !playtest, ...(playtest ? {} : { variantMatrix: false, seamCheck: false, tileCheck: false, probe: false, normalLight: false, gizmos: false, reviewPinMode: false }) })}
         >
           試射
         </button>
@@ -593,7 +594,7 @@ function PaletteBar({
           data-testid="seam-check-toggle"
           aria-pressed={seamCheck}
           title="ループ継ぎ目確認：最終フレーム・先頭フレーム・差分ヒートマップを並列表示（UI 専用）"
-          onClick={() => ui.set({ seamCheck: !seamCheck, ...(seamCheck ? {} : { tileCheck: false, playtest: false, variantMatrix: false, probe: false, normalLight: false, gizmos: false }) })}
+          onClick={() => ui.set({ seamCheck: !seamCheck, ...(seamCheck ? {} : { tileCheck: false, playtest: false, variantMatrix: false, probe: false, normalLight: false, gizmos: false, reviewPinMode: false }) })}
         >
           継ぎ目
         </button>
@@ -603,7 +604,7 @@ function PaletteBar({
           data-testid="tile-check-toggle"
           aria-pressed={tileCheck}
           title="3×3 タイリング敷き詰め表示で空間の継ぎ目を確認（UI 専用）"
-          onClick={() => ui.set({ tileCheck: !tileCheck, ...(tileCheck ? {} : { seamCheck: false, playtest: false, variantMatrix: false, probe: false, normalLight: false, gizmos: false }) })}
+          onClick={() => ui.set({ tileCheck: !tileCheck, ...(tileCheck ? {} : { seamCheck: false, playtest: false, variantMatrix: false, probe: false, normalLight: false, gizmos: false, reviewPinMode: false }) })}
         >
           タイル
         </button>
@@ -710,14 +711,14 @@ function PaletteBar({
         <span ref={aiReviewLayer.setAnchor}>
           <button
             type="button"
-            className={`fx-tl__pill${aiReviewLayer.open ? " fx-tl__pill--active" : ""}`}
+            className={`fx-tl__pill${aiReviewLayer.open || reviewPins.length > 0 ? " fx-tl__pill--active" : ""}`}
             data-testid="ai-review-toggle"
             aria-haspopup="dialog"
             aria-expanded={aiReviewLayer.open}
-            title="現在のフレーム・params・スコア・リントを構造化して AI 修正指示をコピー"
+            title="現在のフレーム・座標ピン・params・スコア・リントを構造化して AI 修正指示をコピー"
             onClick={() => aiReviewLayer.setOpen(!aiReviewLayer.open)}
           >
-            AI指示
+            {reviewPins.length > 0 ? `AI指示 (${reviewPins.length})` : "AI指示"}
           </button>
         </span>
         {aiReviewLayer.open && (
@@ -1185,8 +1186,17 @@ function PreviewStage(): ReactNode {
     audioClip,
     screenShake,
     hitstop,
+    simDebugLayer,
+    simDebugNodeId,
+    reviewPinMode,
+    reviewPins,
   } = useUi();
   const { model, transport } = useSession();
+  const simNodes = useMemo(() => collectSimDebugNodes(model.compiled), [model.compiled]);
+  const activeSimNode = useMemo(
+    () => (simDebugNodeId ? simNodes.find((n) => n.id === simDebugNodeId) : null) ?? simNodes[0] ?? null,
+    [simNodes, simDebugNodeId],
+  );
   const paletteSwatches = useMemo(() => extractGraphPalette(model), [model]);
   const visionFilter = visionFilterCss(visionMode);
   const visionMeta = VISION_MODES.find((m) => m.value === visionMode) ?? VISION_MODES[0]!;
@@ -1355,7 +1365,7 @@ function PreviewStage(): ReactNode {
     if (rect.width <= 0 || rect.height <= 0) return null;
     const u = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
     const v = Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height));
-    return [Number(u.toFixed(3)), Number(v.toFixed(3))];
+    return [u, v];
   };
 
   const copyText = (text: string, kind: "color" | "uv"): void => {
@@ -1557,6 +1567,25 @@ function PreviewStage(): ReactNode {
         >
           判定枠
         </Button>
+        {simNodes.length > 0 && (
+          <Button
+            variant={simDebugLayer !== "off" ? "secondary" : "ghost"}
+            size="sm"
+            className={simDebugLayer !== "off" ? "fx-ref-active" : undefined}
+            aria-label="シミュレーション可視化"
+            aria-pressed={simDebugLayer !== "off"}
+            data-testid="sim-debug-toggle"
+            title="sim.fluid / sim.wave / sim.reaction の速度場・波高・ソース・障害物マスクを半透明表示（UI 専用）"
+            onClick={() =>
+              ui.set({
+                simDebugLayer: simDebugLayer === "off" ? "all" : "off",
+                ...(simDebugLayer === "off" ? { playtest: false, seamCheck: false, tileCheck: false, variantMatrix: false } : {}),
+              })
+            }
+          >
+            Sim可視化
+          </Button>
+        )}
         <RefToggle />
         <Button
           variant={onionSkin ? "secondary" : "ghost"}
@@ -1575,7 +1604,7 @@ function PreviewStage(): ReactNode {
           className={probe ? "fx-ref-active" : undefined}
           aria-label="色と座標を調べる"
           aria-pressed={probe}
-          onClick={() => ui.set({ probe: !probe, ...(probe ? {} : { normalLight: false, gizmos: false }) })}
+          onClick={() => ui.set({ probe: !probe, ...(probe ? {} : { normalLight: false, gizmos: false, reviewPinMode: false }) })}
         >
           スポイト
         </Button>
@@ -1585,7 +1614,7 @@ function PreviewStage(): ReactNode {
           className={normalLight ? "fx-ref-active" : undefined}
           aria-label="2D ライト試照"
           aria-pressed={normalLight}
-          onClick={() => ui.set({ normalLight: !normalLight, ...(normalLight ? {} : { probe: false, gizmos: false }) })}
+          onClick={() => ui.set({ normalLight: !normalLight, ...(normalLight ? {} : { probe: false, gizmos: false, reviewPinMode: false }) })}
         >
           ライト
         </Button>
@@ -1597,7 +1626,7 @@ function PreviewStage(): ReactNode {
           aria-pressed={gizmos}
           data-testid="gizmo-toggle"
           title="プレビュー上で基準点や選択ノードの座標・半径・曲線を直接ドラッグ操作"
-          onClick={() => ui.set({ gizmos: !gizmos, ...(gizmos ? {} : { probe: false, normalLight: false }) })}
+          onClick={() => ui.set({ gizmos: !gizmos, ...(gizmos ? {} : { probe: false, normalLight: false, reviewPinMode: false }) })}
         >
           ギズモ
         </Button>
@@ -1621,7 +1650,7 @@ function PreviewStage(): ReactNode {
             aria-pressed={variantMatrix}
             data-testid="variant-matrix-toggle"
             title="既定と全バリアントをグリッドで同期比較"
-            onClick={() => ui.set({ variantMatrix: !variantMatrix, ...(variantMatrix ? {} : { playtest: false, seamCheck: false, tileCheck: false }) })}
+            onClick={() => ui.set({ variantMatrix: !variantMatrix, ...(variantMatrix ? {} : { playtest: false, seamCheck: false, tileCheck: false, reviewPinMode: false }) })}
           >
             マトリクス
           </Button>
@@ -1795,7 +1824,9 @@ function PreviewStage(): ReactNode {
         ) : info ? (
           <div
             ref={frameRef}
-            className={`fx-view__frame${probe || normalLight ? " fx-view__frame--probe" : ""}`}
+            className={`fx-view__frame${probe || normalLight || reviewPinMode ? " fx-view__frame--probe" : ""}`}
+            data-testid="preview-frame"
+            data-pin-mode={reviewPinMode ? "true" : undefined}
             style={{
               width: width * scale,
               height: height * scale,
@@ -1818,20 +1849,29 @@ function PreviewStage(): ReactNode {
             }
             onMouseLeave={probe ? () => setProbeHover(null) : undefined}
             onClick={
-              probe
+              reviewPinMode
                 ? (event) => {
-                    const coord = coordFromEvent(event);
-                    if (!coord) return;
-                    setProbePinned((current) => (current && current[0] === coord[0] && current[1] === coord[1] ? null : coord));
+                    const uv = uvFromEvent(event);
+                    if (!uv) return;
+                    const id = `pin-${Date.now().toString(36)}-${reviewPins.length + 1}`;
+                    ui.set({
+                      reviewPins: [...reviewPins, { id, frame, uv, comment: "" }],
+                    });
                   }
-                : normalLight
+                : probe
                   ? (event) => {
-                      const uv = uvFromEvent(event);
-                      if (!uv) return;
-                      setLightPos(uv);
-                      setLightPinned((pinned) => !pinned);
+                      const coord = coordFromEvent(event);
+                      if (!coord) return;
+                      setProbePinned((current) => (current && current[0] === coord[0] && current[1] === coord[1] ? null : coord));
                     }
-                  : undefined
+                  : normalLight
+                    ? (event) => {
+                        const uv = uvFromEvent(event);
+                        if (!uv) return;
+                        setLightPos(uv);
+                        setLightPinned((pinned) => !pinned);
+                      }
+                    : undefined
             }
           >
             {info.hasBack && layerView !== "front" && (
@@ -1892,7 +1932,25 @@ function PreviewStage(): ReactNode {
               </>
             )}
             <GuideOverlay view={guides} width={width * scale} height={height * scale} />
+            {simDebugLayer !== "off" && activeSimNode && !playtest && !seamCheck && !tileCheck && !variantMatrix && (
+              <SimDebugOverlay
+                node={activeSimNode}
+                frame={frame}
+                layer={simDebugLayer}
+                displayWidth={width * scale}
+                displayHeight={height * scale}
+              />
+            )}
             <GizmoOverlay width={width * scale} height={height * scale} selectedNodeId={selection.length === 1 ? selection[0]! : null} includeAnchor />
+            <ReviewPinsOverlay
+              pins={reviewPins}
+              currentFrame={frame}
+              maxFrame={Math.max(0, frames - 1)}
+              interactive={!reviewPinMode && !probe && !normalLight && !gizmos}
+              onSelectPin={(pin) => {
+                if (pin.frame >= 0 && pin.frame < frames) ui.setFrame(pin.frame);
+              }}
+            />
             {showHitbox && currentHitbox && (
               <svg
                 className="fx-hitbox-overlay"
@@ -1941,6 +1999,68 @@ function PreviewStage(): ReactNode {
         ) : null}
       </div>
       <PaletteBar swatches={paletteSwatches} score={visualScore} />
+      {simDebugLayer !== "off" && activeSimNode && !playtest && !seamCheck && !tileCheck && !variantMatrix && (
+        <div className="fx-probe-bar fx-sim-debug-bar" data-testid="sim-debug-bar" role="region" aria-label="シミュレーション可視化設定">
+          <span className="fx-probe-val">Sim可視化</span>
+          {simNodes.length > 1 ? (
+            <select
+              className="fx-inline-select fx-mono"
+              aria-label="可視化する sim ノード"
+              data-testid="sim-debug-node-select"
+              value={activeSimNode.id}
+              onChange={(e) => ui.set({ simDebugNodeId: e.target.value })}
+            >
+              {simNodes.map((n) => (
+                <option key={n.id} value={n.id}>
+                  {n.id} ({n.type})
+                </option>
+              ))}
+            </select>
+          ) : (
+            <span className="fx-probe-meta fx-mono">
+              {activeSimNode.id} ({activeSimNode.type})
+            </span>
+          )}
+          <div className="fx-segment" role="group" aria-label="シミュレーション可視化レイヤー">
+            {SIM_DEBUG_LAYERS.map((item) => (
+              <button
+                key={item.value}
+                type="button"
+                data-testid={`sim-debug-layer-${item.value}`}
+                aria-pressed={simDebugLayer === item.value}
+                onClick={() => ui.set({ simDebugLayer: item.value })}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+          <span className="fx-sim-debug-legend" data-testid="sim-debug-legend">
+            <span className="fx-sim-dot fx-sim-dot--field" />
+            {activeSimNode.type === "sim.fluid" ? "速度場" : activeSimNode.type === "sim.wave" ? "波高場" : "濃度場"}
+            <span className="fx-sim-dot fx-sim-dot--source" />
+            ソース
+            <span className="fx-sim-dot fx-sim-dot--obs" />
+            {activeSimNode.type === "sim.reaction" ? "マスク" : "障害物"}
+            {!(activeSimNode.type === "sim.reaction" ? activeSimNode.inputs.mask : activeSimNode.inputs.obstacle) && "（未接続）"}
+          </span>
+          <span className="fx-grow" />
+          <Button variant="ghost" size="sm" data-testid="sim-debug-close" onClick={() => ui.set({ simDebugLayer: "off" })}>
+            閉じる
+          </Button>
+        </div>
+      )}
+      {reviewPinMode && (
+        <div className="fx-probe-bar fx-pin-bar" data-testid="review-pin-bar" role="region" aria-label="AI レビュー座標ピン留めモード">
+          <span className="fx-probe-val">AIピン留め</span>
+          <span className="fx-probe-meta">
+            プレビューをクリックして座標ピンを追加できます（現在 {reviewPins.length} 件・.fx.json 非書き込み）
+          </span>
+          <span className="fx-grow" />
+          <Button variant="secondary" size="sm" data-testid="review-pin-done" onClick={() => ui.set({ reviewPinMode: false })}>
+            ピン留め終了
+          </Button>
+        </div>
+      )}
       {showHitbox && currentHitbox && (
         <div className="fx-probe-bar fx-hitbox-bar" data-testid="hitbox-readout" role="region" aria-label="当たり判定枠情報">
           <span className="fx-probe-val">判定枠</span>

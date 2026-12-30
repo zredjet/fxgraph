@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "description": "氷晶の六花旋回。6 枚の鋭い氷結晶と冷気アークが中心のまわりを滑らかに旋回するループ素材。氷結バリア・凍結オーラ。サンプル集の「回転 × 氷」",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 18, "loop": true },
+  "params": {
+    "iceColor": { "type": "color", "value": "#7ce8ff", "label": "氷の主色" },
+    "deepColor": { "type": "color", "value": "#2563eb", "label": "結晶の影色" },
+    "glow": { "type": "number", "value": 0.75, "min": 0, "max": 2, "label": "冷気発光" }
+  },
+  "variants": {
+    "frost": { "iceColor": "#a5f3fc", "deepColor": "#0ea5e9" },
+    "amethyst": { "iceColor": "#d8b4fe", "deepColor": "#6d28d9" }
+  },
+  "nodes": {
+    "crystal": {
+      "type": "shape.star",
+      "points": 6,
+      "outerRadius": "0.24 + 0.015 * sin(TAU * t)",
+      "innerRadius": 0.11,
+      "rotation": "60 * t",
+      "softness": 0.008
+    },
+    "crystalCol": {
+      "type": "color.ramp",
+      "in": "crystal",
+      "stops": [[0, "#00000000"], [0.28, "$deepColor"], [0.68, "$iceColor"], [1, "#f2fdff"]]
+    },
+    "crystalRim": { "type": "filter.outline", "in": "crystalCol", "widthPx": 1.2, "color": "darken($deepColor, 0.3)" },
+    "arc1": {
+      "type": "shape.ring",
+      "radius": 0.34,
+      "width": 0.026,
+      "arcStart": "360 * t",
+      "arcLength": 110,
+      "taper": 0.85,
+      "taperSide": "start",
+      "softness": 0.01
+    },
+    "arc2": {
+      "type": "shape.ring",
+      "radius": 0.34,
+      "width": 0.026,
+      "arcStart": "360 * t + 180",
+      "arcLength": 110,
+      "taper": 0.85,
+      "taperSide": "start",
+      "softness": 0.01
+    },
+    "arcs": { "type": "composite.layers", "in1": "arc1", "in2": "arc2", "mode": "add" },
+    "arcsCol": { "type": "color.ramp", "in": "arcs", "stops": [[0, "#00000000"], [0.4, "$deepColor"], [0.8, "$iceColor"], [1, "#ffffff"]] },
+    "merged": { "type": "composite.layers", "in1": "arcsCol", "in2": "crystalRim", "mode": "normal" },
+    "glowed": { "type": "filter.glow", "in": "merged", "radiusPx": 7, "strength": "$glow", "color": "$iceColor", "mode": "behind" },
+    "out": { "type": "output.spritesheet", "in": "glowed" },
+    "preview": { "type": "output.gif", "in": "glowed", "scale": 2 }
+  }
+}

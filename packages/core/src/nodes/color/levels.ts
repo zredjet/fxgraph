@@ -20,20 +20,27 @@ export default defineNode({
   },
   example: { inMin: 0.35, inMax: 0.65 },
   fragment: /* glsl */ `
-float level(float x) {
-  float span = u_inMax - u_inMin;
-  float u = span > 0.0 ? clamp((x - u_inMin) / span, 0.0, 1.0) : (x >= u_inMin ? 1.0 : 0.0);
-  return mix(u_outMin, u_outMax, pow(u, 1.0 / u_gamma));
+float level(float x, float inMin, float inMax, float outMin, float outMax, float gamma) {
+  float span = inMax - inMin;
+  float u = span > 0.0 ? clamp((x - inMin) / span, 0.0, 1.0) : (x >= inMin ? 1.0 : 0.0);
+  return mix(outMin, outMax, pow(u, 1.0 / gamma));
 }
 
 vec4 node(vec2 uv) {
   vec4 src = texture(u_in, uv);
   vec3 color = fx_straight(src);
   if (u_channel == CHANNEL_ALPHA) {
-    float alpha = level(src.a);
+    float alpha = level(src.a, u_inMin, u_inMax, u_outMin, u_outMax, u_gamma);
     return vec4(color * alpha, alpha);
   }
-  return vec4(vec3(level(color.r), level(color.g), level(color.b)) * src.a, src.a);
+  return vec4(
+    vec3(
+      level(color.r, u_inMin, u_inMax, u_outMin, u_outMax, u_gamma),
+      level(color.g, u_inMin, u_inMax, u_outMin, u_outMax, u_gamma),
+      level(color.b, u_inMin, u_inMax, u_outMin, u_outMax, u_gamma)
+    ) * src.a,
+    src.a
+  );
 }
 `,
 });

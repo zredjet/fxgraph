@@ -24,13 +24,13 @@ export default defineNode({
   },
   example: { source: "luma", levels: 6, thickness: 0.16, phase: "t", softness: 0.08, color: "#48f0ff", opacity: 0.95, only: true },
   fragment: /* glsl */ `
-float contour_val(vec4 c) {
-  return u_source == SOURCE_ALPHA ? clamp(c.a, 0.0, 1.0) : fx_scalar(c);
+float contour_val(vec4 c, int srcMode) {
+  return srcMode == SOURCE_ALPHA ? clamp(c.a, 0.0, 1.0) : fx_scalar(c);
 }
 
 vec4 node(vec2 uv) {
   vec4 src = texture(u_in, uv);
-  float v = contour_val(src);
+  float v = contour_val(src, u_source);
   // 完全に透明またはゼロ領域には等高線を引かない。
   float mask = smoothstep(0.01, 0.05, v);
   if (mask <= 1e-4) return u_only ? vec4(0.0) : src;
@@ -41,8 +41,8 @@ vec4 node(vec2 uv) {
 
   // GPU ドライバ差のある fwidth を避け、決定的有限差分でアンチエイリアス幅を算出する。
   vec2 px = 1.0 / max(u_size, vec2(1.0));
-  float vx = contour_val(texture(u_in, clamp(uv + vec2(px.x, 0.0), 0.0, 1.0))) * u_levels;
-  float vy = contour_val(texture(u_in, clamp(uv + vec2(0.0, px.y), 0.0, 1.0))) * u_levels;
+  float vx = contour_val(texture(u_in, clamp(uv + vec2(px.x, 0.0), 0.0, 1.0)), u_source) * u_levels;
+  float vy = contour_val(texture(u_in, clamp(uv + vec2(0.0, px.y), 0.0, 1.0)), u_source) * u_levels;
   float grad = length(vec2(vx - v * u_levels, vy - v * u_levels));
   float halfW = u_thickness * 0.5;
   float aa = max(u_softness, min(0.25, grad * 0.65));

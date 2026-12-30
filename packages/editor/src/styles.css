@@ -4672,6 +4672,78 @@ svg.fx-ref {
   font-weight: 500;
 }
 
+.fx-evolve__filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+}
+
+.fx-evolve__scope {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.fx-evolve__scope-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.fx-evolve__scope-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 11px;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.fx-evolve__scope-pill:hover {
+  border-color: var(--primary);
+  color: var(--text);
+}
+
+.fx-evolve__scope-pill.is-active {
+  background: var(--primary-soft);
+  border-color: var(--primary);
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.fx-evolve__scope-reset {
+  border-style: dashed;
+}
+
+.fx-evolve__warn-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text);
+  cursor: pointer;
+  user-select: none;
+}
+
+.fx-evolve__warnings {
+  font-size: 10px;
+  color: #f59e0b;
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  border-radius: 4px;
+  padding: 2px 6px;
+}
+
 .fx-evolve__grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -5661,6 +5733,16 @@ svg.fx-ref {
   gap: 6px;
 }
 
+.fx-shader-modal__targets .fx-segment {
+  height: auto;
+  flex-wrap: wrap;
+}
+
+.fx-shader-modal__targets .fx-segment button {
+  min-height: 28px;
+  white-space: nowrap;
+}
+
 .fx-shader-modal__stats {
   display: flex;
   align-items: center;
@@ -6208,4 +6290,213 @@ svg.fx-ref {
 .fx-tl__curve-pt:disabled {
   cursor: default;
   opacity: 0.6;
+}
+
+
+/* ---------- Wave 22: sim.* デバッグ可視化オーバーレイ & AI レビュー座標ピン ---------- */
+
+.fx-sim-debug-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 6;
+}
+
+.fx-sim-debug-bar,
+.fx-pin-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.fx-sim-debug-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.fx-sim-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.fx-sim-dot--field {
+  background: #ffd666;
+}
+
+.fx-sim-dot--source {
+  background: #38dcff;
+}
+
+.fx-sim-dot--obs {
+  background: #ff4860;
+}
+
+.fx-review-pins {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9;
+}
+
+.fx-review-pin {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid #ffffff;
+  background: #ef4444;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.55);
+  transition: transform 120ms ease, opacity 120ms ease;
+}
+
+.fx-review-pin:hover {
+  transform: translate(-50%, -50%) scale(1.15);
+}
+
+.fx-review-pin.is-other {
+  opacity: 0.45;
+  border-style: dashed;
+  background: #64748b;
+}
+
+.fx-review-pin.is-passive {
+  pointer-events: none;
+}
+
+.fx-review-pin.is-out-of-range {
+  background: #b45309;
+  border-style: dotted;
+  opacity: 0.85;
+}
+
+.fx-ai-pin-item__badge.is-out-of-range {
+  color: #f59e0b;
+  opacity: 0.85;
+  cursor: not-allowed;
+}
+
+.fx-error-text {
+  color: var(--danger, #f87171);
+}
+
+.fx-ai-pop__head-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.fx-ai-pop {
+  width: 420px;
+  max-width: calc(100vw - 32px);
+}
+
+.fx-ai-pop .fx-pop__title {
+  white-space: nowrap;
+}
+
+.fx-ai-pins {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 180px;
+  overflow-y: auto;
+  padding: 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+}
+
+.fx-ai-pins__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.fx-link-btn {
+  background: transparent;
+  border: none;
+  padding: 0;
+  color: var(--primary);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.fx-link-btn:hover {
+  text-decoration: underline;
+}
+
+.fx-ai-pin-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.fx-ai-pin-item__meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.fx-ai-pin-item__badge {
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  background: rgba(239, 68, 68, 0.14);
+  color: #f87171;
+  border-radius: 999px;
+  padding: 1px 7px;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.fx-ai-pin-item__del {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 4px;
+}
+
+.fx-ai-pin-item__del:hover {
+  color: #f87171;
+}
+
+.fx-ai-pin-item__nodes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-size: 10px;
+}
+
+.fx-ai-pin-node {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
 }

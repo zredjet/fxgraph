@@ -877,4 +877,201 @@ describe("エディタの画面（ヘッドレス Chromium: Wave 12〜19）", ()
     expect(await page.locator('[data-testid="group-collapsed-blobs"]').count()).toBe(0);
     expect(readFileSync(file, "utf8")).toBe(origMeta);
   });
+
+  it("Wave 22: sim.* デバッグ可視化・座標ピン留め AI レビュー・ShaderExport(WGSL/Pixi)・Evolve(--only/警告除外)が UI 専用で動作する", async () => {
+    // テスト全体を通じて UI 専用操作で PUT（.fx.json 保存）が 1 回も発生しないことを監視する。
+    let putRequests = 0;
+    const onRequest = (req: { method(): string; url(): string }): void => {
+      if (req.method() === "PUT" && req.url().includes("/api/doc")) putRequests++;
+    };
+    page.on("request", onRequest);
+    try {
+      const countCanvasAlpha = async (): Promise<number> =>
+        (await page.evaluate(`(() => {
+          const c = document.querySelector('[data-testid="sim-debug-overlay"]');
+          if (!c) return 0;
+          const ctx = c.getContext("2d");
+          if (!ctx) return 0;
+          const data = ctx.getImageData(0, 0, c.width, c.height).data;
+          let count = 0;
+          for (let i = 3; i < data.length; i += 4) {
+            if (data[i] > 10) count++;
+          }
+          return count;
+        })()`)) as number;
+
+      // 1. sim.fluid グラフでデバッグ可視化オーバーレイを切替表示（UI 専用で .fx.json 非変更）
+      await openEditor("fluid-smoke.fx.json");
+      const origFluid = readFileSync(file, "utf8");
+      await page.locator(".fx-frame").nth(7).waitFor();
+      await button("フレーム 6").click();
+
+      await page.locator('[data-testid="sim-debug-toggle"]').click();
+      await page.locator('[data-testid="sim-debug-bar"]').waitFor();
+      await page.locator('[data-testid="sim-debug-overlay"]').waitFor();
+      expect(await page.locator('[data-testid="sim-debug-legend"]').textContent()).toContain("速度場");
+      // 統合（all）だけでなく「場・速度」単体レイヤーでも実際に速度場オーバーレイが描画されること
+      await expect.poll(countCanvasAlpha, { timeout: 5_000 }).toBeGreaterThan(20);
+      if (process.env.EDITOR_SCREENSHOT) {
+        await page.waitForTimeout(180);
+        await page.screenshot({ path: `${process.env.EDITOR_SCREENSHOT}-wave22-sim-debug.png` });
+      }
+      await page.locator('[data-testid="sim-debug-layer-field"]').click();
+      expect(await page.locator('[data-testid="sim-debug-overlay"]').getAttribute("data-sim-layer")).toBe("field");
+      await expect.poll(countCanvasAlpha, { timeout: 5_000 }).toBeGreaterThan(20);
+
+      // obstacle 未接続のグラフで障害物レイヤーへ切替えると古いピクセルが残らずクリアされること
+      await page.locator('[data-testid="sim-debug-layer-obstacle"]').click();
+      expect(await page.locator('[data-testid="sim-debug-overlay"]').getAttribute("data-sim-layer")).toBe("obstacle");
+      await expect.poll(countCanvasAlpha, { timeout: 5_000 }).toBe(0);
+
+      await page.locator('[data-testid="sim-debug-layer-source"]').click();
+      expect(await page.locator('[data-testid="sim-debug-overlay"]').getAttribute("data-sim-layer")).toBe("source");
+      await page.locator('[data-testid="sim-debug-close"]').click();
+      await page.locator('[data-testid="sim-debug-overlay"]').waitFor({ state: "detached" });
+      expect(readFileSync(file, "utf8")).toBe(origFluid);
+
+      // 2. card-border-trace.fx.json で座標ピン留め AI レビュー指示・タブ往復保持・外部編集連動を確認
+      await openEditor("card-border-trace.fx.json");
+      const origCard = readFileSync(file, "utf8");
+      await page.locator(".fx-frame").nth(7).waitFor();
+      await button("フレーム 3").click();
+
+      // ピン留めモードに入る前に下書きメモを記入し、ピン配置後も下書きが消えないことを確認
+      await page.locator('[data-testid="ai-review-toggle"]').click();
+      await page.locator('[data-testid="ai-review-popover"]').waitFor();
+      await page.locator('[data-testid="ai-review-note"]').fill("全体のコントラストを整えたい");
+      await page.locator('[data-testid="ai-review-pin-mode"]').click();
+      await page.locator('[data-testid="review-pin-bar"]').waitFor();
+
+      const previewBox = (await page.locator('[data-testid="preview-frame"]').boundingBox())!;
+      // 上辺のトレース付近（UV ~ 0.35, 0.14）と右下角付近（UV ~ 0.84, 0.84）をクリック
+      await page.mouse.click(previewBox.x + previewBox.width * 0.35, previewBox.y + previewBox.height * 0.14);
+      await page.locator('[data-testid="review-pin-marker-0"]').waitFor();
+      await button("フレーム 5").click();
+      await page.mouse.click(previewBox.x + previewBox.width * 0.84, previewBox.y + previewBox.height * 0.84);
+      await page.locator('[data-testid="review-pin-marker-1"]').waitFor();
+      // 別フレームで同一座標にもう 1 本ピン留めできること
+      await button("フレーム 7").click();
+      await page.mouse.click(previewBox.x + previewBox.width * 0.84, previewBox.y + previewBox.height * 0.84);
+      await page.locator('[data-testid="review-pin-marker-2"]').waitFor();
+      await page.locator('[data-testid="review-pin-done"]').click();
+
+      // AI 指示ポップオーバーを開き、下書き保持＆各ピンへコメント入力を確認
+      await page.locator('[data-testid="ai-review-toggle"]').click();
+      await page.locator('[data-testid="ai-review-pins-list"]').waitFor();
+      expect(await page.locator('[data-testid="ai-review-note"]').inputValue()).toBe("全体のコントラストを整えたい");
+      await page.locator('[data-testid="ai-review-pin-comment-0"]').fill("上辺の光帯を少し太くしたい");
+      await page.locator('[data-testid="ai-review-pin-comment-1"]').fill("角の残光を弱めたい");
+      // 3本目は削除して2件にする
+      await page.locator('[data-testid="ai-review-pin-delete-2"]').click();
+      const pinBrief = (await page.locator('[data-testid="ai-review-preview"]').textContent()) ?? "";
+      expect(pinBrief).toContain("全体のコントラストを整えたい");
+      expect(pinBrief).toContain("座標ピン留めコメント (2 件)");
+      expect(pinBrief).toContain("上辺の光帯を少し太くしたい");
+      expect(pinBrief).toContain("角の残光を弱めたい");
+      expect(pinBrief).toContain("f2 / UV");
+      expect(pinBrief).toContain("f4 / UV");
+      expect(pinBrief).toContain("寄与候補:");
+      expect(pinBrief).toContain("shape.border");
+      expect(readFileSync(file, "utf8")).toBe(origCard);
+      if (process.env.EDITOR_SCREENSHOT) {
+        await page.waitForTimeout(180);
+        await page.screenshot({ path: `${process.env.EDITOR_SCREENSHOT}-wave22-ai-pins.png` });
+      }
+      await page.locator('[data-testid="ai-review-toggle"]').click();
+
+      // 調整 → グラフ → 調整 のタブ往復でピン留め・コメント・下書きが消えないこと
+      await button("グラフ").click();
+      await page.locator('[data-node="out"] canvas').waitFor();
+      await button("調整").click();
+      await page.locator('[data-testid="ai-review-toggle"]').click();
+      await page.locator('[data-testid="ai-review-pins-list"]').waitFor();
+      expect(await page.locator('[data-testid="ai-review-pin-comment-0"]').inputValue()).toBe("上辺の光帯を少し太くしたい");
+      expect(await page.locator('[data-testid="ai-review-note"]').inputValue()).toBe("全体のコントラストを整えたい");
+      await page.locator('[data-testid="ai-review-toggle"]').click();
+
+      // 3. ShaderExportModal で WGSL / PixiJS v8 を切替＆5 ターゲットのラベルが通常幅・狭幅で切れないことを確認
+      await page.locator('[data-testid="quick-export-btn"]').click();
+      await page.locator('[data-testid="export-shader-open"]').click();
+      await page.locator('[data-testid="shader-export-modal"]').waitFor();
+      const checkNoTargetOverflow = async (): Promise<boolean> =>
+        (await page.evaluate(`(() => {
+          const modal = document.querySelector('[data-testid="shader-export-modal"]');
+          if (!modal) return false;
+          const mRect = modal.getBoundingClientRect();
+          const btns = [...modal.querySelectorAll('[data-testid^="shader-target-"]')];
+          if (btns.length !== 5) return false;
+          return btns.every((b) => {
+            const r = b.getBoundingClientRect();
+            return b.scrollWidth <= b.clientWidth + 1 && r.right <= mRect.right + 1;
+          });
+        })()`)) as boolean;
+      expect(await checkNoTargetOverflow()).toBe(true);
+      await page.locator('[data-testid="shader-target-wgsl"]').click();
+      expect((await page.locator('[data-testid="shader-export-code"]').textContent()) ?? "").toContain("struct FxUniforms");
+      await page.locator('[data-testid="shader-target-pixi"]').click();
+      expect((await page.locator('[data-testid="shader-export-code"]').textContent()) ?? "").toContain("out vec4 finalColor;");
+      // 狭幅（360px）でも折り返してクリップしないこと
+      const origViewport = page.viewportSize()!;
+      await page.setViewportSize({ width: 360, height: 720 });
+      await page.waitForTimeout(80);
+      expect(await checkNoTargetOverflow()).toBe(true);
+      await page.setViewportSize(origViewport);
+      await page.keyboard.press("Escape");
+      await page.locator('[data-testid="shader-export-modal"]').waitFor({ state: "detached" });
+
+      // 4. EvolveModal でパラメータスコープ（--only）を確認（UI 専用で .fx.json 非変更）
+      await page.locator('[data-testid="evolve-toggle"]').click();
+      await page.locator('[data-testid="evolve-modal"]').waitFor();
+      await page.locator('[data-testid="evolve-filters"]').waitFor();
+      await page.locator('[data-testid="evolve-only-primaryColor"]').click();
+      await page.locator('[data-testid="evolve-no-warnings"]').check();
+      await page.locator('[data-testid="evolve-card-0"]').waitFor();
+      const card0Chips = (await page.locator('[data-testid="evolve-card-0"] .fx-evolve__chips').textContent()) ?? "";
+      expect(card0Chips).toContain("primaryColor:");
+      expect(card0Chips).not.toContain("thickness:");
+      if (process.env.EDITOR_SCREENSHOT) {
+        await page.waitForTimeout(180);
+        await page.screenshot({ path: `${process.env.EDITOR_SCREENSHOT}-wave22-evolve.png` });
+      }
+      await page.locator('[data-testid="evolve-close"]').click();
+      expect(readFileSync(file, "utf8")).toBe(origCard);
+
+      // 5. 警告多発グラフで EvolveModal の「警告候補を除外」が実際に警告候補を除外・件数表示することを確認
+      const clipGraph = `${JSON.stringify(
+        {
+          version: 1,
+          canvas: { size: [64, 64], frames: 6, fps: 12, loop: false },
+          params: {
+            radius: { type: "number", value: 0.48, min: 0.2, max: 0.65 },
+          },
+          nodes: {
+            c: { type: "shape.circle", radius: { from: "$radius * 0.25", to: "$radius", ease: "outCubic" }, softness: 0.03 },
+            f: { type: "color.fill", in: "c", color: "#55ccff" },
+            fade: { type: "color.opacity", in: "f", opacity: { keys: [[0, 1], [0.65, 1], [1, 0]] } },
+            out: { type: "output.spritesheet", in: "fade" },
+          },
+        },
+        null,
+        2,
+      )}\n`;
+      writeFileSync(file, clipGraph);
+      await page.waitForTimeout(250);
+      await page.locator('[data-testid="evolve-toggle"]').click();
+      await page.locator('[data-testid="evolve-modal"]').waitFor();
+      await page.locator('[data-testid="evolve-mutate-0.55"]').click();
+      await page.locator('[data-testid="evolve-card-0"]').waitFor();
+      await page.locator('[data-testid="evolve-no-warnings"]').check();
+      await page.locator('[data-testid="evolve-excluded-count"]').waitFor();
+      const visibleWarnBadges = await page.locator('[data-testid^="evolve-warnings-"]').count();
+      expect(visibleWarnBadges).toBe(0);
+      await page.locator('[data-testid="evolve-close"]').click();
+      expect(readFileSync(file, "utf8")).toBe(clipGraph);
+
+      expect(putRequests).toBe(0);
+    } finally {
+      page.off("request", onRequest);
+    }
+  });
 });

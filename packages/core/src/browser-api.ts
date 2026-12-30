@@ -62,6 +62,8 @@ export interface OpenOptions {
   disabledNodes?: readonly string[];
   /** グラフが読み込む画像。キーはグラフに書かれたパス。 */
   images?: Record<string, EncodedImage>;
+  /** true のとき同一キャンバス寸法での再 open 時に上流ノード差分キャッシュ・未変更状態メモリを保持する（evolve / --sweep 等用）。省略時は状態を破棄して新規評価する。 */
+  keepCache?: boolean;
 }
 
 export type RenderLayerName = "front" | "back" | "normal" | "flow" | "emissive";
@@ -73,6 +75,46 @@ export interface RenderAllLayersOptions {
   endFrame?: number;
   /** 転送する層の一覧。省略時はグラフが持つ全層を返す。 */
   layers?: readonly RenderLayerName[];
+}
+
+export interface BrowserCacheStats {
+  hits: number;
+  misses: number;
+  entries: number;
+  bytes: number;
+  maxBytes: number;
+  programCount: number;
+  heldTargets: number;
+  poolSize: number;
+  totalTargets: number;
+}
+
+export interface ShaderVerifyUniform {
+  name: string;
+  type: "float" | "int" | "bool" | "vec2" | "vec4";
+  value: number | boolean | readonly number[];
+}
+
+export interface ShaderVerifyRequest {
+  target: "glsl" | "pixi" | "wgsl";
+  code: string;
+  width: number;
+  height: number;
+  frames: number;
+  fps: number;
+  loop: boolean;
+  sampleFrames: readonly number[];
+  uniforms: readonly ShaderVerifyUniform[];
+  textures?: Record<string, EncodedImage>;
+  /** PixiJS v8 プール RenderTexture 検証用の実バックテクスチャ寸法（省略時は [width, height]）。 */
+  pixiInputSize?: readonly [number, number];
+}
+
+export interface ShaderVerifyResponse {
+  compiled: boolean;
+  compileLog: string;
+  renderedFrames?: readonly string[];
+  gpuChecked?: boolean;
 }
 
 export interface BrowserApi {
@@ -88,6 +130,12 @@ export interface BrowserApi {
   renderNode(frame: number, nodeId: string): BrowserResult<string | null>;
   /** RGBA バッファ（base64）を WebP バイナリ（base64）へエンコードする。 */
   encodeWebp(rgbaBase64: string, width: number, height: number, quality?: number): BrowserResult<string>;
+  /** compile-shader で生成された GLSL / PixiJS / WGSL シェーダをブラウザ内で実コンパイル・実描画検証する。 */
+  verifyShader(req: ShaderVerifyRequest): Promise<BrowserResult<ShaderVerifyResponse>>;
+  /** ノード単位差分キャッシュおよびコンパイル済みシェーダー数の統計を返す（テスト・診断用）。 */
+  cacheStats(): BrowserCacheStats | null;
+  /** ノード単位差分キャッシュの有効／無効と上限バイト数を設定する（テスト用）。 */
+  configureCache(options: { enabled?: boolean; maxBytes?: number; clear?: boolean }): void;
   /** コンパイル済みシェーダーを保持したまま、直前のグラフ状態・画像リソースだけを解放する（常駐ワーカー再利用用）。 */
   reset(): void;
   close(): void;

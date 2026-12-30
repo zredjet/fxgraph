@@ -1,0 +1,82 @@
+{
+  "version": 1,
+  "description": "UI・カード枠の角丸枠線と外周を周回する 2 条の光トレース（shape.border・canvas.refSize 対応の見本）",
+  "canvas": {
+    "size": [128, 128],
+    "refSize": [128, 128],
+    "frames": 16,
+    "fps": 20,
+    "loop": true
+  },
+  "params": {
+    "primaryColor": { "type": "color", "value": "#6ee7ff", "label": "主光の色" },
+    "accentColor": { "type": "color", "value": "#a78bfa", "label": "余韻の色" },
+    "thickness": { "type": "number", "value": 3.5, "min": 1, "max": 10, "label": "トレースの太さ" },
+    "traceLength": { "type": "number", "value": 0.34, "min": 0.1, "max": 0.6, "label": "光の長さ" }
+  },
+  "nodes": {
+    "baseBorder": {
+      "type": "shape.border",
+      "width": 0.72,
+      "height": 0.72,
+      "cornerRadiusPx": 14,
+      "thicknessPx": 1.8,
+      "softnessPx": 1.2,
+      "traceLength": 1
+    },
+    "baseColor": {
+      "type": "color.fill",
+      "in": "baseBorder",
+      "color": "$accentColor"
+    },
+    "baseDim": {
+      "type": "color.opacity",
+      "in": "baseColor",
+      "opacity": 0.38
+    },
+    "trace": {
+      "type": "shape.border",
+      "width": 0.72,
+      "height": 0.72,
+      "cornerRadiusPx": 14,
+      "thicknessPx": "$thickness",
+      "softnessPx": 1.6,
+      "traceStart": "t",
+      "traceLength": "$traceLength",
+      "copies": 2,
+      "taper": 0.7,
+      "taperSide": "start",
+      "headFade": 0.08,
+      "tailFade": 0.5
+    },
+    "traceColor": {
+      "type": "color.ramp",
+      "in": "trace",
+      "stops": [
+        [0, "#00000000"],
+        [0.45, "$accentColor"],
+        [0.82, "$primaryColor"],
+        [1, "#ffffff"]
+      ]
+    },
+    "glow": {
+      "type": "filter.glow",
+      "in": "traceColor",
+      "radiusPx": 8,
+      "strength": 1.25,
+      "threshold": 0.15
+    },
+    "merged": {
+      "type": "composite.layers",
+      "in1": "baseDim",
+      "in2": "glow",
+      "mode": "add"
+    },
+    "out": {
+      "type": "output.spritesheet",
+      "in": "merged",
+      "columns": 4,
+      "additive": true
+    }
+  }
+}

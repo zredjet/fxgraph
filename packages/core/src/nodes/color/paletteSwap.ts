@@ -3,12 +3,14 @@ import { defineNode, p } from "../define";
 /** 置き換えペアの上限。 */
 const MAX_SWAPS = 32;
 
-function swapShader(fromColors: readonly (readonly [number, number, number])[], toColors: readonly (readonly [number, number, number, number])[]): string {
-  const count = fromColors.length;
-  const fromList = fromColors.map((c) => `vec3(${c.map((v) => v.toFixed(6)).join(", ")})`).join(", ");
-  const toList = toColors.map((c) => `vec4(${c.map((v) => v.toFixed(6)).join(", ")})`).join(", ");
-  return /* glsl */ `
+/**
+ * 固定シェーダー（Wave 22）。パレット色配列は 32×2 の RGBA32F LUT テクスチャ（row 0 = from, row 1 = to）経由で渡すため、
+ * 色や停止点数を変えてもシェーダー再コンパイルが一切発生しない。
+ */
+const SWAP_SHADER = /* glsl */ `
 uniform sampler2D u_src;
+uniform sampler2D u_palette;
+uniform int u_count;
 uniform float u_tolerance;
 uniform float u_softness;
 
@@ -17,16 +19,16 @@ vec4 node(vec2 uv) {
   float alpha = clamp(c.a, 0.0, 1.0);
   if (alpha <= 0.0) return vec4(0.0);
   vec3 src = clamp(fx_straight(c), 0.0, 1.0);
-  const vec3 FROM[${count}] = vec3[${count}](${fromList});
-  const vec4 TO[${count}] = vec4[${count}](${toList});
 
   float bestDist = 1e9;
   vec4 bestTo = vec4(src, 1.0);
-  for (int i = 0; i < ${count}; i++) {
-    float dist = length(src - FROM[i]);
+  for (int i = 0; i < ${MAX_SWAPS}; i++) {
+    if (i >= u_count) break;
+    vec3 fromColor = texelFetch(u_palette, ivec2(i, 0), 0).rgb;
+    float dist = length(src - fromColor);
     if (dist < bestDist) {
       bestDist = dist;
-      bestTo = TO[i];
+      bestTo = texelFetch(u_palette, ivec2(i, 1), 0);
     }
   }
   float w = u_softness > 0.0
@@ -37,7 +39,6 @@ vec4 node(vec2 uv) {
   return vec4(outRgb * outA, outA);
 }
 `;
-}
 
 export default defineNode({
   type: "color.paletteSwap",
@@ -96,12 +97,28 @@ export default defineNode({
   render(ctx) {
     const { from, to, tolerance, softness } = ctx.params;
     const count = Math.min(MAX_SWAPS, from.stops.length, to.stops.length);
-    const fromColors = from.stops.slice(0, count).map(({ color }): readonly [number, number, number] =>
-      color[3] > 0 ? [color[0] / color[3], color[1] / color[3], color[2] / color[3]] : [0, 0, 0],
-    );
-    const toColors = to.stops.slice(0, count).map(({ color }): readonly [number, number, number, number] =>
-      color[3] > 0 ? [color[0] / color[3], color[1] / color[3], color[2] / color[3], color[3]] : [0, 0, 0, 0],
-    );
-    return ctx.pass(swapShader(fromColors, toColors), { u_tolerance: tolerance, u_softness: softness }, { u_src: ctx.inputs.in });
+    const round6 = (n: number): number => Number(n.toFixed(6));
+    const table = new Float32Array(MAX_SWAPS * 2 * 4);
+    for (let i = 0; i < count; i++) {
+      const fc = from.stops[i]!.color;
+      const fBase = i * 4;
+      if (fc[3] > 0) {
+        table[fBase] = round6(fc[0] / fc[3]);
+        table[fBase + 1] = round6(fc[1] / fc[3]);
+        table[fBase + 2] = round6(fc[2] / fc[3]);
+      }
+      table[fBase + 3] = 1;
+
+      const tc = to.stops[i]!.color;
+      const tBase = (MAX_SWAPS + i) * 4;
+      if (tc[3] > 0) {
+        table[tBase] = round6(tc[0] / tc[3]);
+        table[tBase + 1] = round6(tc[1] / tc[3]);
+        table[tBase + 2] = round6(tc[2] / tc[3]);
+        table[tBase + 3] = round6(tc[3]);
+      }
+    }
+    const paletteTex = ctx.data(table, MAX_SWAPS, 2);
+    return ctx.pass(SWAP_SHADER, { u_count: count, u_tolerance: tolerance, u_softness: softness }, { u_src: ctx.inputs.in, u_palette: paletteTex });
   },
 });

@@ -17,7 +17,7 @@ export default defineNode({
   },
   example: { scale: 4.5, phase: "t", contrast: 3.5, layers: 2, seed: 1 },
   fragment: /* glsl */ `
-float caustics_layer(vec2 p, float period, float phaseRad, uint layerSeed) {
+float caustics_layer(vec2 p, float period, float phaseRad, uint layerSeed, float contrast) {
   vec2 cell = floor(p);
   vec2 frac = fract(p);
   float d1 = 8.0;
@@ -43,7 +43,7 @@ float caustics_layer(vec2 p, float period, float phaseRad, uint layerSeed) {
   }
   // 2 点の境界（d2 - d1 ≈ 0）に鋭い光の筋を作る。
   float ridge = clamp(1.0 - (d2 - d1) * 2.2, 0.0, 1.0);
-  return pow(ridge, u_contrast);
+  return pow(ridge, contrast);
 }
 
 vec4 node(vec2 uv) {
@@ -58,7 +58,7 @@ vec4 node(vec2 uv) {
     float fi = float(i);
     float pScale = period + fi;
     vec2 shift = vec2(fi * 0.37, fi * 0.61);
-    float v = caustics_layer((baseUv + shift) * pScale, pScale, phaseRad * (i == 1 ? -1.0 : 1.0), baseSeed + uint(i) * 0x85ebca6bu);
+    float v = caustics_layer((baseUv + shift) * pScale, pScale, phaseRad * (i == 1 ? -1.0 : 1.0), baseSeed + uint(i) * 0x85ebca6bu, u_contrast);
     acc = 1.0 - (1.0 - acc) * (1.0 - v);
   }
   float a = clamp(acc, 0.0, 1.0);

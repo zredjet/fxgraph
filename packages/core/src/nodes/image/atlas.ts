@@ -64,11 +64,11 @@ export default defineNode({
   },
   example: { path: "assets/painterly-sparks.png", columns: 4, rows: 2, mode: "sheet", defringe: 0.6 },
   fragment: /* glsl */ `
-vec4 atlas_sampleCell(vec2 gridCell, vec2 localPx, vec2 tileSize) {
-  vec2 clamped = (u_filter == FILTER_NEAREST)
+vec4 atlas_sampleCell(vec2 gridCell, vec2 localPx, vec2 tileSize, int filt, vec2 pathSize) {
+  vec2 clamped = (filt == FILTER_NEAREST)
     ? (floor(clamp(localPx, vec2(0.0), tileSize - 1.0)) + 0.5)
     : clamp(localPx, vec2(0.5), tileSize - 0.5);
-  return texture(u_path, (gridCell * tileSize + clamped) / u_pathSize);
+  return texture(u_path, (gridCell * tileSize + clamped) / pathSize);
 }
 
 vec4 node(vec2 uv) {
@@ -107,7 +107,7 @@ vec4 node(vec2 uv) {
   vec2 localPx = (innerUv * dstCellSize - origin) / max(zoom, 1e-5);
   if (localPx.x < 0.0 || localPx.y < 0.0 || localPx.x >= tileSize.x || localPx.y >= tileSize.y) return vec4(0.0);
 
-  vec4 c = atlas_sampleCell(gridCell, localPx, tileSize);
+  vec4 c = atlas_sampleCell(gridCell, localPx, tileSize, u_filter, u_pathSize);
   float a = c.a;
   if (a <= u_alphaCutoff) return vec4(0.0);
   if (u_alphaCutoff > 0.001) {
@@ -121,7 +121,7 @@ vec4 node(vec2 uv) {
     float wSum = 0.0;
     vec2 dirs[4] = vec2[4](vec2(1.0, 0.0), vec2(-1.0, 0.0), vec2(0.0, 1.0), vec2(0.0, -1.0));
     for (int i = 0; i < 4; i++) {
-      vec4 nb = atlas_sampleCell(gridCell, localPx + dirs[i] * 1.5, tileSize);
+      vec4 nb = atlas_sampleCell(gridCell, localPx + dirs[i] * 1.5, tileSize, u_filter, u_pathSize);
       if (nb.a > 0.65) {
         acc += fx_straight(nb) * nb.a;
         wSum += nb.a;

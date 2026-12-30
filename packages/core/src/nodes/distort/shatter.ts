@@ -32,11 +32,11 @@ export default defineNode({
   },
   gizmos: [{ kind: "point", param: "center", label: "爆心" }],
   fragment: /* glsl */ `
-vec2 shatter_site(vec2 cid, uint baseSeed) {
+vec2 shatter_site(vec2 cid, uint baseSeed, float cells) {
   uint h = fx_hash3(ivec3(int(cid.x), int(cid.y), 0), baseSeed);
   float rx = fx_hashToFloat(h);
   float ry = fx_hashToFloat(fx_hash(h + 0x9e3779b9u));
-  return (cid + 0.16 + 0.68 * vec2(rx, ry)) / u_cells;
+  return (cid + 0.16 + 0.68 * vec2(rx, ry)) / cells;
 }
 
 vec4 node(vec2 uv) {
@@ -66,7 +66,7 @@ vec4 node(vec2 uv) {
   for (int dy = -2; dy <= 2; dy++) {
     for (int dx = -2; dx <= 2; dx++) {
       vec2 cid = baseCell + vec2(float(dx), float(dy));
-      vec2 site = shatter_site(cid, baseSeed);
+      vec2 site = shatter_site(cid, baseSeed, u_cells);
       uint h = fx_hash3(ivec3(int(cid.x), int(cid.y), 1), baseSeed);
       float rSpd = 0.55 + 0.9 * fx_hashToFloat(h);
       float rSpin = fx_hashToFloat(fx_hash(h + 0x85ebca6bu)) * 2.0 - 1.0;
@@ -88,7 +88,7 @@ vec4 node(vec2 uv) {
       for (int ny = -1; ny <= 1; ny++) {
         for (int nx = -1; nx <= 1; nx++) {
           if (nx == 0 && ny == 0) continue;
-          vec2 otherSite = shatter_site(cid + vec2(float(nx), float(ny)), baseSeed);
+          vec2 otherSite = shatter_site(cid + vec2(float(nx), float(ny)), baseSeed, u_cells);
           vec2 mid = 0.5 * (site + otherSite);
           vec2 axis = normalize(site - otherSite);
           float distToEdge = dot(origP - mid, axis);

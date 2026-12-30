@@ -23,13 +23,13 @@ export default defineNode({
   },
   example: { scale: 3, octaves: 3, evolution: "t", loopPeriod: 2, strength: 1.2, mode: "vector", seed: 4 },
   fragment: /* glsl */ `
-float curl_fbm(vec2 pos, float z, float zPeriod, vec2 xyPeriod, uint baseSeed) {
+float curl_fbm(vec2 pos, float z, float zPeriod, vec2 xyPeriod, uint baseSeed, int octaves) {
   float sum = 0.0;
   float amp = 0.5;
   float freq = 1.0;
   float norm = 0.0;
   for (int i = 0; i < 6; i++) {
-    if (i >= u_octaves) break;
+    if (i >= octaves) break;
     vec3 p = vec3(pos * freq, z * freq);
     vec3 per = vec3(xyPeriod * freq, zPeriod * freq);
     float n = fx_gradientNoiseTiled(p, baseSeed + uint(i) * 1013u, per);
@@ -51,10 +51,10 @@ vec4 node(vec2 uv) {
 
   // 有限差分で 2D カール (dN/dy, -dN/dx) を求め、発散ゼロの渦場を作る。
   float eps = 0.02;
-  float nL = curl_fbm(pos - vec2(eps, 0.0), z, zPeriod, xyPeriod, baseSeed);
-  float nR = curl_fbm(pos + vec2(eps, 0.0), z, zPeriod, xyPeriod, baseSeed);
-  float nD = curl_fbm(pos - vec2(0.0, eps), z, zPeriod, xyPeriod, baseSeed);
-  float nU = curl_fbm(pos + vec2(0.0, eps), z, zPeriod, xyPeriod, baseSeed);
+  float nL = curl_fbm(pos - vec2(eps, 0.0), z, zPeriod, xyPeriod, baseSeed, u_octaves);
+  float nR = curl_fbm(pos + vec2(eps, 0.0), z, zPeriod, xyPeriod, baseSeed, u_octaves);
+  float nD = curl_fbm(pos - vec2(0.0, eps), z, zPeriod, xyPeriod, baseSeed, u_octaves);
+  float nU = curl_fbm(pos + vec2(0.0, eps), z, zPeriod, xyPeriod, baseSeed, u_octaves);
   float dndx = (nR - nL) / (2.0 * eps);
   float dndy = (nU - nD) / (2.0 * eps);
   vec2 curl = vec2(dndy, -dndx) * 0.42 * u_strength;

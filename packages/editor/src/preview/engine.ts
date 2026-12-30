@@ -15,10 +15,12 @@ import {
   type FrameStats,
   type RenderWarning,
 } from "@fxgraph/core";
-import { Renderer, type NodeProfile, type SourceImage } from "@fxgraph/core/render";
+import { Renderer, type NodeCacheStats, type NodeProfile, type NodeUvSample, type SourceImage } from "@fxgraph/core/render";
 
 /** サムネイルの長辺（px）。ノードの上に 72px で出す。高精細の画面でも粗く見えないよう、2 倍で描く。 */
 const THUMBNAIL_SIZE = 144;
+/** nodeFrame / simBuffer の補助 ImageData キャッシュ上限（32 MiB・LRU 解放）。 */
+const MAX_AUX_IMAGE_BYTES = 32 * 1024 * 1024;
 
 export interface PreviewInfo {
   width: number;
@@ -76,7 +78,9 @@ export class PreviewEngine {
   private combinedPixels: (Uint8Array | undefined)[] = [];
   private statsCache: (FrameStats | undefined)[] = [];
   private warningsCache: RenderWarning[] = [];
-  private nodeFrames = new Map<string, (ImageData | undefined)[]>();
+  /** `${kind}:${nodeId}:${extra}@${frame}` → バイト上限付き LRU 補助画像キャッシュ。 */
+  private auxImages = new Map<string, { image: ImageData | null; bytes: number }>();
+  private auxImageBytes = 0;
   private thumbnailFrame = -1;
   private thumbnailImages = new Map<string, ImageData>();
   private currentVersion = 0;
@@ -117,6 +121,43 @@ export class PreviewEngine {
     return this.images;
   }
 
+  /** 現在プレビューエンジンに適用されているコンパイル済みグラフ（バリアント・変更前比較を含む）。 */
+  get compiledGraph(): CompiledGraph | null {
+    return this.graph;
+  }
+
+  /** ノード単位差分キャッシュの統計（診断・テスト用）。 */
+  get cacheStats(): NodeCacheStats | null {
+    return this.renderer ? this.renderer.cacheStats : null;
+  }
+
+  private getAuxImage(key: string): { hit: true; image: ImageData | null } | { hit: false } {
+    const entry = this.auxImages.get(key);
+    if (!entry) return { hit: false };
+    this.auxImages.delete(key);
+    this.auxImages.set(key, entry);
+    return { hit: true, image: entry.image };
+  }
+
+  private putAuxImage(key: string, image: ImageData | null): void {
+    const bytes = image ? image.data.byteLength : 0;
+    const prev = this.auxImages.get(key);
+    if (prev) {
+      this.auxImageBytes -= prev.bytes;
+      this.auxImages.delete(key);
+    }
+    if (bytes > MAX_AUX_IMAGE_BYTES) return;
+    while (this.auxImageBytes + bytes > MAX_AUX_IMAGE_BYTES && this.auxImages.size > 0) {
+      const oldestKey = this.auxImages.keys().next().value;
+      if (oldestKey === undefined) break;
+      const oldest = this.auxImages.get(oldestKey)!;
+      this.auxImages.delete(oldestKey);
+      this.auxImageBytes -= oldest.bytes;
+    }
+    this.auxImages.set(key, { image, bytes });
+    this.auxImageBytes += bytes;
+  }
+
   /** 検証を通ったグラフを渡す。images は、グラフが読み込む画像。 */
   setGraph(graph: CompiledGraph, images: ReadonlyMap<string, SourceImage>): void {
     if (graph === this.graph && images === this.images && this.renderer && !this.renderer.contextLost) return;
@@ -144,7 +185,8 @@ export class PreviewEngine {
     this.combinedPixels = [];
     this.statsCache = [];
     this.warningsCache = [];
-    this.nodeFrames = new Map();
+    this.auxImages.clear();
+    this.auxImageBytes = 0;
     this.thumbnailFrame = -1;
     this.thumbnailImages = new Map();
     this.currentVersion++;
@@ -199,22 +241,51 @@ export class PreviewEngine {
     return this.emissiveFrames[index] ?? null;
   }
 
-  /** 指定した 1 ノードの出力（ソロプレビュー用）。キャッシュして返す。 */
+  /** 指定した 1 ノードの出力（ソロプレビュー用）。バイト上限付き LRU でキャッシュして返す。 */
   nodeFrame(nodeId: string, index: number): ImageData | null {
     if (!this.renderer || !this.graph || index < 0 || index >= this.graph.canvas.frames) return null;
-    let cache = this.nodeFrames.get(nodeId);
-    if (cache?.[index]) return cache[index]!;
+    const key = `node:${nodeId}@${index}`;
+    const cached = this.getAuxImage(key);
+    if (cached.hit) return cached.image;
     try {
       const pixels = this.renderer.renderNode(index, nodeId);
-      if (!pixels) return null;
+      if (!pixels) {
+        this.putAuxImage(key, null);
+        return null;
+      }
       const { width, height } = this.graph.canvas;
       const image = new ImageData(new Uint8ClampedArray(pixels.buffer as ArrayBuffer), width, height);
-      if (!cache) {
-        cache = [];
-        this.nodeFrames.set(nodeId, cache);
-      }
-      cache[index] = image;
+      this.putAuxImage(key, image);
       return image;
+    } catch (error) {
+      this.fail(error);
+      return null;
+    }
+  }
+
+  /** `sim.*` ノードの内部バッファ（vel / curr / state 等）を読み出す（エディタデバッグオーバーレイ専用）。 */
+  simBuffer(nodeId: string, bufferName: string, index: number): ImageData | null {
+    if (!this.renderer || !this.graph || index < 0 || index >= this.graph.canvas.frames) return null;
+    const key = `sim:${nodeId}:${bufferName}@${index}`;
+    const cached = this.getAuxImage(key);
+    if (cached.hit) return cached.image;
+    try {
+      const pixels = this.renderer.renderSimBuffer(index, nodeId, bufferName);
+      const { width, height } = this.graph.canvas;
+      const image = pixels ? new ImageData(new Uint8ClampedArray(pixels.buffer as ArrayBuffer), width, height) : null;
+      this.putAuxImage(key, image);
+      return image;
+    } catch (error) {
+      this.fail(error);
+      return null;
+    }
+  }
+
+  /** 指定フレーム・UV 座標（3×3 近傍）のノード群寄与を 1 回の走査・36 バイト読み出しで高速取得する。 */
+  sampleNodesAtUv(index: number, u: number, v: number, nodeIds: readonly string[]): ReadonlyMap<string, NodeUvSample> | null {
+    if (!this.renderer || !this.graph || index < 0 || index >= this.graph.canvas.frames) return null;
+    try {
+      return this.renderer.sampleNodesAtUv(index, u, v, nodeIds);
     } catch (error) {
       this.fail(error);
       return null;
@@ -309,7 +380,8 @@ export class PreviewEngine {
     this.combinedPixels = [];
     this.statsCache = [];
     this.warningsCache = [];
-    this.nodeFrames.clear();
+    this.auxImages.clear();
+    this.auxImageBytes = 0;
     this.thumbnailImages.clear();
   }
 

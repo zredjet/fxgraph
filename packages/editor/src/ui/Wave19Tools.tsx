@@ -9,9 +9,11 @@ import { registryFor } from "../model/parts";
 import { useDoc, useSession } from "./state";
 
 const SHADER_TARGET_META: readonly { target: ShaderTarget; label: string; ext: string; note: string }[] = [
-  { target: "godot", label: "Godot 4 (.gdshader)", ext: ".gdshader", note: "canvas_item shader（color params は source_color uniform 化）" },
-  { target: "glsl", label: "GLSL / PixiJS (.frag)", ext: ".frag", note: "GLSL ES 3.00 fragment shader（WebGL2 / PixiJS / Phaser 対応）" },
-  { target: "unity", label: "Unity URP (.shader)", ext: ".shader", note: "URP HLSL ShaderLab（Color / Float Properties 自動出力）" },
+  { target: "godot", label: "Godot 4", ext: ".gdshader", note: "canvas_item shader（.gdshader・color params は source_color uniform 化）" },
+  { target: "glsl", label: "GLSL", ext: ".frag", note: "GLSL ES 3.00 fragment shader（.frag・WebGL2 / Phaser 対応）" },
+  { target: "pixi", label: "PixiJS v8", ext: ".pixi.frag", note: "PixiJS v8 Filter / GlProgram GLSL 300 es（.pixi.frag・vTextureCoord / finalColor / プリマルチプライ出力）" },
+  { target: "wgsl", label: "WebGPU", ext: ".wgsl", note: "WebGPU WGSL fragment shader（.wgsl・@group(0) @binding(0) FxUniforms 構造体自動生成）" },
+  { target: "unity", label: "Unity URP", ext: ".shader", note: "URP HLSL ShaderLab（.shader・Color / Float Properties 自動出力）" },
 ];
 
 function colorSwatchCss(uniform: ShaderUniformMeta): string | null {
@@ -40,7 +42,7 @@ export function ShaderExportModal({ onClose }: { onClose: () => void }): ReactNo
   const doc = useDoc();
   const { model } = useSession();
   const [target, setTarget] = useState<ShaderTarget>("godot");
-  const [copied, setCopied] = useState(false);
+  const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "failed">("idle");
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
@@ -64,15 +66,19 @@ export function ShaderExportModal({ onClose }: { onClose: () => void }): ReactNo
     });
   }, [model.compiled, model.json, doc.text, target, baseName]);
 
-  const copyCode = (): void => {
+  const copyCode = async (): Promise<void> => {
     if (!compiledOutput || !compiledOutput.ok) return;
-    try {
-      void navigator.clipboard?.writeText(compiledOutput.code);
-    } catch {
-      // クリップボード非対応環境でも状態表示は行う。
+    if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") {
+      setCopyStatus("failed");
+      return;
     }
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1600);
+    try {
+      await navigator.clipboard.writeText(compiledOutput.code);
+      setCopyStatus("copied");
+      setTimeout(() => setCopyStatus("idle"), 1600);
+    } catch {
+      setCopyStatus("failed");
+    }
   };
 
   const downloadCode = (): void => {
@@ -103,7 +109,7 @@ export function ShaderExportModal({ onClose }: { onClose: () => void }): ReactNo
                   aria-pressed={target === item.target}
                   onClick={() => {
                     setTarget(item.target);
-                    setCopied(false);
+                    setCopyStatus("idle");
                   }}
                 >
                   {item.label}
@@ -174,6 +180,11 @@ export function ShaderExportModal({ onClose }: { onClose: () => void }): ReactNo
               <pre className="fx-shader-modal__code fx-mono" data-testid="shader-export-code">
                 {compiledOutput.code}
               </pre>
+              {copyStatus === "failed" && (
+                <p className="fx-caption fx-error-text" role="alert" data-testid="shader-export-copy-error">
+                  クリップボードへ書き込めませんでした。上のコードを選択して手動コピーしてください。
+                </p>
+              )}
             </>
           )}
         </div>
@@ -186,9 +197,9 @@ export function ShaderExportModal({ onClose }: { onClose: () => void }): ReactNo
             size="sm"
             data-testid="shader-export-copy"
             disabled={!compiledOutput || !compiledOutput.ok}
-            onClick={copyCode}
+            onClick={() => void copyCode()}
           >
-            {copied ? "コピーしました" : "コードをコピー"}
+            {copyStatus === "copied" ? "コピーしました" : "コードをコピー"}
           </Button>
           <Button
             variant="primary"

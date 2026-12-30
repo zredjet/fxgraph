@@ -13,6 +13,7 @@ import { runEditor } from "./commands/editor";
 import { runEvolve } from "./commands/evolve";
 import { runFix } from "./commands/fix";
 import { runInfo } from "./commands/info";
+import { runInit } from "./commands/init";
 import { runLint } from "./commands/lint";
 import { runMutateStyle } from "./commands/mutateStyle";
 import { runNew } from "./commands/new";
@@ -33,6 +34,8 @@ import { CliError } from "./errors";
 import { formatIssue } from "./format";
 
 const USAGE = `使い方:
+  fxgraph init [dir] [--target godot|unity|phaser|pixi|web-ui] [--name <プロジェクト名>] [--force] [--json]
+                                          ターゲット別の設定・ディレクトリ・予算・初期サンプル・CI ひな形を安全に生成する
   fxgraph new <file> [--template effect|loop|sprite | --from <プリセット|レシピ|パス>]
                      [--size <幅>x<高さ>] [--frames <n>] [--set <名前>=<値>]... [--image <png>] [--force]
                                           ひな形、またはプリセット・レシピからグラフファイルを作る
@@ -89,7 +92,7 @@ const USAGE = `使い方:
                                           既存グラフの色構造を別属性テーマ・抽出パレット・charagraph キャラ色へ安全に転写する
   fxgraph compose <a.fx.json> <b.fx.json>... --out <merged.fx.json> [--mode screen|add|normal|...] [--delay 0,2,4] [--json]
                                           複数の既存グラフを衝突自動回避＋フレーム遅延＋グループ枠付きで 1 ファイルへ統合する
-  fxgraph evolve <file> [--count <2-24>] [--mutate <0.05-1>] [--seed <n>] [--profile default|ui-glass|light-bg] [--out <dir>] [--save-variants <k>] [--jobs <n>] [--json]
+  fxgraph evolve <file> [--count <1-24>] [--mutate <0.05-1>] [--seed <n>] [--only <p1,p2,...>] [--no-warnings] [--profile default|ui-glass|light-bg] [--out <dir>] [--save-variants <k>] [--jobs <n>] [--json]
                                           params を決定的に変異探索して一括描画・score 採点し、比較シート＆上位 variants を出力する
   fxgraph parametrize <file> [--write | --out <file>] [--json]
                                           直書きの色・主要サイズ・強度・seed を解析し、GUI で調整しやすい params へ自動昇格する
@@ -105,8 +108,8 @@ const USAGE = `使い方:
                                           参考 GIF / スプライトシートから尺・パレット・重心軌跡・イベント候補を定量抽出する
   fxgraph draft <out.fx.json> --from-ref <file.gif|file.png> [--preset <名前>] [--embed-image] [--sprite-grid <列>x<行>] [--from-chara <hero.chara.json>] [--fit] [--fit-count <2-12>] [--cols <n>] [--rows <n>] [--fps <n>] [--size <W>x<H>] [--force] [--json]
                                           参考 GIF / スプライトシート / 静止コンセプト PNG から .fx.json たたき台を自動生成する（--embed-image / --sprite-grid で image.atlas 粒子化可）
-  fxgraph compile-shader <file> [--target glsl|godot|unity] [--out <file>] [--json]
-                                          ステートレスグラフを Godot 4 .gdshader / GLSL / Unity HLSL へ直接トランスパイルする
+  fxgraph compile-shader <file> [--target glsl|godot|unity|wgsl|pixi] [--out <file>] [--verify] [--threshold <0-100>] [--json]
+                                          ステートレスグラフを Godot 4 / GLSL / Unity HLSL / WebGPU WGSL / PixiJS v8 へ変換・検証する
   fxgraph daemon start|status|stop [--idle <秒>] [--browsers <1-8>] [--json]
                                           ヘッドレス Chromium ワーカーをローカル常駐させて連続 render を高速化する
   fxgraph clean <file または フォルダ>... [--write] [--no-layout] [--no-groups] [--json]
@@ -131,6 +134,8 @@ async function main(argv: string[]): Promise<number> {
       return runLint(rest);
     case "info":
       return runInfo(rest);
+    case "init":
+      return runInit(rest);
     case "audit":
       return runAudit(rest);
     case "build":
@@ -196,7 +201,7 @@ async function main(argv: string[]): Promise<number> {
       console.log(USAGE);
       return command === undefined ? 1 : 0;
     default:
-      throw new CliError("E_ARGS", command, `"${command}" というコマンドはありません。`, "new、presets、validate、lint、info、audit、build、doctor、set、render、pack、preview、diff、optimize、score、recolor、compose、compile-shader、daemon、evolve、parametrize、mutate-style、fix、snapshot、verify、analyze、draft、clean、nodes、part、editor のどれかを使う。");
+      throw new CliError("E_ARGS", command, `"${command}" というコマンドはありません。`, "init、new、presets、validate、lint、info、audit、build、doctor、set、render、pack、preview、diff、optimize、score、recolor、compose、compile-shader、daemon、evolve、parametrize、mutate-style、fix、snapshot、verify、analyze、draft、clean、nodes、part、editor のどれかを使う。");
   }
 }
 

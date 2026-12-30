@@ -37,6 +37,24 @@ const PERIODIC_PARAMS = new Set([
   "shift",
 ]);
 
+function isWholeTraceCycles(delta: number, copies: number): boolean {
+  const scaled = delta * copies;
+  return Math.abs(scaled - Math.round(scaled)) < 1e-4;
+}
+
+function isPeriodicTraceStartExpr(expr: string, copies: number): boolean {
+  if (isPeriodicExpr(expr)) return true;
+  const s = expr.replace(/\s+/g, "");
+  // t / -t / t+offset / offset+t / offset-t は 1 周（copies 倍で整数周）になるためシームレス。
+  if (/^(?:[+-]?)t(?:[+-][^t]+)?$/.test(s) || /^[^t]+[+-]t$/.test(s)) return true;
+  // k*t (+ b) または t*k (+ b) は k * copies が整数のときのみシームレス。
+  const m1 = s.match(/^([+-]?\d+(?:\.\d+)?)\*t(?:[+-][^t]+)?$/);
+  if (m1) return isWholeTraceCycles(Number(m1[1]), copies);
+  const m2 = s.match(/^t\*([+-]?\d+(?:\.\d+)?)(?:[+-][^t]+)?$/);
+  if (m2) return isWholeTraceCycles(Number(m2[1]), copies);
+  return false;
+}
+
 function isObj(v: JsonValue | undefined): v is JsonObject {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
@@ -72,8 +90,60 @@ function checkNodeLoopPeriodicity(
   pathPrefix: string,
   issues: LintIssue[],
 ): void {
+  const traceCopies =
+    rawNode.type === "shape.border" && typeof rawNode.copies === "number" && Number.isFinite(rawNode.copies) && rawNode.copies >= 1
+      ? Math.max(1, Math.min(8, Math.trunc(rawNode.copies)))
+      : 1;
   for (const [key, val] of Object.entries(rawNode)) {
     if (key === "type" || key === "comment" || key === "disabled" || PERIODIC_PARAMS.has(key)) continue;
+    if (key === "traceStart") {
+      if (typeof val === "string") {
+        if (/\bt\b/.test(val) && !isPeriodicTraceStartExpr(val, traceCopies)) {
+          issues.push({
+            code: "L_LOOP_NON_PERIODIC",
+            severity: "warning",
+            path: `${pathPrefix}.${nodeId}.${key}`,
+            message: `loop: true のグラフで "${nodeId}.${key}" の式 "${val}" が外周 1 周（copies=${traceCopies} に対して 1/${traceCopies} の整数倍）と一致していません。`,
+            hint: "t（1 周）や整数倍の周回式、または sin(TAU * t) などの周期式にしてください。",
+          });
+        }
+      } else if (isObj(val)) {
+        if ("from" in val && "to" in val) {
+          const periodic =
+            typeof val.from === "number" && typeof val.to === "number"
+              ? isWholeTraceCycles(val.to - val.from, traceCopies)
+              : JSON.stringify(val.from) === JSON.stringify(val.to);
+          if (!periodic) {
+            issues.push({
+              code: "L_LOOP_NON_PERIODIC",
+              severity: "warning",
+              path: `${pathPrefix}.${nodeId}.${key}`,
+              message: `loop: true のグラフで "${nodeId}.${key}" の tween 始点・終点が外周周期（1/${traceCopies} の整数倍）に一致していません。`,
+              hint: `from と to の差を 1/${traceCopies} の整数倍（例: 0 → 1）にしてください。`,
+            });
+          }
+        } else if (Array.isArray(val.keys) && val.keys.length >= 2) {
+          const first = val.keys[0];
+          const last = val.keys[val.keys.length - 1];
+          if (Array.isArray(first) && Array.isArray(last) && first[0] === 0 && last[0] === 1) {
+            const periodic =
+              typeof first[1] === "number" && typeof last[1] === "number"
+                ? isWholeTraceCycles(last[1] - first[1], traceCopies)
+                : JSON.stringify(first[1]) === JSON.stringify(last[1]);
+            if (!periodic) {
+              issues.push({
+                code: "L_LOOP_NON_PERIODIC",
+                severity: "warning",
+                path: `${pathPrefix}.${nodeId}.${key}`,
+                message: `loop: true のグラフで "${nodeId}.${key}" の keys が外周周期（1/${traceCopies} の整数倍）に一致していません。`,
+                hint: `t=0 と t=1 の差を 1/${traceCopies} の整数倍にしてください。`,
+              });
+            }
+          }
+        }
+      }
+      continue;
+    }
     if (typeof val === "string") {
       if (/\bt\b/.test(val) && !isPeriodicExpr(val)) {
         issues.push({

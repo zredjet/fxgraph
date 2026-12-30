@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "description": "天啓の光柱降臨。天から真っ直ぐ降り注ぐ聖なる光の柱と金色の星粒が地面で祝福の波紋を広げる。祝福・聖光降臨・ガチャ演出。サンプル集の「落下 × 光」",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 24, "loop": false },
+  "params": {
+    "goldColor": { "type": "color", "value": "#ffd966", "label": "聖光の主色" },
+    "ivoryColor": { "type": "color", "value": "#fff8d6", "label": "光芯の色" },
+    "glow": { "type": "number", "value": 0.95, "min": 0, "max": 2, "label": "光の広がり" }
+  },
+  "events": [{ "frame": 6, "name": "holy_touchdown", "comment": "光柱が地表に到達する瞬間" }],
+  "nodes": {
+    "beam": {
+      "type": "shape.rect",
+      "center": { "from": [0.5, 0.3], "to": [0.5, 0.48], "start": 0, "end": 0.45, "ease": "outExpo" },
+      "width": { "keys": [[0, 0.04], [0.32, 0.2, "outExpo"], [0.75, 0.14], [1, 0.02]] },
+      "height": { "keys": [[0, 0.26], [0.42, 0.66, "outExpo"], [0.82, 0.64], [1, 0.3]] },
+      "cornerRadius": 0.08,
+      "softness": 0.06
+    },
+    "beamCol": { "type": "color.ramp", "in": "beam", "stops": [[0, "#00000000"], [0.38, "$goldColor"], [0.78, "$ivoryColor"], [1, "#ffffff"]] },
+    "beamFade": { "type": "color.opacity", "in": "beamCol", "opacity": { "keys": [[0, 0], [0.18, 0.92], [0.72, 0.78], [1, 0, "inQuad"]] } },
+    "ring": {
+      "type": "shape.ring",
+      "center": [0.5, 0.5],
+      "radius": { "from": 0.05, "to": 0.34, "start": 0.26, "end": 0.92, "ease": "outCubic" },
+      "width": { "from": 0.048, "to": 0.012, "start": 0.26, "end": 0.92 },
+      "softness": 0.012
+    },
+    "ringFlat": { "type": "transform.affine", "in": "ring", "stretch": [1.0, 0.42], "translate": [0, 0.28] },
+    "ringCol": { "type": "color.ramp", "in": "ringFlat", "stops": [[0, "#00000000"], [0.5, "$goldColor"], [1, "#ffffff"]] },
+    "ringFade": { "type": "color.opacity", "in": "ringCol", "opacity": { "keys": [[0, 0], [0.26, 0], [0.42, 0.9], [0.84, 0.4], [1, 0]] } },
+    "star": { "type": "shape.star", "points": 4, "outerRadius": 0.038, "innerRadius": 0.01, "softness": 0.005 },
+    "starCol": { "type": "color.fill", "in": "star", "color": "$ivoryColor" },
+    "motes": {
+      "type": "particle.simulate",
+      "in": "starCol",
+      "count": 24,
+      "origin": [0.5, 0.18],
+      "area": [0.26, 0.08],
+      "direction": 90,
+      "spread": 18,
+      "speed": 0.62,
+      "speedJitter": 0.35,
+      "drag": 0.8,
+      "life": 0.82,
+      "stagger": 0.28,
+      "scaleStart": 0.9,
+      "scaleEnd": 0.2,
+      "fadeIn": 0.1,
+      "fadeOut": 0.36,
+      "edgeFade": 0.09,
+      "colorOverLife": ["#ffffff", "$goldColor", "#f59e0b"],
+      "mode": "add",
+      "seed": 79
+    },
+    "merged": { "type": "composite.layers", "in1": "beamFade", "in2": "ringFade", "in3": "motes", "mode": "add" },
+    "glowed": { "type": "filter.glow", "in": "merged", "radiusPx": 8, "strength": "$glow", "color": "$goldColor", "mode": "behind" },
+    "mapped": { "type": "color.tonemap", "in": "glowed", "mode": "aces", "exposure": 0.95 },
+    "endFade": { "type": "color.opacity", "in": "mapped", "opacity": { "keys": [[0, 1], [0.85, 0.9], [1, 0]] } },
+    "out": { "type": "output.spritesheet", "in": "endFade" },
+    "preview": { "type": "output.gif", "in": "endFade", "scale": 2 }
+  }
+}

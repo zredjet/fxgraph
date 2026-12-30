@@ -2,7 +2,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import type { BrowserApi, BrowserResult, JsonValue, OpenOptions, OpenResult, RenderAllLayersOptions, RenderLayerName } from "@fxgraph/core";
+import type { BrowserApi, BrowserResult, JsonValue, OpenOptions, OpenResult, RenderAllLayersOptions, RenderLayerName, ShaderVerifyRequest, ShaderVerifyResponse } from "@fxgraph/core";
 import type { Browser, Page } from "playwright";
 import { computeBundleHash, pingDaemon, readDaemonLock, type DaemonLockInfo } from "./commands/daemon";
 import { CliError } from "./errors";
@@ -17,7 +17,20 @@ declare global {
  * --enable-unsafe-swiftshader は信頼できる内容を描く前提のフラグなので、
  * ページにはローカルのバンドル以外を読み込まない。
  */
-export const CHROMIUM_ARGS = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"];
+export const CHROMIUM_ARGS = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--enable-unsafe-webgpu"];
+
+/** ネットワーク通信ゼロのまま 127.0.0.1 セキュアコンテキストを Playwright ルートで用意し、WebGL2 + WebGPU（WGSL 実コンパイル）を有効化する。 */
+export async function initRunnerPage(page: Page, bundle: string): Promise<void> {
+  await page.route("http://127.0.0.1/fxgraph-runner", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "text/html; charset=utf-8",
+      body: "<!doctype html><html><head><meta charset='utf-8'></head><body></body></html>",
+    }),
+  );
+  await page.goto("http://127.0.0.1/fxgraph-runner", { waitUntil: "domcontentloaded" });
+  await page.addScriptTag({ content: bundle });
+}
 
 function bundlePath(): string {
   // ビルド後は dist/fxgraph.js の隣。テストでソースから直接読み込んだときは ../dist。
@@ -64,6 +77,7 @@ export interface RenderWorker {
   renderAllLayers(options?: RenderAllRequestOptions): Promise<RenderedAllLayers>;
   renderNode(frame: number, nodeId: string): Promise<Uint8Array | null>;
   encodeWebp(rgba: Uint8Array, width: number, height: number, quality?: number): Promise<Buffer>;
+  verifyShader(req: ShaderVerifyRequest): Promise<ShaderVerifyResponse>;
 }
 
 /** 1 回の IPC 往復で転送する生 RGBA バイト上限（32 MiB ≒ base64 約 42.7 MB。V8 文字列上限・HTTP 64 MB 上限を安全に下回る）。 */
@@ -195,6 +209,12 @@ class PageWorker implements RenderWorker {
     );
     return Buffer.from(encoded, "base64");
   }
+
+  async verifyShader(req: ShaderVerifyRequest): Promise<ShaderVerifyResponse> {
+    return unwrap(
+      await this.page.evaluate((payload) => globalThis.__fxgraph.verifyShader(payload), req),
+    );
+  }
 }
 
 /** 常駐 `fxgraph daemon` へ HTTP RPC で接続する軽量ワーカー（起動待ちゼロ・出力は完全決定的）。 */
@@ -259,6 +279,10 @@ class DaemonWorker implements RenderWorker {
     return Buffer.from(encoded, "base64");
   }
 
+  async verifyShader(req: ShaderVerifyRequest): Promise<ShaderVerifyResponse> {
+    return this.rpc<ShaderVerifyResponse>("/worker/shader-verify", { req });
+  }
+
   async close(): Promise<void> {
     await fetch(`http://127.0.0.1:${this.lock.port}/worker/close`, {
       method: "POST",
@@ -292,6 +316,9 @@ export class RenderSession implements RenderWorker {
   }
   encodeWebp(rgba: Uint8Array, width: number, height: number, quality?: number): Promise<Buffer> {
     return this.primary.encodeWebp(rgba, width, height, quality);
+  }
+  verifyShader(req: ShaderVerifyRequest): Promise<ShaderVerifyResponse> {
+    return this.primary.verifyShader(req);
   }
 
   /**
@@ -351,16 +378,16 @@ export class RenderSession implements RenderWorker {
       );
     }
     try {
-      // 空のページ（about:blank）に、ローカルのバンドルだけを読み込む。外部の URL は開かない。
+      // 外部通信ゼロのローカル 127.0.0.1 セキュアページへバンドルを読み込む（WebGL2 + WebGPU WGSL 実コンパイル対応）。
       const page = await browser.newPage();
-      await page.addScriptTag({ content: bundle });
+      await initRunnerPage(page, bundle);
       const primary = new PageWorker(page);
       return new RenderSession(
         primary,
         async () => {
           const extraPage = await browser.newPage();
           try {
-            await extraPage.addScriptTag({ content: bundle });
+            await initRunnerPage(extraPage, bundle);
             return { worker: new PageWorker(extraPage), close: () => extraPage.close() };
           } catch (error) {
             await extraPage.close();

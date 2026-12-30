@@ -5,6 +5,7 @@
 // そのまま上端の行から並ぶ。
 
 import type { Registry } from "../graph/compile";
+import { computeNodeFingerprints } from "../graph/fingerprint";
 import { PREROLL_LAPS, frameMoments, frameSlices, type Moment } from "../graph/pace";
 import { canvasPxScale, gradientLut, resolveParams, scalePxParams } from "../graph/resolve";
 import type { CompiledGraph, FileRef, Gradient, ResolvedValue, Vec2 } from "../graph/types";
@@ -70,6 +71,31 @@ vec4 node(vec2 uv) {
 const CLEAR_SHADER = /* glsl */ `
 vec4 node(vec2 uv) {
   return vec4(0.0);
+}
+`;
+
+/** 内部シミュレーションバッファ可視化用の生クランプ読み出し（アンプリマルチプライしない）。 */
+const RAW_CLAMP_READOUT = /* glsl */ `
+uniform sampler2D u_src;
+
+vec4 node(vec2 uv) {
+  return clamp(texelFetch(u_src, ivec2(gl_FragCoord.xy), 0), 0.0, 1.0);
+}
+`;
+
+/** 任意 UV 周辺の 3×3 画素だけを高速抽出する読み出し（AI レビュー座標ピンの寄与ノード推定用）。 */
+const PATCH_READOUT = /* glsl */ `
+uniform sampler2D u_src;
+uniform vec2 u_origin;
+uniform vec2 u_srcSize;
+
+vec4 node(vec2 uv) {
+  ivec2 pos = ivec2(u_origin) + ivec2(gl_FragCoord.xy);
+  ivec2 sz = ivec2(u_srcSize);
+  if (pos.x < 0 || pos.y < 0 || pos.x >= sz.x || pos.y >= sz.y) return vec4(0.0);
+  vec4 c = clamp(texelFetch(u_src, pos, 0), 0.0, 1.0);
+  if (c.a < 0.5 / 255.0) return vec4(0.0);
+  return vec4(min(c.rgb / c.a, 1.0), c.a);
 }
 `;
 
@@ -171,6 +197,67 @@ export interface NodeProfile {
   passes: number;
 }
 
+/** ノード単位差分キャッシュの設定（Wave 22）。 */
+export interface RendererOptions {
+  /** ノード単位の上流差分キャッシュを有効にするか（既定 true）。 */
+  enableNodeCache?: boolean;
+  /** 差分キャッシュの最大 VRAM 見積もりバイト数（既定 64 MiB）。 */
+  cacheMaxBytes?: number;
+}
+
+/** ノード単位差分キャッシュの統計（テスト・診断用）。 */
+export interface NodeCacheStats {
+  readonly hits: number;
+  readonly misses: number;
+  readonly entries: number;
+  readonly bytes: number;
+  readonly maxBytes: number;
+  readonly programCount: number;
+  readonly heldTargets: number;
+  readonly poolSize: number;
+  readonly totalTargets: number;
+}
+
+/** 任意 UV 座標におけるノードごとのアルファ寄与サンプル（3×3 近傍最大値と中心値）。 */
+export interface NodeUvSample {
+  readonly alpha: number;
+  readonly centerAlpha: number;
+}
+
+interface CachedNodeFrame {
+  target: Target;
+  bytes: number;
+}
+
+const DEFAULT_NODE_CACHE_MAX_BYTES = 64 * 1024 * 1024;
+const MAX_DATA_LUTS = 64;
+
+function sanitizeCacheMaxBytes(value: number | undefined): number {
+  if (value === undefined || !Number.isFinite(value)) return DEFAULT_NODE_CACHE_MAX_BYTES;
+  return Math.max(0, Math.trunc(value));
+}
+
+function imageSignature(image: SourceImage): string {
+  const data = image.data;
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < data.length; i++) {
+    const b = data[i]!;
+    h1 ^= b;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= b + ((i & 0xff) << 8);
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  return `${image.width}x${image.height}:${image.frames ?? 1}:${data.length}:${(h1 >>> 0).toString(16)}:${(h2 >>> 0).toString(16)}`;
+}
+
+function dataLutKey(values: Float32Array, width: number, height: number): string {
+  const words = new Uint32Array(values.buffer, values.byteOffset, values.length);
+  let out = `${width}x${height}:`;
+  for (let i = 0; i < words.length; i++) out += `${words[i]!.toString(36)},`;
+  return out;
+}
+
 export class Renderer {
   /** WebGL の実装名。 */
   readonly rendererName: string;
@@ -185,16 +272,22 @@ export class Renderer {
   private readonly programs = new Map<string, Program>();
   private readonly samplers = new Map<string, WebGLSampler>();
   private readonly luts = new Map<Gradient, WebGLTexture>();
+  /** パレット LUT 等の小型不変 RGBA32F データテクスチャ LRU キャッシュ（毎フレーム再生成の排除）。 */
+  private readonly dataLuts = new Map<string, WebGLTexture>();
+  private readonly dataLutSet = new Set<WebGLTexture>();
   /** 読み込んだ画像。キーはグラフに書かれたパス。 */
   private readonly images = new Map<string, WebGLTexture>();
+  /** 読み込んだ画像の内容署名（keepCache 時の同一画像テクスチャ再利用用）。 */
+  private readonly imageSignatures = new Map<string, string>();
   /** 空いているテクスチャ。大きさと形式はすべて同じなので、区別せずに使い回す。 */
   private readonly pool: Target[] = [];
   private readonly allTargets: Target[] = [];
   /** 状態を持つノードの結果。キーはノード ID。 */
   private readonly memories = new Map<string, Memory>();
-  /** memories が持っているテクスチャと参照カウント。1 以上ある間はプールへ返さない。 */
+  /** memories・nodeFrameCache・実行中 outputs が保持しているテクスチャの参照カウント。1 以上ある間はプールへ返さない。 */
   private readonly holdCounts = new Map<Target, number>();
   private readTarget: Target | null;
+  private patchTarget: Target | null = null;
   private readonly emptyTexture: WebGLTexture;
   private graph: CompiledGraph;
   /** 出力につながるノードだけを評価する計画。 */
@@ -204,17 +297,36 @@ export class Renderer {
   private thumbnailTarget: (Target & { width: number; height: number }) | null = null;
   private drawCount = 0;
   private profileCollector: Map<string, NodeProfile> | null = null;
+  /** 画像パスごとのリビジョン番号（内容が変わった差し替え時のみインクリメント）。 */
+  private readonly imageVersions = new Map<string, number>();
+  private nextImageVer = 1;
+  /** ノード ID → 現行グラフの内容フィンガープリント。 */
+  private nodeFingerprints = new Map<string, string>();
+  /** `${fingerprint}@f${frame}` → キャッシュされた出力ターゲット（holdCounts で所有権保護）。 */
+  private readonly nodeFrameCache = new Map<string, CachedNodeFrame>();
+  private nodeCacheBytes = 0;
+  private maxNodeCacheBytes: number;
+  private cacheEnabled: boolean;
+  private cacheHits = 0;
+  private cacheMisses = 0;
+  /** ループ素材のプリロール空回し中フラグ（空回し中の途中状態は最終フレームではないためキャッシュを読み書きしない）。 */
+  private inPreroll = false;
+  /** 診断用ステップ中に差分キャッシュへ書き込まないための抑制フラグ。 */
+  private suppressCacheWrite = false;
 
   constructor(
     canvas: HTMLCanvasElement | OffscreenCanvas,
     graph: CompiledGraph,
     private readonly registry: Registry,
     images: ReadonlyMap<string, SourceImage> = new Map(),
+    options: RendererOptions = {},
   ) {
     this.canvas = canvas;
     this.graph = graph;
     this.width = graph.canvas.width;
     this.height = graph.canvas.height;
+    this.cacheEnabled = options.enableNodeCache !== false;
+    this.maxNodeCacheBytes = sanitizeCacheMaxBytes(options.cacheMaxBytes);
     canvas.width = this.width;
     canvas.height = this.height;
     const gl = canvas.getContext("webgl2", {
@@ -240,7 +352,12 @@ export class Renderer {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
     this.emptyTexture = empty;
 
-    for (const [path, image] of images) this.images.set(path, this.imageTexture(path, image));
+    for (const [path, image] of images) {
+      this.images.set(path, this.imageTexture(path, image));
+      this.imageSignatures.set(path, imageSignature(image));
+      this.imageVersions.set(path, this.nextImageVer++);
+    }
+    this.nodeFingerprints = computeNodeFingerprints(graph, this.registry, this.imageVersions);
     this.plan = this.makePlan(graph.order);
   }
 
@@ -249,16 +366,117 @@ export class Renderer {
     return this.gl.isContextLost();
   }
 
+  /** コンパイル済みシェーダープログラム数。 */
+  get programCount(): number {
+    return this.programs.size;
+  }
+
+  /** ノード単位差分キャッシュの統計。 */
+  get cacheStats(): NodeCacheStats {
+    return {
+      hits: this.cacheHits,
+      misses: this.cacheMisses,
+      entries: this.nodeFrameCache.size,
+      bytes: this.nodeCacheBytes,
+      maxBytes: this.maxNodeCacheBytes,
+      programCount: this.programs.size,
+      heldTargets: this.holdCounts.size,
+      poolSize: this.pool.length,
+      totalTargets: this.allTargets.length,
+    };
+  }
+
+  /** ノード単位差分キャッシュの有効／無効を切り替える。無効化時は既存キャッシュを即解放する。 */
+  setCacheEnabled(enabled: boolean): void {
+    this.cacheEnabled = enabled;
+    if (!enabled) this.clearNodeCache();
+  }
+
+  /** ノード単位差分キャッシュをすべて解放し、ターゲットをプールへ返す。 */
+  clearNodeCache(): void {
+    for (const entry of this.nodeFrameCache.values()) {
+      this.unhold(entry.target);
+    }
+    this.nodeFrameCache.clear();
+    this.nodeCacheBytes = 0;
+  }
+
+  /** 状態を持つノードのフレーム履歴メモリのみをすべて破棄する（シェーダーは保持）。 */
+  resetMemories(): void {
+    for (const id of [...this.memories.keys()]) this.forget(id);
+  }
+
+  /** ノード単位差分キャッシュの上限バイト数を変更する（上限超過分は即座に LRU 解放）。 */
+  setCacheMaxBytes(maxBytes: number): void {
+    this.maxNodeCacheBytes = sanitizeCacheMaxBytes(maxBytes);
+    while (this.nodeCacheBytes > this.maxNodeCacheBytes && this.nodeFrameCache.size > 0) {
+      const oldestKey = this.nodeFrameCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      const oldest = this.nodeFrameCache.get(oldestKey)!;
+      this.nodeFrameCache.delete(oldestKey);
+      this.nodeCacheBytes -= oldest.bytes;
+      this.unhold(oldest.target);
+    }
+  }
+
   private assertContextAlive(): void {
     if (this.gl.isContextLost()) {
       throw new RenderError("E_WEBGL", "WebGL2 のコンテキストが失われました。");
     }
   }
 
+  private targetBytes(): number {
+    return this.width * this.height * (this.floatTargets ? 8 : 4);
+  }
+
+  private cacheKey(nodeId: string, frame: number): string | null {
+    const fp = this.nodeFingerprints.get(nodeId);
+    return fp ? `${fp}@f${frame}` : null;
+  }
+
+  private getCachedTarget(nodeId: string, frame: number): Target | null {
+    if (!this.cacheEnabled || this.profileCollector !== null || this.inPreroll) return null;
+    const key = this.cacheKey(nodeId, frame);
+    if (!key) return null;
+    const entry = this.nodeFrameCache.get(key);
+    if (!entry) return null;
+    // LRU 更新
+    this.nodeFrameCache.delete(key);
+    this.nodeFrameCache.set(key, entry);
+    return entry.target;
+  }
+
+  private putCachedTarget(nodeId: string, frame: number, target: Target): void {
+    if (!this.cacheEnabled || this.profileCollector !== null || this.inPreroll || this.suppressCacheWrite || this.maxNodeCacheBytes <= 0) return;
+    const key = this.cacheKey(nodeId, frame);
+    if (!key) return;
+    const bytes = this.targetBytes();
+    // 1 枚だけで上限を超える超大解像度はキャッシュしない。
+    if (bytes <= 0 || bytes > this.maxNodeCacheBytes) return;
+    const existing = this.nodeFrameCache.get(key);
+    if (existing) {
+      // 同一フィンガープリント・同一フレームは内容が等価なので既存キャッシュエントリをそのまま LRU 更新して温存する。
+      this.nodeFrameCache.delete(key);
+      this.nodeFrameCache.set(key, existing);
+      return;
+    }
+    while (this.nodeCacheBytes + bytes > this.maxNodeCacheBytes && this.nodeFrameCache.size > 0) {
+      const oldestKey = this.nodeFrameCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      const oldest = this.nodeFrameCache.get(oldestKey)!;
+      this.nodeFrameCache.delete(oldestKey);
+      this.nodeCacheBytes -= oldest.bytes;
+      this.unhold(oldest.target);
+    }
+    this.hold(target);
+    this.nodeFrameCache.set(key, { target, bytes });
+    this.nodeCacheBytes += bytes;
+  }
+
   /**
    * グラフを差し替える（エディタ・常駐ワーカー・連続描画用）。
-   * コンパイル済みのシェーダー（programs）と WebGL2 コンテキストを使い回すため、
-   * キャンバスサイズが変わる別グラフへ切り替えても SwiftShader のシェーダー再コンパイルを避けられる。
+   * コンパイル済みのシェーダー（programs）と WebGL2 コンテキスト、さらに同一サイズ時は
+   * 未変更上流ノードの差分キャッシュと状態メモリを温存する。
    * images を渡すと、読み込んだ画像も差し替える。
    */
   setGraph(graph: CompiledGraph, images?: ReadonlyMap<string, SourceImage>): void {
@@ -267,16 +485,55 @@ export class Renderer {
     const nextWidth = graph.canvas.width;
     const nextHeight = graph.canvas.height;
     const needsResize = this.readTarget === null || nextWidth !== this.width || nextHeight !== this.height;
-    // 先に新しい readTarget を検証付きで確保し、失敗時に既存リソースや寸法を破壊しない（トランザクション化）。
+    // 先に新しい readTarget と変更分の画像テクスチャをすべて検証付きで確保し、失敗時は確保分を解放して既存リソースを破壊しない。
     const nextReadTarget = needsResize ? this.createTarget(gl.RGBA8, nextWidth, nextHeight) : null;
+    const newImageTextures = new Map<string, { texture: WebGLTexture; sig: string }>();
+    const reusedPaths = new Set<string>();
+    try {
+      if (images) {
+        for (const [path, image] of images) {
+          const sig = imageSignature(image);
+          if (this.images.has(path) && this.imageSignatures.get(path) === sig) {
+            reusedPaths.add(path);
+          } else {
+            newImageTextures.set(path, { texture: this.imageTexture(path, image), sig });
+          }
+        }
+      }
+    } catch (error) {
+      if (nextReadTarget) {
+        gl.deleteFramebuffer(nextReadTarget.framebuffer);
+        gl.deleteTexture(nextReadTarget.texture);
+      }
+      for (const { texture } of newImageTextures.values()) gl.deleteTexture(texture);
+      throw error;
+    }
 
-    // 状態を持つノードの結果は前のグラフのもの。先に解放してからターゲットの入れ替えを行う。
-    for (const id of [...this.memories.keys()]) this.forget(id);
     // グラデーションの表は前のグラフの値をキーにしている。使い回せないので捨てる。
     for (const lut of this.luts.values()) gl.deleteTexture(lut);
     this.luts.clear();
 
+    if (images) {
+      for (const [path, texture] of [...this.images.entries()]) {
+        if (!reusedPaths.has(path)) {
+          gl.deleteTexture(texture);
+          this.images.delete(path);
+          this.imageSignatures.delete(path);
+          this.imageVersions.delete(path);
+        }
+      }
+      for (const [path, { texture, sig }] of newImageTextures) {
+        this.images.set(path, texture);
+        this.imageSignatures.set(path, sig);
+        this.imageVersions.set(path, this.nextImageVer++);
+      }
+    }
+
+    const nextFingerprints = computeNodeFingerprints(graph, this.registry, this.imageVersions);
+
     if (needsResize) {
+      this.clearNodeCache();
+      for (const id of [...this.memories.keys()]) this.forget(id);
       for (const target of [...this.allTargets, ...(this.readTarget ? [this.readTarget] : []), ...(this.thumbnailTarget ? [this.thumbnailTarget] : [])]) {
         gl.deleteFramebuffer(target.framebuffer);
         gl.deleteTexture(target.texture);
@@ -291,33 +548,43 @@ export class Renderer {
       this.canvas.height = this.height;
       this.readTarget = nextReadTarget;
     } else {
-      // 前回描画が例外中断した場合でも中間ターゲットの漏れを残さないようプールを再構築する。
-      this.holdCounts.clear();
+      // 同一サイズ時: フィンガープリントが変わった（または消えた）状態ノードだけ破棄し、未変更の上流状態・キャッシュは維持する。
+      for (const id of [...this.memories.keys()]) {
+        if (this.nodeFingerprints.get(id) !== nextFingerprints.get(id)) {
+          this.forget(id);
+        }
+      }
+      // 保持中（memories・nodeFrameCache）のターゲットを除いてプールを再構築し、前回失敗時の漏れを回収する。
       this.pool.length = 0;
-      this.pool.push(...this.allTargets);
+      for (const target of this.allTargets) {
+        if (!this.holdCounts.has(target)) this.pool.push(target);
+      }
     }
 
-    if (images) {
-      for (const texture of this.images.values()) gl.deleteTexture(texture);
-      this.images.clear();
-      for (const [path, image] of images) this.images.set(path, this.imageTexture(path, image));
-    }
+    this.nodeFingerprints = nextFingerprints;
     this.graph = graph;
     this.plan = this.makePlan(graph.order);
     this.fullPlan = null;
   }
 
   /**
-   * 待機中のワーカーへ戻す際に、グラフ固有の一時テクスチャ（状態・LUT・ソース画像・大きな中間バッファ）を解放する。
+   * 待機中のワーカーへ戻す際に、グラフ固有の一時テクスチャ（状態・差分キャッシュ・LUT・ソース画像・大きな中間バッファ）を解放する。
    * コンパイル済みシェーダー（programs）とサンプラーは保持したままにする。
    */
   releaseGraphResources(): void {
     const gl = this.gl;
+    this.clearNodeCache();
     for (const id of [...this.memories.keys()]) this.forget(id);
     for (const lut of this.luts.values()) gl.deleteTexture(lut);
     this.luts.clear();
+    for (const tex of this.dataLuts.values()) gl.deleteTexture(tex);
+    this.dataLuts.clear();
+    this.dataLutSet.clear();
     for (const texture of this.images.values()) gl.deleteTexture(texture);
     this.images.clear();
+    this.imageSignatures.clear();
+    this.imageVersions.clear();
+    this.nodeFingerprints.clear();
     this.holdCounts.clear();
     if (this.width * this.height > 256 * 256) {
       for (const target of [...this.allTargets, ...(this.readTarget ? [this.readTarget] : []), ...(this.thumbnailTarget ? [this.thumbnailTarget] : [])]) {
@@ -357,6 +624,92 @@ export class Renderer {
       if (id === nodeId) captured = this.readout(output);
     });
     return captured;
+  }
+
+  /**
+   * 状態を持つ `sim.*` ノード（sim.fluid / sim.wave / sim.reaction 等）の指定フレーム時点の内部バッファ
+   * （例: vel / curr / state）を、差分キャッシュを汚さず RGBA8（アンプリマルチプライなし）で読み出す（エディタ可視化専用）。
+   * 失敗時は状態メモリを破棄して整合性を保つ。
+   */
+  renderSimBuffer(frame: number, nodeId: string, bufferName: string): Uint8Array | null {
+    const node = this.graph.nodes[nodeId];
+    if (!node || node.disabled === true || this.registry.get(node.type)?.stateful !== true) return null;
+    this.fullPlan ??= this.makePlan(this.fullOrder());
+    if (this.memories.get(nodeId)?.frame !== frame) {
+      this.assertContextAlive();
+      const prevSuppress = this.suppressCacheWrite;
+      this.suppressCacheWrite = true;
+      try {
+        this.catchUp(frame, this.fullPlan);
+        this.step(frame, this.fullPlan, null, false);
+      } catch (error) {
+        for (const id of this.fullPlan.stateful) this.forget(id);
+        throw error;
+      } finally {
+        this.suppressCacheWrite = prevSuppress;
+      }
+    }
+    const target = this.memories.get(nodeId)?.current.buffers[bufferName];
+    if (!target) return null;
+    return this.rawReadout(target);
+  }
+
+  /**
+   * 指定フレームの指定 UV 座標（3×3 近傍）について、対象ノード群のアルファ寄与を 1 回のグラフ走査で高速サンプリングする
+   * （AI レビュー座標ピンの寄与ノード推定用。全画素 readPixels を避け 3×3=36 バイトのみ読み出す）。
+   */
+  sampleNodesAtUv(frame: number, u: number, v: number, nodeIds: readonly string[]): Map<string, NodeUvSample> {
+    const result = new Map<string, NodeUvSample>();
+    if (nodeIds.length === 0 || this.width <= 0 || this.height <= 0) return result;
+    const gl = this.gl;
+    this.assertContextAlive();
+    const want = new Set(nodeIds.filter((id) => Boolean(this.graph.nodes[id])));
+    if (want.size === 0) return result;
+
+    const inMainPlan = [...want].every((id) => this.plan.order.includes(id));
+    const plan = inMainPlan ? this.plan : (this.fullPlan ??= this.makePlan(this.fullOrder()));
+    this.patchTarget ??= this.createTarget(gl.RGBA8, 3, 3);
+    const patchTarget = this.patchTarget;
+    const program = this.program(fragmentSource(PATCH_READOUT), "座標パッチ読み出し");
+    const cx = Math.min(this.width - 1, Math.max(0, Math.floor(u * this.width)));
+    const cy = Math.min(this.height - 1, Math.max(0, Math.floor(v * this.height)));
+    const uniforms: Record<string, UniformValue> = {
+      u_origin: [cx - 1, cy - 1],
+      u_srcSize: [this.width, this.height],
+    };
+    const patchBuf = new Uint8Array(3 * 3 * 4);
+
+    this.run(
+      frame,
+      plan,
+      (id, output) => {
+        if (!want.has(id)) return;
+        this.draw(program, patchTarget, uniforms, { u_src: { texture: output.texture, wrap: "clamp", filter: "nearest" } }, [3, 3]);
+        gl.readPixels(0, 0, 3, 3, gl.RGBA, gl.UNSIGNED_BYTE, patchBuf);
+        this.assertContextAlive();
+        let maxA = 0;
+        for (let i = 3; i < patchBuf.length; i += 4) {
+          const a = patchBuf[i]! / 255;
+          if (a > maxA) maxA = a;
+        }
+        const centerA = patchBuf[(1 * 3 + 1) * 4 + 3]! / 255;
+        result.set(id, { alpha: maxA, centerAlpha: centerA });
+      },
+      false,
+    );
+    return result;
+  }
+
+  /** 生の 0〜1 クランプ RGBA8 読み出し（速度場・波高場・濃度場等のエンコード済みデータ用）。 */
+  private rawReadout(source: Target): Uint8Array {
+    const gl = this.gl;
+    this.readTarget ??= this.createTarget(gl.RGBA8, this.width, this.height);
+    const program = this.program(fragmentSource(RAW_CLAMP_READOUT), "シミュレーション可視化読み出し");
+    this.draw(program, this.readTarget, {}, { u_src: { texture: source.texture, wrap: "clamp", filter: "nearest" } });
+    const data = new Uint8Array(this.width * this.height * 4);
+    gl.readPixels(0, 0, this.width, this.height, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    this.assertContextAlive();
+    return data;
   }
 
   /**
@@ -475,13 +828,64 @@ export class Renderer {
     return { order, consumers, stateful, inner: { order: innerOrder, consumers: count(innerOrder) } };
   }
 
-  /** plan の順にノードを実行し、最終の絵を読み出す。onNode は、各ノードの出力ができるたびに呼ぶ。 */
-  private run(frame: number, plan: Plan, onNode: ((id: string, output: Target) => void) | null): FrameLayers {
+  /** 必要出力から逆算して、キャッシュにヒットせず実際に評価が必要なノード集合とキャッシュ参照ターゲットを求める。 */
+  private planDiffForFrame(
+    frame: number,
+    plan: Plan,
+    onNode: ((id: string, output: Target) => void) | null,
+  ): { evalNodes: Set<string>; reuseNodes: Map<string, Target> } | null {
+    if (!this.cacheEnabled || this.profileCollector !== null) return null;
+    const roots: string[] =
+      onNode !== null
+        ? [...plan.order]
+        : [this.graph.source, this.graph.backSource, this.graph.normalSource, this.graph.flowSource, this.graph.emissiveSource].filter(
+            (id): id is string => id !== null,
+          );
+    const evalNodes = new Set<string>();
+    const reuseNodes = new Map<string, Target>();
+    const visited = new Set<string>();
+    const visit = (id: string): void => {
+      if (visited.has(id)) return;
+      visited.add(id);
+      const cached = this.getCachedTarget(id, frame);
+      if (cached !== null) {
+        reuseNodes.set(id, cached);
+        return;
+      }
+      evalNodes.add(id);
+      const node = this.graph.nodes[id];
+      if (!node) return;
+      if (node.disabled === true) {
+        const primary = node.inputs.in ?? Object.values(node.inputs).find((candidate) => candidate !== null) ?? null;
+        if (primary) visit(primary);
+        return;
+      }
+      for (const src of Object.values(node.inputs)) {
+        if (src) visit(src);
+      }
+    };
+    for (const root of roots) visit(root);
+    return { evalNodes, reuseNodes };
+  }
+
+  /** plan の順にノードを実行し、read=true なら最終の絵を読み出す。onNode は各ノードの出力ができるたびに呼ぶ。 */
+  private run(frame: number, plan: Plan, onNode: ((id: string, output: Target) => void) | null): FrameLayers;
+  private run(frame: number, plan: Plan, onNode: ((id: string, output: Target) => void) | null, read: false): null;
+  private run(frame: number, plan: Plan, onNode: ((id: string, output: Target) => void) | null, read = true): FrameLayers | null {
     this.assertContextAlive();
     try {
+      const diff = this.planDiffForFrame(frame, plan, onNode);
+      const activeStateful = diff ? plan.stateful.filter((id) => diff.evalNodes.has(id)) : plan.stateful;
+      if (diff && activeStateful.length === 0) {
+        // 必要な状態ノードがすべてキャッシュ済みなので catchUp とサブステップを丸ごとスキップできる。
+        const moment = frameMoments(this.graph.canvas, frame, 1)[0]!;
+        const layers = this.evaluate(plan, moment, onNode, read, diff);
+        if (read && !layers) throw new RenderError("E_RENDER", "絵を読み出せませんでした。");
+        return layers;
+      }
       this.catchUp(frame, plan);
-      const layers = this.step(frame, plan, onNode, true);
-      if (!layers) throw new RenderError("E_RENDER", "絵を読み出せませんでした。");
+      const layers = this.step(frame, plan, onNode, read);
+      if (read && !layers) throw new RenderError("E_RENDER", "絵を読み出せませんでした。");
       return layers;
     } catch (error) {
       // 途中で止まると、状態を持つノードが、ばらばらのフレームで止まる。捨てて、次は最初から計算し直す。
@@ -514,10 +918,15 @@ export class Renderer {
     }
     const { frames, loop } = this.graph.canvas;
     if (loop) {
-      for (let lap = 0; lap < PREROLL_LAPS; lap++) {
-        for (let f = 0; f < frames; f++) this.step(f, plan, null, false);
-        // 最終フレームの次が、先頭のフレームになる。
-        for (const id of plan.stateful) this.memories.get(id)!.frame = -1;
+      this.inPreroll = true;
+      try {
+        for (let lap = 0; lap < PREROLL_LAPS; lap++) {
+          for (let f = 0; f < frames; f++) this.step(f, plan, null, false);
+          // 最終フレームの次が、先頭のフレームになる。
+          for (const id of plan.stateful) this.memories.get(id)!.frame = -1;
+        }
+      } finally {
+        this.inPreroll = false;
       }
     }
     for (let f = 0; f < frame; f++) this.step(f, plan, null, false);
@@ -589,7 +998,13 @@ export class Renderer {
    * pass の順に、ノードを 1 回ずつ実行する。moment は、その時刻（区切りの途中なら、フレームとフレームの間）。
    * 同じフレームの 2 つ目より後の区切りでは、状態を持つノードは、直前の区切りの結果から続ける。
    */
-  private evaluate(pass: Pass, moment: Moment, onNode: ((id: string, output: Target) => void) | null, read: boolean): FrameLayers | null {
+  private evaluate(
+    pass: Pass,
+    moment: Moment,
+    onNode: ((id: string, output: Target) => void) | null,
+    read: boolean,
+    diff?: { evalNodes: Set<string>; reuseNodes: Map<string, Target> },
+  ): FrameLayers | null {
     const { canvas } = this.graph;
     const { frame, time, dt, continuing, last } = moment;
     const { t } = time;
@@ -601,14 +1016,44 @@ export class Renderer {
       u_loop: canvas.loop,
     };
 
+    /**
+     * 評価中フレームのノード出力マップ。
+     * 新規評価・キャッシュ借用を問わず、outputs へ格納する全エントリが独立に hold(+1) を所有し、
+     * 解放時に必ず 1 回ずつ unhold(-1) する。これにより評価中の LRU 追い出しや同一フィンガープリント重複でも
+     * 使用中ターゲットがプールへ戻る・二重解放される・参照カウントが漏れることを構造的に防ぐ。
+     */
     const outputs = new Map<string, Target>();
-    const remaining = new Map(pass.consumers);
+
+    let remaining: Map<string, number>;
+    if (diff) {
+      remaining = new Map<string, number>();
+      for (const id of pass.order) {
+        if (!diff.evalNodes.has(id)) continue;
+        const node = this.graph.nodes[id]!;
+        if (node.disabled === true) {
+          const primary = node.inputs.in ?? Object.values(node.inputs).find((candidate) => candidate !== null) ?? null;
+          if (primary) remaining.set(primary, (remaining.get(primary) ?? 0) + 1);
+        } else {
+          for (const source of Object.values(node.inputs)) {
+            if (source) remaining.set(source, (remaining.get(source) ?? 0) + 1);
+          }
+        }
+      }
+      if (read) {
+        for (const root of [this.graph.source, this.graph.backSource, this.graph.normalSource, this.graph.flowSource, this.graph.emissiveSource]) {
+          if (root) remaining.set(root, (remaining.get(root) ?? 0) + 1);
+        }
+      }
+    } else {
+      remaining = new Map(pass.consumers);
+    }
+
     const done = (source: string): void => {
       const left = (remaining.get(source) ?? 0) - 1;
       remaining.set(source, left);
       const target = outputs.get(source);
       if (left <= 0 && target) {
-        this.release(target);
+        this.unhold(target);
         outputs.delete(source);
       }
     };
@@ -617,15 +1062,55 @@ export class Renderer {
     if (profiling) this.gl.finish();
 
     try {
+      // 評価中に LRU 追い出しが起きても参照先が消えないよう、先に全 reuseNodes のターゲットを outputs スロット単位で hold する。
+      if (diff) {
+        for (const [id, cached] of diff.reuseNodes) {
+          this.hold(cached);
+          outputs.set(id, cached);
+        }
+      }
+
       for (const id of pass.order) {
+        if (diff && !diff.evalNodes.has(id)) {
+          if (!diff.reuseNodes.has(id)) continue;
+          const cached = outputs.get(id)!;
+          this.cacheHits++;
+          onNode?.(id, cached);
+          if ((remaining.get(id) ?? 0) <= 0) {
+            this.unhold(cached);
+            outputs.delete(id);
+          }
+          continue;
+        }
+
         const node = this.graph.nodes[id]!;
         const def = this.registry.get(node.type);
         if (!def) throw new RenderError("E_RENDER", `ノードの種類 "${node.type}" が登録されていません。`);
+
+        // 差分スキップモード以外（catchUp 経由の最終瞬間）でも、未状態ノードならキャッシュを再利用できる。
+        const isStateful = def.impl.kind === "render" && def.impl.stateful === true;
+        if (!diff && last && !isStateful) {
+          const cached = this.getCachedTarget(id, frame);
+          if (cached) {
+            this.cacheHits++;
+            this.hold(cached);
+            outputs.set(id, cached);
+            onNode?.(id, cached);
+            for (const source of Object.values(node.inputs)) if (source) done(source);
+            if ((remaining.get(id) ?? 0) <= 0) {
+              this.unhold(cached);
+              outputs.delete(id);
+            }
+            continue;
+          }
+        }
+
         const inputs: Record<string, Target | null> = {};
         for (const [name, source] of Object.entries(node.inputs)) inputs[name] = source ? (outputs.get(source) ?? null) : null;
         let output: Target;
         const drawsBefore = profiling ? this.drawCount : 0;
         const t0 = profiling ? performance.now() : 0;
+        if (last && this.cacheEnabled && !profiling && !this.inPreroll && !this.suppressCacheWrite) this.cacheMisses++;
         if (node.disabled === true) {
           const primary = inputs.in ?? Object.values(inputs).find((candidate) => candidate !== null) ?? null;
           output = this.acquire();
@@ -651,12 +1136,25 @@ export class Renderer {
           const ms = Number((performance.now() - t0).toFixed(2));
           this.profileCollector!.set(id, { ms, passes: this.drawCount - drawsBefore });
         }
+        // outputs 自身の所有権 (+1) をキャッシュ登録前に必ず確保する。
+        this.hold(output);
         outputs.set(id, output);
+        if (last) {
+          this.putCachedTarget(id, frame, output);
+        }
         onNode?.(id, output);
-        for (const source of Object.values(node.inputs)) if (source) done(source);
+        if (diff && node.disabled === true) {
+          const primaryKey =
+            node.inputs.in !== undefined && node.inputs.in !== null
+              ? "in"
+              : (Object.keys(node.inputs).find((k) => node.inputs[k] !== null) ?? null);
+          if (primaryKey && node.inputs[primaryKey]) done(node.inputs[primaryKey]!);
+        } else {
+          for (const source of Object.values(node.inputs)) if (source) done(source);
+        }
         // どこからも使われないノード（出力につながっていないノード）の出力は、ここで返す。
         if ((remaining.get(id) ?? 0) <= 0) {
-          this.release(output);
+          this.unhold(output);
           outputs.delete(id);
         }
       }
@@ -678,7 +1176,7 @@ export class Renderer {
 
       return layers;
     } finally {
-      for (const target of outputs.values()) this.release(target);
+      for (const target of outputs.values()) this.unhold(target);
       outputs.clear();
     }
   }
@@ -803,7 +1301,17 @@ export class Renderer {
 
   dispose(): void {
     const gl = this.gl;
-    for (const target of [...this.allTargets, ...(this.readTarget ? [this.readTarget] : []), ...(this.thumbnailTarget ? [this.thumbnailTarget] : [])]) {
+    this.nodeFrameCache.clear();
+    this.nodeCacheBytes = 0;
+    this.nodeFingerprints.clear();
+    this.imageSignatures.clear();
+    this.imageVersions.clear();
+    for (const target of [
+      ...this.allTargets,
+      ...(this.readTarget ? [this.readTarget] : []),
+      ...(this.patchTarget ? [this.patchTarget] : []),
+      ...(this.thumbnailTarget ? [this.thumbnailTarget] : []),
+    ]) {
       gl.deleteFramebuffer(target.framebuffer);
       gl.deleteTexture(target.texture);
     }
@@ -811,9 +1319,13 @@ export class Renderer {
     this.pool.length = 0;
     this.holdCounts.clear();
     this.readTarget = null;
+    this.patchTarget = null;
     this.thumbnailTarget = null;
     for (const lut of this.luts.values()) gl.deleteTexture(lut);
     this.luts.clear();
+    for (const tex of this.dataLuts.values()) gl.deleteTexture(tex);
+    this.dataLuts.clear();
+    this.dataLutSet.clear();
     for (const image of this.images.values()) gl.deleteTexture(image);
     this.images.clear();
     for (const sampler of this.samplers.values()) gl.deleteSampler(sampler);
@@ -886,11 +1398,13 @@ export class Renderer {
         } else if (memory.frame === clock.frame) {
           // 同じフレームの描き直し。さっきの結果を捨てて、1 つ前のフレームの結果からやり直す。
           this.unholdSnapshot(memory.current);
+          memory.current = { target: null, state: undefined, history: [], buffers: {} };
           base = memory.previous;
         } else {
           // 次のフレームへ進む。2 つ前のフレームの結果は、もう使わない。
           this.unholdSnapshot(memory.previous);
           memory.previous = memory.current;
+          memory.current = { target: null, state: undefined, history: [], buffers: {} };
           base = memory.previous;
         }
         memory.frame = clock.frame;
@@ -921,7 +1435,7 @@ export class Renderer {
           // Tex の実体は、このレンダラが作った Target、ctx.data で作った数値の表、ctx.gradient の LUT。
           const tex = withOptions.tex as unknown as { texture: WebGLTexture };
           // 数値の表は float のテクスチャなので、補間せずに読む（補間には拡張が要る）。
-          const table = tables.includes(tex);
+          const table = tables.includes(tex) || this.dataLutSet.has(tex.texture);
           textures[name] = {
             texture: tex.texture,
             wrap: table ? "clamp" : (withOptions.wrap ?? "clamp"),
@@ -949,7 +1463,36 @@ export class Renderer {
         if (values.length !== width * height * 4) {
           throw new RenderError("E_RENDER", `${label}が作った数値の表は、${width}×${height} に対して、値が ${values.length} 個です。`);
         }
+        // パレット LUT 等の小型不変データ表は内容ビット列で LRU キャッシュし、毎フレームの再アップロードを避ける。
+        if (width * height <= 256) {
+          const key = dataLutKey(values, width, height);
+          const cached = this.dataLuts.get(key);
+          if (cached) {
+            this.dataLuts.delete(key);
+            this.dataLuts.set(key, cached);
+            return { texture: cached } as unknown as Tex;
+          }
+          if (this.dataLuts.size >= MAX_DATA_LUTS) {
+            const oldestKey = this.dataLuts.keys().next().value;
+            if (oldestKey !== undefined) {
+              const oldestTex = this.dataLuts.get(oldestKey)!;
+              gl.deleteTexture(oldestTex);
+              this.dataLuts.delete(oldestKey);
+              this.dataLutSet.delete(oldestTex);
+            }
+          }
+          const texture = gl.createTexture();
+          if (!texture) throw new RenderError("E_WEBGL", `${label}の数値テーブル用テクスチャを作れませんでした。`);
+          gl.bindTexture(gl.TEXTURE_2D, texture);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, width, height, 0, gl.RGBA, gl.FLOAT, values);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+          this.dataLuts.set(key, texture);
+          this.dataLutSet.add(texture);
+          return { texture } as unknown as Tex;
+        }
         const texture = gl.createTexture();
+        if (!texture) throw new RenderError("E_WEBGL", `${label}の数値テーブル用テクスチャを作れませんでした。`);
         gl.bindTexture(gl.TEXTURE_2D, texture);
         // 描画先にはしないので、拡張がなくても RGBA32F で持てる。
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, width, height, 0, gl.RGBA, gl.FLOAT, values);

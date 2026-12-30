@@ -28,10 +28,10 @@ export default defineNode({
   example: { start: [0.5, 0.08], end: [0.5, 0.92], segments: 7, jag: 0.09, width: 0.03, taper: 0.8, taperSide: "end", evolve: "floor(t * 3)", seed: 4 },
   gizmos: [{ kind: "line", start: "start", end: "end", label: "折れ線" }],
   fragment: /* glsl */ `
-vec2 bolt_vertex(int i, vec2 a, vec2 ab, vec2 perp, uint s) {
+vec2 bolt_vertex(int i, vec2 a, vec2 ab, vec2 perp, uint s, int segments, float jag) {
   if (i <= 0) return a;
-  if (i >= u_segments) return a + ab;
-  float frac = float(i) / float(u_segments);
+  if (i >= segments) return a + ab;
+  float frac = float(i) / float(segments);
   uint h = fx_hash(uint(i) + fx_hash(s));
   float r1 = fx_hashToFloat(h);
   float r2 = fx_hashToFloat(fx_hash(h + 0x9e3779b9u));
@@ -39,17 +39,17 @@ vec2 bolt_vertex(int i, vec2 a, vec2 ab, vec2 perp, uint s) {
   float flip = (fx_hash(s) & 1u) == 0u ? 1.0 : -1.0;
   float alt = ((i & 1) == 0 ? 1.0 : -1.0) * flip;
   float lat = mix(r1 * 2.0 - 1.0, alt * (0.35 + 0.65 * r1), 0.55);
-  float along = clamp(frac + (r2 - 0.5) * 0.55 / float(u_segments), 0.01, 0.99);
-  return a + ab * along + perp * (u_jag * lat);
+  float along = clamp(frac + (r2 - 0.5) * 0.55 / float(segments), 0.01, 0.99);
+  return a + ab * along + perp * (jag * lat);
 }
 
-vec2 bolt_point(int i, vec2 a, vec2 ab, vec2 perp) {
-  float fl = floor(u_evolve);
-  float f = fract(u_evolve);
-  uint s0 = uint(u_seed) + uint(int(fl)) * 1013u;
-  vec2 v0 = bolt_vertex(i, a, ab, perp, s0);
+vec2 bolt_point(int i, vec2 a, vec2 ab, vec2 perp, int segments, float jag, float evolve, int seed) {
+  float fl = floor(evolve);
+  float f = fract(evolve);
+  uint s0 = uint(seed) + uint(int(fl)) * 1013u;
+  vec2 v0 = bolt_vertex(i, a, ab, perp, s0, segments, jag);
   if (f <= 0.0) return v0;
-  vec2 v1 = bolt_vertex(i, a, ab, perp, s0 + 1013u);
+  vec2 v1 = bolt_vertex(i, a, ab, perp, s0 + 1013u, segments, jag);
   return mix(v0, v1, f);
 }
 
@@ -66,7 +66,7 @@ vec4 node(vec2 uv) {
   float best = -1e9;
   for (int i = 0; i < 32; i++) {
     if (i >= u_segments) break;
-    vec2 curr = bolt_point(i + 1, a, ab, perp);
+    vec2 curr = bolt_point(i + 1, a, ab, perp, u_segments, u_jag, u_evolve, u_seed);
     vec2 e = curr - prev;
     vec2 w = p - prev;
     float h = clamp(dot(w, e) / max(dot(e, e), 1e-12), 0.0, 1.0);

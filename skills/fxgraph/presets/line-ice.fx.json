@@ -1,0 +1,82 @@
+{
+  "version": 1,
+  "description": "氷槍の直線貫通。鋭い氷晶の穂先が左から右へ突き抜け、凍気トレースと菱形の氷片粒を撒き散らす。氷属性射撃・突進。サンプル集の「線 × 氷」",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 24, "loop": false },
+  "params": {
+    "iceColor": { "type": "color", "value": "#7ce8ff", "label": "氷の主色" },
+    "shadeColor": { "type": "color", "value": "#2257bf", "label": "氷の影色" },
+    "glow": { "type": "number", "value": 0.85, "min": 0, "max": 2, "label": "冷気発光" }
+  },
+  "events": [{ "frame": 6, "name": "lance_pierce", "comment": "氷槍が目標を貫く瞬間" }],
+  "nodes": {
+    "wake": {
+      "type": "shape.curve",
+      "start": [0.14, 0.5],
+      "control1": [0.38, 0.5],
+      "control2": [0.62, 0.5],
+      "end": [0.86, 0.5],
+      "width": { "keys": [[0, 0.015], [0.3, 0.06, "outExpo"], [0.8, 0.025], [1, 0.005]] },
+      "taper": 0.85,
+      "taperSide": "start",
+      "softness": 0.014,
+      "trimStart": { "from": 0, "to": 0.72, "start": 0.42, "end": 1, "ease": "inQuad" },
+      "trimEnd": { "from": 0.12, "to": 1, "start": 0, "end": 0.48, "ease": "outExpo" }
+    },
+    "wakeCol": {
+      "type": "color.ramp",
+      "in": "wake",
+      "stops": [[0, "#00000000"], [0.3, "$shadeColor"], [0.7, "$iceColor"], [1, "#ffffff"]]
+    },
+    "spear": {
+      "type": "shape.polygon",
+      "sides": 4,
+      "center": [0.5, 0.5],
+      "radius": 0.1,
+      "rotate": 0,
+      "softness": 0.006
+    },
+    "spearStretch": {
+      "type": "transform.affine",
+      "in": "spear",
+      "stretch": [1.55, 0.45],
+      "translate": { "from": [-0.28, 0], "to": [0.28, 0], "start": 0, "end": 0.62, "ease": "outExpo" }
+    },
+    "spearCol": {
+      "type": "color.ramp",
+      "in": "spearStretch",
+      "stops": [[0, "#00000000"], [0.25, "$shadeColor"], [0.68, "$iceColor"], [1, "#f2fdff"]]
+    },
+    "spearRim": { "type": "filter.outline", "in": "spearCol", "widthPx": 1.2, "color": "darken($shadeColor, 0.25)" },
+    "spearFade": { "type": "color.opacity", "in": "spearRim", "opacity": { "keys": [[0, 0], [0.12, 1], [0.62, 0.9], [0.88, 0]] } },
+    "shard": { "type": "shape.star", "points": 4, "outerRadius": 0.036, "innerRadius": 0.011, "softness": 0.005 },
+    "shardCol": { "type": "color.fill", "in": "shard", "color": "$iceColor" },
+    "shards": {
+      "type": "particle.simulate",
+      "in": "shardCol",
+      "count": 22,
+      "origin": [0.35, 0.5],
+      "area": [0.28, 0.12],
+      "direction": 0,
+      "spread": 44,
+      "speed": 0.55,
+      "speedJitter": 0.4,
+      "drag": 2.2,
+      "spin": 220,
+      "life": 0.75,
+      "stagger": 0.22,
+      "scaleStart": 0.95,
+      "scaleEnd": 0.2,
+      "fadeIn": 0.08,
+      "fadeOut": 0.35,
+      "edgeFade": 0.09,
+      "colorOverLife": ["#ffffff", "$iceColor", "$shadeColor"],
+      "mode": "add",
+      "seed": 47
+    },
+    "merged": { "type": "composite.layers", "in1": "wakeCol", "in2": "spearFade", "in3": "shards", "mode": "normal" },
+    "glowed": { "type": "filter.glow", "in": "merged", "radiusPx": 8, "strength": "$glow", "color": "$iceColor", "mode": "behind" },
+    "endFade": { "type": "color.opacity", "in": "glowed", "opacity": { "keys": [[0, 1], [0.86, 0.9], [1, 0]] } },
+    "out": { "type": "output.spritesheet", "in": "endFade" },
+    "preview": { "type": "output.gif", "in": "endFade", "scale": 2 }
+  }
+}

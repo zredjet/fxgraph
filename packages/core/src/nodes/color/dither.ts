@@ -42,13 +42,13 @@ int dither_b2(int x, int y) {
   return (((x ^ y) & 1) << 1) | (y & 1);
 }
 
-float dither_threshold(ivec2 cell) {
+float dither_threshold(ivec2 cell, int matrixMode) {
   int x = cell.x;
   int y = cell.y;
-  if (u_matrix == MATRIX_2X2) {
+  if (matrixMode == MATRIX_2X2) {
     return (float(dither_b2(x & 1, y & 1)) + 0.5) / 4.0;
   }
-  if (u_matrix == MATRIX_4X4) {
+  if (matrixMode == MATRIX_4X4) {
     int v = 4 * dither_b2(x & 1, y & 1) + dither_b2((x >> 1) & 1, (y >> 1) & 1);
     return (float(v) + 0.5) / 16.0;
   }
@@ -65,7 +65,7 @@ vec4 node(vec2 uv) {
 
   ivec2 px = ivec2(floor(uv * u_size));
   ivec2 cell = px / max(1, u_pixelSize);
-  float threshold = dither_threshold(cell);
+  float threshold = dither_threshold(cell, u_matrix);
 
   vec3 rgb = clamp(fx_straight(src), 0.0, 1.0);
   float steps = float(max(2, u_levels) - 1);

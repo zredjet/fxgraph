@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "description": "レアカード光の周回枠。角丸矩形の淡いガラス縁と 2 条の金白トレース光が外周を滑らかに周回するループ素材（shape.border・canvas.refSize 対応）。SSR カード枠・注目パネル・UI ハイライト。サンプル集の「滞留 × 光」",
+  "canvas": { "size": [128, 128], "refSize": [128, 128], "frames": 16, "fps": 20, "loop": true },
+  "params": {
+    "goldColor": { "type": "color", "value": "#ffd86b", "label": "主光の色" },
+    "accentColor": { "type": "color", "value": "#6ee7ff", "label": "差し光の色" },
+    "thickness": { "type": "number", "value": 3.5, "min": 1.5, "max": 8, "label": "トレースの太さ" },
+    "traceLength": { "type": "number", "value": 0.34, "min": 0.12, "max": 0.6, "label": "光の長さ" }
+  },
+  "variants": {
+    "cyber": { "goldColor": "#67e8f9", "accentColor": "#a78bfa" },
+    "rose": { "goldColor": "#fda4af", "accentColor": "#f472b6" }
+  },
+  "nodes": {
+    "baseBorder": {
+      "type": "shape.border",
+      "width": 0.76,
+      "height": 0.76,
+      "cornerRadiusPx": 16,
+      "thicknessPx": 2,
+      "softnessPx": 1.2,
+      "traceLength": 1
+    },
+    "baseCol": { "type": "color.fill", "in": "baseBorder", "color": "$goldColor" },
+    "baseRim": { "type": "filter.outline", "in": "baseCol", "widthPx": 1, "color": "darken($goldColor, 0.55)" },
+    "baseDim": { "type": "color.opacity", "in": "baseRim", "opacity": 0.52 },
+    "trace": {
+      "type": "shape.border",
+      "width": 0.76,
+      "height": 0.76,
+      "cornerRadiusPx": 16,
+      "thicknessPx": "$thickness",
+      "softnessPx": 1.5,
+      "traceStart": "t",
+      "traceLength": "$traceLength",
+      "copies": 2,
+      "taper": 0.72,
+      "taperSide": "start",
+      "headFade": 0.08,
+      "tailFade": 0.5
+    },
+    "traceCol": {
+      "type": "color.ramp",
+      "in": "trace",
+      "stops": [[0, "#00000000"], [0.4, "$accentColor"], [0.8, "$goldColor"], [1, "#ffffff"]]
+    },
+    "glow": { "type": "filter.glow", "in": "traceCol", "radiusPx": 7, "strength": 1.15, "color": "$goldColor", "mode": "behind" },
+    "merged": { "type": "composite.layers", "in1": "baseDim", "in2": "glow", "mode": "normal" },
+    "out": { "type": "output.spritesheet", "in": "merged" },
+    "preview": { "type": "output.gif", "in": "merged", "scale": 2 }
+  }
+}

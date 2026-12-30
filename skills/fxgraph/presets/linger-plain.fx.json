@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "description": "フォーカス待機レティクル。白銀の精密な二重リングと 4 隅の回転マーカーが静かに呼吸するループ素材。ロックオン・選択マーカー・UI 待機。サンプル集の「滞留 × 無」",
+  "canvas": { "size": [128, 128], "refSize": [128, 128], "frames": 16, "fps": 16, "loop": true },
+  "params": {
+    "mainColor": { "type": "color", "value": "#e2f1ff", "label": "レティクル色" },
+    "rimColor": { "type": "color", "value": "#334155", "label": "縁取りの色" },
+    "pulse": { "type": "number", "value": 0.018, "min": 0, "max": 0.04, "label": "呼吸の幅" }
+  },
+  "nodes": {
+    "outer": {
+      "type": "shape.ring",
+      "radius": "0.31 + $pulse * sin(TAU * t)",
+      "width": 0.018,
+      "softness": 0.008
+    },
+    "inner": {
+      "type": "shape.ring",
+      "radius": "0.18 - $pulse * 0.5 * sin(TAU * t)",
+      "width": 0.012,
+      "softness": 0.007
+    },
+    "tick1": {
+      "type": "shape.ring",
+      "radius": 0.36,
+      "width": 0.022,
+      "arcStart": "90 * t",
+      "arcLength": 24,
+      "softness": 0.008
+    },
+    "tick2": {
+      "type": "shape.ring",
+      "radius": 0.36,
+      "width": 0.022,
+      "arcStart": "90 * t + 90",
+      "arcLength": 24,
+      "softness": 0.008
+    },
+    "tick3": {
+      "type": "shape.ring",
+      "radius": 0.36,
+      "width": 0.022,
+      "arcStart": "90 * t + 180",
+      "arcLength": 24,
+      "softness": 0.008
+    },
+    "tick4": {
+      "type": "shape.ring",
+      "radius": 0.36,
+      "width": 0.022,
+      "arcStart": "90 * t + 270",
+      "arcLength": 24,
+      "softness": 0.008
+    },
+    "ticks": { "type": "composite.layers", "in1": "tick1", "in2": "tick2", "in3": "tick3", "in4": "tick4", "mode": "add" },
+    "allShapes": { "type": "composite.layers", "in1": "outer", "in2": "inner", "in3": "ticks", "mode": "add" },
+    "col": { "type": "color.fill", "in": "allShapes", "color": "$mainColor" },
+    "edged": { "type": "filter.outline", "in": "col", "widthPx": 1.2, "color": "$rimColor" },
+    "glowed": { "type": "filter.glow", "in": "edged", "radiusPx": 5, "strength": 0.55, "color": "$mainColor", "mode": "behind" },
+    "out": { "type": "output.spritesheet", "in": "glowed" },
+    "preview": { "type": "output.gif", "in": "glowed", "scale": 2 }
+  }
+}

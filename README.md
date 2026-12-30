@@ -3,13 +3,13 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22.12-brightgreen.svg)](https://nodejs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6.svg)](https://www.typescriptlang.org/)
-[![Nodes](https://img.shields.io/badge/Nodes-109-7c5cff.svg)](docs/NODES.md)
+[![Nodes](https://img.shields.io/badge/Nodes-110-7c5cff.svg)](docs/NODES.md)
 
 **AI（CLI）と人間（GUI エディタ）が同じ JSON ノードグラフ（`*.fx.json`）を編集して、2D ゲーム用のエフェクトとスプライト加工を作るツール。**
 
 > *A deterministic WebGL2 node-graph VFX & sprite-processing tool for 2D games, built for seamless collaboration between AI agents (CLI + visual contact sheets) and humans (local GUI editor & static Web Playground) on a single `*.fx.json` file.*
 
-[作成例](#作成例) · [主な特徴](#主な特徴) · [GUI エディタ](#gui-エディタ--web-プレイグラウンド) · [クイックスタート](#クイックスタート) · [AI 協業](#ai-エージェントclaudeとの協業) · [CLI リファレンス](#cli-リファレンス) · [ノード一覧](#ノードカテゴリ全-109-ノード)
+[作成例](#作成例) · [主な特徴](#主な特徴) · [GUI エディタ](#gui-エディタ--web-プレイグラウンド) · [クイックスタート](#クイックスタート) · [AI 協業](#ai-エージェントclaudeとの協業) · [CLI リファレンス](#cli-リファレンス) · [ノード一覧](#ノードカテゴリ全-110-ノード)
 
 ![fxgraph GUI エディタ（調整画面：3 クリップタイムライン・手触り SE／画面揺れ／ヒットストップ・ヒットボックス枠・品質スコア）](docs/images/editor-tune.png)
 
@@ -39,7 +39,12 @@
 | ![液状 SDF ドット融合](docs/images/fx-blob-sdf-pixel.gif) | ![セル調煙](docs/images/fx-cel-smoke.gif) | ![スプライト加工](docs/images/fx-sprite-hit.gif) |
 | [`blob-sdf-pixel.fx.json`](examples/blob-sdf-pixel.fx.json)<br>Smooth SDF 融合・色トレス整理 | [`cel-smoke.fx.json`](examples/cel-smoke.fx.json)<br>疑似ライティング・セル陰影 | [`sprite-hit.fx.json`](examples/sprite-hit.fx.json)<br>既存 PNG への白縁取り・閃光 |
 
-このほか、[`samples/`](samples/) に **61 種** のプリセット、[`examples/`](examples/) に **77 種** のサンプルグラフ、[`skills/fxgraph/sprite-presets/`](skills/fxgraph/sprite-presets/) に **18 種** のスプライト加工プリセット、[`skills/fxgraph/parts/common.fx.json`](skills/fxgraph/parts/common.fx.json) に **23 種** の再利用可能な共通部品を収録しています。
+| カード枠・周長光トレース | UI 透明感ガラス波紋 | 氷プリズム回転枠 |
+| :---: | :---: | :---: |
+| ![カード枠・周長光トレース](docs/images/fx-card-border-trace.gif) | ![UI 透明感ガラス波紋](docs/images/fx-ui-glass.gif) | ![氷プリズム回転枠](docs/images/fx-prism-frame.gif) |
+| [`card-border-trace.fx.json`](examples/card-border-trace.fx.json)<br>`shape.border` 角丸枠線・2 条光トレース | [`burst-plain-ui-glass.fx.json`](samples/burst-plain-ui-glass.fx.json)<br>UI 向け透明感クリック波紋 | [`spin-ice-prism-frame.fx.json`](samples/spin-ice-prism-frame.fx.json)<br>4 条周回プリズム枠トレース |
+
+このほか、[`samples/`](samples/) に **76 種** のプリセット、[`examples/`](examples/) に **78 種** のサンプルグラフ、[`skills/fxgraph/sprite-presets/`](skills/fxgraph/sprite-presets/) に **18 種** のスプライト加工プリセット、[`skills/fxgraph/parts/common.fx.json`](skills/fxgraph/parts/common.fx.json) に **23 種** の再利用可能な共通部品を収録しています。
 
 ---
 
@@ -47,9 +52,9 @@
 
 - **単一 JSON ファイルが唯一の正**: AI（CLI）と人間（GUI）は同じ `*.fx.json` のみを共有編集します。GUI からの変更は未編集行の書式を保ったまま書き戻し、外部からの変更は即座にプレビューへ反映されます（SE・画面揺れ・パレット開閉・グループ折りたたみ等の UI 状態は `.fx.json` へ一切書きません）。
 - **AI が自分の目で見て品質検証できる**: `fxgraph render` は暗背景・明背景のコンタクトシート PNG とフレーム統計・描画警告を毎回出力します。5 軸 100 点採点（`score --profile default|ui-glass|light-bg`）・静的リント＆自動パーツ化補助（`lint` / `part extract --auto`）・並列比較グリッド（`compare`）・参照 GIF/PNG からのドラフト＆粒子化（`draft --from-ref --embed-image --fit`）・複数テーマ＆キャラ配色同期（`recolor --themes` / `--from-chara`）により反復改善を自動化できます。
-- **決定的 WebGL2 レンダリング & 高速化**: Playwright ＋ SwiftShader による決定的な描画を基盤とし、並列描画（`--jobs`）・常駐レンダラデーモン（`fxgraph daemon`）・フレームキャッシュ付きビルド（`fxgraph build`）でも出力がバイト単位で再現されます。
-- **全 109 ノード & 高度なグラフ言語**: 2D 物理シミュレーション（流体 `sim.fluid`・浅水波 `sim.wave`・反応拡散 `sim.reaction`）、解析 SDF 3D プリミティブ、プロシージャル魔法陣ルーン、物理パーティクル（マスク／輪郭放出・外部フォース・衝突・目標集合・軌跡リボン・Plexus 連結）、トーンカーブ・ダイヤモンド閃光・ステンドグラス屈折、アニメ GIF/APNG/WebP 直接入力（`image.load`）＆マルチモチーフ透過シート正規化・デフリンジ・発光抽出（`image.atlas`）に加え、`canvas.refSize` による解像度非依存 `*Px` 自動スケール・`shortSide` 定数・`int` 定数整数式（`"$seed + 13"` 等）・合成モードエイリアス・`enum` / `gradient` 型 `params`・入れ子＆マルチ出力部品（`parts`）を備えます。
-- **ゲームパイプライン & Web UI 書き出し・シェーダ出力**: Godot 4 / Unity / TexturePacker / Aseprite / シートの 5 形式書き出し（`normal` / `emissive` 同期ペア・MaxRects メガアトラス・減色 PNG・当たり判定 JSON・オプティカルフロー 60fps 補間シェーダ・型付きカタログ＆ゼロ依存プレイヤー `ts`/`gd`/`cs`）、高解像度 WebP 品質／モード制御（`webpQuality`・`webpMode`）＋自動バイト削減ガイド・背景合成プレビュー（`output.webp` / `apng`）、および `color` 型 `params` の GPU uniform・`canvas.refSize` に対応したネイティブシェーダ書き出し（`compile-shader`・`build` shader ターゲット・GUI モーダル）に対応します。
+- **決定的 WebGL2 レンダリング & 高速化**: Playwright ＋ SwiftShader による決定的な描画を基盤とし、ノード単位の差分キャッシュ（上流スキップ再描画）・パレット LUT による色変更時の再コンパイルゼロ化・並列描画（`--jobs`）・常駐レンダラデーモン（`fxgraph daemon`）・フレームキャッシュ付きビルド（`fxgraph build`）でも出力がバイト単位で再現されます。
+- **全 110 ノード & 高度なグラフ言語**: 2D 物理シミュレーション（流体 `sim.fluid`・浅水波 `sim.wave`・反応拡散 `sim.reaction`）、解析 SDF 3D プリミティブ、プロシージャル魔法陣ルーン、角丸矩形枠線＆外周光トレース（`shape.border`）、物理パーティクル（マスク／輪郭放出・外部フォース・衝突・目標集合・軌跡リボン・Plexus 連結）、トーンカーブ・ダイヤモンド閃光・ステンドグラス屈折、アニメ GIF/APNG/WebP 直接入力＆再生モード制御（`image.load`: `loop`/`fit`/`pingpong`/`once`・`speed`・`startFrame`）＆マルチモチーフ透過シート正規化・デフリンジ・発光抽出（`image.atlas`）に加え、`canvas.refSize` による解像度非依存 `*Px` 自動スケール・`shortSide` 定数・`int` 定数整数式（`"$seed + 13"` 等）・合成モードエイリアス・`enum` / `gradient` 型 `params`・入れ子＆マルチ出力部品（`parts`）を備えます。
+- **ゲームパイプライン & Web UI 書き出し・シェーダ出力**: プロジェクト初期化（`fxgraph init --target godot|unity|phaser|pixi|web-ui`）、Godot 4 / Unity / TexturePacker / Aseprite / シートの 5 形式書き出し（`normal` / `emissive` 同期ペア・MaxRects メガアトラス・減色 PNG・当たり判定 JSON・オプティカルフロー 60fps 補間シェーダ・型付きカタログ＆ゼロ依存プレイヤー `ts`/`gd`/`cs`）、高解像度 WebP 品質／モード制御（`webpQuality`・`webpMode`）＋自動バイト削減ガイド・背景合成プレビュー（`output.webp` / `apng`）、および `color` 型 `params` の GPU uniform・`canvas.refSize` に対応したネイティブシェーダ書き出し＆実描画検証（`compile-shader --target glsl|godot|unity|wgsl|pixi --verify`・`build` shader ターゲット・GUI モーダル）に対応します。
 
 ---
 
@@ -58,7 +63,7 @@
 `fxgraph editor` はローカル専用サーバー（`127.0.0.1` 限定、外部通信ゼロ）を起動し、ブラウザ上でリアルタイムに編集できます。
 
 ### ノードグラフ（パレット・グループ折りたたみ・ライブサムネイル）
-左側の折りたたみ式 **ノードパレット**（全 109 ノード検索・カテゴリ絞り込み・クリック／ドラッグ＆ドロップ配置）と **ノードグループ折りたたみ／展開** に対応。全ノードの現在フレーム出力をサムネイル表示し、データフローハイライト・ノードピン留め・ドラッグ接続・種別差し替え・定数スクラブ＆`$param` 昇格を行えます。
+左側の折りたたみ式 **ノードパレット**（全 110 ノード検索・カテゴリ絞り込み・クリック／ドラッグ＆ドロップ配置）と **ノードグループ折りたたみ／展開** に対応。全ノードの現在フレーム出力をサムネイル表示し、データフローハイライト・ノードピン留め・ドラッグ接続・種別差し替え・定数スクラブ＆`$param` 昇格を行えます。調整画面では `sim.*`（流体・波・反応拡散）の速度場／障害物／ソース領域デバッグオーバーレイや、プレビュー上の特定フレーム・座標をピン留めして上流ノード候補を自動添付する AI レビュー指示コピーも UI 専用状態（`.fx.json` 非書き込み）で利用できます。
 
 ![ノードグラフ画面（ノードパレット・グループ折りたたみ・インスペクタ）](docs/images/editor-graph.png)
 
@@ -68,14 +73,21 @@
 ![タイムライン展開式 2D カーブエディタとカラー調整](docs/images/editor-curve.png)
 
 ### ゲームエンジン書き出し & ネイティブシェーダ書き出し
-GUI の「書き出し」メニューから 5 形式のエンジン向け書き出し（`normal` / `emissive` 同期・MaxRects・減色・当たり判定・フロー補間・カタログ＆ランタイム同梱）と、Godot 4 / GLSL / Unity URP ネイティブシェーダのコードプレビュー＆保存（`color` uniform 対応・オフライン動作）を 1 画面で行えます。
+GUI の「書き出し」メニューから 5 形式のエンジン向け書き出し（`normal` / `emissive` 同期・MaxRects・減色・当たり判定・フロー補間・カタログ＆ランタイム同梱）と、Godot 4 / GLSL / PixiJS v8 Filter / WebGPU WGSL / Unity URP ネイティブシェーダのコードプレビュー＆保存（`color` uniform 対応・オフライン動作）を 1 画面で行えます。
 
 | ゲームエンジン向け一括書き出し | ネイティブシェーダ書き出し（`compile-shader`） |
 | :---: | :---: |
 | ![ゲームエンジン向け書き出しモーダル](docs/images/editor-export.png) | ![ネイティブシェーダ書き出しモーダル](docs/images/editor-shader.png) |
 
+### 物理シミュレーション可視化 & 座標ピン留め AI レビュー（UI 専用）
+`sim.fluid` / `sim.wave` / `sim.reaction` を含むグラフではプレビュー上に速度場・場分布・ソース領域・障害物マスクを半透明オーバーレイ切替でき、AI 指示ポップオーバーではプレビュー上の複数フレーム・座標をピン留めして「フレーム番号・正規化 UV・寄与上流ノード候補・解決済み現在値」付きのプロンプトをコピーできます（いずれも UI 専用状態で `.fx.json` には一切書き込みません）。
+
+| `sim.*` デバッグ可視化オーバーレイ | 座標ピン留め付き AI レビュー指示 |
+| :---: | :---: |
+| ![sim.* デバッグ可視化オーバーレイ](docs/images/editor-sim-debug.png) | ![座標ピン留め付き AI レビュー指示](docs/images/editor-ai-pins.png) |
+
 ### ゼロインストール静的 Web プレイグラウンド & 試し撃ち HTML プレビュー
-`pnpm build:playground` でサーバー不要・外部 URL ゼロの静的 Web プレイグラウンド（`out/playground/`）をビルドできます。**68 種** の自己完結プリセットと共通部品を内蔵し、ブラウザ内 WebGL2 描画・シェーダ書き出し・`localStorage` 自動保存・File System Access API によるローカル `.fx.json` 開閉に対応します（GitHub Pages 用ワークフロー [`.github/workflows/playground.yml`](.github/workflows/playground.yml) 同梱）。
+`pnpm build:playground` でサーバー不要・外部 URL ゼロの静的 Web プレイグラウンド（`out/playground/`）をビルドできます。**83 種** の自己完結プリセットと共通部品を内蔵し、ブラウザ内 WebGL2 描画・シェーダ書き出し・`localStorage` 自動保存・File System Access API によるローカル `.fx.json` 開閉に対応します（GitHub Pages 用ワークフロー [`.github/workflows/playground.yml`](.github/workflows/playground.yml) 同梱）。
 
 ![ゼロインストール静的 Web プレイグラウンド](docs/images/editor-playground.png)
 
@@ -89,7 +101,7 @@ GUI の「書き出し」メニューから 5 形式のエンジン向け書き�
 | 自動変異探索（GUI Evolve） | ループ継ぎ目チェック（差分ヒートマップ） |
 | :---: | :---: |
 | ![GUI Evolve 自動変異探索モーダル](docs/images/editor-evolve.png) | ![ループ継ぎ目チェック](docs/images/editor-seam.png) |
-| 6 候補をライブ 5 軸採点付きで比較し、適用または `variants` 保存 | 最終／先頭フレームと差分ヒートマップでループの継ぎ目を数値診断 |
+| 6 候補をライブ 5 軸採点・`--only` 変異対象絞り込み＆警告除外付きで比較し、適用または `variants` 保存 | 最終／先頭フレームと差分ヒートマップでループの継ぎ目を数値診断 |
 
 | バリアント同時比較マトリクス | 参照キャラ重ね合わせ（2 層 front / back） |
 | :---: | :---: |
@@ -136,20 +148,25 @@ pnpm fxgraph render examples/emissive-shader.fx.json --all-variants \
   --export out/game-assets --format unity --hitboxes --flow --quantize 128 \
   --manifest out/game-assets/fx.json --codegen cs --runtime
 
-# 6. ステートレスなグラフをネイティブシェーダへ変換する（color uniform 対応）
-pnpm fxgraph compile-shader examples/emissive-shader.fx.json --target godot --out out/emissive.gdshader
+# 6. ステートレスなグラフをネイティブシェーダへ変換＆実描画／WebGPU 検証する（color uniform 対応）
+pnpm fxgraph compile-shader examples/card-border-trace.fx.json --target wgsl --verify --out out/card.wgsl
+pnpm fxgraph compile-shader examples/card-border-trace.fx.json --target pixi --verify --out out/card.pixi.frag
 
-# 7. 複数エフェクトを共有メガアトラスにパックする（MaxRects + Extrude + 並列描画）
+# 7. 新規プロジェクト構成（config・サンプル・予算・CI ひな形）をターゲット別に初期化する
+pnpm fxgraph init out/my-web-ui --target web-ui
+
+# 8. 複数エフェクトを共有メガアトラスにパックする（MaxRects + Extrude + 並列描画）
 pnpm fxgraph pack samples --out out/atlas --name vfx \
   --format texturepacker --trim --extrude 2 --packer maxrects --dedupe \
   --max-size 2048 --hitboxes --webp --jobs 4 --codegen ts --runtime
 
-# 8. 常駐デーモンで連続描画を高速化する / 静的 Web プレイグラウンドをビルドする
+# 9. 常駐デーモンで連続描画を高速化する / 静的 Web プレイグラウンドをビルドする
 pnpm fxgraph daemon start
 pnpm build:playground
 
-# 9. 高解像度 Web UI 演出の一括出力・試し撃ちプレビュー・透明感プロファイル採点
+# 10. 高解像度 Web UI 演出の一括出力・スコープ付き自動変異探索・試し撃ちプレビュー・透明感プロファイル採点
 pnpm fxgraph set out/my-thunder.fx.json canvas.refSize=256x144 canvas.size=512x288
+pnpm fxgraph evolve out/my-thunder.fx.json --only color --no-warnings --save-variants 2
 pnpm fxgraph render out/my-thunder.fx.json --all-variants --out-dir dist/vfx --webp --webp-quality 80
 pnpm fxgraph preview out/my-thunder.fx.json --interactive --all-variants --bg '#fafbfd' --ref silhouette --out out/preview.html
 pnpm fxgraph score out/my-thunder.fx.json --profile ui-glass
@@ -186,7 +203,7 @@ pnpm fxgraph score out/my-thunder.fx.json --profile ui-glass
 
 ## AI エージェント（Claude）との協業
 
-[`skills/fxgraph/`](skills/fxgraph/) には、手順書・形式リファレンス・61 種のプリセット・7 種のレシピ・18 種のスプライト加工・23 種の共通部品ライブラリが自己完結で収められています。ゲーム側リポジトリの `.claude/skills/fxgraph/` へフォルダごとコピーするだけで、以下の反復ループを回せます。
+[`skills/fxgraph/`](skills/fxgraph/) には、手順書・形式リファレンス・76 種のプリセット・7 種のレシピ・18 種のスプライト加工・23 種の共通部品ライブラリが自己完結で収められています。ゲーム側リポジトリの `.claude/skills/fxgraph/` へフォルダごとコピーするだけで、以下の反復ループを回せます。
 
 1. `fxgraph presets` / `fxgraph nodes` でプリセットやノード仕様を確認（参考 GIF/PNG がある場合は `fxgraph draft --from-ref --fit` で下書き生成）
 2. `*.fx.json` を編集し、`fxgraph lint --strict` / `fxgraph validate` で高速検証
@@ -209,9 +226,10 @@ pnpm fxgraph score out/my-thunder.fx.json --profile ui-glass
 ### 作成・編集・描画
 | コマンド | 概要 |
 | --- | --- |
+| `fxgraph init [dir]` | ターゲット別（`godot\|unity\|phaser\|pixi\|web-ui`）に `fxgraph.config.json`・構成・予算・ひな形・CI 雛形を安全に初期化（`--force` なしでは上書きしない） |
 | `fxgraph new <file>` | ひな形・プリセット・レシピ・スプライト加工から新規グラフを作成 |
 | `fxgraph presets [検索語]` | 組み込みプリセット・レシピ・スプライト加工の一覧・検索 |
-| `fxgraph nodes [type...]` | 全 109 ノードの一覧・パラメータ詳細を表示 |
+| `fxgraph nodes [type...]` | 全 110 ノードの一覧・パラメータ詳細を表示 |
 | `fxgraph validate <file>` | ブラウザ不要の高速な構文・型検証 |
 | `fxgraph lint <file\|dir>...` | 静的リント（ループ周期性・`params` 範囲・直書き色・未使用要素、`--strict` 可） |
 | `fxgraph info <file>` | ノード構造・推定負荷・`params` 使用箇所・Mermaid 図を出力 |
@@ -223,7 +241,7 @@ pnpm fxgraph score out/my-thunder.fx.json --profile ui-glass
 ### 書き出し・ビルド・シェーダ
 | コマンド | 概要 |
 | --- | --- |
-| `fxgraph compile-shader <file>` | ステートレスグラフを `color` 型含む `params` uniform 付きのネイティブシェーダ（`--target godot\|glsl\|unity`）へ変換 |
+| `fxgraph compile-shader <file>` | ステートレスグラフを `color` 型含む `params` uniform 付きのネイティブシェーダ（`--target godot\|glsl\|unity\|wgsl\|pixi`）へ変換、`--verify` で実描画／構造検証 |
 | `fxgraph pack <file\|dir>...` | 複数グラフ・バリアントを共有メガアトラスへ棚詰め（`--trim` / `--extrude` / `--packer maxrects` / `--dedupe` / 同期 `normal`・`emissive` / `--hitboxes` / `--quantize` / `--webp-quality`・`--webp-mode` / `--codegen --runtime` / マルチページ / `--jobs`） |
 | `fxgraph build [fxgraph.config.json]` | `export` / `pack` / `shader` ターゲットをフレームキャッシュ・並列描画・マルチ解像度 `scales` LOD・バイト予算ガード付きで一括ビルド |
 | `fxgraph preview <file\|dir>...` | 外部通信ゼロの単一 HTML ギャラリー＆クリック発射プレイグラウンド（`--interactive`・`--all-variants`・`--bg`・`--ref`）を生成 |
@@ -238,7 +256,7 @@ pnpm fxgraph score out/my-thunder.fx.json --profile ui-glass
 | `fxgraph recolor <file>` | 10 テーマ（`--themes <t1,t2,...\|all>` で複数 `variants` 一括生成可） / 指定パレット / 参照画像 / `*.chara.json`（`--from-chara`）から明度・彩度比を保って色替え |
 | `fxgraph mutate-style <file>` | 出力直前に画風変換チェーン（`pixel` / `anime` / `painterly` / `holo` / `ink`）を自動挿入 |
 | `fxgraph compose <a.fx.json> <b.fx.json>...` | 複数グラフを遅延フレーム・合成モード付きで 1 つのグラフへ自動合成 |
-| `fxgraph evolve <file>` | `params` を決定的に変異させ自動採点ランキング＆上位候補を `variants` へ保存（`--profile ui-glass` / `light-bg` 対応） |
+| `fxgraph evolve <file>` | `params` を決定的に変異させ自動採点ランキング＆上位候補を `variants` へ保存（`--only <params>`・`--no-warnings`・`--profile ui-glass` / `light-bg` 対応） |
 | `fxgraph parametrize <file>` | 直書きの色・主要数値・シードを解析し未定義 `params` へ自動昇格 |
 | `fxgraph draft <out.fx.json> --from-ref <gif\|png>` | 参照アニメ／静止 PNG を解析し最適プリセットへ転写（`--embed-image`・`--sprite-grid` で `image.atlas` 粒子 VFX 化、`--from-chara`・`--fit` 対応） |
 | `fxgraph analyze <png\|gif>` | 参照 GIF / スプライトシートから尺・代表色パレット・重心軌跡・イベント候補を抽出 |
@@ -251,19 +269,19 @@ pnpm fxgraph score out/my-thunder.fx.json --profile ui-glass
 | `fxgraph fix <file>` | 描画警告の原因ノードを自動診断し CST 修正案を提示・適用 |
 | `fxgraph snapshot` / `verify` | 視覚回帰テスト用スナップショット保存と差分検証（HTML / PR 用 `--markdown`・`--update` 対応） |
 | `fxgraph clean <file\|dir>...` | 未接続ノード・未使用 `params`・孤立レイアウトを安全に整理 |
-| `fxgraph doctor` | Node・全 109 ノード・バンドル・フォント・Chromium WebGL2 環境の診断 |
+| `fxgraph doctor` | Node・全 110 ノード・バンドル・フォント・Chromium WebGL2 環境の診断 |
 
 ---
 
-## ノードカテゴリ（全 109 ノード）
+## ノードカテゴリ（全 110 ノード）
 
 | カテゴリ | 数 | ノード一覧 |
 | --- | :---: | --- |
-| `shape` | 17 | `circle`, `ring`, `arc`, `crescent`, `rect`, `polygon`, `star`, `line`, `bolt`, `curve`, `crack`, `spiral`, `drop`, `gear`, `blob`, `primitive3d`, `rune` |
+| `shape` | 18 | `circle`, `ring`, `arc`, `crescent`, `rect`, `border`, `polygon`, `star`, `line`, `bolt`, `curve`, `crack`, `spiral`, `drop`, `gear`, `blob`, `primitive3d`, `rune` |
 | `gradient` | 3 | `linear`, `radial`, `angular` |
 | `noise` | 5 | `fbm`, `voronoi`, `curl`, `ridged`, `warp` |
 | `pattern` | 7 | `grid`, `rays`, `caustics`, `truchet`, `speedlines`, `ripple`, `sparkle` |
-| `image` | 2 | `load`（PNG / APNG / GIF / WebP・スプライトシート入力）, `atlas`（マルチモチーフ透過シート正規化・デフリンジ・発光抽出） |
+| `image` | 2 | `load`（PNG / APNG / GIF / WebP・スプライトシート入力・`playback`/`speed`/`startFrame` 再生制御）, `atlas`（マルチモチーフ透過シート正規化・デフリンジ・発光抽出） |
 | `transform` | 4 | `affine`, `radial`, `tile`, `mirror` |
 | `distort` | 14 | `displace`, `flow`, `ribbon`, `refract`, `shatter`, `smear`, `bend`, `polar`, `swirl`, `pinch`, `wave`, `perspective`, `glitch`, `mosaic` |
 | `particle` | 2 | `emit`, `simulate`（物理・バウンド・サブエミッタ・マスク／輪郭放出・外部フォース・障害物衝突・目標集合・軌跡リボン・Plexus 連結） |
@@ -290,11 +308,11 @@ pnpm build:playground  # サーバー不要・外部 URL ゼロの静的 Web プ
 
 ```text
 packages/
-  core/     グラフ型・検証・静的リント・式評価・CST 編集・ノード定義（109 種）・WebGL2 レンダラ・シェーダ書き出し
+  core/     グラフ型・検証・静的リント・式評価・CST 編集・ノード定義（110 種）・WebGL2 レンダラ・シェーダ書き出し
   cli/      fxgraph コマンド本体・Playwright 描画実行・常駐デーモン・エディタ用ローカルサーバー
   editor/   GUI エディタ＆静的 Web プレイグラウンド（React 19 + React Flow + Aizome デザインシステム）
-examples/   サンプルグラフ（77 種）と回帰テスト用基準画像
-samples/    動きの型 × 属性のプリセット原本（61 種）
+examples/   サンプルグラフ（78 種）と回帰テスト用基準画像
+samples/    動きの型 × 属性のプリセット原本（76 種）
 skills/     AI エージェントへそのまま持ち出せるスキル一式（skills/fxgraph/）
 docs/       仕様書（SPEC.md）・ノード一覧（NODES.md）・ロードマップ（ROADMAP.md）
 ```

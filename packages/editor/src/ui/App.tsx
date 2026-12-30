@@ -14,7 +14,7 @@ import type { Transport } from "../sync/transport";
 import { Layer, useLayer } from "./common";
 import { GalleryModal } from "./GalleryModal";
 import { GraphScreen } from "./GraphScreen";
-import { EditorContext, SessionContext, useEditor, useUi, type Editor, type Session } from "./state";
+import { EMPTY_AI_REVIEW_DRAFT, EditorContext, SessionContext, useEditor, useUi, type Editor, type Session } from "./state";
 import { TuneScreen } from "./TuneScreen";
 
 /**
@@ -155,6 +155,22 @@ export function App({ editor, transport }: { editor: Editor; transport: Transpor
     editor.engine.setGraph(graph, images);
     editor.ui.setTiming(graph.canvas.frames, graph.canvas.fps, graph.canvas.frameDurations);
   }, [editor, model, shadow, variantCompiled, images, compareBefore, beforeModel, beforeImages, doc.beforeExternalImages]);
+
+  // ファイル自体が切り替わったときだけ、ドキュメント固有の UI 状態（座標ピン・AI 下書き・Sim 可視化）をリセットする。
+  // 調整↔グラフ画面タブの往復では維持される。
+  const prevDocPathRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (prevDocPathRef.current !== null && prevDocPathRef.current !== doc.path) {
+      editor.ui.set({
+        reviewPinMode: false,
+        reviewPins: [],
+        reviewDraft: EMPTY_AI_REVIEW_DRAFT,
+        simDebugLayer: "off",
+        simDebugNodeId: null,
+      });
+    }
+    prevDocPathRef.current = doc.path;
+  }, [doc.path, editor.ui]);
 
   // --ref で渡された参照キャラを、起動時に 1 回だけプレビューへ反映する。
   const refApplied = useRef(false);
@@ -348,7 +364,7 @@ function TopBar({ doc, model, transport }: { doc: DocState; model: GraphModel | 
                     onClick={() => {
                       fileMenu.setOpen(false);
                       if (name === doc.name) return;
-                      ui.set({ selection: [], openPart: null, graphView: null, frame: 0, compareBefore: false, activeVariant: null, activeClip: null, variantMatrix: false, playtest: false, pinnedNode: null, seamCheck: false, tileCheck: false });
+                      ui.set({ selection: [], openPart: null, graphView: null, frame: 0, compareBefore: false, activeVariant: null, activeClip: null, variantMatrix: false, playtest: false, pinnedNode: null, seamCheck: false, tileCheck: false, reviewPinMode: false, reviewPins: [], reviewDraft: EMPTY_AI_REVIEW_DRAFT, simDebugLayer: "off", simDebugNodeId: null });
                       void store.switchFile(name);
                     }}
                   >
@@ -538,13 +554,13 @@ function TopBar({ doc, model, transport }: { doc: DocState; model: GraphModel | 
           transport={transport}
           onPick={(name) => {
             if (name === doc.name) return;
-            ui.set({ selection: [], openPart: null, graphView: null, frame: 0, compareBefore: false, activeVariant: null, activeClip: null, variantMatrix: false, playtest: false, pinnedNode: null, seamCheck: false, tileCheck: false });
+            ui.set({ selection: [], openPart: null, graphView: null, frame: 0, compareBefore: false, activeVariant: null, activeClip: null, variantMatrix: false, playtest: false, pinnedNode: null, seamCheck: false, tileCheck: false, reviewPinMode: false, reviewPins: [], reviewDraft: EMPTY_AI_REVIEW_DRAFT, simDebugLayer: "off", simDebugNodeId: null });
             void store.switchFile(name);
           }}
           onCreate={async (req) => {
             const error = await store.createFile(req);
             if (error === null) {
-              ui.set({ selection: [], openPart: null, graphView: null, frame: 0, compareBefore: false, activeVariant: null, activeClip: null, variantMatrix: false, playtest: false, pinnedNode: null, seamCheck: false, tileCheck: false });
+              ui.set({ selection: [], openPart: null, graphView: null, frame: 0, compareBefore: false, activeVariant: null, activeClip: null, variantMatrix: false, playtest: false, pinnedNode: null, seamCheck: false, tileCheck: false, reviewPinMode: false, reviewPins: [], reviewDraft: EMPTY_AI_REVIEW_DRAFT, simDebugLayer: "off", simDebugNodeId: null });
             }
             return error;
           }}

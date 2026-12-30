@@ -37,27 +37,34 @@ vec3 quantize(vec3 color, float offset) {
 }
 `;
 
-/** パレットの中で、最も近い色を選ぶシェーダー。パレットは定数として埋め込む（グラフの中で変わらないので）。 */
-function paletteShader(colors: readonly (readonly number[])[]): string {
-  const list = colors.map((color) => `vec3(${color.map((value) => value.toFixed(6)).join(", ")})`).join(", ");
-  return /* glsl */ `
+/**
+ * パレットの中で最も近い色を選ぶ固定シェーダー（Wave 22）。
+ * パレット色を 64×1 の RGBA32F LUT テクスチャで渡すことで、色変更時のシェーダー再コンパイルをゼロにする。
+ */
+const PALETTE = /* glsl */ `
+uniform sampler2D u_palette;
+uniform int u_paletteCount;
+
 vec3 quantize(vec3 color, float offset) {
-  const vec3 P[${colors.length}] = vec3[${colors.length}](${list});
   vec3 target = color + offset * 0.25;
-  vec3 best = P[0];
+  vec3 best = texelFetch(u_palette, ivec2(0, 0), 0).rgb;
   float bestDistance = 1e9;
-  for (int i = 0; i < ${colors.length}; i++) {
-    vec3 d = target - P[i];
+  for (int i = 0; i < ${MAX_PALETTE}; i++) {
+    if (i >= u_paletteCount) break;
+    vec3 entry = texelFetch(u_palette, ivec2(i, 0), 0).rgb;
+    vec3 d = target - entry;
     float distance2 = dot(d, d);
     if (distance2 < bestDistance) {
       bestDistance = distance2;
-      best = P[i];
+      best = entry;
     }
   }
   return best;
 }
 `;
-}
+
+const LEVELS_SHADER = HEAD + LEVELS + BODY;
+const PALETTE_SHADER = HEAD + PALETTE + BODY;
 
 export default defineNode({
   type: "color.quantize",
@@ -83,10 +90,29 @@ export default defineNode({
   },
   render(ctx) {
     const { mode, levels, palette, dither, hardAlpha } = ctx.params;
-    // パレットの色はプリマルチプライドで持っているので、ストレートに戻す。
-    const colors = palette.stops.slice(0, MAX_PALETTE).map(({ color }) => (color[3] > 0 ? [color[0] / color[3], color[1] / color[3], color[2] / color[3]] : [0, 0, 0]));
     // mode は選択肢の番号。0 が levels、1 が palette。
-    const quantize = mode === 1 ? paletteShader(colors) : LEVELS;
-    return ctx.pass(HEAD + quantize + BODY, { u_levels: levels, u_dither: dither, u_hardAlpha: hardAlpha }, { u_src: ctx.inputs.in });
+    if (mode === 1) {
+      const count = Math.min(MAX_PALETTE, palette.stops.length);
+      const round6 = (n: number): number => Number(n.toFixed(6));
+      const table = new Float32Array(MAX_PALETTE * 4);
+      for (let i = 0; i < count; i++) {
+        // パレットの色はプリマルチプライドで持っているので、ストレートに戻す（旧 GLSL リテラル 6 桁丸めと一致させる）。
+        const c = palette.stops[i]!.color;
+        const base = i * 4;
+        if (c[3] > 0) {
+          table[base] = round6(c[0] / c[3]);
+          table[base + 1] = round6(c[1] / c[3]);
+          table[base + 2] = round6(c[2] / c[3]);
+        }
+        table[base + 3] = 1;
+      }
+      const paletteTex = ctx.data(table, MAX_PALETTE, 1);
+      return ctx.pass(
+        PALETTE_SHADER,
+        { u_levels: levels, u_dither: dither, u_hardAlpha: hardAlpha, u_paletteCount: count },
+        { u_src: ctx.inputs.in, u_palette: paletteTex },
+      );
+    }
+    return ctx.pass(LEVELS_SHADER, { u_levels: levels, u_dither: dither, u_hardAlpha: hardAlpha }, { u_src: ctx.inputs.in });
   },
 });

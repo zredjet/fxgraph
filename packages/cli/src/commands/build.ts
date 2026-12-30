@@ -133,9 +133,19 @@ function parseConfigFile(configPath: string): BuildConfig {
     }
     const shaderTargets: ShaderTarget[] = [];
     if (kind === "shader") {
+      if (raw.shaderTargets !== undefined) {
+        if (!Array.isArray(raw.shaderTargets) || raw.shaderTargets.length === 0) {
+          throw new CliError(
+            "E_ARGS",
+            `${tPath}.shaderTargets`,
+            "shaderTargets には 1 件以上のターゲット名配列を指定してください。",
+            `例: "shaderTargets": ["glsl", "wgsl"]（使える値: ${SHADER_TARGETS.join("、")}）。`,
+          );
+        }
+      }
       const rawList = Array.isArray(raw.shaderTargets)
         ? raw.shaderTargets
-        : typeof raw.shaderTarget === "string"
+        : raw.shaderTarget !== undefined
           ? [raw.shaderTarget]
           : ["godot"];
       for (const item of rawList) {
@@ -360,6 +370,7 @@ async function runBuildOnce(
   const watchedSet = new Set<string>([config.configPath]);
   const summaryRows: string[][] = [];
   const budgetSubjects: BudgetSubject[] = [];
+  const writtenShaderOutputs = new Map<string, string>();
 
   try {
     for (const target of targets) {
@@ -385,36 +396,71 @@ async function runBuildOnce(
 
       // リアルタイムシェーダビルドターゲット（Chromium 起動不要・純 TypeScript で即出力・Wave 19）
       if (target.kind === "shader") {
-        mkdirSync(target.out, { recursive: true });
-        const shaderManifest: { name: string; source: string; target: ShaderTarget; file: string; uniforms: number; fusedNodes: number }[] = [];
+        const planned: { job: BuildJob; st: ShaderTarget; outFileName: string; absOut: string }[] = [];
         for (const job of jobs) {
           watchedSet.add(resolve(job.file));
           for (const st of target.shaderTargets) {
-            const ext = st === "godot" ? ".gdshader" : st === "unity" ? ".shader" : ".frag";
-            const outFileName = target.shaderTargets.length > 1 ? `${job.name}.${st}${ext}` : `${job.name}${ext}`;
-            const res = exportGraphShader(job.graph, registry, st, { name: job.name, rawGraph: job.json });
-            if (!res.ok) {
-              console.error(
-                formatIssue({
-                  severity: "error",
-                  code: "E_SHADER_EXPORT",
-                  path: job.file,
-                  message: res.message,
-                }),
+            const ext =
+              st === "godot"
+                ? ".gdshader"
+                : st === "unity"
+                  ? ".shader"
+                  : st === "wgsl"
+                    ? ".wgsl"
+                    : st === "pixi"
+                      ? ".pixi.frag"
+                      : ".frag";
+            const outFileName =
+              target.shaderTargets.length > 1
+                ? st === "pixi"
+                  ? `${job.name}.pixi.frag`
+                  : st === "wgsl"
+                    ? `${job.name}.wgsl`
+                    : `${job.name}.${st}${ext}`
+                : `${job.name}${ext}`;
+            const absOut = resolve(join(target.out, outFileName));
+            const conflictOwner = writtenShaderOutputs.get(absOut);
+            if (conflictOwner) {
+              throw new CliError(
+                "E_ARGS",
+                target.name,
+                `シェーダ出力ファイル "${outFileName}" が衝突しています（既存: ${conflictOwner}、新規: ${job.name} [${st}]）。`,
+                "出力先 out フォルダを分けるか、入力ファイル名の衝突を避けてください。",
               );
-              hadError = true;
-              continue;
             }
-            writeFileSync(join(target.out, outFileName), res.code);
-            shaderManifest.push({
-              name: job.name,
-              source: basename(job.file),
-              target: st,
-              file: outFileName,
-              uniforms: res.uniforms.length,
-              fusedNodes: res.fusedNodes,
-            });
+            writtenShaderOutputs.set(absOut, `${job.name} [${st}]`);
+            planned.push({ job, st, outFileName, absOut });
           }
+        }
+        mkdirSync(target.out, { recursive: true });
+        const shaderManifest: { name: string; source: string; target: ShaderTarget; file: string; uniforms: number; fusedNodes: number; warnings?: readonly string[] }[] = [];
+        for (const { job, st, outFileName, absOut } of planned) {
+          const res = exportGraphShader(job.graph, registry, st, { name: job.name, rawGraph: job.json });
+          if (!res.ok) {
+            console.error(
+              formatIssue({
+                severity: "error",
+                code: "E_SHADER_EXPORT",
+                path: job.file,
+                message: res.message,
+              }),
+            );
+            hadError = true;
+            continue;
+          }
+          for (const w of res.warnings) {
+            console.error(`注意 (${job.name}/${st}): ${w}`);
+          }
+          writeFileSync(absOut, res.code);
+          shaderManifest.push({
+            name: job.name,
+            source: basename(job.file),
+            target: st,
+            file: outFileName,
+            uniforms: res.uniforms.length,
+            fusedNodes: res.fusedNodes,
+            ...(res.warnings.length > 0 ? { warnings: res.warnings } : {}),
+          });
         }
         if (target.manifest) {
           mkdirSync(dirname(target.manifest), { recursive: true });

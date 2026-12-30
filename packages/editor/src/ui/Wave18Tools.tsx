@@ -19,7 +19,8 @@ import { STYLE_PRESETS, STYLE_PRESET_NAMES, type ComposeOptions, type StylePrese
 import { Button } from "../aizome/components";
 import { composeGraphOp, mutateStyleOp } from "../model/ops";
 import type { GraphModel } from "../model/graph";
-import { useDoc, useEditor, useSession, useUi } from "./state";
+import { useDoc, useEditor, usePreviewVersion, useSession, useUi } from "./state";
+import { inspectContributingNodesAtUv, type AiReviewPinBrief, type ContributingNodeInfo, type PinInspectStatus } from "./Wave22Tools";
 
 /** 画風チェンジャーポップオーバー（1 クリック適用・1 Undo）。 */
 export function StyleMutatePopover({ onClose }: { onClose: () => void }): ReactNode {
@@ -504,6 +505,9 @@ export interface AiReviewBriefInput {
   toFrame: number;
   selection: readonly string[];
   uvBox: readonly [number, number, number, number] | null;
+  pins?: readonly AiReviewPinBrief[];
+  activeVariant?: string | null;
+  compareBefore?: boolean;
   score: VisualScoreResult | null;
   warnings: readonly RenderWarning[];
   note: string;
@@ -511,11 +515,17 @@ export interface AiReviewBriefInput {
 
 /** AI への構造化レビュー指示 Markdown を組み立てる（純粋関数・テスト可能）。 */
 export function buildAiReviewBrief(input: AiReviewBriefInput): string {
-  const { fileName, filePath, model, text, fromFrame, toFrame, selection, uvBox, score, warnings, note } = input;
+  const { fileName, filePath, model, text, fromFrame, toFrame, selection, uvBox, pins, activeVariant, compareBefore, score, warnings, note } = input;
   const lines: string[] = [];
   lines.push(`## fxgraph レビュー修正指示`);
   lines.push(`- 対象ファイル: \`${filePath || fileName}\``);
   lines.push(`- キャンバス: ${model.canvas.width}×${model.canvas.height}, ${model.canvas.frames} frames @ ${model.canvas.fps} fps (loop: ${model.canvas.loop})`);
+  if (activeVariant) {
+    lines.push(`- プレビュー中のバリアント: \`${activeVariant}\``);
+  }
+  if (compareBefore) {
+    lines.push(`- プレビュー状態: 外部変更前との比較表示中`);
+  }
   lines.push(`- 注目フレーム範囲: f${fromFrame}〜f${toFrame} (0 始まり)`);
   if (uvBox) {
     lines.push(`- 注目 UV 領域: [${uvBox[0]}, ${uvBox[1]}] 〜 [${uvBox[2]}, ${uvBox[3]}]`);
@@ -528,11 +538,37 @@ export function buildAiReviewBrief(input: AiReviewBriefInput): string {
     lines.push(`### 修正リクエスト`);
     lines.push(note.trim());
   }
-  if (model.params.length > 0) {
+  if (pins && pins.length > 0) {
     lines.push(``);
-    lines.push(`### 現在の params`);
+    lines.push(`### 座標ピン留めコメント (${pins.length} 件)`);
+    pins.forEach((pin, idx) => {
+      const uvText = `[${pin.uv[0].toFixed(4)}, ${pin.uv[1].toFixed(4)}]`;
+      const body = pin.comment.trim() || "（コメント未記入）";
+      const rangeTag = pin.status === "out-of-range" ? " [範囲外]" : "";
+      lines.push(`- **#${idx + 1}** f${pin.frame}${rangeTag} / UV ${uvText}: ${body}`);
+      if (pin.status === "out-of-range") {
+        lines.push(`  - 寄与候補: 取得不可（現在のフレーム数 ${model.canvas.frames} の範囲外）`);
+      } else if (pin.status === "unavailable") {
+        lines.push(`  - 寄与候補: 取得不可（グラフ未コンパイルまたは描画待機中）`);
+      } else if (pin.contributors.length > 0) {
+        for (const c of pin.contributors) {
+          const pText = c.params.length > 0 ? ` — ${c.params.map((p) => `${p.name}=${p.value}`).join(", ")}` : "";
+          lines.push(`  - 寄与候補: \`${c.id}\` (${c.type}, α≈${c.alphaPercent}%)${pText}`);
+        }
+      } else {
+        lines.push(`  - 寄与候補: なし（この座標は透明領域）`);
+      }
+    });
+  }
+  if (model.params.length > 0) {
+    const activeVariantDef = activeVariant ? model.variants.find((v) => v.name === activeVariant) : undefined;
+    lines.push(``);
+    lines.push(`### 現在の params${activeVariantDef ? `（バリアント \`${activeVariantDef.name}\` 適用）` : ""}`);
     for (const p of model.params) {
-      lines.push(`- \`$${p.name}\` (${p.type}): \`${JSON.stringify(p.value)}\``);
+      const hasOverride = activeVariantDef && Object.prototype.hasOwnProperty.call(activeVariantDef.overrides, p.name);
+      const effVal = hasOverride ? activeVariantDef!.overrides[p.name] : p.value;
+      const suffix = hasOverride ? ` （既定: \`${JSON.stringify(p.value)}\`）` : "";
+      lines.push(`- \`$${p.name}\` (${p.type}): \`${JSON.stringify(effVal)}\`${suffix}`);
     }
   }
   if (score) {
@@ -566,19 +602,23 @@ export function AiReviewPopover({
   score: VisualScoreResult | null;
   onClose: () => void;
 }): ReactNode {
-  const { engine } = useEditor();
-  const { frame, selection } = useUi();
+  const { engine, ui } = useEditor();
+  const { frame, selection, reviewPinMode, reviewPins, reviewDraft, layerView, activeVariant, compareBefore } = useUi();
+  const previewVersion = usePreviewVersion();
   const doc = useDoc();
   const { model } = useSession();
   const maxFrame = Math.max(0, model.canvas.frames - 1);
 
-  const [fromFrame, setFromFrame] = useState(() => Math.min(maxFrame, frame));
-  const [toFrame, setToFrame] = useState(() => Math.min(maxFrame, Math.min(maxFrame, frame + 4)));
-  const [useUvBox, setUseUvBox] = useState(false);
-  const [uv0, setUv0] = useState("0.25, 0.25");
-  const [uv1, setUv1] = useState("0.75, 0.75");
-  const [note, setNote] = useState("");
-  const [copied, setCopied] = useState(false);
+  const fromFrame = Math.max(0, Math.min(maxFrame, reviewDraft.fromFrame ?? frame));
+  const toFrame = Math.max(0, Math.min(maxFrame, reviewDraft.toFrame ?? Math.min(maxFrame, frame + 4)));
+  const useUvBox = reviewDraft.useUvBox;
+  const uv0 = reviewDraft.uv0;
+  const uv1 = reviewDraft.uv1;
+  const note = reviewDraft.note;
+  const updateDraft = (patch: Partial<typeof reviewDraft>): void => {
+    ui.set({ reviewDraft: { ...reviewDraft, ...patch } });
+  };
+  const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "failed">("idle");
 
   const uvBox = useMemo<readonly [number, number, number, number] | null>(() => {
     if (!useUvBox) return null;
@@ -589,6 +629,63 @@ export function AiReviewPopover({
     }
     return [Number(a[0]!.toFixed(2)), Number(a[1]!.toFixed(2)), Number(b[0]!.toFixed(2)), Number(b[1]!.toFixed(2))];
   }, [useUvBox, uv0, uv1]);
+
+  // ピン位置・プレビュー世代・表示層が変わったときだけ GPU 1 パスサンプリングを実行し、
+  // コメント入力（キータイプごと）では一切 GPU 読み出しを行わない。
+  const pinGeometryKey = reviewPins.map((p) => `${p.id}@${p.frame}:${p.uv[0]},${p.uv[1]}`).join("|");
+  const [inspectedMap, setInspectedMap] = useState<ReadonlyMap<string, { status: PinInspectStatus; contributors: ContributingNodeInfo[] }>>(
+    () => new Map(),
+  );
+  useEffect(() => {
+    void previewVersion;
+    const next = new Map<string, { status: PinInspectStatus; contributors: ContributingNodeInfo[] }>();
+    for (const pin of reviewPins) {
+      next.set(pin.id, inspectContributingNodesAtUv(engine, model, pin.frame, pin.uv, 5, layerView));
+    }
+    setInspectedMap(next);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- pinGeometryKey によりコメント変更時の不要再走査を防止
+  }, [pinGeometryKey, previewVersion, engine, model, layerView, activeVariant, compareBefore]);
+
+  const enrichedPins = useMemo<readonly AiReviewPinBrief[]>(
+    () =>
+      reviewPins.map((pin) => {
+        const res = inspectedMap.get(pin.id) ?? inspectContributingNodesAtUv(engine, model, pin.frame, pin.uv, 5, layerView);
+        return {
+          id: pin.id,
+          frame: pin.frame,
+          uv: pin.uv,
+          comment: pin.comment,
+          contributors: res.contributors,
+          status: res.status,
+        };
+      }),
+    [reviewPins, inspectedMap, engine, model, layerView],
+  );
+
+  const updatePinComment = (pinId: string, comment: string): void => {
+    ui.set({
+      reviewPins: reviewPins.map((p) => (p.id === pinId ? { ...p, comment } : p)),
+    });
+  };
+
+  const clampPinFrame = (pinId: string): void => {
+    ui.set({
+      reviewPins: reviewPins.map((p) => (p.id === pinId ? { ...p, frame: maxFrame } : p)),
+    });
+  };
+
+  const deletePin = (pinId: string): void => {
+    ui.set({ reviewPins: reviewPins.filter((p) => p.id !== pinId) });
+  };
+
+  const togglePinMode = (): void => {
+    const next = !reviewPinMode;
+    ui.set({
+      reviewPinMode: next,
+      ...(next ? { probe: false, normalLight: false, gizmos: false, playtest: false, seamCheck: false, tileCheck: false, variantMatrix: false } : {}),
+    });
+    if (next) onClose();
+  };
 
   const brief = useMemo(
     () =>
@@ -601,37 +698,53 @@ export function AiReviewPopover({
         toFrame: Math.max(fromFrame, toFrame),
         selection,
         uvBox,
+        pins: enrichedPins,
+        activeVariant,
+        compareBefore,
         score,
         warnings: engine.warnings(),
         note,
       }),
-    [doc.name, doc.path, doc.text, model, fromFrame, toFrame, selection, uvBox, score, engine, note],
+    [doc.name, doc.path, doc.text, model, fromFrame, toFrame, selection, uvBox, enrichedPins, activeVariant, compareBefore, score, engine, note],
   );
 
-  const copyBrief = (): void => {
-    try {
-      void navigator.clipboard?.writeText(brief);
-    } catch {
-      // クリップボード非対応環境でもコピー済状態を表示
+  const copyBrief = async (): Promise<void> => {
+    if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") {
+      setCopyStatus("failed");
+      return;
     }
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1600);
+    try {
+      await navigator.clipboard.writeText(brief);
+      setCopyStatus("copied");
+      setTimeout(() => setCopyStatus("idle"), 1600);
+    } catch {
+      setCopyStatus("failed");
+    }
   };
 
   return (
     <div className="fx-pop fx-ai-pop" role="dialog" aria-label="AI へのレビュー指示を作成" data-testid="ai-review-popover">
       <div className="fx-ai-pop__head">
         <h3 className="fx-pop__title">AI 指示コピー</h3>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => {
-            setFromFrame(frame);
-            setToFrame(frame);
-          }}
-        >
-          現在コマ (f{frame})
-        </Button>
+        <div className="fx-ai-pop__head-btns">
+          <Button
+            variant={reviewPinMode ? "primary" : "secondary"}
+            size="sm"
+            data-testid="ai-review-pin-mode"
+            onClick={togglePinMode}
+          >
+            {reviewPinMode ? "ピン留め中…" : "ピン留め"}
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              updateDraft({ fromFrame: frame, toFrame: frame });
+            }}
+          >
+            現在コマ (f{frame})
+          </Button>
+        </div>
       </div>
       <div className="fx-ai-pop__range">
         <label>
@@ -643,7 +756,7 @@ export function AiReviewPopover({
             min={0}
             max={maxFrame}
             value={fromFrame}
-            onChange={(e) => setFromFrame(Math.max(0, Math.min(maxFrame, Number(e.target.value) || 0)))}
+            onChange={(e) => updateDraft({ fromFrame: Math.max(0, Math.min(maxFrame, Number(e.target.value) || 0)) })}
           />
         </label>
         <label>
@@ -655,19 +768,90 @@ export function AiReviewPopover({
             min={0}
             max={maxFrame}
             value={toFrame}
-            onChange={(e) => setToFrame(Math.max(0, Math.min(maxFrame, Number(e.target.value) || 0)))}
+            onChange={(e) => updateDraft({ toFrame: Math.max(0, Math.min(maxFrame, Number(e.target.value) || 0)) })}
           />
         </label>
         <label className="fx-w18-check">
-          <input type="checkbox" checked={useUvBox} onChange={(e) => setUseUvBox(e.target.checked)} />
+          <input type="checkbox" checked={useUvBox} onChange={(e) => updateDraft({ useUvBox: e.target.checked })} />
           UV 領域指定
         </label>
       </div>
       {useUvBox && (
         <div className="fx-ai-pop__uv">
-          <input type="text" className="fx-inline-input fx-mono" value={uv0} onChange={(e) => setUv0(e.target.value)} aria-label="UV 左上" placeholder="0.25, 0.25" />
+          <input type="text" className="fx-inline-input fx-mono" value={uv0} onChange={(e) => updateDraft({ uv0: e.target.value })} aria-label="UV 左上" placeholder="0.25, 0.25" />
           <span>〜</span>
-          <input type="text" className="fx-inline-input fx-mono" value={uv1} onChange={(e) => setUv1(e.target.value)} aria-label="UV 右下" placeholder="0.75, 0.75" />
+          <input type="text" className="fx-inline-input fx-mono" value={uv1} onChange={(e) => updateDraft({ uv1: e.target.value })} aria-label="UV 右下" placeholder="0.75, 0.75" />
+        </div>
+      )}
+      {enrichedPins.length > 0 && (
+        <div className="fx-ai-pins" data-testid="ai-review-pins-list">
+          <div className="fx-ai-pins__head">
+            <span className="fx-caption">座標ピン留めコメント（{enrichedPins.length} 件・UI 専用）</span>
+            <button
+              type="button"
+              className="fx-link-btn"
+              data-testid="ai-review-pins-clear"
+              onClick={() => ui.set({ reviewPins: [] })}
+            >
+              すべて消去
+            </button>
+          </div>
+          {enrichedPins.map((pin, idx) => {
+            const outOfRange = pin.status === "out-of-range";
+            return (
+              <div key={pin.id} className="fx-ai-pin-item" data-testid={`ai-review-pin-row-${idx}`}>
+                <div className="fx-ai-pin-item__meta">
+                  <button
+                    type="button"
+                    className={`fx-ai-pin-item__badge fx-mono${outOfRange ? " is-out-of-range" : ""}`}
+                    title={outOfRange ? `現在のフレーム範囲 (0..${maxFrame}) 外` : `フレーム f${pin.frame} へ移動`}
+                    disabled={outOfRange}
+                    onClick={() => {
+                      if (!outOfRange) ui.setFrame(pin.frame);
+                    }}
+                  >
+                    #{idx + 1} · f{pin.frame}{outOfRange ? " (範囲外)" : ""} · ({pin.uv[0].toFixed(3)}, {pin.uv[1].toFixed(3)})
+                  </button>
+                  {outOfRange && (
+                    <button
+                      type="button"
+                      className="fx-link-btn"
+                      data-testid={`ai-review-pin-clamp-${idx}`}
+                      onClick={() => clampPinFrame(pin.id)}
+                    >
+                      f{maxFrame}へ合わせる
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="fx-ai-pin-item__del"
+                    aria-label={`ピン #${idx + 1} を削除`}
+                    data-testid={`ai-review-pin-delete-${idx}`}
+                    onClick={() => deletePin(pin.id)}
+                  >
+                    ×
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  className="fx-inline-input"
+                  data-testid={`ai-review-pin-comment-${idx}`}
+                  placeholder="この座標への修正指示（例: ここの発光を弱めて角を丸くしたい）"
+                  value={pin.comment}
+                  onChange={(e) => updatePinComment(pin.id, e.target.value)}
+                />
+                {pin.contributors.length > 0 && (
+                  <div className="fx-ai-pin-item__nodes fx-mono" data-testid={`ai-review-pin-nodes-${idx}`}>
+                    {pin.contributors.map((c) => (
+                      <span key={c.id} className="fx-ai-pin-node">
+                        {c.id} ({c.type})
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
       <textarea
@@ -676,17 +860,22 @@ export function AiReviewPopover({
         rows={3}
         placeholder="修正したい内容（例: 終盤の残光が長すぎるので、f10〜14 で急激に消してほしい）"
         value={note}
-        onChange={(e) => setNote(e.target.value)}
+        onChange={(e) => updateDraft({ note: e.target.value })}
       />
       <pre className="fx-ai-pop__preview fx-mono" data-testid="ai-review-preview">
         {brief}
       </pre>
+      {copyStatus === "failed" && (
+        <p className="fx-caption fx-error-text" role="alert" data-testid="ai-review-copy-error">
+          クリップボードへ書き込めませんでした。上のテキストを選択して手動コピーしてください。
+        </p>
+      )}
       <div className="fx-pop__actions">
         <Button variant="ghost" size="sm" onClick={onClose}>
           閉じる
         </Button>
-        <Button variant="primary" size="sm" data-testid="ai-review-copy" onClick={copyBrief}>
-          {copied ? "コピーしました" : "指示をコピー"}
+        <Button variant="primary" size="sm" data-testid="ai-review-copy" onClick={() => void copyBrief()}>
+          {copyStatus === "copied" ? "コピーしました" : "指示をコピー"}
         </Button>
       </div>
     </div>

@@ -1,0 +1,74 @@
+{
+  "version": 1,
+  "description": "昇雷の電撃柱。足元から天へ稲妻と帯電リングが駆け上がり、金紫のスパークを撒き散らす。雷属性打ち上げ・覚醒演出。サンプル集の「上昇 × 雷」",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 24, "loop": false },
+  "params": {
+    "boltColor": { "type": "color", "value": "#ffe14d", "label": "雷の主色" },
+    "arcColor": { "type": "color", "value": "#60c8ff", "label": "帯電副色" },
+    "glow": { "type": "number", "value": 1.15, "min": 0, "max": 2.5, "label": "放電発光" }
+  },
+  "events": [{ "frame": 4, "name": "thunder_rise", "comment": "雷柱が天へ抜け切る瞬間" }],
+  "nodes": {
+    "boltMain": {
+      "type": "shape.bolt",
+      "start": [0.5, 0.88],
+      "end": { "from": [0.5, 0.72], "to": [0.5, 0.14], "start": 0, "end": 0.42, "ease": "outExpo" },
+      "width": { "keys": [[0, 0.018], [0.28, 0.044, "outExpo"], [0.72, 0.02], [1, 0.004]] },
+      "jag": 0.085,
+      "segments": 10,
+      "softness": 0.008,
+      "seed": 17
+    },
+    "boltCol": {
+      "type": "color.ramp",
+      "in": "boltMain",
+      "stops": [[0, "#00000000"], [0.35, "$arcColor"], [0.75, "$boltColor"], [1, "#ffffff"]]
+    },
+    "boltFade": { "type": "color.opacity", "in": "boltCol", "opacity": { "keys": [[0, 0.4], [0.2, 1], [0.68, 0.85], [1, 0]] } },
+    "ring": {
+      "type": "shape.ring",
+      "center": [0.5, 0.5],
+      "radius": { "from": 0.1, "to": 0.24, "ease": "outQuad" },
+      "width": 0.032,
+      "softness": 0.01
+    },
+    "ringFlat": {
+      "type": "transform.affine",
+      "in": "ring",
+      "stretch": [1.0, 0.52],
+      "translate": { "from": [0, 0.3], "to": [0, -0.26], "start": 0.06, "end": 0.82, "ease": "outCubic" }
+    },
+    "ringCol": { "type": "color.fill", "in": "ringFlat", "color": "$arcColor" },
+    "ringFade": { "type": "color.opacity", "in": "ringCol", "opacity": { "keys": [[0, 0], [0.2, 0.85], [0.72, 0.5], [0.95, 0]] } },
+    "spark": { "type": "shape.star", "points": 4, "outerRadius": 0.036, "innerRadius": 0.009, "softness": 0.005 },
+    "sparkCol": { "type": "color.fill", "in": "spark", "color": "$boltColor" },
+    "sparks": {
+      "type": "particle.simulate",
+      "in": "sparkCol",
+      "count": 26,
+      "origin": [0.5, 0.82],
+      "area": [0.22, 0.08],
+      "direction": -90,
+      "spread": 38,
+      "speed": 0.88,
+      "speedJitter": 0.4,
+      "drag": 1.4,
+      "life": 0.78,
+      "stagger": 0.24,
+      "scaleStart": 1.0,
+      "scaleEnd": 0.2,
+      "fadeIn": 0.06,
+      "fadeOut": 0.34,
+      "edgeFade": 0.09,
+      "colorOverLife": ["#ffffff", "$boltColor", "$arcColor"],
+      "mode": "add",
+      "seed": 73
+    },
+    "merged": { "type": "composite.layers", "in1": "ringFade", "in2": "boltFade", "in3": "sparks", "mode": "add" },
+    "glowed": { "type": "filter.glow", "in": "merged", "radiusPx": 9, "strength": "$glow", "color": "$boltColor", "mode": "behind" },
+    "mapped": { "type": "color.tonemap", "in": "glowed", "mode": "aces", "exposure": 0.96 },
+    "endFade": { "type": "color.opacity", "in": "mapped", "opacity": { "keys": [[0, 1], [0.85, 0.92], [1, 0]] } },
+    "out": { "type": "output.spritesheet", "in": "endFade" },
+    "preview": { "type": "output.gif", "in": "endFade", "scale": 2 }
+  }
+}

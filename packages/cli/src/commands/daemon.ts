@@ -10,9 +10,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import type { JsonValue, OpenOptions, RenderAllLayersOptions } from "@fxgraph/core";
+import type { JsonValue, OpenOptions, RenderAllLayersOptions, ShaderVerifyRequest } from "@fxgraph/core";
 import type { Browser, Page } from "playwright";
-import { CHROMIUM_ARGS } from "../browser";
+import { CHROMIUM_ARGS, initRunnerPage } from "../browser";
 import { CliError } from "../errors";
 
 export interface DaemonLockInfo {
@@ -190,7 +190,7 @@ async function runDaemonForeground(idleSec: number, maxBrowsers: number, exitOnS
       }
     });
     try {
-      await page.addScriptTag({ content: bundle });
+      await initRunnerPage(page, bundle);
       if (crashedPages.has(page) || page.isClosed()) {
         throw new Error("page crashed during initialization");
       }
@@ -261,7 +261,7 @@ async function runDaemonForeground(idleSec: number, maxBrowsers: number, exitOnS
       return;
     }
 
-    const KNOWN_WORKER_ROUTES = new Set(["/worker/new", "/worker/close", "/worker/open", "/worker/frame", "/worker/layers", "/worker/all", "/worker/node", "/worker/webp"]);
+    const KNOWN_WORKER_ROUTES = new Set(["/worker/new", "/worker/close", "/worker/open", "/worker/frame", "/worker/layers", "/worker/all", "/worker/node", "/worker/webp", "/worker/shader-verify"]);
     if (!KNOWN_WORKER_ROUTES.has(pathname)) {
       sendJson(res, 404, { ok: false, error: "not found" });
       return;
@@ -346,6 +346,39 @@ async function runDaemonForeground(idleSec: number, maxBrowsers: number, exitOnS
             ([data, width, height, quality]) => globalThis.__fxgraph.encodeWebp(data, width, height, quality),
             [String(body.data ?? ""), Number(body.width ?? 0), Number(body.height ?? 0), Number(body.quality ?? 0.95)] as const,
           );
+          sendJson(res, 200, { ok: true, result });
+          return;
+        }
+        if (pathname === "/worker/shader-verify") {
+          const raw = body.req as Partial<ShaderVerifyRequest> | undefined;
+          const validTarget = raw?.target === "glsl" || raw?.target === "pixi" || raw?.target === "wgsl";
+          const validDims =
+            typeof raw?.width === "number" &&
+            typeof raw?.height === "number" &&
+            Number.isInteger(raw.width) &&
+            Number.isInteger(raw.height) &&
+            raw.width >= 1 &&
+            raw.height >= 1 &&
+            raw.width <= 4096 &&
+            raw.height <= 4096;
+          const validFrames =
+            typeof raw?.frames === "number" &&
+            Number.isInteger(raw.frames) &&
+            raw.frames >= 1 &&
+            raw.frames <= 4096 &&
+            Array.isArray(raw.sampleFrames) &&
+            raw.sampleFrames.length >= 1 &&
+            raw.sampleFrames.length <= 64 &&
+            raw.sampleFrames.every((f) => Number.isInteger(f) && f >= 0 && f < raw.frames!);
+          const validCode = typeof raw?.code === "string" && raw.code.length > 0 && raw.code.length <= 2 * 1024 * 1024;
+          const validUniforms = Array.isArray(raw?.uniforms) && raw.uniforms.length <= 256;
+          const validTexCount = !raw?.textures || (typeof raw.textures === "object" && Object.keys(raw.textures).length <= 12);
+          if (!validTarget || !validDims || !validFrames || !validCode || !validUniforms || !validTexCount) {
+            sendJson(res, 400, { ok: false, error: "invalid shader-verify payload" });
+            return;
+          }
+          const reqPayload = raw as ShaderVerifyRequest;
+          const result = await w.page.evaluate((payload) => globalThis.__fxgraph.verifyShader(payload), reqPayload);
           sendJson(res, 200, { ok: true, result });
           return;
         }

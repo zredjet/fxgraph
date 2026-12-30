@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "description": "電磁アーク旋回。中心の周囲を 2 条のプラズマ弧と高圧電撃脈が高速周回するループ素材。帯電シールド・雷纏い。サンプル集の「回転 × 雷」",
+  "canvas": { "size": [128, 128], "frames": 12, "fps": 20, "loop": true },
+  "params": {
+    "boltColor": { "type": "color", "value": "#ffe14d", "label": "雷の主色" },
+    "plasmaColor": { "type": "color", "value": "#38bdf8", "label": "プラズマ副色" },
+    "glow": { "type": "number", "value": 1.0, "min": 0, "max": 2.2, "label": "放電発光" }
+  },
+  "nodes": {
+    "arcA": {
+      "type": "shape.ring",
+      "radius": 0.31,
+      "width": 0.036,
+      "arcStart": "360 * t",
+      "arcLength": 135,
+      "taper": 0.85,
+      "taperSide": "start",
+      "softness": 0.01
+    },
+    "arcB": {
+      "type": "shape.ring",
+      "radius": 0.31,
+      "width": 0.036,
+      "arcStart": "360 * t + 180",
+      "arcLength": 135,
+      "taper": 0.85,
+      "taperSide": "start",
+      "softness": 0.01
+    },
+    "innerRing": {
+      "type": "shape.ring",
+      "radius": "0.18 + 0.012 * sin(TAU * t)",
+      "width": 0.022,
+      "softness": 0.01
+    },
+    "base": { "type": "composite.layers", "in1": "arcA", "in2": "arcB", "in3": "innerRing", "mode": "add" },
+    "jagged": {
+      "type": "noise.ridged",
+      "scale": 5.5,
+      "octaves": 3,
+      "sharpness": 2.6,
+      "evolution": "t",
+      "loopPeriod": 2,
+      "seed": 13
+    },
+    "warped": { "type": "distort.displace", "in": "base", "map": "jagged", "amount": 0.042 },
+    "col": {
+      "type": "color.ramp",
+      "in": "warped",
+      "stops": [[0, "#00000000"], [0.28, "$plasmaColor"], [0.7, "$boltColor"], [1, "#ffffff"]]
+    },
+    "glowed": { "type": "filter.glow", "in": "col", "radiusPx": 8, "strength": "$glow", "color": "$boltColor", "mode": "behind" },
+    "mapped": { "type": "color.tonemap", "in": "glowed", "mode": "aces", "exposure": 0.96 },
+    "out": { "type": "output.spritesheet", "in": "mapped" },
+    "preview": { "type": "output.gif", "in": "mapped", "scale": 2 }
+  }
+}

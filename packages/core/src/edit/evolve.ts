@@ -37,11 +37,13 @@ export interface EvolveCandidateSpec {
   overrides: Record<string, JsonValue>;
 }
 
-/** グラフ JSON のトップレベル `params` から自動変異できる数値・整数・色パラメータを抽出する。 */
-export function collectMutableParams(root: JsonValue): MutableParamSpec[] {
+/** グラフ JSON のトップレベル `params` から自動変異できる数値・整数・色パラメータを抽出する。`only` 指定時は該当名のみ返す。 */
+export function collectMutableParams(root: JsonValue, options?: { only?: readonly string[] }): MutableParamSpec[] {
   if (!isObject(root) || !isObject(root.params)) return [];
+  const allow = options?.only && options.only.length > 0 ? new Set(options.only) : null;
   const specs: MutableParamSpec[] = [];
   for (const [name, raw] of Object.entries(root.params)) {
+    if (allow && !allow.has(name)) continue;
     if (typeof raw === "number") {
       specs.push({ name, kind: "number", value: raw });
     } else if (typeof raw === "string" && parseColor(raw)) {
@@ -100,12 +102,12 @@ export function mutateParamOverrides(
   return overrides;
 }
 
-/** 変異候補を `count` 件決定的に生成する（`m1`..`m<count>`）。 */
+/** 変異候補を `count` 件決定的に生成する（`m1`..`m<count>`）。`only` を指定すると対象パラメータのみ変異させる。 */
 export function generateEvolveCandidates(
   root: JsonValue,
-  options: { count: number; mutate: number; seed: number },
+  options: { count: number; mutate: number; seed: number; only?: readonly string[] },
 ): EvolveCandidateSpec[] {
-  const specs = collectMutableParams(root);
+  const specs = collectMutableParams(root, options.only && options.only.length > 0 ? { only: options.only } : undefined);
   if (specs.length === 0) return [];
   const count = Math.max(1, Math.min(24, Math.trunc(options.count)));
   const out: EvolveCandidateSpec[] = [];

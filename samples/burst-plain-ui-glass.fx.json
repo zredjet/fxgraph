@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "description": "ガラス UI タップ波紋。透き通る角丸波紋と繊細な光沢ハイライトがタップ直後に軽やかに広がって消える（shape.border・canvas.refSize 対応、明暗背景両用）。UI ボタン押下・決定フィードバック。サンプル集の「放射 × 無」",
+  "canvas": { "size": [128, 128], "refSize": [128, 128], "frames": 14, "fps": 24, "loop": false },
+  "params": {
+    "glassColor": { "type": "color", "value": "#cfe8ff", "label": "ガラス色" },
+    "edgeColor": { "type": "color", "value": "#3b82f6", "label": "輪郭の色" },
+    "cornerPx": { "type": "number", "value": 16, "min": 4, "max": 32, "label": "角の丸み（px）" }
+  },
+  "events": [{ "frame": 1, "name": "ui_tap", "comment": "タップ波紋が広がり始める瞬間" }],
+  "nodes": {
+    "ripple1": {
+      "type": "shape.border",
+      "width": { "from": 0.42, "to": 0.78, "ease": "outExpo" },
+      "height": { "from": 0.34, "to": 0.66, "ease": "outExpo" },
+      "cornerRadiusPx": "$cornerPx",
+      "thicknessPx": { "from": 4.5, "to": 1.2, "ease": "outQuad" },
+      "softnessPx": 1.4,
+      "traceLength": 1
+    },
+    "ripple1Col": { "type": "color.ramp", "in": "ripple1", "stops": [[0, "#00000000"], [0.35, "$edgeColor"], [0.78, "$glassColor"], [1, "#ffffff"]] },
+    "ripple1Rim": { "type": "filter.outline", "in": "ripple1Col", "widthPx": 1, "color": "darken($edgeColor, 0.35)" },
+    "ripple1Fade": { "type": "color.opacity", "in": "ripple1Rim", "opacity": { "keys": [[0, 0.95], [0.5, 0.78], [1, 0, "outQuad"]] } },
+    "ripple2": {
+      "type": "shape.border",
+      "width": { "from": 0.32, "to": 0.66, "start": 0.12, "end": 0.92, "ease": "outCubic" },
+      "height": { "from": 0.26, "to": 0.56, "start": 0.12, "end": 0.92, "ease": "outCubic" },
+      "cornerRadiusPx": "$cornerPx",
+      "thicknessPx": 2.2,
+      "softnessPx": 1.6,
+      "traceLength": 1
+    },
+    "ripple2Col": { "type": "color.fill", "in": "ripple2", "color": "$glassColor" },
+    "ripple2Fade": { "type": "color.opacity", "in": "ripple2Col", "opacity": { "keys": [[0, 0], [0.14, 0.65], [0.7, 0.35], [0.95, 0]] } },
+    "sheen": {
+      "type": "shape.circle",
+      "radius": { "from": 0.05, "to": 0.24, "end": 0.62, "ease": "outExpo" },
+      "softness": 0.16
+    },
+    "sheenCol": { "type": "color.fill", "in": "sheen", "color": "$glassColor" },
+    "sheenFade": { "type": "color.opacity", "in": "sheenCol", "opacity": { "keys": [[0, 0.36], [0.22, 0.22], [0.65, 0]] } },
+    "merged": { "type": "composite.layers", "in1": "sheenFade", "in2": "ripple2Fade", "in3": "ripple1Fade", "mode": "normal" },
+    "glow": { "type": "filter.glow", "in": "merged", "radiusPx": 5, "strength": 0.6, "color": "$glassColor", "mode": "behind" },
+    "endFade": { "type": "color.opacity", "in": "glow", "opacity": { "keys": [[0, 1], [0.86, 0.85], [1, 0]] } },
+    "out": { "type": "output.spritesheet", "in": "endFade" },
+    "preview": { "type": "output.gif", "in": "endFade", "scale": 2 }
+  }
+}

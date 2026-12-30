@@ -1,0 +1,65 @@
+{
+  "version": 1,
+  "description": "岩塊の重力収束。琥珀色の砂塵リングと多角形の岩片が周囲から中心へ引き寄せられ、重い石核へ凝縮する。大地魔法チャージ・硬化バフ。サンプル集の「収束 × 土」",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 24, "loop": false },
+  "params": {
+    "rockColor": { "type": "color", "value": "#d99b4e", "label": "岩の主色" },
+    "coreColor": { "type": "color", "value": "#ffd27a", "label": "凝縮光の色" },
+    "outlineColor": { "type": "color", "value": "#4a2e18", "label": "縁取りの色" }
+  },
+  "events": [{ "frame": 11, "name": "earth_lock", "comment": "岩塊が中心で固まる瞬間" }],
+  "nodes": {
+    "chunk": { "type": "shape.polygon", "sides": 5, "radius": 0.044, "rotate": 18, "softness": 0.005 },
+    "chunkCol": { "type": "color.ramp", "in": "chunk", "stops": [[0, "#00000000"], [0.3, "$outlineColor"], [0.75, "$rockColor"], [1, "$coreColor"]] },
+    "chunkRim": { "type": "filter.outline", "in": "chunkCol", "widthPx": 1, "color": "$outlineColor" },
+    "target": { "type": "shape.circle", "radius": 0.07, "softness": 0.03 },
+    "rocks": {
+      "type": "particle.simulate",
+      "in": "chunkRim",
+      "targetMask": "target",
+      "targetStrength": 5.6,
+      "targetDamping": 0.86,
+      "count": 22,
+      "origin": [0.5, 0.5],
+      "area": [0.64, 0.64],
+      "emitShape": "ring",
+      "speed": 0.1,
+      "spin": 180,
+      "life": 0.9,
+      "stagger": 0.1,
+      "scaleStart": 0.65,
+      "scalePeak": 1.1,
+      "scaleEnd": 0.35,
+      "fadeIn": 0.12,
+      "fadeOut": 0.25,
+      "edgeFade": 0.08,
+      "mode": "normal",
+      "seed": 41
+    },
+    "dustRing": {
+      "type": "shape.ring",
+      "radius": { "from": 0.36, "to": 0.1, "start": 0.05, "end": 0.78, "ease": "inCubic" },
+      "width": { "from": 0.045, "to": 0.018 },
+      "softness": 0.016
+    },
+    "noise": { "type": "noise.fbm", "scale": 6, "octaves": 3, "seed": 19 },
+    "dustWarp": { "type": "distort.displace", "in": "dustRing", "map": "noise", "amount": 0.03 },
+    "dustCol": { "type": "color.ramp", "in": "dustWarp", "stops": [[0, "#00000000"], [0.4, "$outlineColor"], [0.75, "$rockColor"], [1, "$coreColor"]] },
+    "dustFade": { "type": "color.opacity", "in": "dustCol", "opacity": { "keys": [[0, 0], [0.25, 0.85], [0.75, 0.7], [0.95, 0]] } },
+    "core": {
+      "type": "shape.polygon",
+      "sides": 6,
+      "radius": { "keys": [[0, 0.02], [0.7, 0.16, "outBack"], [0.88, 0.13], [1, 0.03]] },
+      "rotate": { "from": 0, "to": 30 },
+      "softness": 0.008
+    },
+    "coreCol": { "type": "color.ramp", "in": "core", "stops": [[0, "#00000000"], [0.35, "$rockColor"], [0.8, "$coreColor"], [1, "#fff6d6"]] },
+    "coreRim": { "type": "filter.outline", "in": "coreCol", "widthPx": 1.5, "color": "$outlineColor" },
+    "coreFade": { "type": "color.opacity", "in": "coreRim", "opacity": { "keys": [[0, 0], [0.42, 0.9], [0.84, 0.95], [1, 0]] } },
+    "merged": { "type": "composite.layers", "in1": "dustFade", "in2": "rocks", "in3": "coreFade", "mode": "normal" },
+    "glowed": { "type": "filter.glow", "in": "merged", "radiusPx": 7, "strength": 0.65, "color": "$coreColor", "mode": "behind" },
+    "endFade": { "type": "color.opacity", "in": "glowed", "opacity": { "keys": [[0, 1], [0.86, 0.95], [1, 0]] } },
+    "out": { "type": "output.spritesheet", "in": "endFade" },
+    "preview": { "type": "output.gif", "in": "endFade", "scale": 2 }
+  }
+}

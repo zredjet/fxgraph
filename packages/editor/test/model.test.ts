@@ -21,6 +21,7 @@ import {
 } from "../src/model/ops";
 import { createBrowserTransport } from "../src/sync/browserTransport";
 import { buildAiReviewBrief } from "../src/ui/Wave18Tools";
+import { collectSimDebugNodes } from "../src/ui/Wave22Tools";
 import { formatUvArray, samplePixel } from "../src/model/probe";
 import {
   applyKeysCurvePoint,
@@ -1553,6 +1554,104 @@ describe("Wave 18: enum/gradient params・画風/合成操作・AI 指示・Web 
     expect(brief).toContain("[0.25, 0.25] 〜 [0.75, 0.75]");
     expect(brief).toContain("`glow`");
     expect(brief).toContain("中盤の光を抑えたい");
+
+    // Wave 22: 座標ピン留めコメント（フレーム・UV・上流ノード候補・現在値）を構造化添付する
+    const pinnedBrief = buildAiReviewBrief({
+      fileName: "orb.fx.json",
+      filePath: "examples/orb.fx.json",
+      model,
+      text: src,
+      fromFrame: 2,
+      toFrame: 6,
+      selection: [],
+      uvBox: null,
+      pins: [
+        {
+          id: "p1",
+          frame: 3,
+          uv: [0.512, 0.488],
+          comment: "中心のハイライトを抑える",
+          contributors: [
+            { id: "core", type: "shape.circle", alphaPercent: 98, params: [{ name: "radius", value: "$size" }] },
+          ],
+        },
+      ],
+      score: null,
+      warnings: [],
+      note: "",
+    });
+    expect(pinnedBrief).toContain("### 座標ピン留めコメント (1 件)");
+    expect(pinnedBrief).toContain("**#1** f3 / UV [0.5120, 0.4880]: 中心のハイライトを抑える");
+    expect(pinnedBrief).toContain("`core` (shape.circle, α≈98%) — radius=$size");
+
+    // Wave 22 回帰: バリアント適用中・比較表示中・範囲外/未取得ピンステータス・4桁UV精度
+    const variantGraphText = JSON.stringify({
+      version: 1,
+      canvas: { size: [64, 64], frames: 6, fps: 12, loop: false },
+      params: {
+        tint: { type: "color", value: "#44aaff" },
+        size: { type: "number", value: 0.3, min: 0.1, max: 0.5 },
+      },
+      variants: {
+        crimson: { tint: "#ff3355" },
+      },
+      nodes: {
+        c: { type: "shape.circle", radius: "$size" },
+        f: { type: "color.fill", in: "c", color: "$tint" },
+        out: { type: "output.spritesheet", in: "f" },
+      },
+    });
+    const variantModel = buildModel(variantGraphText)!;
+    const extendedBrief = buildAiReviewBrief({
+      fileName: "var.fx.json",
+      filePath: "var.fx.json",
+      model: variantModel,
+      text: variantGraphText,
+      fromFrame: 0,
+      toFrame: 5,
+      selection: [],
+      uvBox: null,
+      activeVariant: "crimson",
+      compareBefore: true,
+      pins: [
+        { id: "p-oor", frame: 10, uv: [0.25, 0.75], comment: "旧フレーム", contributors: [], status: "out-of-range" },
+        { id: "p-unavail", frame: 1, uv: [0.5, 0.5], comment: "待機中", contributors: [], status: "unavailable" },
+      ],
+      score: null,
+      warnings: [],
+      note: "",
+    });
+    expect(extendedBrief).toContain("プレビュー中のバリアント: `crimson`");
+    expect(extendedBrief).toContain("外部変更前との比較表示中");
+    expect(extendedBrief).toContain('`$tint` (color): `"#ff3355"` （既定: `"#44aaff"`）');
+    expect(extendedBrief).toContain("**#1** f10 [範囲外] / UV [0.2500, 0.7500]: 旧フレーム");
+    expect(extendedBrief).toContain("現在のフレーム数 6 の範囲外");
+    expect(extendedBrief).toContain("グラフ未コンパイルまたは描画待機中");
+
+    // Wave 22 回帰: collectSimDebugNodes は無効 sim.* を除外し、parts 展開後の sim.* も検出する
+    const partSimText = JSON.stringify({
+      version: 1,
+      canvas: { size: [64, 64], frames: 4 },
+      parts: {
+        puff: {
+          nodes: {
+            e: { type: "shape.circle", radius: 0.1 },
+            fl: { type: "sim.fluid", source: "e" },
+          },
+          out: "fl",
+        },
+      },
+      nodes: {
+        p: { type: "part.puff" },
+        w: { type: "sim.wave", in: "p", disabled: true },
+        out: { type: "output.spritesheet", in: "w" },
+      },
+    });
+    const partSimModel = buildModel(partSimText)!;
+    expect(partSimModel.errors).toEqual([]);
+    const simNodes = collectSimDebugNodes(partSimModel.compiled);
+    expect(simNodes.map((n) => n.id)).toEqual(["p.fl"]);
+    expect(simNodes[0]?.type).toBe("sim.fluid");
   });
 
   it("createBrowserTransport はプリセット読込・編集保存・ファイル作成・presetText 取得をサーバーレスで完結できる", async () => {

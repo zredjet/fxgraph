@@ -1,14 +1,15 @@
-// ステートレスグラフのネイティブシェーダ直接トランスパイル（Wave 18）。
+// ステートレスグラフのネイティブシェーダ直接トランスパイル（Wave 18 / Wave 22）。
 // 単一パス fragment ノード（および主要マルチパスフィルタの単一パス展開）からなるグラフを
-// Godot 4 `.gdshader` / WebGL2・PixiJS GLSL / Unity URP HLSL へ決定的にコンパイルする。
+// Godot 4 `.gdshader` / WebGL2 GLSL / Unity URP HLSL / WebGPU WGSL / PixiJS v8 Filter へ決定的にコンパイルする。
 
 import type { NodeDef, ParamDef } from "../nodes/define";
 import { parseColor } from "./color";
 import type { ColorAst, ExprAst } from "./expr";
 import type { Registry } from "./compile";
 import type { CompiledGraph, CompiledNode, EaseSpec, Gradient, JsonObject, JsonValue, Lerpable, ValueExpr } from "./types";
+import { SHARED_HELPERS_WGSL, translateGlslBlockToWgsl, wgslPxScaleHelpers } from "./wgsl";
 
-export const SHADER_TARGETS = ["glsl", "godot", "unity"] as const;
+export const SHADER_TARGETS = ["glsl", "godot", "unity", "wgsl", "pixi"] as const;
 export type ShaderTarget = (typeof SHADER_TARGETS)[number];
 
 export interface ShaderUniformMeta {
@@ -97,7 +98,7 @@ function easeCall(ease: EaseSpec, xExpr: string): string {
   }
 }
 
-function compileExprAst(ast: ExprAst, localPrefix: string): string {
+function compileExprAst(ast: ExprAst, localPrefix: string, intParams: ReadonlySet<string>): string {
   switch (ast.op) {
     case "num":
       return fLit(ast.value);
@@ -108,19 +109,19 @@ function compileExprAst(ast: ExprAst, localPrefix: string): string {
     case "frames":
       return "float(u_frames)";
     case "local":
-      return `${localPrefix}_${ast.name}`;
+      return intParams.has(ast.name) ? `float(${localPrefix}_${ast.name})` : `${localPrefix}_${ast.name}`;
     case "neg":
-      return `(-(${compileExprAst(ast.arg, localPrefix)}))`;
+      return `(-(${compileExprAst(ast.arg, localPrefix, intParams)}))`;
     case "add":
-      return `(${compileExprAst(ast.a, localPrefix)} + ${compileExprAst(ast.b, localPrefix)})`;
+      return `(${compileExprAst(ast.a, localPrefix, intParams)} + ${compileExprAst(ast.b, localPrefix, intParams)})`;
     case "sub":
-      return `(${compileExprAst(ast.a, localPrefix)} - ${compileExprAst(ast.b, localPrefix)})`;
+      return `(${compileExprAst(ast.a, localPrefix, intParams)} - ${compileExprAst(ast.b, localPrefix, intParams)})`;
     case "mul":
-      return `(${compileExprAst(ast.a, localPrefix)} * ${compileExprAst(ast.b, localPrefix)})`;
+      return `(${compileExprAst(ast.a, localPrefix, intParams)} * ${compileExprAst(ast.b, localPrefix, intParams)})`;
     case "div":
-      return `(${compileExprAst(ast.a, localPrefix)} / max(abs(${compileExprAst(ast.b, localPrefix)}), 1e-6) * (${compileExprAst(ast.b, localPrefix)} < 0.0 ? -1.0 : 1.0))`;
+      return `(${compileExprAst(ast.a, localPrefix, intParams)} / max(abs(${compileExprAst(ast.b, localPrefix, intParams)}), 1e-6) * (${compileExprAst(ast.b, localPrefix, intParams)} < 0.0 ? -1.0 : 1.0))`;
     case "call": {
-      const a = ast.args.map((arg) => compileExprAst(arg, localPrefix));
+      const a = ast.args.map((arg) => compileExprAst(arg, localPrefix, intParams));
       switch (ast.fn) {
         case "min":
           return a.reduce((acc, cur) => `min(${acc}, ${cur})`);
@@ -133,7 +134,7 @@ function compileExprAst(ast: ExprAst, localPrefix: string): string {
         case "atan2":
           return `atan(${a[0]}, ${a[1]})`;
         case "hash":
-          return `fx_hashToFloat(fx_hash(uint(floor(${a[0]}))))`;
+          return `fx_hashToFloat(fx_hash(uint(int(floor(${a[0]}))) + 0x9e3779b9u))`;
         default:
           return `${ast.fn}(${a.join(", ")})`;
       }
@@ -141,30 +142,95 @@ function compileExprAst(ast: ExprAst, localPrefix: string): string {
   }
 }
 
-function compileColorAst(ast: ColorAst, localPrefix: string): string {
+function collectExprLocals(ast: ExprAst, out: Set<string>): void {
+  switch (ast.op) {
+    case "local":
+      out.add(ast.name);
+      return;
+    case "neg":
+      collectExprLocals(ast.arg, out);
+      return;
+    case "add":
+    case "sub":
+    case "mul":
+    case "div":
+      collectExprLocals(ast.a, out);
+      collectExprLocals(ast.b, out);
+      return;
+    case "call":
+      for (const arg of ast.args) collectExprLocals(arg, out);
+      return;
+    default:
+      return;
+  }
+}
+
+function collectColorLocals(ast: ColorAst, out: Set<string>): void {
+  switch (ast.op) {
+    case "color":
+      return;
+    case "mix":
+      collectColorLocals(ast.a, out);
+      collectColorLocals(ast.b, out);
+      collectExprLocals(ast.amount, out);
+      return;
+    case "darken":
+    case "lighten":
+    case "alpha":
+    case "hue":
+    case "saturate":
+      collectColorLocals(ast.color, out);
+      collectExprLocals(ast.amount, out);
+      return;
+    case "rgb":
+    case "hsl":
+      collectExprLocals(ast.c1, out);
+      collectExprLocals(ast.c2, out);
+      collectExprLocals(ast.c3, out);
+      return;
+  }
+}
+
+function collectValueExprLocals(expr: ValueExpr): Set<string> {
+  const out = new Set<string>();
+  if (expr.kind === "expr") {
+    for (const part of expr.parts) collectExprLocals(part, out);
+  } else if (expr.kind === "colorExpr") {
+    collectColorLocals(expr.color, out);
+  }
+  return out;
+}
+
+function compileColorAst(ast: ColorAst, localPrefix: string, intParams: ReadonlySet<string>): string {
   switch (ast.op) {
     case "color":
       return vecLit(ast.value);
     case "mix":
-      return `mix(${compileColorAst(ast.a, localPrefix)}, ${compileColorAst(ast.b, localPrefix)}, clamp(${compileExprAst(ast.amount, localPrefix)}, 0.0, 1.0))`;
+      return `mix(${compileColorAst(ast.a, localPrefix, intParams)}, ${compileColorAst(ast.b, localPrefix, intParams)}, clamp(${compileExprAst(ast.amount, localPrefix, intParams)}, 0.0, 1.0))`;
     case "darken":
-      return `fx_col_darken(${compileColorAst(ast.color, localPrefix)}, clamp(${compileExprAst(ast.amount, localPrefix)}, 0.0, 1.0))`;
+      return `fx_col_darken(${compileColorAst(ast.color, localPrefix, intParams)}, clamp(${compileExprAst(ast.amount, localPrefix, intParams)}, 0.0, 1.0))`;
     case "lighten":
-      return `fx_col_lighten(${compileColorAst(ast.color, localPrefix)}, clamp(${compileExprAst(ast.amount, localPrefix)}, 0.0, 1.0))`;
+      return `fx_col_lighten(${compileColorAst(ast.color, localPrefix, intParams)}, clamp(${compileExprAst(ast.amount, localPrefix, intParams)}, 0.0, 1.0))`;
     case "alpha":
-      return `(${compileColorAst(ast.color, localPrefix)} * clamp(${compileExprAst(ast.amount, localPrefix)}, 0.0, 1.0))`;
+      return `(${compileColorAst(ast.color, localPrefix, intParams)} * clamp(${compileExprAst(ast.amount, localPrefix, intParams)}, 0.0, 1.0))`;
     case "hue":
-      return `fx_col_hue(${compileColorAst(ast.color, localPrefix)}, ${compileExprAst(ast.amount, localPrefix)})`;
+      return `fx_col_hue(${compileColorAst(ast.color, localPrefix, intParams)}, ${compileExprAst(ast.amount, localPrefix, intParams)})`;
     case "saturate":
-      return `fx_col_saturate(${compileColorAst(ast.color, localPrefix)}, ${compileExprAst(ast.amount, localPrefix)})`;
+      return `fx_col_saturate(${compileColorAst(ast.color, localPrefix, intParams)}, ${compileExprAst(ast.amount, localPrefix, intParams)})`;
     case "rgb":
-      return `vec4(clamp(${compileExprAst(ast.c1, localPrefix)}, 0.0, 1.0), clamp(${compileExprAst(ast.c2, localPrefix)}, 0.0, 1.0), clamp(${compileExprAst(ast.c3, localPrefix)}, 0.0, 1.0), 1.0)`;
+      return `vec4(clamp(${compileExprAst(ast.c1, localPrefix, intParams)}, 0.0, 1.0), clamp(${compileExprAst(ast.c2, localPrefix, intParams)}, 0.0, 1.0), clamp(${compileExprAst(ast.c3, localPrefix, intParams)}, 0.0, 1.0), 1.0)`;
     case "hsl":
-      return `fx_col_hsl(${compileExprAst(ast.c1, localPrefix)}, ${compileExprAst(ast.c2, localPrefix)}, ${compileExprAst(ast.c3, localPrefix)})`;
+      return `fx_col_hsl(${compileExprAst(ast.c1, localPrefix, intParams)}, ${compileExprAst(ast.c2, localPrefix, intParams)}, ${compileExprAst(ast.c3, localPrefix, intParams)})`;
   }
 }
 
-function compileValueExpr(expr: ValueExpr, def: ParamDef, localPrefix: string, paramOverride?: string): string {
+function compileValueExpr(
+  expr: ValueExpr,
+  def: ParamDef,
+  localPrefix: string,
+  intParams: ReadonlySet<string>,
+  paramOverride?: string,
+): string {
   if (paramOverride) return paramOverride;
   switch (expr.kind) {
     case "const":
@@ -192,10 +258,10 @@ function compileValueExpr(expr: ValueExpr, def: ParamDef, localPrefix: string, p
       return `(u_t <= ${fLit(ks[0]![0])} ? ${vecLit(ks[0]![1])} : ${out})`;
     }
     case "expr":
-      if (expr.parts.length === 1) return compileExprAst(expr.parts[0]!, localPrefix);
-      return `vec2(${compileExprAst(expr.parts[0]!, localPrefix)}, ${compileExprAst(expr.parts[1]!, localPrefix)})`;
+      if (expr.parts.length === 1) return compileExprAst(expr.parts[0]!, localPrefix, intParams);
+      return `vec2(${compileExprAst(expr.parts[0]!, localPrefix, intParams)}, ${compileExprAst(expr.parts[1]!, localPrefix, intParams)})`;
     case "colorExpr":
-      return compileColorAst(expr.color, localPrefix);
+      return compileColorAst(expr.color, localPrefix, intParams);
     case "gradient":
     case "file":
       return "0.0";
@@ -215,6 +281,8 @@ function compileRawColorExprWithUniforms(
   const s = raw.trim();
   if (!s.includes("$")) return null;
   let referencedColor = false;
+  // フォールバック時に未使用 uniform が漏れないよう一時マップへ収集し、成功時のみコミットする。
+  const pendingUniforms = new Map<string, ShaderUniformMeta>();
 
   const splitTopArgs = (inner: string): string[] => {
     const args: string[] = [];
@@ -236,11 +304,14 @@ function compileRawColorExprWithUniforms(
 
   const compileNumArg = (tok: string): string | null => {
     const t = tok.trim();
+    if (t === "t") return "u_t";
+    if (t === "frame") return "float(u_frame)";
+    if (t === "frames") return "float(u_frames)";
     if (/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(t)) return fLit(Number(t));
     if (/^\$[A-Za-z_][A-Za-z0-9_]*$/.test(t)) {
       const meta = rawParams.get(t.slice(1));
       if (meta && (meta.type === "float" || meta.type === "int")) {
-        usedUniforms.set(meta.paramName, meta);
+        pendingUniforms.set(meta.paramName, meta);
         return meta.type === "int" ? `float(${meta.name})` : meta.name;
       }
     }
@@ -252,7 +323,7 @@ function compileRawColorExprWithUniforms(
     if (/^\$[A-Za-z_][A-Za-z0-9_]*$/.test(t)) {
       const meta = rawParams.get(t.slice(1));
       if (meta && meta.type === "vec4" && meta.isColor) {
-        usedUniforms.set(meta.paramName, meta);
+        pendingUniforms.set(meta.paramName, meta);
         referencedColor = true;
         return `fx_premul(${meta.name})`;
       }
@@ -302,7 +373,11 @@ function compileRawColorExprWithUniforms(
   };
 
   const compiled = compileCol(s);
-  return compiled && referencedColor ? compiled : null;
+  if (compiled && referencedColor) {
+    for (const [k, v] of pendingUniforms) usedUniforms.set(k, v);
+    return compiled;
+  }
+  return null;
 }
 
 function compileGradientFn(
@@ -369,24 +444,23 @@ vec4 node(vec2 uv) {
   "filter.glow": /* glsl */ `
 vec4 node(vec2 uv) {
   vec4 src = texture(u_in, uv);
-  if (u_radiusPx <= 0.1 || u_strength <= 0.0) return src;
-  vec2 r1 = (u_radiusPx * 0.45) / u_size;
-  vec2 r2 = (u_radiusPx * 0.95) / u_size;
-  vec4 acc = vec4(0.0);
-  for (int i = 0; i < 8; i++) {
-    float a = float(i) * (FX_PI * 0.25);
-    vec2 dir = vec2(cos(a), sin(a));
-    vec4 s1 = texture(u_in, uv + dir * r1);
-    vec4 s2 = texture(u_in, uv + dir * r2);
-    float l1 = max(fx_scalar(s1) - u_threshold, 0.0);
-    float l2 = max(fx_scalar(s2) - u_threshold, 0.0);
-    acc += s1 * (l1 > 0.0 ? 0.08 : 0.0) + s2 * (l2 > 0.0 ? 0.045 : 0.0);
+  if (u_strength <= 0.0) return u_mode == MODE_ONLY ? vec4(0.0) : src;
+  vec4 acc = src;
+  if (u_radiusPx > 0.1) {
+    vec2 r1 = (u_radiusPx * 0.45) / u_size;
+    vec2 r2 = (u_radiusPx * 0.95) / u_size;
+    acc = vec4(0.0);
+    for (int i = 0; i < 8; i++) {
+      float a = float(i) * (FX_PI * 0.25);
+      vec2 dir = vec2(cos(a), sin(a));
+      vec4 s1 = texture(u_in, uv + dir * r1);
+      vec4 s2 = texture(u_in, uv + dir * r2);
+      float l1 = max(fx_scalar(s1) - u_threshold, 0.0);
+      float l2 = max(fx_scalar(s2) - u_threshold, 0.0);
+      acc += s1 * (l1 > 0.0 ? 0.08 : 0.0) + s2 * (l2 > 0.0 ? 0.045 : 0.0);
+    }
   }
-  vec4 glow = acc * u_strength;
-  if (u_color.a > 0.0) {
-    vec3 tint = fx_straight(u_color);
-    glow = vec4(tint * max(glow.a, fx_scalar(glow)), glow.a);
-  }
+  vec4 glow = acc * u_strength * u_color;
   if (u_mode == MODE_ONLY) return glow;
   if (u_mode == MODE_BEHIND) return src + glow * (1.0 - clamp(src.a, 0.0, 1.0));
   return src + glow;
@@ -690,7 +764,13 @@ float fx_ease_outBounce(float x) {
   if (x < 2.5 / d1) { x -= 2.25 / d1; return n1 * x * x + 0.9375; }
   x -= 2.625 / d1; return n1 * x * x + 0.984375;
 }
-float fx_ease_spring(float x) { x = clamp(x, 0.0, 1.0); return x >= 1.0 ? 1.0 : 1.0 - exp(-6.0 * x) * cos(18.0 * x); }
+float fx_ease_spring(float x) {
+  x = clamp(x, 0.0, 1.0);
+  if (x <= 0.0) return 0.0;
+  if (x >= 1.0) return 1.0;
+  float norm = 1.0 - exp(-6.5) * cos(FX_PI * 2.5);
+  return (1.0 - exp(-6.5 * x) * cos(x * FX_PI * 2.5)) / norm;
+}
 float fx_ease_bezier(float x, float x1, float y1, float x2, float y2) {
   x = clamp(x, 0.0, 1.0);
   float t = x;
@@ -704,20 +784,39 @@ float fx_ease_bezier(float x, float x1, float y1, float x2, float y2) {
   return 3.0 * u * u * t * y1 + 3.0 * u * t * t * y2 + t * t * t;
 }
 
+vec3 fx_rgbToHsv(vec3 c) {
+  float cmax = max(c.r, max(c.g, c.b));
+  float cmin = min(c.r, min(c.g, c.b));
+  float d = cmax - cmin;
+  float h = 0.0;
+  if (d > 1e-6) {
+    if (cmax == c.r) h = mod((c.g - c.b) / d, 6.0) / 6.0;
+    else if (cmax == c.g) h = ((c.b - c.r) / d + 2.0) / 6.0;
+    else h = ((c.r - c.g) / d + 4.0) / 6.0;
+  }
+  float s = cmax > 1e-6 ? d / cmax : 0.0;
+  return vec3(h, s, cmax);
+}
+vec3 fx_hsvToRgb(vec3 hsv) {
+  float h = fract(hsv.x) * 6.0;
+  float c = hsv.z * hsv.y;
+  float x = c * (1.0 - abs(mod(h, 2.0) - 1.0));
+  vec3 rgb = h < 1.0 ? vec3(c, x, 0.0) : h < 2.0 ? vec3(x, c, 0.0) : h < 3.0 ? vec3(0.0, c, x) : h < 4.0 ? vec3(0.0, x, c) : h < 5.0 ? vec3(x, 0.0, c) : vec3(c, 0.0, x);
+  return rgb + vec3(hsv.z - c);
+}
 vec4 fx_col_darken(vec4 c, float a) { return vec4(c.rgb * (1.0 - a), c.a); }
 vec4 fx_col_lighten(vec4 c, float a) { return vec4(mix(c.rgb, vec3(c.a), a), c.a); }
 vec4 fx_col_hue(vec4 c, float deg) {
-  vec3 s = fx_straight(c);
-  float rad = radians(deg);
-  float co = cos(rad), si = sin(rad);
-  vec3 k = vec3(0.57735);
-  vec3 r = s * co + cross(k, s) * si + k * dot(k, s) * (1.0 - co);
-  return vec4(clamp(r, 0.0, 1.0) * c.a, c.a);
+  if (c.a <= 0.0) return c;
+  vec3 hsv = fx_rgbToHsv(c.rgb / c.a);
+  vec3 r = fx_hsvToRgb(vec3(fract(hsv.x + deg / 360.0), hsv.y, hsv.z));
+  return vec4(r * c.a, c.a);
 }
 vec4 fx_col_saturate(vec4 c, float m) {
-  vec3 s = fx_straight(c);
-  float l = dot(s, vec3(0.2126, 0.7152, 0.0722));
-  return vec4(clamp(mix(vec3(l), s, m), 0.0, 1.0) * c.a, c.a);
+  if (c.a <= 0.0) return c;
+  vec3 hsv = fx_rgbToHsv(c.rgb / c.a);
+  vec3 r = fx_hsvToRgb(vec3(hsv.x, clamp(hsv.y * m, 0.0, 1.0), hsv.z));
+  return vec4(r * c.a, c.a);
 }
 vec4 fx_col_hsl(float h, float s, float l) {
   float c = (1.0 - abs(2.0 * l - 1.0)) * clamp(s, 0.0, 1.0);
@@ -768,21 +867,87 @@ function extractRawParams(rawGraph: JsonValue | undefined): Map<string, ShaderUn
   return result;
 }
 
+function rewriteHlslCalls(src: string): string {
+  // HLSL では単一スカラーの `float3(x)` コンストラクタが不可のため `((float3)(x))` へ、
+  // また 2 引数の `atan(a, b)` を入れ子括弧対応で `atan2(a, b)` へ安全に変換する。
+  let out = "";
+  let i = 0;
+  const vecNames = new Set(["float2", "float3", "float4", "int2", "int3", "int4", "uint2", "uint3", "uint4"]);
+  const findClose = (s: string, open: number): number => {
+    let depth = 1;
+    for (let k = open + 1; k < s.length; k++) {
+      if (s[k] === "(") depth++;
+      else if (s[k] === ")") {
+        depth--;
+        if (depth === 0) return k;
+      }
+    }
+    return s.length - 1;
+  };
+  const splitArgs = (inner: string): string[] => {
+    const res: string[] = [];
+    let depth = 0;
+    let start = 0;
+    for (let k = 0; k < inner.length; k++) {
+      if (inner[k] === "(" || inner[k] === "[") depth++;
+      else if (inner[k] === ")" || inner[k] === "]") depth = Math.max(0, depth - 1);
+      else if (inner[k] === "," && depth === 0) {
+        res.push(inner.slice(start, k).trim());
+        start = k + 1;
+      }
+    }
+    const tail = inner.slice(start).trim();
+    if (tail) res.push(tail);
+    return res;
+  };
+  while (i < src.length) {
+    if (/[a-zA-Z_]/.test(src[i]!)) {
+      let j = i + 1;
+      while (j < src.length && /[a-zA-Z0-9_]/.test(src[j]!)) j++;
+      const ident = src.slice(i, j);
+      let k = j;
+      while (k < src.length && src[k] === " ") k++;
+      if (src[k] === "(" && (vecNames.has(ident) || ident === "atan")) {
+        const close = findClose(src, k);
+        const args = splitArgs(src.slice(k + 1, close)).map(rewriteHlslCalls);
+        if (ident === "atan" && args.length === 2) {
+          out += `atan2(${args[0]!}, ${args[1]!})`;
+        } else if (vecNames.has(ident) && args.length === 1) {
+          out += `((${ident})(${args[0]!}))`;
+        } else {
+          out += `${ident}(${args.join(", ")})`;
+        }
+        i = close + 1;
+        continue;
+      }
+      out += ident;
+      i = j;
+      continue;
+    }
+    out += src[i]!;
+    i++;
+  }
+  return out;
+}
+
 function glslToHlsl(glsl: string): string {
-  return glsl
+  const renamed = glsl
     .replace(/\bvec2\b/g, "float2")
     .replace(/\bvec3\b/g, "float3")
     .replace(/\bvec4\b/g, "float4")
     .replace(/\bivec2\b/g, "int2")
     .replace(/\bivec3\b/g, "int3")
     .replace(/\bivec4\b/g, "int4")
+    .replace(/\buvec2\b/g, "uint2")
+    .replace(/\buvec3\b/g, "uint3")
+    .replace(/\buvec4\b/g, "uint4")
     .replace(/\bmat2\b/g, "float2x2")
     .replace(/\bmat3\b/g, "float3x3")
     .replace(/\bmix\s*\(/g, "lerp(")
     .replace(/\bfract\s*\(/g, "frac(")
     .replace(/\bmod\s*\(/g, "fx_mod(")
-    .replace(/\batan\s*\(([^,()]+),([^()]+)\)/g, "atan2($1,$2)")
     .replace(/\binverse\s*\(/g, "inverse(");
+  return rewriteHlslCalls(renamed);
 }
 
 /**
@@ -895,9 +1060,17 @@ export function exportGraphShader(
 
     const prefix = `n${idx}`;
     const gradFns = new Map<string, string>();
-    const enumConsts: string[] = [];
-    const localDecls: string[] = [];
+    const enumRenames: [string, string][] = [];
+    const hoistedEnumDecls: string[] = [];
+    const fileDecls: string[] = [];
+    const paramDeclsMap = new Map<string, { code: string; deps: Set<string> }>();
+    const paramOrder: string[] = [];
     const pxScaleStmts: string[] = [];
+
+    const intParams = new Set<string>();
+    for (const [pName, pDef] of Object.entries(def.params)) {
+      if (pDef.kind === "int" || pDef.kind === "enum") intParams.add(pName);
+    }
 
     for (const [paramName, paramDef] of Object.entries(def.params)) {
       const expr = node.params[paramName]!;
@@ -910,13 +1083,16 @@ export function exportGraphShader(
       if (paramDef.kind === "file" && expr.kind === "file") {
         const texUniform = `u_tex_${safeId}`;
         extraSamplers.push(texUniform);
-        localDecls.push(`  vec2 u_${paramName}Size = vec2(${fLit(expr.file.width || 128)}, ${fLit(expr.file.height || 128)});`);
-        localDecls.push(`  int u_${paramName}Frames = ${expr.file.frames ?? 1};`);
+        fileDecls.push(`  vec2 u_${paramName}Size = vec2(${fLit(expr.file.width || 128)}, ${fLit(expr.file.height || 128)});`);
+        fileDecls.push(`  int u_${paramName}Frames = ${expr.file.frames ?? 1};`);
         continue;
       }
       if (paramDef.kind === "enum") {
         paramDef.options.forEach((opt, oi) => {
-          enumConsts.push(`  const int ${constantName(paramName)}_${constantName(opt)} = ${oi};`);
+          const origName = `${constantName(paramName)}_${constantName(opt)}`;
+          const scopedName = `${prefix}_${origName}`;
+          enumRenames.push([origName, scopedName]);
+          hoistedEnumDecls.push(`const int ${scopedName} = ${oi};`);
         });
       }
       // 直接 $paramName や color 式での $color 参照を uniform 化
@@ -954,8 +1130,10 @@ export function exportGraphShader(
               : paramDef.kind === "color"
                 ? "vec4"
                 : "float";
-      const valCode = compileValueExpr(expr, paramDef, `u`, uniformOverride);
-      localDecls.push(`  ${glslType} u_${paramName} = ${valCode};`);
+      const valCode = compileValueExpr(expr, paramDef, `u`, intParams, uniformOverride);
+      const deps = uniformOverride ? new Set<string>() : collectValueExprLocals(expr);
+      paramDeclsMap.set(paramName, { code: `  ${glslType} u_${paramName} = ${valCode};`, deps });
+      paramOrder.push(paramName);
       // 兄弟パラメータの式（例: strength: "radiusPx * 0.1"）がスケール前の値を参照できるよう、
       // 全パラメータ宣言を完了してから canvas.refSize による px スケールを後段で適用する（レンダラと完全一致）。
       if (refShort !== null && "unit" in paramDef && paramDef.unit === "px") {
@@ -975,14 +1153,37 @@ export function exportGraphShader(
       }
     }
 
+    // 兄弟パラメータ参照（例: width: "height * 0.8"）の依存順にトポロジカル整列して未宣言参照を防ぐ。
+    const sortedLocalDecls: string[] = [...fileDecls];
+    const visitedParams = new Set<string>();
+    const visitingParams = new Set<string>();
+    const emitParam = (pName: string): void => {
+      if (visitedParams.has(pName) || visitingParams.has(pName)) return;
+      const entry = paramDeclsMap.get(pName);
+      if (!entry) return;
+      visitingParams.add(pName);
+      for (const dep of entry.deps) emitParam(dep);
+      visitingParams.delete(pName);
+      visitedParams.add(pName);
+      sortedLocalDecls.push(entry.code);
+    };
+    for (const pName of paramOrder) emitParam(pName);
+
     let rewritten = rewriteTextureCalls(fragment, node.inputs, def.inputs, gradFns);
     if (def.type === "image.load" || def.type === "image.atlas") {
       rewritten = rewritten.replace(/\bu_path\b/g, `u_tex_${safeId}`);
     }
-    const { helpers, mainBody } = prefixNodeBody(rewritten, prefix);
+    let { helpers, mainBody } = prefixNodeBody(rewritten, prefix);
+    // enum 定数はモジュールスコープへノード固有プレフィックス付きで引き上げ、helpers / mainBody 両方から参照できるようにする。
+    for (const [origName, scopedName] of enumRenames) {
+      const re = new RegExp(`\\b${origName}\\b`, "g");
+      if (helpers) helpers = helpers.replace(re, scopedName);
+      mainBody = mainBody.replace(re, scopedName);
+    }
+    if (hoistedEnumDecls.length > 0) shaderBlocks.push(hoistedEnumDecls.join("\n"));
     if (helpers) shaderBlocks.push(helpers);
     shaderBlocks.push(
-      `vec4 fx_eval_${safeId}(vec2 uv) {\n${[...enumConsts, ...localDecls, ...pxScaleStmts].join("\n")}\n${mainBody}\n}`,
+      `vec4 fx_eval_${safeId}(vec2 uv) {\n${[...sortedLocalDecls, ...pxScaleStmts].join("\n")}\n${mainBody}\n}`,
     );
   }
 
@@ -1028,7 +1229,7 @@ export function exportGraphShader(
       `  float dur = max(float(u_frames) / max(u_fps, 1.0), 0.001);`,
       `  float phase = TIME / dur;`,
       `  v_fx_t = u_loop ? fract(phase) : clamp(phase, 0.0, 1.0);`,
-      `  v_fx_frame = int(floor(v_fx_t * float(u_frames)));`,
+      `  v_fx_frame = u_loop ? min(u_frames - 1, int(floor(v_fx_t * float(u_frames) + 5e-4))) : min(u_frames - 1, int(floor(v_fx_t * float(max(u_frames - 1, 1)) + 0.5)));`,
       `}`,
       ``,
       `${SHARED_HELPERS_GLSL}${pxScaleHelper}`.replace(/\bu_t\b/g, "v_fx_t").replace(/\bu_frame\b/g, "v_fx_frame"),
@@ -1122,7 +1323,7 @@ export function exportGraphShader(
       `        float dur = max(_Frames / max(_Fps, 1.0), 0.001);`,
       `        float phase = _Time.y / dur;`,
       `        u_t = u_loop ? frac(phase) : clamp(phase, 0.0, 1.0);`,
-      `        u_frame = int(floor(u_t * _Frames));`,
+      `        u_frame = u_loop ? min(u_frames - 1, int(floor(u_t * _Frames + 5e-4))) : min(u_frames - 1, int(floor(u_t * max(_Frames - 1.0, 1.0) + 0.5)));`,
       `        float4 c = clamp(${srcFn}(i.uv), 0.0, 1.0);`,
       `        if (c.a < 0.5 / 255.0) return half4(0, 0, 0, 0);`,
       `        return half4(min(c.rgb / c.a, 1.0), c.a);`,
@@ -1136,7 +1337,191 @@ export function exportGraphShader(
     return { ok: true, target, code, uniforms: uniformsList, warnings, fusedNodes: graph.order.length };
   }
 
-  // GLSL ES 3.00 (WebGL2 / PixiJS / Phaser)
+  if (target === "pixi") {
+    const uDecls: string[] = [
+      `uniform sampler2D uTexture;`,
+      `uniform vec4 uInputSize;`,
+      `uniform vec4 uInputClamp;`,
+      `uniform vec4 uOutputFrame;`,
+      `uniform float u_time;`,
+      `uniform vec2 u_size;`,
+      `uniform float u_fps;`,
+      `uniform int u_frames;`,
+      `uniform bool u_loop;`,
+      `uniform float u_blendWithInput;`,
+      ...extraSamplers.map((s) => `uniform sampler2D ${s};`),
+      ...uniformsList.map((u) => `uniform ${u.type} ${u.name};`),
+    ];
+    const pixiUniformExample = [
+      `//   u_time: { value: 0, type: "f32" },`,
+      `//   u_size: { value: [${width}, ${height}], type: "vec2<f32>" },`,
+      `//   u_fps: { value: ${fps}, type: "f32" },`,
+      `//   u_frames: { value: ${frames}, type: "i32" },`,
+      `//   u_loop: { value: ${loop ? 1 : 0}, type: "i32" },`,
+      `//   u_blendWithInput: { value: 0, type: "f32" }, // 0: standalone, 1: alpha-over uTexture`,
+      ...uniformsList.map((u) => {
+        const wgslT = u.type === "float" ? "f32" : u.type === "int" || u.type === "bool" ? "i32" : u.type === "vec2" ? "vec2<f32>" : "vec4<f32>";
+        const val = u.type === "bool" ? (u.defaultValue ? 1 : 0) : JSON.stringify(u.defaultValue);
+        return `//   ${u.name}: { value: ${val}, type: "${wgslT}" },`;
+      }),
+    ];
+    const code = [
+      `#version 300 es`,
+      `// Generated by fxgraph compile-shader (--target pixi; PixiJS v8 GlProgram / Filter, ${width}x${height}, ${frames}f @ ${fps}fps).`,
+      `// PixiJS v8 usage:`,
+      `//   import { Filter, GlProgram } from "pixi.js";`,
+      `//   const filter = new Filter({ glProgram: GlProgram.from({ vertex, fragment }), resources: { fxUniforms: {`,
+      ...pixiUniformExample,
+      `//   } } });`,
+      `precision highp float;`,
+      `precision highp int;`,
+      ``,
+      ...uDecls,
+      `in vec2 vTextureCoord;`,
+      `out vec4 finalColor;`,
+      ``,
+      `float u_t;`,
+      `int u_frame;`,
+      `${SHARED_HELPERS_GLSL}${pxScaleHelper}`,
+      ...shaderBlocks,
+      ``,
+      `void main() {`,
+      `  float dur = max(float(u_frames) / max(u_fps, 1.0), 0.001);`,
+      `  float phase = u_time / dur;`,
+      `  u_t = u_loop ? fract(phase) : clamp(phase, 0.0, 1.0);`,
+      `  u_frame = u_loop ? min(u_frames - 1, int(floor(u_t * float(u_frames) + 5e-4))) : min(u_frames - 1, int(floor(u_t * float(max(u_frames - 1, 1)) + 0.5)));`,
+      `  // PixiJS v8 のプール RenderTexture 対策: uInputSize / uOutputFrame で 0..1 キャンバス UV へ正規化する`,
+      `  vec2 fxUv = (uOutputFrame.z > 0.0 && uOutputFrame.w > 0.0) ? (vTextureCoord * uInputSize.xy / uOutputFrame.zw) : vTextureCoord;`,
+      `  vec4 fx = clamp(${srcFn}(fxUv), vec4(0.0), vec4(1.0));`,
+      `  if (fx.a < 0.5 / 255.0) {`,
+      `    fx = vec4(0.0);`,
+      `  } else {`,
+      `    // PixiJS v8 Filter expects premultiplied RGBA output`,
+      `    fx = vec4(min(fx.rgb, vec3(fx.a)), fx.a);`,
+      `  }`,
+      `  if (u_blendWithInput > 0.0) {`,
+      `    vec4 base = texture(uTexture, clamp(vTextureCoord, uInputClamp.xy, uInputClamp.zw));`,
+      `    finalColor = fx + base * (1.0 - fx.a) * clamp(u_blendWithInput, 0.0, 1.0);`,
+      `  } else {`,
+      `    finalColor = fx;`,
+      `  }`,
+      `}`,
+      ``,
+    ].join("\n");
+    return { ok: true, target, code, uniforms: uniformsList, warnings, fusedNodes: graph.order.length };
+  }
+
+  if (target === "wgsl") {
+    // 16-byte aligned FxUniforms struct: vec4 first, then vec2, then 4-byte scalars (bool stored as u32)
+    const vec4U = uniformsList.filter((u) => u.type === "vec4");
+    const vec2U = uniformsList.filter((u) => u.type === "vec2");
+    const scalarU = uniformsList.filter((u) => u.type === "float" || u.type === "int" || u.type === "bool");
+    const structFields: string[] = [
+      `  u_size: vec2<f32>,`,
+      `  u_time: f32,`,
+      `  u_fps: f32,`,
+      `  u_frames: i32,`,
+      `  u_loop: u32,`,
+      `  _pad_core: vec2<u32>,`,
+      ...vec4U.map((u) => `  ${u.name}: vec4<f32>,`),
+      ...vec2U.map((u) => `  ${u.name}: vec2<f32>,`),
+    ];
+    if (vec2U.length % 2 === 1) {
+      structFields.push(`  _pad_vec2: vec2<u32>,`);
+    }
+    for (const u of scalarU) {
+      const wgslT = u.type === "float" ? "f32" : u.type === "int" ? "i32" : "u32";
+      structFields.push(`  ${u.name}: ${wgslT},`);
+    }
+    const rem = scalarU.length % 4;
+    if (rem > 0) {
+      for (let p = 0; p < 4 - rem; p++) {
+        structFields.push(`  _pad_tail${p}: u32,`);
+      }
+    }
+
+    const globalTypes = new Map<string, string>([
+      ["u_t", "f32"],
+      ["u_frame", "i32"],
+      ["u_frames", "i32"],
+      ["u_size", "vec2<f32>"],
+      ["u_loop", "bool"],
+    ]);
+    const privateDecls: string[] = [
+      `var<private> u_t: f32;`,
+      `var<private> u_frame: i32;`,
+      `var<private> u_frames: i32;`,
+      `var<private> u_size: vec2<f32>;`,
+      `var<private> u_loop: bool;`,
+    ];
+    const initAssigns: string[] = [
+      `  u_size = u.u_size;`,
+      `  u_frames = u.u_frames;`,
+      `  u_loop = u.u_loop != 0u;`,
+    ];
+    for (const u of uniformsList) {
+      const wgslT =
+        u.type === "float"
+          ? "f32"
+          : u.type === "int"
+            ? "i32"
+            : u.type === "bool"
+              ? "bool"
+              : u.type === "vec2"
+                ? "vec2<f32>"
+                : "vec4<f32>";
+      globalTypes.set(u.name, wgslT);
+      privateDecls.push(`var<private> ${u.name}: ${wgslT};`);
+      initAssigns.push(u.type === "bool" ? `  ${u.name} = u.${u.name} != 0u;` : `  ${u.name} = u.${u.name};`);
+    }
+
+    const samplerBindings: string[] = [];
+    let nextBinding = 1;
+    for (const s of extraSamplers) {
+      samplerBindings.push(`@group(0) @binding(${nextBinding++}) var ${s}_sampler: sampler;`);
+      samplerBindings.push(`@group(0) @binding(${nextBinding++}) var ${s}: texture_2d<f32>;`);
+    }
+
+    const wgslPx = refShort !== null ? wgslPxScaleHelpers(fLit(refShort)) : "";
+    const wgslBlocks = shaderBlocks.map((b) => translateGlslBlockToWgsl(b, globalTypes)).filter(Boolean);
+
+    const code = [
+      `// Generated by fxgraph compile-shader (--target wgsl; WebGPU WGSL, default canvas ${width}x${height}, ${frames}f @ ${fps}fps).`,
+      `struct FxUniforms {`,
+      ...structFields,
+      `};`,
+      ``,
+      `@group(0) @binding(0) var<uniform> u: FxUniforms;`,
+      ...samplerBindings,
+      ``,
+      ...privateDecls,
+      `${SHARED_HELPERS_WGSL}${wgslPx}`,
+      ...wgslBlocks,
+      ``,
+      `struct VertexOutput {`,
+      `  @builtin(position) position: vec4<f32>,`,
+      `  @location(0) uv: vec2<f32>,`,
+      `};`,
+      ``,
+      `@fragment`,
+      `fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {`,
+      ...initAssigns,
+      `  let dur: f32 = max(f32(u_frames) / max(u.u_fps, 1.0), 0.001);`,
+      `  let phase: f32 = u.u_time / dur;`,
+      `  u_t = select(clamp(phase, 0.0, 1.0), fract(phase), u_loop);`,
+      `  u_frame = select(min(u_frames - 1, i32(floor(u_t * f32(max(u_frames - 1, 1)) + 0.5))), min(u_frames - 1, i32(floor(u_t * f32(u_frames) + 5e-4))), u_loop);`,
+      `  let c: vec4<f32> = clamp(${srcFn}(in.uv), vec4<f32>(0.0), vec4<f32>(1.0));`,
+      `  if (c.a < 0.5 / 255.0) {`,
+      `    return vec4<f32>(0.0);`,
+      `  }`,
+      `  return vec4<f32>(min(c.rgb / c.a, vec3<f32>(1.0)), c.a);`,
+      `}`,
+      ``,
+    ].join("\n");
+    return { ok: true, target, code, uniforms: uniformsList, warnings, fusedNodes: graph.order.length };
+  }
+
+  // GLSL ES 3.00 (WebGL2 / Phaser)
   const uDecls: string[] = [
     `uniform float u_time;`,
     `uniform vec2 u_size;`,
@@ -1147,8 +1532,8 @@ export function exportGraphShader(
     ...uniformsList.map((u) => `uniform ${u.type} ${u.name};`),
   ];
   const code = [
-    `// Generated by fxgraph compile-shader (--target glsl; default canvas ${width}x${height}, ${frames}f @ ${fps}fps).`,
     `#version 300 es`,
+    `// Generated by fxgraph compile-shader (--target glsl; default canvas ${width}x${height}, ${frames}f @ ${fps}fps).`,
     `precision highp float;`,
     `precision highp int;`,
     ``,
@@ -1165,7 +1550,7 @@ export function exportGraphShader(
     `  float dur = max(float(u_frames) / max(u_fps, 1.0), 0.001);`,
     `  float phase = u_time / dur;`,
     `  u_t = u_loop ? fract(phase) : clamp(phase, 0.0, 1.0);`,
-    `  u_frame = int(floor(u_t * float(u_frames)));`,
+    `  u_frame = u_loop ? min(u_frames - 1, int(floor(u_t * float(u_frames) + 5e-4))) : min(u_frames - 1, int(floor(u_t * float(max(u_frames - 1, 1)) + 0.5)));`,
     `  vec4 c = clamp(${srcFn}(v_uv), vec4(0.0), vec4(1.0));`,
     `  if (c.a < 0.5 / 255.0) {`,
     `    fx_fragColor = vec4(0.0);`,

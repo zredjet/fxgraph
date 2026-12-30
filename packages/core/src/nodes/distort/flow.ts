@@ -47,8 +47,8 @@ vec4 flow_sampleIn(vec2 uv) {
   return texture(u_in, uv);
 }
 
-vec2 flow_vector(vec2 uv) {
-  if (u_mapMode == MAP_MODE_RG) {
+vec2 flow_vector(vec2 uv, int mapMode) {
+  if (mapMode == MAP_MODE_RG) {
     vec2 rg = texture(u_map, uv).rg * 2.0 - 1.0;
     return rg;
   }
@@ -60,14 +60,14 @@ vec2 flow_vector(vec2 uv) {
   vec2 grad = vec2(r - l, d - u) * 4.0;
   float len = length(grad);
   if (len > 1.0) grad /= len;
-  if (u_mapMode == MAP_MODE_GRADIENT) return grad;
+  if (mapMode == MAP_MODE_GRADIENT) return grad;
   // curl: 勾配を 90 度回して発散ゼロの渦フローを作る。
   return vec2(grad.y, -grad.x);
 }
 
 vec4 node(vec2 uv) {
   if (u_strength <= 0.0) return texture(u_in, uv);
-  vec2 flow = fx_unitToUv(flow_vector(uv) * u_strength);
+  vec2 flow = fx_unitToUv(flow_vector(uv, u_mapMode) * u_strength);
   float ph = u_phase * u_speed;
   float p0 = fract(ph);
   float p1 = fract(ph + 0.5);

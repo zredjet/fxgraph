@@ -20,14 +20,14 @@ export default defineNode({
   example: { scale: 5, mode: "edge", evolve: { from: 0, to: 1 }, seed: 3 },
   fragment: /* glsl */ `
 // セル cell の中の点の位置（0〜1）。jitter で中央からの散らばりを決め、evolve で小さな円を描かせる。
-vec2 featurePoint(vec2 cell, vec2 period) {
-  uint h = fx_hash3(fx_wrapCell(vec3(cell, 0.0), vec3(period, 0.0)), uint(u_seed));
+vec2 featurePoint(vec2 cell, vec2 period, int seed, float evolve, float jitter) {
+  uint h = fx_hash3(fx_wrapCell(vec3(cell, 0.0), vec3(period, 0.0)), uint(seed));
   vec2 base = vec2(fx_hashToFloat(h), fx_hashToFloat(fx_hash(h)));
   float phase = fx_hashToFloat(fx_hash(h + 0x9e3779b9u));
-  float turn = 2.0 * FX_PI * (phase + u_evolve);
+  float turn = 2.0 * FX_PI * (phase + evolve);
   // 点は、セルの中央寄りの位置を中心に、半径 0.25 の円を描く。常にセルの中（0〜1）に収まる。
   vec2 moved = 0.5 + (base - 0.5) * 0.5 + 0.25 * vec2(cos(turn), sin(turn));
-  return mix(vec2(0.5), moved, u_jitter);
+  return mix(vec2(0.5), moved, jitter);
 }
 
 vec4 node(vec2 uv) {
@@ -49,7 +49,7 @@ vec4 node(vec2 uv) {
   for (int y = -1; y <= 1; y++) {
     for (int x = -1; x <= 1; x++) {
       vec2 neighbor = vec2(float(x), float(y));
-      vec2 toPoint = neighbor + featurePoint(cell + neighbor, period) - f;
+      vec2 toPoint = neighbor + featurePoint(cell + neighbor, period, u_seed, u_evolve, u_jitter) - f;
       float d = dot(toPoint, toPoint);
       if (d < first) {
         second = first;

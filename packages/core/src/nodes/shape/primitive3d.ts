@@ -95,24 +95,24 @@ mat3 p3_rotMat(float rx, float ry, float rz) {
   return mz * my * mx;
 }
 
-float p3_sdShape(vec3 p) {
-  if (u_primitive == PRIMITIVE_SPHERE) {
+float p3_sdShape(vec3 p, int prim, float thick) {
+  if (prim == PRIMITIVE_SPHERE) {
     return length(p) - 1.0;
   }
-  if (u_primitive == PRIMITIVE_TORUS) {
-    float rMinor = clamp(u_thickness, 0.05, 0.48);
+  if (prim == PRIMITIVE_TORUS) {
+    float rMinor = clamp(thick, 0.05, 0.48);
     float rMajor = 1.0 - rMinor;
     vec2 q = vec2(length(p.xz) - rMajor, p.y);
     return length(q) - rMinor;
   }
-  if (u_primitive == PRIMITIVE_CYLINDER) {
-    float h = clamp(u_thickness * 1.4, 0.15, 1.2);
+  if (prim == PRIMITIVE_CYLINDER) {
+    float h = clamp(thick * 1.4, 0.15, 1.2);
     float r = 0.72;
     vec2 d = abs(vec2(length(p.xz), p.y)) - vec2(r, h);
     return min(max(d.x, d.y), 0.0) + length(max(d, 0.0));
   }
-  if (u_primitive == PRIMITIVE_CONE) {
-    float h = clamp(u_thickness * 1.6, 0.25, 1.2);
+  if (prim == PRIMITIVE_CONE) {
+    float h = clamp(thick * 1.6, 0.25, 1.2);
     float r = 0.82;
     vec3 q = vec3(p.x, p.y + h * 0.5, p.z);
     float distSide = dot(vec2(length(q.xz), q.y - h), normalize(vec2(h, r)));
@@ -125,24 +125,24 @@ float p3_sdShape(vec3 p) {
   return (ap.x + ap.y + ap.z - 1.0) * 0.57735027;
 }
 
-vec3 p3_normal(vec3 p) {
+vec3 p3_normal(vec3 p, int prim, float thick) {
   float e = 0.0025;
   return normalize(vec3(
-    p3_sdShape(p + vec3(e, 0.0, 0.0)) - p3_sdShape(p - vec3(e, 0.0, 0.0)),
-    p3_sdShape(p + vec3(0.0, e, 0.0)) - p3_sdShape(p - vec3(0.0, e, 0.0)),
-    p3_sdShape(p + vec3(0.0, 0.0, e)) - p3_sdShape(p - vec3(0.0, 0.0, e))
+    p3_sdShape(p + vec3(e, 0.0, 0.0), prim, thick) - p3_sdShape(p - vec3(e, 0.0, 0.0), prim, thick),
+    p3_sdShape(p + vec3(0.0, e, 0.0), prim, thick) - p3_sdShape(p - vec3(0.0, e, 0.0), prim, thick),
+    p3_sdShape(p + vec3(0.0, 0.0, e), prim, thick) - p3_sdShape(p - vec3(0.0, 0.0, e), prim, thick)
   ));
 }
 
-vec2 p3_surfaceUv(vec3 p) {
-  if (u_primitive == PRIMITIVE_TORUS) {
-    float rMinor = clamp(u_thickness, 0.05, 0.48);
+vec2 p3_surfaceUv(vec3 p, int prim, float thick) {
+  if (prim == PRIMITIVE_TORUS) {
+    float rMinor = clamp(thick, 0.05, 0.48);
     float rMajor = 1.0 - rMinor;
     float u = atan(p.z, p.x) / (2.0 * FX_PI) + 0.5;
     float v = atan(p.y, length(p.xz) - rMajor) / (2.0 * FX_PI) + 0.5;
     return vec2(u, v);
   }
-  if (u_primitive == PRIMITIVE_CYLINDER || u_primitive == PRIMITIVE_CONE) {
+  if (prim == PRIMITIVE_CYLINDER || prim == PRIMITIVE_CONE) {
     float u = atan(p.z, p.x) / (2.0 * FX_PI) + 0.5;
     float v = clamp(p.y * 0.5 + 0.5, 0.0, 1.0);
     return vec2(u, v);
@@ -178,7 +178,7 @@ vec4 node(vec2 uv) {
   bool hit = false;
   for (int i = 0; i < 48; i++) {
     vec3 pos = lro + lrd * t;
-    float d = p3_sdShape(pos);
+    float d = p3_sdShape(pos, u_primitive, u_thickness);
     minDist = min(minDist, d);
     if (d < 0.002) {
       hit = true;
@@ -195,7 +195,7 @@ vec4 node(vec2 uv) {
     if (cov <= 1e-4) return vec4(0.0);
     // 最近接点近傍で簡易シェーディング
     vec3 pos = lro + lrd * clamp(camDist - 0.2, 0.0, tMax);
-    vec3 wn = normalize(fwdRot * p3_normal(pos));
+    vec3 wn = normalize(fwdRot * p3_normal(pos, u_primitive, u_thickness));
     if (u_outputMode == OUTPUT_MODE_NORMAL) {
       vec3 nrgb = wn * 0.5 + 0.5;
       return vec4(nrgb * cov, cov);
@@ -207,7 +207,7 @@ vec4 node(vec2 uv) {
   }
 
   vec3 hitPos = lro + lrd * t;
-  vec3 ln = p3_normal(hitPos);
+  vec3 ln = p3_normal(hitPos, u_primitive, u_thickness);
   vec3 wn = normalize(fwdRot * ln);
   float cov = 1.0;
 
@@ -222,7 +222,7 @@ vec4 node(vec2 uv) {
   }
 
   // 入力テクスチャがあれば UV マッピング、未接続（透明）なら白ベース
-  vec2 surfUv = fract(p3_surfaceUv(hitPos) * u_uvRepeat + u_uvOffset);
+  vec2 surfUv = fract(p3_surfaceUv(hitPos, u_primitive, u_thickness) * u_uvRepeat + u_uvOffset);
   vec4 tex = texture(u_texture, surfUv);
   // テクスチャ未接続判定（全透明の 1x1 テクスチャが渡される）
   vec4 probe = texture(u_texture, vec2(0.5)) + texture(u_texture, vec2(0.25, 0.75)) + texture(u_texture, vec2(0.75, 0.25));

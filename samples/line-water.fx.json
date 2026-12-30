@@ -1,0 +1,70 @@
+{
+  "version": 1,
+  "description": "高圧水流ジェット。左から右へ勢いよく貫く水柱と白波の飛沫粒が、鮮烈な水筋と濃い蒼の縁取りを残して弾ける。水属性ビーム・貫通技。サンプル集の「線 × 水」",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 24, "loop": false },
+  "params": {
+    "waterColor": { "type": "color", "value": "#38bdf8", "label": "水の主色" },
+    "deepColor": { "type": "color", "value": "#1d4ed8", "label": "深い蒼色" },
+    "width": { "type": "number", "value": 0.09, "min": 0.04, "max": 0.16, "label": "水流の太さ" }
+  },
+  "events": [{ "frame": 6, "name": "jet_hit", "comment": "水流が最大勢いで貫通する瞬間" }],
+  "nodes": {
+    "jet": {
+      "type": "shape.curve",
+      "start": [0.14, 0.52],
+      "control1": [0.38, 0.44],
+      "control2": [0.64, 0.46],
+      "end": [0.86, 0.5],
+      "width": { "keys": [[0, 0.02], [0.35, "$width", "outExpo"], [0.75, "$width * 0.65"], [1, 0.01]] },
+      "taper": 0.72,
+      "taperSide": "end",
+      "softness": 0.014,
+      "trimStart": { "from": 0, "to": 0.65, "start": 0.45, "end": 1, "ease": "inQuad" },
+      "trimEnd": { "from": 0.08, "to": 1, "start": 0, "end": 0.45, "ease": "outCubic" }
+    },
+    "flow": {
+      "type": "noise.fbm",
+      "scale": 6,
+      "octaves": 3,
+      "offset": { "from": [0, 0], "to": [-2.2, 0] },
+      "seed": 11
+    },
+    "jetWarp": { "type": "distort.displace", "in": "jet", "map": "flow", "amount": 0.032 },
+    "jetCol": {
+      "type": "color.ramp",
+      "in": "jetWarp",
+      "stops": [[0, "#00000000"], [0.22, "$deepColor"], [0.62, "$waterColor"], [0.92, "#e0f7ff"], [1, "#ffffff"]]
+    },
+    "jetRim": { "type": "filter.outline", "in": "jetCol", "widthPx": 1.2, "color": "darken($deepColor, 0.35)" },
+    "drop": { "type": "shape.circle", "radius": 0.026, "softness": 0.008 },
+    "dropCol": { "type": "color.fill", "in": "drop", "color": "#dff6ff" },
+    "spray": {
+      "type": "particle.simulate",
+      "in": "dropCol",
+      "count": 26,
+      "origin": [0.22, 0.5],
+      "area": [0.06, 0.14],
+      "direction": 0,
+      "spread": 32,
+      "speed": 0.92,
+      "speedJitter": 0.35,
+      "gravity": [0, 0.45],
+      "drag": 1.2,
+      "life": 0.72,
+      "stagger": 0.25,
+      "scaleStart": 0.9,
+      "scaleEnd": 0.25,
+      "fadeIn": 0.08,
+      "fadeOut": 0.35,
+      "edgeFade": 0.09,
+      "colorOverLife": ["#ffffff", "$waterColor", "$deepColor"],
+      "mode": "normal",
+      "seed": 29
+    },
+    "merged": { "type": "composite.layers", "in1": "jetRim", "in2": "spray", "mode": "normal" },
+    "glowed": { "type": "filter.glow", "in": "merged", "radiusPx": 6, "strength": 0.7, "color": "$waterColor", "mode": "behind" },
+    "endFade": { "type": "color.opacity", "in": "glowed", "opacity": { "keys": [[0, 1], [0.85, 0.9], [1, 0]] } },
+    "out": { "type": "output.spritesheet", "in": "endFade" },
+    "preview": { "type": "output.gif", "in": "endFade", "scale": 2 }
+  }
+}

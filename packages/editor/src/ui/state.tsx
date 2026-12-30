@@ -17,6 +17,32 @@ export type LayerView = "all" | "front" | "back";
 export type PlaybackSpeed = 0.25 | 0.5 | 1;
 export type GridOverlay = "off" | "guides" | "grid";
 export type VisionMode = "normal" | "protanopia" | "deuteranopia" | "tritanopia" | "grayscale";
+export type SimDebugLayer = "off" | "all" | "field" | "source" | "obstacle";
+
+export interface AiReviewPin {
+  readonly id: string;
+  readonly frame: number;
+  readonly uv: readonly [number, number];
+  readonly comment: string;
+}
+
+export interface AiReviewDraft {
+  readonly fromFrame: number | null;
+  readonly toFrame: number | null;
+  readonly useUvBox: boolean;
+  readonly uv0: string;
+  readonly uv1: string;
+  readonly note: string;
+}
+
+export const EMPTY_AI_REVIEW_DRAFT: AiReviewDraft = {
+  fromFrame: null,
+  toFrame: null,
+  useUvBox: false,
+  uv0: "0.25, 0.25",
+  uv1: "0.75, 0.75",
+  note: "",
+};
 
 export interface CustomRef {
   name: string;
@@ -110,6 +136,16 @@ export interface UiState {
   showPalette: boolean;
   /** 「グラフ」画面で折りたたんでいるグループ ID 一覧（UI 専用・ファイルには書かない・Wave 19）。 */
   collapsedGroups: readonly string[];
+  /** `sim.*`（sim.fluid / sim.wave / sim.reaction）のデバッグ可視化オーバーレイ種別（UI 専用・.fx.json 非書き込み・Wave 22）。 */
+  simDebugLayer: SimDebugLayer;
+  /** デバッグ可視化対象の `sim.*` ノード ID（null のときは先頭の sim.* ノードを自動選択。UI 専用・Wave 22）。 */
+  simDebugNodeId: string | null;
+  /** プレビューをクリックして AI レビュー用座標ピンを打つモード（UI 専用・.fx.json 非書き込み・Wave 22）。 */
+  reviewPinMode: boolean;
+  /** プレビュー上にピン留めされた AI レビューコメント一覧（UI 専用・.fx.json 非書き込み・Wave 22）。 */
+  reviewPins: readonly AiReviewPin[];
+  /** AI レビュー指示ポップオーバーの下書き状態（ピン留めモード遷移中も保持・UI 専用・.fx.json 非書き込み）。 */
+  reviewDraft: AiReviewDraft;
 }
 
 const THEME_KEY = "fxgraph.editor.theme";
@@ -174,6 +210,11 @@ export class UiStore {
     hitstop: false,
     showPalette: false,
     collapsedGroups: [],
+    simDebugLayer: "off",
+    simDebugNodeId: null,
+    reviewPinMode: false,
+    reviewPins: [],
+    reviewDraft: EMPTY_AI_REVIEW_DRAFT,
   };
   private readonly listeners = new Set<() => void>();
   private timer: ReturnType<typeof setTimeout> | undefined;

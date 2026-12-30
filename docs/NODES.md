@@ -26,6 +26,7 @@
 | [`shape.arc`](#shapearc) | 塗りつぶしの扇形・円弧帯を描く。出力は白でアルファが被覆率（色は color.ramp や color.fill で付ける）。範囲攻撃（AoE）の予告コーン、スキルゲージ、扇形の斬撃面、シールド膜を 1 ノードで作る |
 | [`shape.crescent`](#shapecrescent) | 先端が鋭く細る三日月・剣閃ブレードを描く。出力は白でアルファが被覆率（色は color.ramp や color.fill で付ける）。2 円の差と内縁の柔らかさで、斬撃・月刃・衝撃弧を 1 ノードで作れる |
 | [`shape.rect`](#shaperect) | 長方形。角を丸められ、回せる。出力は白で、アルファが被覆率（色は color.ramp で付ける）。帯、板、ビーム、枠の元など |
+| [`shape.border`](#shapeborder) | 角丸矩形の枠線と、外周の周長に沿う光トレースを描く。出力は白でアルファが被覆率（色は color.ramp や color.fill で付ける）。UI カード枠・ボタンハイライト・レアリティ演出の周回光に使う |
 | [`shape.polygon`](#shapepolygon) | 正多角形と星形。出力は白で、アルファが被覆率（色は color.ramp で付ける）。jitter を上げると岩、破片、氷のかけらのような不規則な多角形になる。三角、六角、星、魔法陣の図形、きらめきなど |
 | [`shape.star`](#shapestar) | 星形・十字閃光・光芒スターを描く。出力は白でアルファが被覆率（色は color.ramp や color.fill で付ける）。sharpness を上げると辺が内側に反った鋭いアニメ調のきらめき・ヒット閃光を 1 ノードで作れる |
 | [`shape.line`](#shapeline) | 2 点を結ぶ線分。両端は丸い。出力は白で、アルファが被覆率（色は color.ramp で付ける）。火花、スピード線、ビーム、ひびなど。transform.radial で放射状に複製できる |
@@ -242,6 +243,36 @@
 ```json
 "rect": { "type": "shape.rect" }
 "rect": { "type": "shape.rect", "width": 0.7, "height": { "from": 0.02, "to": 0.2, "ease": "outCubic" }, "cornerRadius": 0.01, "rotate": 30 }
+```
+
+### shape.border
+
+角丸矩形の枠線と、外周の周長に沿う光トレースを描く。出力は白でアルファが被覆率（色は color.ramp や color.fill で付ける）。UI カード枠・ボタンハイライト・レアリティ演出の周回光に使う
+
+パラメータ:
+
+| 名前 | 型 | 既定 | 範囲 | 動かせる | 説明 |
+|---|---|---|---|---|---|
+| `center` | vec2 | `[0.5, 0.5]` |  | ○ | 枠の中心（UV） |
+| `width` | number | `0.76` | 厳密 0.001〜4、0.05〜2 | ○ | 枠の幅（短辺を 1.0 とする長さ） |
+| `height` | number | `0.76` | 厳密 0.001〜4、0.05〜2 | ○ | 枠の高さ（短辺を 1.0 とする長さ） |
+| `cornerRadiusPx` | number（px） | `12` | 厳密 0〜512、0〜64 | ○ | 角丸の半径（px。canvas.refSize 指定時は短辺比で自動スケール。幅・高さの短いほうの半分で切り詰める） |
+| `thicknessPx` | number（px） | `3` | 厳密 0〜256、0.5〜32 | ○ | 枠線の太さ（px。canvas.refSize 指定時は自動スケール。0 で非表示） |
+| `softnessPx` | number（px） | `1.5` | 厳密 0〜128、0〜16 | ○ | 縁のぼかし幅（px。canvas.refSize 指定時は自動スケール。0 で硬い縁） |
+| `rotate` | number（deg） | `0` |  | ○ | 回転角（度）。時計回りが正 |
+| `traceStart` | number | `0` | -1〜2 | ○ | 光トレースの開始位置（外周を 0〜1 で正規化。0 が上辺中央で時計回り。"t" と書くと 1 ループで 1 周する） |
+| `traceLength` | number | `1` | 厳密 0〜1、0〜1 | ○ | 光トレースの長さ（外周比 0〜1。1 で全周の閉じた枠線、0.3 等で外周を走る光帯になる） |
+| `copies` | int | `1` | 厳密 1〜8、1〜4 | × | トレース本数（外周に等間隔で並べる本数。2 で対角の 2 本が並走） |
+| `taper` | number | `0` | 厳密 0〜1 | ○ | トレース端の細まり具合（0 で等幅、1 で先端が 0 まで細くなる） |
+| `taperSide` | enum | `"start"` | "both" \| "end" \| "start" | × | 細くする側（start は尾が細く先頭が太い彗星型、end は先頭が細い、both は両端が細い） |
+| `headFade` | number | `0.08` | 厳密 0〜1、0〜0.5 | ○ | 先頭のフェード幅（トレース長に対する割合。0 でフェードなし） |
+| `tailFade` | number | `0.35` | 厳密 0〜1、0〜1 | ○ | 尾のフェード幅（トレース長に対する割合。0 でフェードなし） |
+
+使用例:
+
+```json
+"border": { "type": "shape.border" }
+"border": { "type": "shape.border", "width": 0.82, "height": 0.62, "cornerRadiusPx": 14, "thicknessPx": 4, "traceStart": "t", "traceLength": 0.32, "copies": 2, "taper": 0.75, "taperSide": "start", "headFade": 0.08, "tailFade": 0.5 }
 ```
 
 ### shape.polygon
@@ -928,7 +959,10 @@ PNG / APNG / GIF / WebP 画像を読み込む。既存のスプライトやア�
 | `filter` | enum | `"linear"` | "linear" \| "nearest" | × | 拡大縮小したときの補間。ドット絵を拡大するときは nearest。fit が none なら、どちらでも同じ |
 | `columns` | int | `1` | 厳密 1〜256 | × | シートの列数（画像がスプライトシートのとき）。1 コマずつ、フレーム番号の順（左から右、上から下）に切り出す。アニメ GIF / APNG / WebP を読み込んだ場合は columns=1・rows=1 のまま自動で全フレームを展開する |
 | `rows` | int | `1` | 厳密 1〜256 | × | シートの行数（画像がスプライトシートのとき） |
-| `cell` | number | `-1` | -1〜64 | ○ | 表示するコマ番号（0 始まり、端数切り捨て）。負のときはフレーム番号の順に自動で進む。コマ数以上は先頭に戻って繰り返す。式やキーでコマ止め・倍速・逆再生ができる |
+| `cell` | number | `-1` | -1〜64 | ○ | 表示するコマ番号（0 始まり、端数切り捨て）。負のときは playback / speed / startFrame に従って自動で進む。0 以上を明示するとそのコマを直接表示（式やキーで制御可能） |
+| `playback` | enum | `"loop"` | "loop" \| "fit" \| "pingpong" \| "once" | × | 自動再生モード（cell が負のときに適用）。loop は 1 フレームごとに進み末尾で先頭へ戻る（既定）、fit はグラフ全体の尺（t: 0〜1）に合わせて全コマを 1 周再生、pingpong は往復再生、once は最終コマで停止 |
+| `speed` | number | `1` | 厳密 -16〜16、0.25〜4 | ○ | 再生速度の倍率（cell が負のとき、既定 1。負の値で逆再生） |
+| `startFrame` | int | `0` | 厳密 -256〜256、0〜64 | × | 開始コマ番号（再生開始オフセット。cell が負のとき、既定 0） |
 
 使用例:
 

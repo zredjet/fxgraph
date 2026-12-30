@@ -1496,7 +1496,7 @@ async function runSweep(job: Job, options: RenderOptions, sessions: Sessions): P
       continue;
     }
 
-    const opened = await session.open(caseJson, { images: encoded });
+    const opened = await session.open(caseJson, { images: encoded, keepCache: true });
     rendererName = opened.renderer;
     const all = await session.renderAllLayers({ layers: ["front", "back"] });
     const frames = all.front;

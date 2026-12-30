@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "description": "帯電スパーク待機。中心のまわりに不規則な放電リングと微細な電撃星粒がバチバチと留まり続けるループ素材。麻痺状態異常・帯電待機。サンプル集の「滞留 × 雷」",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 18, "loop": true },
+  "params": {
+    "boltColor": { "type": "color", "value": "#ffd94a", "label": "放電の色" },
+    "cyanColor": { "type": "color", "value": "#38d9ff", "label": "電弧の副色" },
+    "jitter": { "type": "number", "value": 0.048, "min": 0.01, "max": 0.09, "label": "放電の揺らぎ" }
+  },
+  "nodes": {
+    "ring": {
+      "type": "shape.ring",
+      "radius": "0.26 + 0.012 * sin(TAU * t)",
+      "width": 0.032,
+      "softness": 0.01
+    },
+    "crackle": {
+      "type": "noise.ridged",
+      "scale": 6,
+      "octaves": 3,
+      "sharpness": 2.8,
+      "evolution": "t",
+      "loopPeriod": 3,
+      "seed": 37
+    },
+    "ringWarp": { "type": "distort.displace", "in": "ring", "map": "crackle", "amount": "$jitter" },
+    "ringCol": {
+      "type": "color.ramp",
+      "in": "ringWarp",
+      "stops": [[0, "#00000000"], [0.3, "$cyanColor"], [0.72, "$boltColor"], [1, "#ffffff"]]
+    },
+    "spark": { "type": "shape.star", "points": 4, "outerRadius": 0.034, "innerRadius": 0.008, "softness": 0.005 },
+    "sparkCol": { "type": "color.fill", "in": "spark", "color": "$boltColor" },
+    "sparks": {
+      "type": "particle.simulate",
+      "in": "sparkCol",
+      "emitMask": "ring",
+      "emitMaskMode": "edge",
+      "count": 20,
+      "direction": -90,
+      "spread": 360,
+      "speed": 0.18,
+      "speedJitter": 0.5,
+      "vortex": 80,
+      "drag": 2.0,
+      "life": 0.55,
+      "stagger": 1,
+      "scaleStart": 0.9,
+      "scaleEnd": 0.15,
+      "fadeIn": 0.15,
+      "fadeOut": 0.4,
+      "edgeFade": 0.1,
+      "colorOverLife": ["#ffffff", "$boltColor", "$cyanColor"],
+      "mode": "add",
+      "seed": 83
+    },
+    "merged": { "type": "composite.layers", "in1": "ringCol", "in2": "sparks", "mode": "add" },
+    "glowed": { "type": "filter.glow", "in": "merged", "radiusPx": 7, "strength": 0.95, "color": "$boltColor", "mode": "behind" },
+    "mapped": { "type": "color.tonemap", "in": "glowed", "mode": "aces", "exposure": 0.96 },
+    "out": { "type": "output.spritesheet", "in": "mapped" },
+    "preview": { "type": "output.gif", "in": "mapped", "scale": 2 }
+  }
+}

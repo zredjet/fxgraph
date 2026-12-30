@@ -89,6 +89,7 @@ import patternTruchet from "./pattern/truchet";
 import shapeArc from "./shape/arc";
 import shapeBlob from "./shape/blob";
 import shapeBolt from "./shape/bolt";
+import shapeBorder from "./shape/border";
 import shapeCircle from "./shape/circle";
 import shapeCrack from "./shape/crack";
 import shapeCrescent from "./shape/crescent";
@@ -118,6 +119,7 @@ const all: NodeDef[] = [
   shapeArc,
   shapeCrescent,
   shapeRect,
+  shapeBorder,
   shapePolygon,
   shapeStar,
   shapeLine,

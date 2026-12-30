@@ -23,23 +23,23 @@ export default defineNode({
   },
   example: { in2: "<2 枚目のノード ID>", in3: "<3 枚目のノード ID>", mode: "add" },
   fragment: /* glsl */ `
-vec4 over(vec4 below, vec4 above) {
-  if (u_mode == MODE_ADD) return below + above;
-  if (u_mode == MODE_SCREEN) return below + above - below * above;
-  if (u_mode == MODE_MAX) return max(below, above);
+vec4 over(vec4 below, vec4 above, int mode) {
+  if (mode == MODE_ADD) return below + above;
+  if (mode == MODE_SCREEN) return below + above - below * above;
+  if (mode == MODE_MAX) return max(below, above);
   return above + below * (1.0 - clamp(above.a, 0.0, 1.0));
 }
 
 vec4 node(vec2 uv) {
   // つないでいない入力は透明で、どの重ね方でも結果を変えない。
   vec4 result = texture(u_in1, uv);
-  result = over(result, texture(u_in2, uv));
-  result = over(result, texture(u_in3, uv));
-  result = over(result, texture(u_in4, uv));
-  result = over(result, texture(u_in5, uv));
-  result = over(result, texture(u_in6, uv));
-  result = over(result, texture(u_in7, uv));
-  result = over(result, texture(u_in8, uv));
+  result = over(result, texture(u_in2, uv), u_mode);
+  result = over(result, texture(u_in3, uv), u_mode);
+  result = over(result, texture(u_in4, uv), u_mode);
+  result = over(result, texture(u_in5, uv), u_mode);
+  result = over(result, texture(u_in6, uv), u_mode);
+  result = over(result, texture(u_in7, uv), u_mode);
+  result = over(result, texture(u_in8, uv), u_mode);
   return result;
 }
 `,

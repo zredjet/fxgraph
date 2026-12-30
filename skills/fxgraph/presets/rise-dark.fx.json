@@ -1,0 +1,65 @@
+{
+  "version": 1,
+  "description": "呪怨の黒炎柱。足元から深い紫黒の瘴気と深紅の呪火粒がゆらめきながら立ち昇る。闇属性デバフ・呪い付与・召喚演出。サンプル集の「上昇 × 闇」",
+  "canvas": { "size": [128, 128], "frames": 16, "fps": 20, "loop": false },
+  "params": {
+    "darkColor": { "type": "color", "value": "#7c3aed", "label": "瘴気の主色" },
+    "crimsonColor": { "type": "color", "value": "#f43f5e", "label": "呪火の差し色" },
+    "intensity": { "type": "number", "value": 0.9, "min": 0.2, "max": 2, "label": "瘴気の発光" }
+  },
+  "events": [{ "frame": 6, "name": "curse_rise", "comment": "黒炎の柱が立ち上がり切る瞬間" }],
+  "nodes": {
+    "pillar": {
+      "type": "shape.rect",
+      "center": { "from": [0.5, 0.8], "to": [0.5, 0.5], "start": 0, "end": 0.5, "ease": "outCubic" },
+      "width": { "keys": [[0, 0.14], [0.42, 0.3, "outQuad"], [0.82, 0.22], [1, 0.06]] },
+      "height": { "keys": [[0, 0.18], [0.48, 0.66, "outExpo"], [0.85, 0.62], [1, 0.3]] },
+      "cornerRadius": 0.12,
+      "softness": 0.09
+    },
+    "wispNoise": {
+      "type": "noise.fbm",
+      "scale": 4.2,
+      "octaves": 3,
+      "offset": { "from": [0, 0], "to": [0, 1.8] },
+      "evolve": { "from": 0, "to": 1.6 },
+      "seed": 61
+    },
+    "pillarWarp": { "type": "distort.displace", "in": "pillar", "map": "wispNoise", "amount": 0.075 },
+    "pillarCol": {
+      "type": "color.ramp",
+      "in": "pillarWarp",
+      "stops": [[0, "#00000000"], [0.22, "#190c2b"], [0.55, "$darkColor"], [0.86, "$crimsonColor"], [1, "#ffd8e4"]]
+    },
+    "pillarFade": { "type": "color.opacity", "in": "pillarCol", "opacity": { "keys": [[0, 0], [0.22, 0.92], [0.76, 0.8], [1, 0, "inQuad"]] } },
+    "ember": { "type": "shape.drop", "length": 0.085, "width": 0.042, "rotation": 180, "softness": 0.008 },
+    "emberCol": { "type": "color.fill", "in": "ember", "color": "$crimsonColor" },
+    "embers": {
+      "type": "particle.simulate",
+      "in": "emberCol",
+      "count": 24,
+      "origin": [0.5, 0.84],
+      "area": [0.28, 0.08],
+      "direction": -90,
+      "spread": 28,
+      "speed": 0.68,
+      "speedJitter": 0.38,
+      "turbulence": 0.3,
+      "life": 0.82,
+      "stagger": 0.28,
+      "scaleStart": 0.82,
+      "scaleEnd": 0.2,
+      "fadeIn": 0.12,
+      "fadeOut": 0.36,
+      "edgeFade": 0.09,
+      "colorOverLife": ["#ffd8e4", "$crimsonColor", "$darkColor"],
+      "mode": "normal",
+      "seed": 67
+    },
+    "merged": { "type": "composite.layers", "in1": "pillarFade", "in2": "embers", "mode": "normal" },
+    "glowed": { "type": "filter.glow", "in": "merged", "radiusPx": 8, "strength": "$intensity", "color": "$darkColor", "mode": "behind" },
+    "endFade": { "type": "color.opacity", "in": "glowed", "opacity": { "keys": [[0, 1], [0.85, 0.9], [1, 0]] } },
+    "out": { "type": "output.spritesheet", "in": "endFade" },
+    "preview": { "type": "output.gif", "in": "endFade", "scale": 2 }
+  }
+}

@@ -26,7 +26,28 @@ export default defineNode({
       default: -1,
       min: -1,
       max: 64,
-      doc: "表示するコマ番号（0 始まり、端数切り捨て）。負のときはフレーム番号の順に自動で進む。コマ数以上は先頭に戻って繰り返す。式やキーでコマ止め・倍速・逆再生ができる",
+      doc: "表示するコマ番号（0 始まり、端数切り捨て）。負のときは playback / speed / startFrame に従って自動で進む。0 以上を明示するとそのコマを直接表示（式やキーで制御可能）",
+    }),
+    playback: p.enum({
+      default: "loop",
+      options: ["loop", "fit", "pingpong", "once"],
+      doc: "自動再生モード（cell が負のときに適用）。loop は 1 フレームごとに進み末尾で先頭へ戻る（既定）、fit はグラフ全体の尺（t: 0〜1）に合わせて全コマを 1 周再生、pingpong は往復再生、once は最終コマで停止",
+    }),
+    speed: p.number({
+      default: 1,
+      hardMin: -16,
+      hardMax: 16,
+      min: 0.25,
+      max: 4,
+      doc: "再生速度の倍率（cell が負のとき、既定 1。負の値で逆再生）",
+    }),
+    startFrame: p.int({
+      default: 0,
+      hardMin: -256,
+      hardMax: 256,
+      min: 0,
+      max: 64,
+      doc: "開始コマ番号（再生開始オフセット。cell が負のとき、既定 0）",
     }),
   },
   example: { path: "sprites/hero.png", fit: "contain", filter: "nearest" },
@@ -48,9 +69,45 @@ vec4 node(vec2 uv) {
   if (local.x < 0.0 || local.y < 0.0 || local.x >= cellSize.x || local.y >= cellSize.y) return vec4(0.0);
 
   int count = cols * rows;
-  int rawIndex = u_cell < 0.0 ? u_frame : int(floor(u_cell + 1e-5));
-  int index = rawIndex - (rawIndex / count) * count;
-  if (index < 0) index += count;
+  int index = 0;
+  if (u_cell >= 0.0) {
+    int rawIndex = int(floor(u_cell + 1e-5));
+    index = rawIndex - (rawIndex / count) * count;
+    if (index < 0) index += count;
+  } else if (u_playback == PLAYBACK_FIT) {
+    if (u_loop) {
+      float raw = (float(u_frame) * u_speed * float(count)) / float(max(u_frames, 1));
+      int step = int(floor(raw + 1e-4)) + u_startFrame;
+      index = step - (step / count) * count;
+      if (index < 0) index += count;
+    } else {
+      float denom = float(max(u_frames - 1, 1));
+      float scaled = u_speed >= 0.0
+        ? (u_frames > 1 ? (float(u_frame) * u_speed * float(count)) / denom : 0.0)
+        : (float(count) + (u_frames > 1 ? (float(u_frame) * u_speed * float(count)) / denom : 0.0));
+      int step = min(count - 1, int(floor(clamp(scaled, 0.0, float(count)) + 1e-4))) + u_startFrame;
+      index = clamp(step, 0, count - 1);
+    }
+  } else if (u_playback == PLAYBACK_PINGPONG) {
+    int step = int(floor(float(u_frame) * u_speed + 1e-5)) + u_startFrame;
+    if (count <= 1) {
+      index = 0;
+    } else {
+      int span = 2 * (count - 1);
+      int m = step - (step / span) * span;
+      if (m < 0) m += span;
+      index = m < count ? m : span - m;
+    }
+  } else if (u_playback == PLAYBACK_ONCE) {
+    int base = (u_speed < 0.0 && u_startFrame == 0) ? (count - 1) : u_startFrame;
+    int step = int(floor(float(u_frame) * u_speed + 1e-5)) + base;
+    index = clamp(step, 0, count - 1);
+  } else {
+    // 既定: loop（speed == 1, startFrame == 0 で既存 u_frame % count と 100% バイト一致）
+    int step = int(floor(float(u_frame) * u_speed + 1e-5)) + u_startFrame;
+    index = step - (step / count) * count;
+    if (index < 0) index += count;
+  }
   vec2 gridCell = vec2(float(index - (index / cols) * cols), float(index / cols));
   if (u_filter == FILTER_NEAREST) local = floor(local) + 0.5;
   // 隣のコマの色を拾わないように、コマの中の画素の中心までに切り詰める。

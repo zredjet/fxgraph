@@ -3,13 +3,14 @@ import { compileGraph, createRegistry, defineNode, isAnimatable, p, registry, ty
 import { fragmentSource, uniformDeclarations } from "../src/nodes/glsl";
 
 describe("レジストリ", () => {
-  it("全 109 ノードが登録されている（SPEC 8 章 + Wave 18 + Wave 19 + Wave 20）", () => {
+  it("全 110 ノードが登録されている（SPEC 8 章 + Wave 18〜22）", () => {
     expect([...registry.keys()]).toEqual([
       "shape.circle",
       "shape.ring",
       "shape.arc",
       "shape.crescent",
       "shape.rect",
+      "shape.border",
       "shape.polygon",
       "shape.star",
       "shape.line",

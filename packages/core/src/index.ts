@@ -3,6 +3,7 @@
 export * from "./graph/types";
 export { parseColor, premultiply, rgbToHsv, hsvToRgb, hslToRgb } from "./graph/color";
 export { compileGraph, validateText, type CompileOptions, type CompileResult, type ImageInfo, type Registry, type ValidateResult } from "./graph/compile";
+export { computeNodeFingerprints } from "./graph/fingerprint";
 export { cubicBezierEase, ease, formatEaseSpec, isCubicBezierEase, isEaseSpec } from "./graph/easing";
 export {
   COLOR_EXPR_FUNCTIONS,
@@ -67,6 +68,7 @@ export {
   type ShaderTarget,
   type ShaderUniformMeta,
 } from "./graph/shaderExport";
+export { validateWgslStructure, type WgslValidationResult } from "./graph/wgsl";
 export { lintGraphText, suggestPartClusters, type LintIssue, type LintReport, type LintSeverity, type PartClusterSuggestion } from "./graph/lint";
 export {
   formatFrameRanges,
@@ -99,7 +101,21 @@ export type {
   Wrap,
 } from "./nodes/define";
 export { createRegistry, registry } from "./nodes/registry";
-export type { BrowserApi, BrowserResult, EncodedImage, EncodedLayers, EncodedWebpFrame, OpenOptions, OpenResult, RenderAllLayersOptions, RenderLayerName } from "./browser-api";
+export type {
+  BrowserApi,
+  BrowserCacheStats,
+  BrowserResult,
+  EncodedImage,
+  EncodedLayers,
+  EncodedWebpFrame,
+  OpenOptions,
+  OpenResult,
+  RenderAllLayersOptions,
+  RenderLayerName,
+  ShaderVerifyRequest,
+  ShaderVerifyResponse,
+  ShaderVerifyUniform,
+} from "./browser-api";
 export type {
   ChangeEvent,
   EditorPartLibraryEntry,

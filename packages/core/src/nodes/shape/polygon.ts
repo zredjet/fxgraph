@@ -30,16 +30,16 @@ export default defineNode({
     { kind: "radius", param: "radius", center: "center", label: "半径" },
   ],
   fragment: /* glsl */ `
-vec2 poly_vertex(int k, int total, float stepAngle, float baseAngle, float innerRadius, uint s) {
+vec2 poly_vertex(int k, int total, float stepAngle, float baseAngle, float innerRadius, uint s, float jitter, int sides, float radius) {
   float nominal = baseAngle + stepAngle * float(k);
   uint h = fx_hash(uint(k) + fx_hash(s));
   float rAng = fx_hashToFloat(h);
   float rRad = fx_hashToFloat(fx_hash(h + 0x9e3779b9u));
   // 角度のずれを半区間の 7 割までに抑え、頂点の並びが入れ替わらない（自己交差しない）ようにする。
-  float angle = nominal + (rAng - 0.5) * 0.7 * stepAngle * u_jitter;
-  bool isInner = total > u_sides && (k & 1) == 1;
-  float baseR = isInner ? innerRadius : u_radius;
-  float rad = baseR * (1.0 - 0.55 * u_jitter * rRad);
+  float angle = nominal + (rAng - 0.5) * 0.7 * stepAngle * jitter;
+  bool isInner = total > sides && (k & 1) == 1;
+  float baseR = isInner ? innerRadius : radius;
+  float rad = baseR * (1.0 - 0.55 * jitter * rRad);
   return rad * vec2(cos(angle), sin(angle));
 }
 
@@ -70,13 +70,13 @@ vec4 node(vec2 uv) {
   float stepAngle = 2.0 * FX_PI / float(total);
   float baseAngle = radians(u_rotate - 90.0);
   float innerRadius = u_radius * cos(sector * 0.5) * (1.0 - u_star);
-  vec2 first = poly_vertex(0, total, stepAngle, baseAngle, innerRadius, s);
+  vec2 first = poly_vertex(0, total, stepAngle, baseAngle, innerRadius, s, u_jitter, u_sides, u_radius);
   vec2 a = first;
   float d2 = 1e9;
   float outside = 1.0;
   for (int i = 0; i < 128; i++) {
     if (i >= total) break;
-    vec2 b = (i + 1 < total) ? poly_vertex(i + 1, total, stepAngle, baseAngle, innerRadius, s) : first;
+    vec2 b = (i + 1 < total) ? poly_vertex(i + 1, total, stepAngle, baseAngle, innerRadius, s, u_jitter, u_sides, u_radius) : first;
     vec2 e = b - a;
     vec2 w = p - a;
     vec2 seg = w - e * clamp(dot(w, e) / max(dot(e, e), 1e-12), 0.0, 1.0);

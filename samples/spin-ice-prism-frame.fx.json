@@ -1,0 +1,59 @@
+{
+  "version": 1,
+  "description": "氷晶プリズム枠ループ。角丸 UI 枠を 4 条の透明感プリズム光と冷たい虹彩トレースが優雅に巡るループ素材（shape.border・canvas.refSize 対応）。ステータスカード・ガラス UI 装飾。サンプル集の「回転 × 氷」",
+  "canvas": { "size": [128, 128], "refSize": [128, 128], "frames": 16, "fps": 20, "loop": true },
+  "params": {
+    "iceColor": { "type": "color", "value": "#7ce8ff", "label": "氷光の色" },
+    "prismColor": { "type": "color", "value": "#c4b5fd", "label": "プリズム色" },
+    "thickness": { "type": "number", "value": 3.2, "min": 1.5, "max": 8, "label": "光の太さ" }
+  },
+  "variants": {
+    "aurora": { "iceColor": "#6ee7b7", "prismColor": "#93c5fd" },
+    "crystal": { "iceColor": "#e0f2fe", "prismColor": "#38bdf8" }
+  },
+  "nodes": {
+    "frame": {
+      "type": "shape.border",
+      "width": 0.74,
+      "height": 0.74,
+      "cornerRadiusPx": 18,
+      "thicknessPx": 1.8,
+      "softnessPx": 1.1,
+      "traceLength": 1
+    },
+    "frameCol": { "type": "color.fill", "in": "frame", "color": "$iceColor" },
+    "frameRim": { "type": "filter.outline", "in": "frameCol", "widthPx": 1, "color": "#1e3a5f" },
+    "frameDim": { "type": "color.opacity", "in": "frameRim", "opacity": 0.45 },
+    "traceMain": {
+      "type": "shape.border",
+      "width": 0.74,
+      "height": 0.74,
+      "cornerRadiusPx": 18,
+      "thicknessPx": "$thickness",
+      "softnessPx": 1.6,
+      "traceStart": "t",
+      "traceLength": 0.24,
+      "copies": 4,
+      "taper": 0.65,
+      "taperSide": "both",
+      "headFade": 0.2,
+      "tailFade": 0.35
+    },
+    "traceCol": {
+      "type": "color.ramp",
+      "in": "traceMain",
+      "stops": [[0, "#00000000"], [0.32, "$prismColor"], [0.76, "$iceColor"], [1, "#ffffff"]]
+    },
+    "irid": {
+      "type": "filter.iridescence",
+      "in": "traceCol",
+      "shift": "t",
+      "strength": 0.55,
+      "saturation": 0.85
+    },
+    "glow": { "type": "filter.glow", "in": "irid", "radiusPx": 7, "strength": 0.95, "color": "$iceColor", "mode": "behind" },
+    "merged": { "type": "composite.layers", "in1": "frameDim", "in2": "glow", "mode": "normal" },
+    "out": { "type": "output.spritesheet", "in": "merged" },
+    "preview": { "type": "output.gif", "in": "merged", "scale": 2 }
+  }
+}
