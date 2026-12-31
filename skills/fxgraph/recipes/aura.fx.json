@@ -14,7 +14,7 @@
     "tongues": { "type": "color.levels", "in": "flow", "inMin": 0.25, "inMax": 0.68 },
 
     "outside": { "type": "shape.rect", "center": [0.5, "0.94 - $height / 2"], "width": "$width", "height": "$height", "cornerRadius": "$width / 2", "softness": "$width * 0.3", "comment": "オーラが出る範囲。縦に長い、角の丸い形" },
-    "inside": { "type": "shape.rect", "center": [0.5, "0.94 - $height * 0.36"], "width": "$hollow * 2", "height": "$height * 0.72", "cornerRadius": "$hollow", "softness": "$hollow * 0.9", "comment": "キャラクターが立つ所" },
+    "inside": { "type": "shape.rect", "center": [0.5, "0.94 - $height * 0.36"], "width": "$hollow * 2", "height": "$height * 0.72", "cornerRadius": "$hollow", "softness": "$hollow * 0.9", "comment": "キャラクターが立つ位置" },
     "band": { "type": "composite.mask", "in": "outside", "mask": "inside", "invert": true },
     "upward": { "type": "gradient.linear", "start": [0.5, "0.94 - $height"], "end": [0.5, "0.94 - $height * 0.35"], "comment": "上へ行くほど薄くする" },
     "bandFade": { "type": "composite.mask", "in": "band", "mask": "upward", "channel": "luminance" },

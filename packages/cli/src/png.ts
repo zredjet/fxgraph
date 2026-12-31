@@ -275,10 +275,10 @@ function toBuffer(file: Uint8Array): Buffer {
   return Buffer.from(file.buffer, file.byteOffset, file.byteLength);
 }
 
-/** シグネチャと IHDR を読んで確かめる。 */
+/** シグネチャと IHDR を読んで確認する。 */
 function readHeader(buffer: Buffer): Header {
   if (buffer.length < 8 || !buffer.subarray(0, 8).equals(SIGNATURE)) throw new Error("PNG ではありません。");
-  // IHDR は必ず最初のチャンクで、中身は 13 バイト。
+  // IHDR は必ず最初のチャンクで、内容は 13 バイト。
   if (buffer.length < 16 || buffer.toString("latin1", 12, 16) !== "IHDR") throw new Error("PNG: IHDR チャンクがありません。");
   if (buffer.readUInt32BE(8) !== 13) throw new Error(`PNG: IHDR チャンクの長さ ${buffer.readUInt32BE(8)} は不正です。`);
   if (buffer.length < HEADER_LENGTH) throw new Error("PNG: ファイルが IHDR チャンクの途中で切れています。");
@@ -300,7 +300,7 @@ function readHeader(buffer: Buffer): Header {
 
 /**
  * PNG の大きさだけを読む。画像データは展開しない。
- * ヘッダ（IHDR）は decodePng と同じように確かめるので、decodePng が読めない形式（インターレースなど）はここで例外になる。
+ * ヘッダ（IHDR）は decodePng と同じように確認するので、decodePng が読めない形式（インターレースなど）はここで例外になる。
  */
 export function pngSize(file: Uint8Array): { width: number; height: number } {
   const { width, height } = readHeader(toBuffer(file));
@@ -448,7 +448,7 @@ export function decodePng(file: Uint8Array): DecodedPng {
   } catch (error) {
     throw new Error(`PNG: 画像データを展開できません（${error instanceof Error ? error.message : String(error)}）。`);
   }
-  // 出力を確保する前に確かめる。ヘッダの大きさだけが巨大な、壊れたファイルで大量のメモリを取らないため。
+  // 出力を確保する前に確認する。ヘッダの大きさだけが巨大な、壊れたファイルで大量のメモリを取らないため。
   const expected = (rowBytes + 1) * height;
   if (raw.length < expected) throw new Error(`PNG: 画像データが足りません（必要 ${expected} バイト、実際 ${raw.length} バイト）。`);
 

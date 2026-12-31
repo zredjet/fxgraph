@@ -1,6 +1,6 @@
 // グラフファイルへの編集の操作。どれも「ファイルの文字列を受け取り、書き換えた文字列を返す」純粋な関数。
 //
-// GUI は、スライダーを動かす、線をつなぐ、ノードを足す、といった操作を、ここの関数の呼び出しに置き換える。
+// GUI は、スライダーを動かす、線をつなぐ、ノードを追加する、といった操作を、ここの関数の呼び出しに置き換える。
 // 変えた値の文字だけを置き換えるので、変えていない行は 1 バイトも変わらない（SPEC 14.1）。
 // 操作の結果が検証を通るとは限らない（必須の入力がまだつながっていないノードなど）。検証は validateText で別に行う。
 
@@ -38,7 +38,7 @@ const PARAM_ORDER = ["type", "value", "min", "max", "options", "label"];
 const PART_ORDER = ["label", "comment", "inputs", "params", "nodes", "out", "outputs", "groups", "layout"];
 /** 部品を使うノードの種類の、先頭（SPEC 2.6）。 */
 const PART_PREFIX = "part.";
-/** 部品の入力と調整値に、使えない名前。部品を使うノードのキーと、ぶつかる（SPEC 2.6）。 */
+/** 部品の入力と調整値に、使えない名前。部品を使うノードのキーと、重複する（SPEC 2.6）。 */
 const RESERVED = ["type", "comment", "disabled"];
 
 /**
@@ -114,7 +114,7 @@ function isOutputType(type: string | undefined): boolean {
   return type !== undefined && type.startsWith("output.");
 }
 
-/** 並び順の決まっているキーを足す位置。order にないキーは、最後のキーの直前に置く。 */
+/** 並び順の決まっているキーを追加する位置。order にないキーは、最後のキーの直前に置く。 */
 function insertIndex(object: CstObject, order: readonly string[], key: string): number {
   const rank = (name: string): number => {
     const index = order.indexOf(name);
@@ -150,11 +150,11 @@ function applyEdits(text: string, edits: { start: number; end: number; insert: s
 
 /**
  * ノードの入力、パラメータ、comment を書く。value が undefined なら、そのキーを消す（既定値に戻す）。
- * 新しく書くキーは、type、入力、パラメータ、comment の順になる位置に足す。
+ * 新しく書くキーは、type、入力、パラメータ、comment の順になる位置に追加する。
  */
 export function setNodeValue(text: string, registry: Registry, nodeId: string, key: string, value: JsonValue | undefined, scope?: EditScope): string {
   const node = nodeMember(text, nodeId, scope).value;
-  if (key === "type") throw new EditError("E_EDIT_TARGET", "ノードの type は変えられません。ノードを足し直してください。");
+  if (key === "type") throw new EditError("E_EDIT_TARGET", "ノードの type は変えられません。ノードを追加し直してください。");
   const def = defOf(text, registry, node);
   const canDisable = def === undefined || def.impl.kind !== "output";
   const known = key === "comment" || (key === "disabled" && canDisable) || def === undefined || Object.hasOwn(def.inputs, key) || Object.hasOwn(def.params, key);
@@ -231,7 +231,7 @@ export interface AddNodeOptions {
   values?: Record<string, JsonValue>;
 }
 
-/** ノードを足す。出力ノードより前（出力ノードがなければ末尾）に置く。部品の中には、出力ノードと、部品を使うノードは足せない。 */
+/** ノードを追加する。出力ノードより前（出力ノードがなければ末尾）に置く。部品の中には、出力ノードと、部品を使うノードは追加できない。 */
 export function addNode(text: string, registry: Registry, type: string, options: AddNodeOptions = {}, scope?: EditScope): { text: string; id: string } {
   const def = registry.get(type);
   if (!def) throw new EditError("E_EDIT_TARGET", `"${type}" という種類のノードはありません。`);
@@ -273,7 +273,7 @@ export function removeNode(text: string, registry: Registry, nodeId: string, sco
   if (index < 0) throw new EditError("E_EDIT_TARGET", `ノード "${nodeId}" がありません。`);
   let result = removeMember(text, all, index);
 
-  // このノードを入力にしていた所を外す。1 つ外すたびに位置がずれるので、読み直す。
+  // このノードを入力にしていた箇所を外す。1 つ外すたびに位置がずれるので、読み直す。
   for (;;) {
     let changed = false;
     for (const member of nodes(result, scope).members) {
@@ -290,7 +290,7 @@ export function removeNode(text: string, registry: Registry, nodeId: string, sco
   return removeLayoutEntry(result, nodeId, scope);
 }
 
-/** ノード ID を変える。そのノードを入力にしている所と、layout のキーも変える。部品の中では、部品の出力（out）も変える。 */
+/** ノード ID を変える。そのノードを入力にしている箇所と、layout のキーも変える。部品の中では、部品の出力（out）も変える。 */
 export function renameNode(text: string, registry: Registry, oldId: string, newId: string, scope?: EditScope): string {
   if (oldId === newId) return text;
   const all = nodes(text, scope);
@@ -458,7 +458,7 @@ export function setGraphParamValue(text: string, name: string, value: JsonValue)
   return setMember(text, member.value, PARAM_ORDER, "value", value);
 }
 
-/** params に 1 つ足す。definition は、値だけの短い書き方か、type と value を持つ長い書き方。 */
+/** params に 1 つ追加する。definition は、値だけの短い書き方か、type と value を持つ長い書き方。 */
 export function addGraphParam(text: string, name: string, definition: JsonValue): string {
   let result = text;
   if (!section(result, "params")) {
@@ -495,7 +495,7 @@ export interface GraphParamMeta {
 
 /**
  * params の label、min、max、options を書く。meta にないキーは消す。
- * 値だけの短い書き方に設定を足すときは、type と value を持つ長い書き方に直す（型は値から決まる。SPEC 2.3）。
+ * 値だけの短い書き方に設定を追加するときは、type と value を持つ長い書き方に直す（型は値から決まる。SPEC 2.3）。
  */
 export function setGraphParamMeta(text: string, name: string, meta: GraphParamMeta): string {
   return setParamMeta(text, (current) => paramMember(current, name), meta);
@@ -576,7 +576,7 @@ function partSections(text: string): { name: string; params: CstObject | undefin
 }
 
 /**
- * グラフの params の `$名前` を書ける所の、文字列の値をすべて集める。グラフのノードと、部品の中のノード（SPEC 2.6）。
+ * グラフの params の `$名前` を書ける箇所の、文字列の値をすべて集める。グラフのノードと、部品の中のノード（SPEC 2.6）。
  * 部品が、同じ名前の調整値を持つなら、その部品の中の `$名前` は、部品の調整値を指す（グラフの params ではない）ので、除く。
  */
 function paramStrings(text: string, name: string): CstNode[] {
@@ -596,7 +596,7 @@ export function renameGraphParam(text: string, oldName: string, newName: string)
 
   const edits = [{ start: target.keyStart, end: target.keyEnd, insert: JSON.stringify(newName) }];
   const reference = new RegExp(`\\$${oldName}(?![a-zA-Z0-9_])`, "g");
-  // 部品の中で使っている名前を、その部品の調整値と同じ名前にすると、参照が、部品の調整値を指すようになる（意味が変わる）。断る。
+  // 部品の中で使っている名前を、その部品の調整値と同じ名前にすると、参照が、部品の調整値を指すようになる（意味が変わる）。拒否する。
   for (const part of partSections(text)) {
     if (!part.nodes || findMember(part.params, oldName) || !findMember(part.params, newName)) continue;
     const inner: CstNode[] = [];
@@ -659,15 +659,15 @@ function referencesParam(text: string, strings: readonly CstNode[], name: string
   return strings.some((node) => reference.test(valueOf(text, node) as string));
 }
 
-/** 部品の入力か、調整値に付ける、新しい名前を確かめる（SPEC 2.6）。 */
+/** 部品の入力か、調整値に付ける、新しい名前を確認する（SPEC 2.6）。 */
 function checkPartName(text: string, part: string, kind: string, name: string): void {
   if (!NAME.test(name)) throw new EditError("E_EDIT_NAME", `${kind}の名前 "${name}" は使えません。英小文字で始め、英数字と _ だけにしてください。`);
-  if (RESERVED.includes(name)) throw new EditError("E_EDIT_NAME", `${kind}の名前に "${name}" は使えません。部品を使うノードのキーと、ぶつかります。`);
+  if (RESERVED.includes(name)) throw new EditError("E_EDIT_NAME", `${kind}の名前に "${name}" は使えません。部品を使うノードのキーと、重複します。`);
   if (findMember(partParams(text, part), name)) throw new EditError("E_EDIT_NAME", `${kind}の名前 "${name}" は、この部品の調整値で、すでに使われています。`);
   if (partInputs(text, part).names.includes(name)) throw new EditError("E_EDIT_NAME", `${kind}の名前 "${name}" は、この部品の入力で、すでに使われています。`);
 }
 
-/** 部品の調整値の名前が、中のノードの `$名前`（グラフの params の参照）と、ぶつからないことを確かめる。ぶつかると、参照の意味が変わる。 */
+/** 部品の調整値の名前が、中のノードの `$名前`（グラフの params の参照）と、重複しないことを確認する。重複すると、参照の意味が変わる。 */
 function checkPartParamName(text: string, part: string, name: string): void {
   checkPartName(text, part, "部品の調整値", name);
   if (referencesParam(text, partStrings(text, part), name)) {
@@ -715,7 +715,7 @@ function removeUsageKey(text: string, part: string, key: string): string {
 }
 
 /**
- * 部品の調整値を消す。部品の中で使っている所は、先に、既定値に置き換える。使っているノードに書いた、そのキーも消す。
+ * 部品の調整値を消す。部品の中で使用箇所は、先に、既定値に置き換える。使っているノードに書いた、そのキーも消す。
  * 空になった params は、キーごと消す。
  */
 export function removePartParam(text: string, part: string, name: string): string {
@@ -761,7 +761,7 @@ export function renamePartParam(text: string, part: string, oldName: string, new
   return applyEdits(text, edits);
 }
 
-/** 部品に、入力を足す。使っているノードには、何も書かない（つなぐまでは、その入力がない、という検証エラーになる）。 */
+/** 部品に、入力を追加する。使っているノードには、何も書かない（つなぐまでは、その入力がない、という検証エラーになる）。 */
 export function addPartInput(text: string, part: string, name: string): string {
   checkPartInputName(text, part, name);
   const object = partObject(text, part);
@@ -832,7 +832,7 @@ export function removePart(text: string, name: string): string {
   const index = parts?.members.findLastIndex((member) => member.key === name) ?? -1;
   if (!parts || index < 0) throw new EditError("E_EDIT_TARGET", `部品 "${name}" がありません。`);
   const uses = partUses(text, name).length;
-  if (uses > 0) throw new EditError("E_EDIT_TARGET", `${uses} か所で使われているので、消せません。使っている所を、先に解くか、削除してください。`);
+  if (uses > 0) throw new EditError("E_EDIT_TARGET", `${uses} か所で使われているので、消せません。使用箇所を、先に解くか、削除してください。`);
   if (parts.members.length > 1) return removeMember(text, parts, index);
   const top = root(text);
   return removeMember(
@@ -929,7 +929,7 @@ export function importPart(
   return { text: result, name, addedParams };
 }
 
-/** start〜end の文字列に、編集（位置は、ファイルの中の位置）を当てたもの。 */
+/** start〜end の文字列に、編集位置は、ファイルの中の位置）を適用したもの。 */
 function sliceWithEdits(text: string, start: number, end: number, edits: readonly Edit[]): string {
   let result = text.slice(start, end);
   for (const edit of [...edits].sort((a, b) => b.start - a.start)) {
@@ -951,7 +951,7 @@ export interface PartPlan {
  * - 出力は、選んだノードのうち、外のノードがつないでいるもの。なければ、選んだどのノードにもつながれていないもの。ちょうど 1 つのときだけ、部品にできる。
  * - 入力は、選んだノードがつないでいる、外のノード。外のノード 1 つにつき、入力 1 つ。
  * - 出力ノードと、部品を使っているノードは、部品に入れられない（SPEC 2.6）。
- * registry は、部品を使っているノードの入力も分かるもの（検証の結果の parts を足した一覧）。
+ * registry は、部品を使っているノードの入力も分かるもの（検証の結果の parts を追加した一覧）。
  */
 export function partPlan(text: string, registry: Registry, nodeIds: readonly string[]): PartPlan {
   const all = nodes(text);
@@ -983,7 +983,7 @@ export function partPlan(text: string, registry: Registry, nodeIds: readonly str
   const outs = external.size > 0 ? order.filter((id) => external.has(id)) : order.filter((id) => !internal.has(id));
   if (outs.length !== 1) {
     const what = external.size > 0 ? "外へつながるノード" : "どこにもつながれていないノード";
-    throw new EditError("E_EDIT_TARGET", `${what}が ${outs.length} つあります（${outs.join("、")}）。部品の出力は 1 つです。1 つにまとまる所まで選んでください。`);
+    throw new EditError("E_EDIT_TARGET", `${what}が ${outs.length} つあります（${outs.join("、")}）。部品の出力は 1 つです。1 つにまとまる位置まで選んでください。`);
   }
   // 入力の名前は、外のノードの ID。部品の入力に使えない名前（type、comment）と、選んだノードの ID は、避ける。
   const used = new Set<string>(selected);
@@ -997,9 +997,9 @@ export function partPlan(text: string, registry: Registry, nodeIds: readonly str
 }
 
 /**
- * 選んだノードを、部品にする（SPEC 14.5）。選んだ所には、その部品を使うノードが 1 つ入る。
+ * 選んだノードを、部品にする（SPEC 14.5）。選んだ位置には、その部品を使うノードが 1 つ入る。
  * - 中の値は、書き方のまま移す。グラフの params の参照（`$名前`）は、部品の中からも読めるので、変えない。部品の調整値は、作らない。
- * - 部品を使うノードの ID は、部品の名前（すでにあれば、数字を足す）。出力にしたノードをつないでいた所は、その ID に替える。
+ * - 部品を使うノードの ID は、部品の名前（すでにあれば、数字を追加する）。出力にしたノードをつないでいた箇所は、その ID に替える。
  * - 位置（layout）は、出力にしたノードの位置を、部品を使うノードが引き継ぐ。中のノードの位置は、部品の layout へ移す。
  */
 export function createPart(text: string, registry: Registry, nodeIds: readonly string[], name: string, label?: string): { text: string; id: string } {
@@ -1010,7 +1010,7 @@ export function createPart(text: string, registry: Registry, nodeIds: readonly s
   const all = nodes(text);
   const inputName = new Map(plan.inputs.map((input) => [input.source, input.name]));
 
-  // 選んだノードの中身を、書き方のまま取り出す。外のノードへのつなぎは、部品の入力の名前に替える。
+  // 選んだノードの内容を、書き方のまま取り出す。外のノードへのつなぎは、部品の入力の名前に替える。
   const moved = all.members.flatMap((member) => {
     if (!selected.has(member.key) || member.value.kind !== "object") return [];
     const def = defOf(text, registry, member.value);
@@ -1036,7 +1036,7 @@ export function createPart(text: string, registry: Registry, nodeIds: readonly s
   let id = name;
   for (let n = 2; remaining.includes(id); n++) id = `${name}${n}`;
 
-  // 出力にしたノードをつないでいた所を、部品を使うノードに替える。
+  // 出力にしたノードをつないでいた箇所を、部品を使うノードに替える。
   let result = text;
   if (id !== plan.out) {
     const edits: Edit[] = [];
@@ -1131,10 +1131,10 @@ function exprPiece(value: JsonValue, numeric: boolean): string | null {
 }
 
 /**
- * 部品を解く（SPEC 14.5）。部品を使っているノードを、中のノードに置き換える。ほかの所と、部品そのものは、変えない。
- * - 中のノードの ID は `<ノード ID>_<中のノード ID>`（すでにあれば、数字を足す）。
+ * 部品を解く（SPEC 14.5）。部品を使っているノードを、中のノードに置き換える。ほかの箇所と、部品そのものは、変えない。
+ * - 中のノードの ID は `<ノード ID>_<中のノード ID>`（すでにあれば、数字を追加する）。
  * - 中の値の、部品の調整値の参照は、解くノードに書いた値（なければ、既定値）に置き換える。
- * - 部品の入力へのつなぎは、解くノードがつないでいたノードに替える（つないでいなければ、外す）。解くノードをつないでいた所は、出力のノードに替える。
+ * - 部品の入力へのつなぎは、解くノードがつないでいたノードに替える（つないでいなければ、外す）。解くノードをつないでいた箇所は、出力のノードに替える。
  * - 位置は、書かない（自動配置に任せる）。
  * 返す ids は、置いたノードの ID。
  */
@@ -1182,7 +1182,7 @@ export function dissolvePart(text: string, registry: Registry, nodeId: string): 
     const def = defOf(text, registry, node);
     const inputKeys = Object.keys(def?.inputs ?? {});
     const edits: Edit[] = [];
-    /** 部品の入力につないでいて、解くノードが、その入力をつないでいない所。置いた後で、外す。 */
+    /** 部品の入力につないでいて、解くノードが、その入力をつないでいない箇所。置いた後で、外す。 */
     const dropped: string[] = [];
     for (const input of inputKeys) {
       const source = findMember(node, input)?.value;
@@ -1218,7 +1218,7 @@ export function dissolvePart(text: string, registry: Registry, nodeId: string): 
     return [{ id: ids.get(member.key)!, raw: sliceWithEdits(text, node.start, node.end, edits), indent: lineIndent(text, member.keyStart), dropped }];
   });
 
-  // 解くノードをつないでいた所を、出力のノードに替える。
+  // 解くノードをつないでいた箇所を、出力のノードに替える。
   const outId = ids.get(out)!;
   const edits: Edit[] = [];
   for (const member of all.members) {

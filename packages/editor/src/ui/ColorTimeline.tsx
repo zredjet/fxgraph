@@ -1,5 +1,5 @@
-// 色の、キーとトゥイーンの帯（SPEC 14.3。設計キャンバスの 4 段目「vec2 と色の動きを、つまんで直す」）。
-// 帯とつまみは、色の帯と同じ StopBand。横は、時間（0〜1）。つまみを横に引くと、時刻が変わる（フレームの時刻に吸いつく）。
+// 色の、キーとトゥイーンの帯（SPEC 14.3。設計キャンバスの 4 段目「vec2 と色の動きを、ドラッグして直す」）。
+// バーとハンドルは、グラデーションと同じ StopBand。横は、時間（0〜1）。ハンドルを横に引くと、時刻が変わる（フレームの時刻に吸いつく）。
 
 import type { ReactNode } from "react";
 import type { JsonObject, JsonValue } from "@fxgraph/core";
@@ -23,8 +23,8 @@ function stepFrame(t: number, direction: -1 | 1, span: number): number {
 }
 
 /**
- * 色のキーの帯。キーごとに、つまみがある。横に引くと、キーの時刻が変わる。帯の上をクリックすると、
- * その時刻に、その時の色でキーを足す。下へ引き離すと、そのキーを消す（キーは 1 個より少なくできない）。
+ * 色のキーの帯。キーごとに、ハンドルがある。横に引くと、キーの時刻が変わる。バーの上をクリックすると、
+ * その時刻に、その時の色でキーを追加する。下へ引き離すと、そのキーを消す（キーは 1 個より少なくできない）。
  */
 export function ColorKeysBand({
   name,
@@ -76,7 +76,7 @@ export function ColorKeysBand({
       };
     }),
     css: cssOf(samples),
-    describe: `${label}の変化。横が時間。キーが ${keys.length} 個。帯の上を押すと、その時刻にキーを足す`,
+    describe: `${label}の変化。横が時間。キーが ${keys.length} 個。バーの上を押すと、その時刻にキーを追加する`,
     now: time.t,
     snap: (pos, free) => snapTime(pos, canvas, free),
     move: moved,
@@ -97,8 +97,8 @@ export function ColorKeysBand({
 }
 
 /**
- * 色のトゥイーンの帯。つまみは、始まりと終わりの 2 つ。横に引くと、時刻（start、end）が変わる。
- * 足すことも、消すこともできない。色は、欄で変える。
+ * 色のトゥイーンの帯。ハンドルは、始まりと終わりの 2 つ。横に引くと、時刻（start、end）が変わる。
+ * 追加することも、消すこともできない。色は、欄で変える。
  */
 export function ColorTweenBand({ name, label, raw, disabled, write, commit, preview }: { name: string; label: string; raw: JsonObject; disabled: boolean } & CurveWriters): ReactNode {
   const { compiled, canvas, time } = useField();
@@ -133,7 +133,7 @@ export function ColorTweenBand({ name, label, raw, disabled, write, commit, prev
       };
     }),
     css: cssOf(samples),
-    describe: `${label}の変化。横が時間。始まりと終わりに、つまみがある`,
+    describe: `${label}の変化。横が時間。始まりと終わりに、ハンドルがある`,
     now: time.t,
     snap: (pos, free) => snapTime(pos, canvas, free),
     move: moved,

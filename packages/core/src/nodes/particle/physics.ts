@@ -11,7 +11,7 @@ import type { ColliderData, ForceFieldData } from "../define";
 export interface Particle {
   /** 粒の番号（0 始まり）。乱数と、重ねる順を決める。 */
   readonly index: number;
-  /** 出た時刻。ループ素材では、周の数を足した通しの時刻。 */
+  /** 出た時刻。ループ素材では、周の数を追加した通しの時刻。 */
   readonly born: number;
   /** 見えている長さ（時刻の幅）。 */
   readonly life: number;
@@ -573,7 +573,7 @@ function common(settings: SimSettings): { seedHash: number; turnShift: number; s
 }
 
 /**
- * 状態を、1 フレーム進める。見えている親粒・子粒を動かし、寿命の尽きた粒を除き、この間に出る親粒・子粒を足す。
+ * 状態を、1 フレーム進める。見えている親粒・子粒を動かし、寿命の尽きた粒を除き、この間に出る親粒・子粒を追加する。
  * 時間の規則（start、life、stagger）は、particle.emit と同じ（SPEC 8.4）。
  */
 export function advance(state: SimState, settings: SimSettings, clock: Clock): SimState {
@@ -631,7 +631,7 @@ export function advance(state: SimState, settings: SimSettings, clock: Clock): S
         if (!(born > prev && born <= now)) continue;
         const ownLife = Math.max(life * (1 - settings.lifeJitter * random(h, 6)), 1e-6);
         const deathTime = born + ownLife;
-        // 向きと、出る位置の横は、一様な列に、seed ごとのずれと、粒ごとの小さな乱数（区切り 1 つ分）を足して決める。
+        // 向きと、出る位置の横は、一様な列に、seed ごとのずれと、粒ごとの小さな乱数（区切り 1 つ分）を加算して決める。
         const turn = fract(scatter(i, 2) + turnShift + (random(h, 2) - 0.5) * slot);
         const side = fract(scatter(i, 3) + sideShift + (random(h, 3) - 0.5) * slot);
         const emitShape = settings.emitShape ?? "rect";

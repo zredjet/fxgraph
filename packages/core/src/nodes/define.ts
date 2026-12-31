@@ -120,7 +120,7 @@ export type InputDef = Required<InputSpec>;
 
 // ---- 実装 ----
 
-/** レンダラが持つテクスチャ。ノードからは中身が見えない。 */
+/** レンダラが持つテクスチャ。ノードからは内容が見えない。 */
 export interface Tex {
   readonly __brand: "fxgraph.Tex";
 }
@@ -243,7 +243,7 @@ export interface RenderContext<
   readonly state: S;
   /**
    * 状態を持つノードだけが使う。このフレームの終わりの状態を渡す。次のフレームの `state` になる。
-   * 渡す値は、新しく作る（`state` の中身を書き換えない。同じフレームを描き直すときに、前の状態からやり直すため）。
+   * 渡す値は、新しく作る（`state` の内容を書き換えない。同じフレームを描き直すときに、前の状態からやり直すため）。
    */
   setState(next: S): void;
   /**
@@ -369,7 +369,7 @@ interface NodeSpecBase<I, P> {
   inputs: I;
   params: P;
   /**
-   * よく使う書き方の例。パラメータだけを書く（type と必須の入力は自動で足す）。
+   * よく使う書き方の例。パラメータだけを書く（type と必須の入力は自動で追加する）。
    * `fxgraph nodes <type>` に出る。テストで検証を通している。
    */
   example?: Record<string, JsonValue>;
@@ -439,7 +439,7 @@ export interface NodeDef {
 
 const NAME = /^[a-z][a-zA-Z0-9_]*$/;
 const TYPE = /^[a-z][a-zA-Z0-9]*\.[a-z][a-zA-Z0-9]*$/;
-/** ノードのキーとして使えない名前。ノード共通のキーと、組み込みの uniform（u_t など）にぶつかるもの。 */
+/** ノードのキーとして使えない名前。ノード共通のキーと、組み込みの uniform（u_t など）に重複するもの。 */
 const RESERVED = new Set(["type", "comment", "disabled", "t", "frame", "frames", "size", "loop"]);
 
 function fail(type: string, message: string): never {

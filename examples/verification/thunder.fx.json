@@ -19,11 +19,11 @@
     "boltLines": { "type": "composite.layers", "in1": "trunk", "in2": "branchA", "in3": "branchB", "mode": "max" },
 
     "zigA": { "type": "gradient.linear", "start": ["0.5 - $size * $segment * 0.0375 * (1 - 2 * step(0.25, t))", "0.78 - $size * $segment * 0.145 * (1 - 2 * step(0.25, t))"], "end": ["0.5 + $size * $segment * 0.0375 * (1 - 2 * step(0.25, t))", "0.78 + $size * $segment * 0.145 * (1 - 2 * step(0.25, t))"], "wrap": "mirror", "comment": "折れ線の元になる三角波（0→1→0 の繰り返し）。t = 0.25 で向きを逆にして、2 回目の形に変える" },
-    "zigB": { "type": "gradient.linear", "start": ["0.5 + $size * $segment * 0.03 * (1 - 2 * step(0.45, t))", "0.78 - $size * $segment * 0.08 * (1 - 2 * step(0.45, t))"], "end": ["0.5 - $size * $segment * 0.03 * (1 - 2 * step(0.45, t))", "0.78 + $size * $segment * 0.08 * (1 - 2 * step(0.45, t))"], "wrap": "mirror", "comment": "周期の違う三角波。zigA と足すと、長さのふぞろいな折れ線になる。t = 0.45 で向きを逆にして、3 回目の形に変える" },
+    "zigB": { "type": "gradient.linear", "start": ["0.5 + $size * $segment * 0.03 * (1 - 2 * step(0.45, t))", "0.78 - $size * $segment * 0.08 * (1 - 2 * step(0.45, t))"], "end": ["0.5 - $size * $segment * 0.03 * (1 - 2 * step(0.45, t))", "0.78 + $size * $segment * 0.08 * (1 - 2 * step(0.45, t))"], "wrap": "mirror", "comment": "周期の違う三角波。zigA と追加すると、長さのふぞろいな折れ線になる。t = 0.45 で向きを逆にして、3 回目の形に変える" },
     "zigMap": { "type": "composite.blend", "a": "zigA", "b": "zigB", "mode": "normal", "opacity": 0.5, "comment": "2 つの三角波の平均" },
     "boltBent": { "type": "distort.displace", "in": "boltLines", "map": "zigMap", "amount": "$size * $jag", "comment": "線を左右にずらして、角のある折れ線にする" },
 
-    "boltWindow": { "type": "shape.rect", "center": [0.5, "0.78 - $size * 0.45"], "width": 2, "height": "$size * 1.1", "softness": "$size * 0.14", "comment": "稲妻を出す範囲。上端と、着弾点の少し下で薄くする。tint の前なので、薄い所は細くとがる" },
+    "boltWindow": { "type": "shape.rect", "center": [0.5, "0.78 - $size * 0.45"], "width": 2, "height": "$size * 1.1", "softness": "$size * 0.14", "comment": "稲妻を出す範囲。上端と、着弾点の少し下で薄くする。tint の前なので、薄い部分は細くとがる" },
     "boltCut": { "type": "composite.mask", "in": "boltBent", "mask": "boltWindow" },
     "boltFlicker": { "type": "color.opacity", "in": "boltCut", "opacity": { "keys": [[0, 1], [0.067, 1], [0.2, 0.5], [0.25, 0.5], [0.25, 1], [0.4, 0.45], [0.45, 0.45], [0.45, 0.85], [0.6, 0.4], [0.62, 0]] }, "comment": "3 回光る。tint の前で暗くするので、白から色へ落ちて細くなる。濃い縁の色まで落とさず、最後は一気に消す" },
 

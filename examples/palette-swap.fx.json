@@ -30,7 +30,7 @@
       "strength": "$glow",
       "color": "$bodyColor",
       "mode": "behind",
-      "comment": "半透明のにじみを背後に足す（APNG では 8 ビットアルファがそのまま残る）"
+      "comment": "半透明のにじみを背後に追加する（APNG では 8 ビットアルファがそのまま残る）"
     },
     "sheet": { "type": "output.spritesheet", "in": "aura", "columns": 8, "scale": 4 },
     "apng": { "type": "output.apng", "in": "aura", "scale": 4, "repeat": true }

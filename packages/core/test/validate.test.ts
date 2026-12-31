@@ -101,7 +101,7 @@ describe("問題のないグラフ", () => {
     expect(check(graph).filter((issue) => issue.severity === "error")).toEqual([]);
   });
 
-  it("layout の中身は見ない", () => {
+  it("layout の内容は見ない", () => {
     expect(check({ ...base(), layout: { anything: "goes", nope: [1, 2, 3] } })).toEqual([]);
   });
 
@@ -113,7 +113,7 @@ describe("問題のないグラフ", () => {
   });
 });
 
-// SPEC 13 章: 検証エラーは、コードごとに「そのエラーを起こす最小のグラフ」を 1 つずつ持つ。
+// SPEC 13 章: 検証エラーは、コードごとに「そのエラーを発生させる最小のグラフ」を 1 つずつ持つ。
 describe("検証エラー（コードごとの最小のグラフ）", () => {
   it("E_PARSE: JSON として読めない", () => {
     const result = validateText('{ "version": 1, }', registry);
@@ -208,7 +208,7 @@ describe("検証エラー（コードごとの最小のグラフ）", () => {
   it("E_MISSING_INPUT: 必須の入力がない", () => {
     const graph = base();
     graph.nodes.out = { type: "output.spritesheet" };
-    expect(find(check(graph), "E_MISSING_INPUT")).toMatchObject({ path: "nodes.out.in", hint: '"in": "<接続元のノード ID>" を足す。' });
+    expect(find(check(graph), "E_MISSING_INPUT")).toMatchObject({ path: "nodes.out.in", hint: '"in": "<接続元のノード ID>" を追加する。' });
   });
 
   it("E_BAD_REF: 入力が指すノードがない", () => {
@@ -404,7 +404,7 @@ describe("検証エラー（コードごとの最小のグラフ）", () => {
   });
 });
 
-// Phase 0 の検証で、validate の出力だけでは直し方が決まらなかった場合を固定する。
+// Phase 0 の検証で、validate の出力だけでは修正方法が決まらなかった場合を固定する。
 describe("メッセージだけで直せるようにする", () => {
   const codes = (graph: unknown): string[] => check(graph).map((issue) => issue.code);
 
@@ -430,7 +430,7 @@ describe("メッセージだけで直せるようにする", () => {
     expect(issues[0]?.hint).toBe('"output.spritesheet" を使う。');
   });
 
-  it("type の候補が 1 つに決まるときは、その種類として中身も調べる", () => {
+  it("type の候補が 1 つに決まるときは、その種類として内容も調べる", () => {
     const graph = base();
     graph.nodes.circle = { type: "shape.circel", radius: { from: 0, to: 1, ease: "easeOutCubic" } };
     expect(check(graph).map((issue) => [issue.code, issue.path])).toEqual([
@@ -493,7 +493,7 @@ describe("メッセージだけで直せるようにする", () => {
     expect(issue.hint).toBe('"#00000000" と書く。');
   });
 
-  it("キーの順序の誤りには、直し方を出さない（並べ替えると値の流れが変わる）", () => {
+  it("キーの順序の誤りには、修正方法を出さない（並べ替えると値の流れが変わる）", () => {
     const graph = base();
     graph.nodes.circle = { type: "shape.circle", radius: { keys: [[0, 1], [0.6, 1], [0.5, 0]] } };
     const issue = find(check(graph), "E_ANIM");

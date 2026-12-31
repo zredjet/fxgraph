@@ -243,7 +243,7 @@ function rangeText(min: number | undefined, max: number | undefined): string {
   return min !== undefined ? `${min} 以上` : `${max} 以下`;
 }
 
-/** 型が違うときの直し方。1 つに決まる場合だけ返す。 */
+/** 型が違うときの修正方法。1 つに決まる場合だけ返す。 */
 function typeHint(kind: ParamType, raw: JsonValue): string | undefined {
   if (typeof raw !== "string") return undefined;
   if ((kind === "number" || kind === "int") && raw.trim() !== "" && Number.isFinite(Number(raw))) {
@@ -298,8 +298,8 @@ class Compiler {
   }
 
   /**
-   * 未知のキーを報告する。近い候補があれば直し方に示し、その候補を返す。
-   * 候補がなければ、使えるキーの一覧をメッセージに足す（この出力だけで直せるようにするため）。
+   * 未知のキーを報告する。近い候補があれば修正方法に示し、その候補を返す。
+   * 候補がなければ、使えるキーの一覧をメッセージに追加する（この出力だけで直せるようにするため）。
    */
   private unknownKey(path: string, key: string, message: string, candidates: readonly string[]): string | null {
     const near = suggest(key, candidates);
@@ -323,7 +323,7 @@ class Compiler {
     if (json.description !== undefined && typeof json.description !== "string") {
       this.error("E_TYPE", "description", `description には文字列が必要です（実際は ${show(json.description)}）。`);
     }
-    // layout は GUI だけが使う。中身は見ない（SPEC 2.5）。
+    // layout は GUI だけが使う。内容は見ない（SPEC 2.5）。
 
     const canvas = this.canvas(json.canvas);
     this.exprConstants = canvas
@@ -479,7 +479,7 @@ class Compiler {
     let flowSource: string | null = null;
     let emissiveSource: string | null = null;
     if (outputs.length === 0) {
-      this.error("E_OUTPUT", "nodes", "出力ノードがありません。", '"out": { "type": "output.spritesheet", "in": "<最後のノードの ID>" } を足す。');
+      this.error("E_OUTPUT", "nodes", "出力ノードがありません。", '"out": { "type": "output.spritesheet", "in": "<最後のノードの ID>" } を追加する。');
     } else {
       let consistent = true;
       // 種類ごとに 1 つまで。
@@ -641,7 +641,7 @@ class Compiler {
     for (const entry of top) if (entry.part) markUsedPart(entry.part);
     for (const part of parts.values()) {
       if (!usedParts.has(part)) {
-        this.warn("W_UNUSED_PART", part.path, `部品 "${part.name}" は、どのノードからも使われていません。`, `"type": "${PART_PREFIX}${part.name}" のノードを足すか、部品を消す。`);
+        this.warn("W_UNUSED_PART", part.path, `部品 "${part.name}" は、どのノードからも使われていません。`, `"type": "${PART_PREFIX}${part.name}" のノードを追加するか、部品を消す。`);
       }
     }
 
@@ -699,7 +699,7 @@ class Compiler {
           this.error("E_TYPE", `${path}.${key}`, `${key} には文字列が必要です（実際は ${show(value[key])}）。`);
         }
       }
-      // layout は GUI だけが使う。中身は見ない（SPEC 2.5）。
+      // layout は GUI だけが使う。内容は見ない（SPEC 2.5）。
 
       const inputs: string[] = [];
       if (value.inputs !== undefined) {
@@ -835,7 +835,7 @@ class Compiler {
       } else if (typeof value.out !== "string") {
         const last = nodes[nodes.length - 1]?.id;
         const message = value.out === undefined ? `部品 "${name}" に out がありません。` : `out には、中のノードの ID を文字列で書きます（実際は ${show(value.out)}）。`;
-        this.error("E_PART", `${path}.out`, `${message}out は、部品の出力にするノードです。`, last ? `"out": "${last}" を足す。` : undefined);
+        this.error("E_PART", `${path}.out`, `${message}out は、部品の出力にするノードです。`, last ? `"out": "${last}" を追加する。` : undefined);
       } else if (!validInnerRef(value.out)) {
         const near = suggest(value.out, nodes.map((entry) => entry.id));
         this.error("E_BAD_REF", `${path}.out`, `out が指す "${value.out}" というノードは、部品 "${name}" の中にありません。`, near ? `"${near}" を使う。` : undefined);
@@ -947,7 +947,7 @@ class Compiler {
 
   /**
    * 部品の中のノードを、使っているノード（owner）の調整値と、入力のつなぎ先で調べる。
-   * 定義は、既定値で調べて、エラーがないことを確かめてある。ここで出る問題は、このノードに書いた値のときだけ起きるもの。
+   * 定義は、既定値で調べて、エラーがないことを確認してある。ここで出る問題は、このノードに書いた値のときだけ起きるもの。
    */
   private innerNode(
     entry: NodeEntry,
@@ -1297,7 +1297,7 @@ class Compiler {
         if (!def) {
           if (!this.brokenParams.has(paramName)) {
             const near = suggest(paramName, this.params.keys());
-            this.error("E_VARIANT_PARAM", paramPath, `params に "${paramName}" はありません。`, near ? `"${near}" を使う。` : `params に "${paramName}" を足す。`);
+            this.error("E_VARIANT_PARAM", paramPath, `params に "${paramName}" はありません。`, near ? `"${near}" を使う。` : `params に "${paramName}" を追加する。`);
           }
           continue;
         }
@@ -1540,7 +1540,7 @@ class Compiler {
       let part: PartDef | null = null;
       if (typeof type !== "string") {
         const message = type === undefined ? `ノード "${id}" に type がありません。` : `type には、ノードの種類を文字列で書きます（実際は ${show(type)}）。`;
-        this.error("E_UNKNOWN_TYPE", `${path}.type`, message, "`fxgraph nodes` で使える種類を確かめる。");
+        this.error("E_UNKNOWN_TYPE", `${path}.type`, message, "`fxgraph nodes` で使える種類を確認する。");
       } else if (type.startsWith(PART_PREFIX)) {
         // 部品を使うノード（SPEC 2.6 + Wave 18 ネスト対応）。
         const name = type.slice(PART_PREFIX.length);
@@ -1552,7 +1552,7 @@ class Compiler {
             const near = suggest(name, parts.keys());
             const list = parts.size > 0 ? `このグラフの部品は ${[...parts.keys()].map((other) => `"${PART_PREFIX}${other}"`).join("、")} です。` : "このグラフには、部品（parts）がありません。";
             this.error("E_UNKNOWN_TYPE", `${path}.type`, `"${name}" という部品はありません。${list}`, near ? `"${PART_PREFIX}${near}" を使う。` : undefined);
-            // 候補が 1 つに決まるときは、その部品として中身も調べる。
+            // 候補が 1 つに決まるときは、その部品として内容も調べる。
             if (near) part = parts.get(near) ?? null;
           }
           def = part?.def ?? null;
@@ -1564,14 +1564,14 @@ class Compiler {
           const near = suggest(type, types);
           if (near) {
             this.error("E_UNKNOWN_TYPE", `${path}.type`, `"${type}" というノードの種類はありません。`, `"${near}" を使う。`);
-            // 候補が 1 つに決まるときは、その種類として中身も調べる。
+            // 候補が 1 つに決まるときは、その種類として内容も調べる。
             // type を直した後で初めて出るエラーと、「出力ノードがない」という連鎖するエラーを減らすため。
             def = this.registry.get(near) ?? null;
           } else {
             const category = type.includes(".") ? type.slice(0, type.indexOf(".") + 1) : "";
             const same = category === "" ? [] : types.filter((candidate) => candidate.startsWith(category));
             const list = same.length > 0 ? `"${category}" で始まる種類は ${same.join("、")} です。` : "";
-            this.error("E_UNKNOWN_TYPE", `${path}.type`, `"${type}" というノードの種類はありません。${list}`, "`fxgraph nodes` で使える種類を確かめる。");
+            this.error("E_UNKNOWN_TYPE", `${path}.type`, `"${type}" というノードの種類はありません。${list}`, "`fxgraph nodes` で使える種類を確認する。");
           }
         }
       }
@@ -1621,7 +1621,7 @@ class Compiler {
       if (value === undefined) {
         // 名前の間違いとして報告済みの入力は、「つながっていない」と重ねて言わない。
         if (!input.optional && !renamed.has(name)) {
-          this.error("E_MISSING_INPUT", inputPath, `ノード "${id}"（${def.type}）の入力 "${name}" がつながっていません。`, `"${name}": "<接続元のノード ID>" を足す。`);
+          this.error("E_MISSING_INPUT", inputPath, `ノード "${id}"（${def.type}）の入力 "${name}" がつながっていません。`, `"${name}": "<接続元のノード ID>" を追加する。`);
         }
         continue;
       }
@@ -1662,7 +1662,7 @@ class Compiler {
       if (value === undefined && paramDef.kind === "file") {
         // file には既定値がない。名前の間違いとして報告済みなら、重ねて言わない。
         if (!renamed.has(name)) {
-          this.error("E_MISSING_PARAM", `${path}.${name}`, `ノード "${id}"（${def.type}）の "${name}" がありません。${paramDef.doc}`, `"${name}": "<画像のパス>" を足す。`);
+          this.error("E_MISSING_PARAM", `${path}.${name}`, `ノード "${id}"（${def.type}）の "${name}" がありません。${paramDef.doc}`, `"${name}": "<画像のパス>" を追加する。`);
         }
         continue;
       }
@@ -1728,7 +1728,7 @@ class Compiler {
         const paramDef = def.params[name]!;
         const where = `フレーム ${frame}（t = ${fmt(time.t)}）`;
         if (list.some((item) => !Number.isFinite(item))) {
-          this.error("E_EXPR", `${path}.${name}`, `"${name}" の式の結果が、${where}で数値になりません。0 での割り算や、負の数の sqrt がないか確かめます。`);
+          this.error("E_EXPR", `${path}.${name}`, `"${name}" の式の結果が、${where}で数値になりません。0 での割り算や、負の数の sqrt がないか確認します。`);
           failed.add(name);
         } else if (paramDef.kind === "number" && typeof value === "number") {
           const { hardMin, hardMax, min, max } = paramDef;
@@ -1948,7 +1948,7 @@ class Compiler {
     if (!isConstantExpr(result.ast)) return result.ast;
     const value = evalAst(result.ast, { t: 0, frame: 0, frames: 1 }, () => 0);
     if (!Number.isFinite(value)) {
-      this.error("E_EXPR", path, `式 ${JSON.stringify(text)} の結果が数値になりません。0 での割り算や、負の数の sqrt がないか確かめます。`);
+      this.error("E_EXPR", path, `式 ${JSON.stringify(text)} の結果が数値になりません。0 での割り算や、負の数の sqrt がないか確認します。`);
       return null;
     }
     return value;
@@ -1993,7 +1993,7 @@ class Compiler {
     if (!isConstantColor(result.ast)) return result.ast;
     const value = evalColorAst(result.ast, { t: 0, frame: 0, frames: 1 }, () => 0);
     if (!value.every(Number.isFinite)) {
-      this.error("E_EXPR", path, `式 ${JSON.stringify(text)} の結果が色になりません。量や割合の式に、0 での割り算や、負の数の sqrt がないか確かめます。`);
+      this.error("E_EXPR", path, `式 ${JSON.stringify(text)} の結果が色になりません。量や割合の式に、0 での割り算や、負の数の sqrt がないか確認します。`);
       return null;
     }
     return value;
@@ -2106,7 +2106,7 @@ class Compiler {
         if (time === null) {
           ok = false;
         } else if (time < previous) {
-          // 直し方は出さない。キーを並べ替えるのか、時刻の書き間違いを直すのかで、値の流れが変わる。
+          // 修正方法は出さない。キーを並べ替えるのか、時刻の書き間違いを直すのかで、値の流れが変わる。
           this.error("E_ANIM", `${keyPath}[0]`, `時刻が昇順に並んでいません（${fmt(previous)} の後に ${fmt(time)}）。キーは時刻（0〜1）の小さい順に書きます。`);
           ok = false;
         } else {
@@ -2300,7 +2300,7 @@ class Compiler {
     if (!param) {
       if (this.brokenParams.has(refName)) return null;
       const near = suggest(refName, this.params.keys());
-      this.error("E_BAD_REF", path, `params に "${refName}" はありません。`, near ? `"$${near}" を使う。` : `params に "${refName}" を足す。`);
+      this.error("E_BAD_REF", path, `params に "${refName}" はありません。`, near ? `"$${near}" を使う。` : `params に "${refName}" を追加する。`);
       return null;
     }
     // 型は一致が必要。int だけは number の場所にも渡せる。
@@ -2350,7 +2350,7 @@ export interface ValidateResult extends CompileResult {
   json: JsonValue | undefined;
 }
 
-/** ファイルの中身（文字列）を検証する。 */
+/** ファイルの内容（文字列）を検証する。 */
 export function validateText(text: string, registry: Registry, options: CompileOptions = {}): ValidateResult {
   const parsed = parseJson(text);
   if (parsed.value === undefined) return { ok: false, issues: parsed.issues, graph: null, parts: new Map(), json: undefined };

@@ -66,7 +66,7 @@ vec4 node(vec2 uv) {
       float w1 = u_width * mix(1.0, 1.0 - curT, u_taper);
       minD = min(minD, crack_seg(p, prev, curEnd, w0, w1));
 
-      // 副亀裂（枝分かれ）: 本線が分岐点を通過した分だけ進展する。
+      // 副亀裂（枝分かれ）: 本線が分岐点を通過した量だけ進展する。
       if (s >= 2 && s <= 4 && (s - 2) < u_forks && u_progress > t1) {
         int fk = s - 2;
         float side = crack_rand(baseSeed, b, fk, 11) > 0.5 ? 1.0 : -1.0;

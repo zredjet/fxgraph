@@ -1,7 +1,7 @@
-// ファイルの中身（文字列）から、画面が使う形を作る。
+// ファイルの内容（文字列）から、画面が使う形を作る。
 //
-// 状態はファイルにしかない（設計の柱 1）。画面は、中身が変わるたびに、ここで全部を作り直す。
-// 検証を通らないグラフ（編集の途中の状態）も開くので、形が合わない所は読み飛ばす。
+// 状態はファイルにしかない（設計の柱 1）。画面は、内容が変わるたびに、ここで全部を作り直す。
+// 検証を通らないグラフ（編集の途中の状態）も開くので、形が合わない箇所は読み飛ばす。
 
 import {
   PARAM_TYPES,
@@ -39,10 +39,10 @@ export interface NodeView {
   def: NodeDef | undefined;
   /** 部品を使っているノード（"type": "part.<名前>"）なら、その部品の名前。そうでなければ null。 */
   part: string | null;
-  /** ファイルに書かれたままの中身。 */
+  /** ファイルに書かれたままの内容。 */
   raw: JsonObject;
   /**
-   * node: ふつうのノード。input: 部品の中の画面に出す、部品の入力（名前と、出力の口だけのノード。SPEC 14.5）。
+   * node: ふつうのノード。input: 部品の中の画面に出す、部品の入力（名前と、出力ポートだけのノード。SPEC 14.5）。
    */
   kind: "node" | "input";
   /** 入力名から、つないでいるノード ID。つないでいなければ null。 */
@@ -113,20 +113,20 @@ export interface PartView {
 export interface ModelScope {
   part: string;
   /**
-   * 絵を出す所。部品を使っているノードの ID。その値で、部品の中の絵を出す。
-   * どこでも使っていない部品では、絵を出すために、仮に足したノードの ID（ファイルにはない）。それもなければ null。
+   * 表示対象の使用箇所。部品を使っているノードの ID。その値で、部品の中の絵を出す。
+   * どこでも使っていない部品では、絵を出すために、仮に追加したノードの ID（ファイルにはない）。それもなければ null。
    */
   site: string | null;
   /** どこでも使っていない部品か。 */
   unused: boolean;
-  /** 部品の入力の名前から、絵を出す所で、その入力につないであるノードの ID。つないでいなければ null。 */
+  /** 部品の入力の名前から、表示対象の使用箇所で、その入力につないであるノードの ID。つないでいなければ null。 */
   sources: Record<string, string | null>;
 }
 
-/** どこでも使っていない部品の絵を出すための、仮のグラフ（SPEC 14.5）。部品を使うノードを 1 つ足して、検証したもの。ファイルには書かない。 */
+/** どこでも使っていない部品の絵を出すための、仮のグラフ（SPEC 14.5）。部品を使うノードを 1 つ追加して、検証したもの。ファイルには書かない。 */
 export interface ShadowGraph {
   part: string;
-  /** 仮に足した、部品を使うノードの ID。 */
+  /** 仮に追加した、部品を使うノードの ID。 */
   site: string;
   /** 部品の入力の名前から、仮につないだ、透明な絵のノードの ID。 */
   sources: Record<string, string | null>;
@@ -345,7 +345,7 @@ function readFrameDurations(raw: JsonValue | undefined, frames: number): number[
   return nums;
 }
 
-/** ファイルの中身から、画面が使う形を作る。JSON のオブジェクトとして読めなければ null。 */
+/** ファイルの内容から、画面が使う形を作る。JSON のオブジェクトとして読めなければ null。 */
 export function buildModel(text: string, images: Record<string, ImageEntry> = {}): GraphModel | null {
   const result = validateText(text, registry, {
     image: (path) => {
@@ -358,7 +358,7 @@ export function buildModel(text: string, images: Record<string, ImageEntry> = {}
   });
   const json = result.json;
   if (!isObject(json)) return null;
-  // 編集の操作が、同じ中身をもう一度検証しなくて済むように、部品の定義を覚えておく。
+  // 編集の操作が、同じ内容をもう一度検証しなくて済むように、部品の定義を覚えておく。
   rememberParts(text, result.parts);
   const canvas = isObject(json.canvas) ? json.canvas : {};
   const size = Array.isArray(canvas.size) ? canvas.size : [];
@@ -395,7 +395,7 @@ export function buildModel(text: string, images: Record<string, ImageEntry> = {}
 
 /**
  * 部品の中を見るときの形（SPEC 14.5）。nodes と layout を、部品の中のものに替える。部品の入力は、入力だけのノードとして、先頭に並べる。
- * site は、絵を出す所（部品を使っているノードの ID）。shadow は、どこでも使っていない部品の、仮のグラフ。
+ * site は、表示対象の使用箇所（部品を使っているノードの ID）。shadow は、どこでも使っていない部品の、仮のグラフ。
  */
 export function scopeModel(model: GraphModel, part: PartView, site: string | null, shadow: ShadowGraph | null): GraphModel {
   const inputs: NodeView[] = part.inputs.map((name) => ({ id: name, type: "", def: undefined, part: null, raw: {}, kind: "input", inputs: {}, isOutput: false, disabled: false }));
@@ -417,7 +417,7 @@ export function scopeModel(model: GraphModel, part: PartView, site: string | nul
   };
 }
 
-/** そのノードの、検証を通ったグラフでの ID。部品の中のノードは、展開した後の ID（`<絵を出す所>.<中の ID>`。SPEC 2.6）。分からなければ null。 */
+/** そのノードの、検証を通ったグラフでの ID。部品の中のノードは、展開した後の ID（`<表示対象の使用箇所>.<中の ID>`。SPEC 2.6）。分からなければ null。 */
 export function compiledId(model: GraphModel, id: string): string | null {
   if (!model.scope) return id;
   return model.scope.site !== null ? `${model.scope.site}.${id}` : null;

@@ -50,7 +50,7 @@ vec4 node(vec2 uv) {
     base = mix(base, shCol, clamp(-relief * u_shadow.a, 0.0, 1.0));
   }
 
-  // ベベル斜面にのみ Blinn-Phong スペキュラ光沢を足す。
+  // ベベル斜面にのみ Blinn-Phong スペキュラ光沢を追加する。
   float slope = clamp(1.0 - n.z, 0.0, 1.0);
   float spec = pow(max(dot(n, hDir), 0.0), u_shininess) * u_specular * smoothstep(0.01, 0.2, slope);
   vec3 finalRgb = base + hiCol * spec;

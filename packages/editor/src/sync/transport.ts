@@ -15,9 +15,9 @@ import type {
 export type PutResult =
   /** 書けた。 */
   | { kind: "ok"; revision: string }
-  /** 元にした中身と、今のファイルが違う（409）。file は今の中身。ファイルがなければ null。 */
+  /** 元にした内容と、今のファイルが違う（409）。file は今の内容。ファイルがなければ null。 */
   | { kind: "conflict"; file: GraphResponse | null }
-  /** サーバーが断った（JSON として読めない中身など）。やり直しても通らない。 */
+  /** サーバーが拒否した（JSON として読めない内容など）。やり直しても通らない。 */
   | { kind: "rejected"; message: string }
   /** サーバーに届かなかった。後でやり直す。 */
   | { kind: "offline"; message: string };
@@ -42,9 +42,9 @@ export interface ExportFileRequest {
 export interface Transport {
   /** ファイルを読む。ファイルがなければ null。サーバーに届かなければ例外。 */
   get(): Promise<GraphResponse | null>;
-  /** 書き戻す。baseRevision は、編集の元にした中身のハッシュ。 */
+  /** 書き戻す。baseRevision は、編集の元にした内容のハッシュ。 */
   put(text: string, baseRevision: string | null): Promise<PutResult>;
-  /** 画像の中身を取る。 */
+  /** 画像の内容を取る。 */
   image(key: string): Promise<EncodedImage>;
   /** 同じフォルダの別の .fx.json ファイルへ切り替える。 */
   switchFile?(file: string): Promise<GraphResponse>;

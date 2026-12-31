@@ -13,7 +13,7 @@ import { resolvePresetSource } from "./presets";
 interface TemplateOptions {
   size: [number, number];
   frames: number;
-  /** sprite のひな形が読み込む画像。グラフファイルのあるフォルダからの相対パスと、その大きさ。 */
+  /** sprite のテンプレートが読み込む画像。グラフファイルのあるフォルダからの相対パスと、その大きさ。 */
   image?: { path: string; width: number; height: number };
 }
 
@@ -23,7 +23,7 @@ type Graph = Record<string, unknown>;
 function effect({ size, frames }: TemplateOptions): Graph {
   return {
     version: 1,
-    description: "ひな形。光の玉がはじけ、輪が広がって消える。ここから書き換える",
+    description: "テンプレート。光の玉がはじけ、輪が広がって消える。ここから書き換える",
     canvas: { size, frames, fps: 24, loop: false },
     params: {
       color: { type: "color", value: "#ffb347", label: "色" },
@@ -47,7 +47,7 @@ function effect({ size, frames }: TemplateOptions): Graph {
 function loop({ size, frames }: TemplateOptions): Graph {
   return {
     version: 1,
-    description: "ひな形（ループ素材）。ゆらめく光の玉。最後のフレームが最初につながる。ここから書き換える",
+    description: "テンプレート（ループ素材）。ゆらめく光の玉。最後のフレームが最初につながる。ここから書き換える",
     canvas: { size, frames, fps: 16, loop: true },
     params: {
       color: { type: "color", value: "#39d0ff", label: "色" },
@@ -67,11 +67,11 @@ function loop({ size, frames }: TemplateOptions): Graph {
 
 /** 既存のスプライトの加工。縁取りと、ヒットフラッシュ。 */
 function sprite({ frames, image }: TemplateOptions): Graph {
-  if (!image) throw new CliError("E_ARGS", "--image", "sprite のひな形には、読み込む画像が要ります。", "`--image <PNG のパス>` を付ける。");
+  if (!image) throw new CliError("E_ARGS", "--image", "sprite のテンプレートには、読み込む画像が要ります。", "`--image <PNG のパス>` を付ける。");
   return {
     version: 1,
-    description: "ひな形（スプライトの加工）。読み込んだ画像に縁取りを付け、途中で一瞬白く光らせる。ここから書き換える",
-    // 縁取りの分だけ、画像より上下左右に 2px ずつ大きくする。
+    description: "テンプレート（スプライトの加工）。読み込んだ画像に縁取りを付け、途中で一瞬白く光らせる。ここから書き換える",
+    // 縁取りの幅だけ、画像より上下左右に 2px ずつ大きくする。
     canvas: { size: [image.width + 4, image.height + 4], frames, fps: 12, loop: true },
     params: {
       outline: { type: "color", value: "#ffffff", label: "縁取りの色" },
@@ -164,7 +164,7 @@ export function runNew(args: string[]): number {
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code;
         const reason = code === "ENOENT" ? "ファイルがありません。" : error instanceof Error ? error.message : String(error);
-        throw new CliError("E_FILE", values.image, `画像を読めません。${reason}`, "PNG のパスを確かめる。");
+        throw new CliError("E_FILE", values.image, `画像を読めません。${reason}`, "PNG のパスを確認する。");
       }
       const relPath = relative(dirname(resolve(file)), resolve(values.image)).split(sep).join("/");
       const parsed = parseJson(text);
@@ -187,7 +187,7 @@ export function runNew(args: string[]): number {
         text = setNodeValue(text, registry, id, "path", relPath);
       }
       if (parsedSize === undefined) {
-        // 元のグラフが 16×16 基準に余白を足していた分を保ってキャンバスサイズを合わせる。
+        // 元のグラフが 16×16 基準に余白を追加していた余白を保ってキャンバスサイズを合わせる。
         text = setCanvasValue(text, "size", [Math.min(2048, size.width + 8), Math.min(2048, size.height + 8)]);
       }
     }
@@ -199,9 +199,9 @@ export function runNew(args: string[]): number {
     if (!template) {
       const near = suggest(name, Object.keys(TEMPLATES));
       const list = Object.entries(TEMPLATES).map(([key, item]) => `${key}（${item.doc}）`).join("、");
-      throw new CliError("E_ARGS", "--template", `"${name}" というひな形はありません。あるのは ${list} です。`, near ? `--template ${near} と書く。` : undefined);
+      throw new CliError("E_ARGS", "--template", `"${name}" というテンプレートはありません。あるのは ${list} です。`, near ? `--template ${near} と書く。` : undefined);
     }
-    sourceLabel = `ひな形 ${name}`;
+    sourceLabel = `テンプレート ${name}`;
     const frames = parsedFrames ?? template.frames;
 
     let image: TemplateOptions["image"];
@@ -212,7 +212,7 @@ export function runNew(args: string[]): number {
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code;
         const reason = code === "ENOENT" ? "ファイルがありません。" : error instanceof Error ? error.message : String(error);
-        throw new CliError("E_FILE", values.image, `画像を読めません。${reason}`, "PNG のパスを確かめる。");
+        throw new CliError("E_FILE", values.image, `画像を読めません。${reason}`, "PNG のパスを確認する。");
       }
       // グラフに書くパスは、グラフファイルのあるフォルダからの相対パス。区切りは "/"。
       const path = relative(dirname(resolve(file)), resolve(values.image)).split(sep).join("/");
@@ -242,7 +242,7 @@ export function runNew(args: string[]): number {
     for (const issue of result.issues) console.error(formatIssue(issue));
     const exitCode = values.from === undefined && overrides.length === 0 ? 2 : 1;
     const code = exitCode === 2 ? "E_INTERNAL" : "E_VALIDATE";
-    throw new CliError(code, file, "検証を通らなかったため、ファイルは作っていません。", "--set の値や元のファイルの内容を確かめる。", exitCode);
+    throw new CliError(code, file, "検証を通らなかったため、ファイルは作っていません。", "--set の値や元のファイルの内容を確認する。", exitCode);
   }
   try {
     mkdirSync(dirname(resolve(file)), { recursive: true });

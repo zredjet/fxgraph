@@ -208,7 +208,7 @@ describe("色の式の誤り", () => {
     const unknown = problem("brighten($color, 0.2)");
     expect(unknown.pos).toBe(0);
     expect(unknown.message).toBe('"brighten" という色の関数はありません。色の関数は mix(色, 色, 割合)、darken(色, 量)、lighten(色, 量)、alpha(色, 倍率)、hue(色, 度)、saturate(色, 倍率)、rgb(赤, 緑, 青)、hsl(度, 彩度, 明度) です。');
-    // よくある別の呼び名には、直し方を示す。
+    // よくある別の呼び名には、修正方法を示す。
     expect(unknown.hint).toBe('"lighten" と書く。');
     expect(problem("saturation($color, 0.5)").hint).toBe('"saturate" と書く。');
     expect(problem("constructor($color, 0.5)").hint).toBeUndefined();

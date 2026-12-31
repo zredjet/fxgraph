@@ -165,7 +165,7 @@ function isObject(value: JsonValue | undefined): value is { [key: string]: JsonV
 function expandBounds(params: { [key: string]: JsonValue }): SweepCase[] {
   const entries = Object.entries(params);
   if (entries.length === 0) {
-    throw new CliError("E_ARGS", "--sweep", "このグラフに params がないので、bounds を展開できません。", "params を足すか、別の --sweep を指定する。");
+    throw new CliError("E_ARGS", "--sweep", "このグラフに params がないので、bounds を展開できません。", "params を追加するか、別の --sweep を指定する。");
   }
   const cases: SweepCase[] = [{ label: "default", overrides: [] }];
   for (const [name, raw] of entries) {
@@ -255,7 +255,7 @@ export function sampleFrameIndices(frameCount: number, maxSamples = 5): number[]
   return [...set].sort((a, b) => a - b);
 }
 
-/** `<name>.sweep.json` の中身を作る。1 パターン 1 ブロックで決定的に書く。 */
+/** `<name>.sweep.json` の内容を作る。1 パターン 1 ブロックで決定的に書く。 */
 export function formatSweepJson(source: string, reports: readonly SweepCaseReport[]): string {
   const lines = reports.map((report) => {
     const fields = [

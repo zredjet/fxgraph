@@ -5,7 +5,7 @@ import type { FrameStats, LoopSeam, RenderWarning } from "@fxgraph/core";
 
 export { frameDifference, frameStats, loopSeam, renderWarnings, type FrameStats, type LoopSeam, type RenderWarning } from "@fxgraph/core";
 
-/** stats.json の中身。フレーム 1 つを 1 行に書く。 */
+/** stats.json の内容。フレーム 1 つを 1 行に書く。 */
 export function formatStatsJson(stats: readonly FrameStats[], warnings: readonly RenderWarning[], seam: LoopSeam | null = null): string {
   const frameLines = stats.map((frame) => {
     const bbox = frame.bbox ? `[${frame.bbox.join(", ")}]` : "null";

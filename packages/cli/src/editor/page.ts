@@ -1,4 +1,4 @@
-// エディタのページ（SPEC 14.1）。中身は、画面のバンドル（packages/editor。editor.js と editor.css）が描く。
+// エディタのページ（SPEC 14.1）。内容は、画面のバンドル（packages/editor。editor.js と editor.css）が描く。
 //
 // ページは、このサーバー以外から何も読み込めない（Content-Security-Policy）。スクリプトもスタイルも、
 // 同じサーバーが渡すバンドルだけを読む。ページの中に直接書いたスクリプトは動かない。

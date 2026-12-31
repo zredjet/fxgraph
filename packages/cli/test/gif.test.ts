@@ -41,7 +41,7 @@ interface Gif {
 function unlzw(data: Uint8Array, minCodeSize: number, pixelCount: number): { indices: Uint8Array; clears: number; maxCodeSize: number } {
   const clear = 1 << minCodeSize;
   const end = clear + 1;
-  // 辞書。コード c の文字列は、コード prefix[c] の文字列に suffix[c] を足したもの。
+  // 辞書。コード c の文字列は、コード prefix[c] の文字列に suffix[c] を追加したもの。
   const prefix = new Int32Array(4096);
   const suffix = new Uint8Array(4096);
   const stack = new Uint8Array(4096);
@@ -80,7 +80,7 @@ function unlzw(data: Uint8Array, minCodeSize: number, pixelCount: number): { ind
     let top = 0;
     let current = code;
     if (code === next) {
-      // まだ登録されていないコードは、直前の文字列に、その先頭の文字を足したもの。
+      // まだ登録されていないコードは、直前の文字列に、その先頭の文字を追加したもの。
       stack[top++] = previousFirst;
       current = previous;
     }
@@ -93,7 +93,7 @@ function unlzw(data: Uint8Array, minCodeSize: number, pixelCount: number): { ind
     if (written + top > pixelCount) throw new Error("LZW: 画素が多すぎます。");
     while (top > 0) indices[written++] = stack[--top]!;
 
-    // 直前の文字列に、今の文字列の先頭を足したものを登録する。
+    // 直前の文字列に、今の文字列の先頭を追加したものを登録する。
     if (previous >= 0 && next < 4096) {
       prefix[next] = previous;
       suffix[next] = first;
@@ -409,7 +409,7 @@ describe("GIF: 色", () => {
   });
 
   it("メディアンカットの規則どおりに減色される（手で追える例）", () => {
-    // (2i, 0, 0) と (2i, 255, 0)（i = 0〜127）の 256 色は、どの 2 色も 2 以上離れている。そこへ (1, 0, 0) を足して 257 色にする。
+    // (2i, 0, 0) と (2i, 255, 0)（i = 0〜127）の 256 色は、どの 2 色も 2 以上離れている。そこへ (1, 0, 0) を追加して 257 色にする。
     // 256 色にするには 1 組だけをまとめることになり、最後まで分割されずに残るのは、優先度（画素数 × 辺の長さ²）が最も低い箱。
     const base: Rgba[] = [];
     for (let i = 0; i < 128; i++) base.push([i * 2, 0, 0, 255], [i * 2, 255, 0, 255]);

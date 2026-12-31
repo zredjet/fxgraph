@@ -91,7 +91,7 @@ export default defineNode({
     shape: p.enum({
       default: "circle",
       options: ["circle", "square", "diamond"],
-      doc: "形の測り方。circle は丸く、square は四角く、diamond はひし形に膨張・収縮する",
+      doc: "形の計測方法。circle は丸く、square は四角く、diamond はひし形に膨張・収縮する",
     }),
   },
   example: { mode: "erode", radiusPx: 2, shape: "circle" },

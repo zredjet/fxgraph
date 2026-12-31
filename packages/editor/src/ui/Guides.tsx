@@ -31,7 +31,7 @@ const OFFSET_COLOR = "#ffe08a";
 const ARROW_LENGTH = 14;
 
 /** 補助線の読み方。補助線を出している間、プレビューの下に出す。 */
-export const GUIDE_LEGEND = "点: 粒の位置　矢印: 進む向き　線: 道筋（実線は通った分、破線はこれから）";
+export const GUIDE_LEGEND = "点: 粒の位置　矢印: 進む向き　線: 道筋（実線は通過済み、破線は未通過）";
 
 /** プレビューに重ねるもの。 */
 export interface GuideView {
@@ -49,7 +49,7 @@ export interface GuideView {
 
 /**
  * 今のグラフとフレームから、プレビューに重ねる補助線を作る。
- * only は、そのノードの分だけを出すとき（「グラフ」画面で、粒のノードを選んでいる間）。
+ * only は、そのノードの補助線だけを出すとき（「グラフ」画面で、粒のノードを選んでいる間）。
  * 検証を通らない間は、直前に描けたグラフの補助線を出す（プレビューの絵と同じ）。
  */
 export function useGuideView(only: string | null): GuideView {
@@ -182,7 +182,7 @@ export function GuideOverlay({ view, width, height }: { view: GuideView; width: 
       height={height}
       viewBox={`0 0 ${round1(width)} ${round1(height)}`}
       role="img"
-      aria-label={`粒の補助線。粒が ${count} 個。粒ごとに、位置の点、進む向きの矢印、道筋の線がある。道筋は、通った分が実線、これからの分が破線`}
+      aria-label={`粒の補助線。粒が ${count} 個。粒ごとに、位置の点、進む向きの矢印、道筋の線がある。道筋は、通過済みが実線、未通過が破線`}
     >
       <defs>
         <marker id={arrow} viewBox="0 0 8 8" refX={7} refY={4} markerWidth={6} markerHeight={6} orient="auto">
@@ -194,7 +194,7 @@ export function GuideOverlay({ view, width, height }: { view: GuideView; width: 
   );
 }
 
-/** プレビューの下に出す、補助線の読み方と、知らせ。補助線を出していなければ、何も出さない。 */
+/** プレビューの下に出す、補助線の読み方と、通知。補助線を出していなければ、何も出さない。 */
 export function GuideNotes({ view }: { view: GuideView }): ReactNode {
   if (!view.on || view.sets.length === 0) return null;
   return (

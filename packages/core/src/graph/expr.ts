@@ -120,7 +120,7 @@ const COLOR_FUNCTION_LIST = COLOR_EXPR_FUNCTIONS.map((name) => COLOR_SIGNATURES[
 const COLOR_WANTED = `色は、色の値（${COLOR_FORMATS}）、$名前（color の params）、色の関数（${COLOR_FUNCTION_LIST}）のどれかで書きます。`;
 /** 色に演算子を使ったときの説明。 */
 const COLOR_OPERATORS = `暗くするには darken(色, 量)、明るくするには lighten(色, 量)、薄くするには alpha(色, 倍率)、2 色を混ぜるには mix(色, 色, 割合) を使います。`;
-/** 色の関数の、よくある別の呼び名。未知の関数に、直し方として示す。引数の意味が同じものだけを載せる。 */
+/** 色の関数の、よくある別の呼び名。未知の関数に、修正方法として示す。引数の意味が同じものだけを載せる。 */
 const COLOR_ALIASES: Record<string, ColorFunction> = { saturation: "saturate", brighten: "lighten", opacity: "alpha", blend: "mix", lerp: "mix" };
 
 export interface ExprProblem {
@@ -343,7 +343,7 @@ class Parser {
     if (!this.isOp(")")) {
       for (;;) {
         const kind = kinds[count];
-        // 引数が多すぎるときは、数だけを数える（型が決まらないので、中身は読まない）。
+        // 引数が多すぎるときは、数だけを数える（型が決まらないので、内容は読まない）。
         if (kind === undefined) this.skipArgument();
         else if (kind === "color") colors.push(this.color());
         else numbers.push(this.sum());

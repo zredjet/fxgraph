@@ -53,7 +53,7 @@ describe("composeSheet", () => {
     expect(pixel(sheet, 4, 4)).toEqual([0, 0, 0, 0]);
   });
 
-  it("scale で拡大し、margin の分だけずらして置く。premultiplied で色にアルファを掛ける", () => {
+  it("scale で拡大し、margin の幅だけずらして置く。premultiplied で色にアルファを掛ける", () => {
     const frames = [solid(1, 1, [200, 100, 50, 128])];
     const layout = sheetLayout(1, 1, 1, { margin: 1, scale: 2 });
     const sheet = composeSheet(frames, 1, 1, layout, true);

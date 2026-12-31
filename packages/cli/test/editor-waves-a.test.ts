@@ -302,7 +302,7 @@ describe("エディタの画面（ヘッドレス Chromium: 2層・Wave 6〜11�
     await openEditor("shockwave.fx.json", shockSrc);
     await page.locator(".fx-frame").nth(15).waitFor();
 
-    // 1. スポイト（PixelProbe）。フレーム 4 の明るいリング上へカーソルを当ててクリック固定する。
+    // 1. スポイト（PixelProbe）。フレーム 4 の明るいリング上へカーソルを合わせてクリック固定する。
     await page.locator(".fx-frame").nth(4).click();
     await page.getByRole("button", { name: "色と座標を調べる" }).click();
     await page.locator('[data-testid="probe-bar"]').waitFor();

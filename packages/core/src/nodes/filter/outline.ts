@@ -4,7 +4,7 @@ import { defineNode, p, type Tex } from "../define";
 const REACH = 34;
 
 // 横方向に、最も近い「絵のある画素」までの距離を求める（widthPx <= 32 の厳密パス）。
-// 距離は、不透明な画素なら画素数そのまま、半透明な画素ならその分だけ遠いものとして数える。
+// 距離は、不透明な画素なら画素数そのまま、半透明な画素ならその割合だけ遠いものとして数える。
 // 絵がなければ大きな値。結果は r に、1/128 にして入れる（8 ビットのテクスチャでも持てるように）。
 const HORIZONTAL = /* glsl */ `
 uniform sampler2D u_src;
@@ -145,7 +145,7 @@ export default defineNode({
   type: "filter.outline",
   summary: "像の外側に縁取りを付ける。スプライトのアウトライン、文字や図形の縁、選択中の強調など。縁取りだけを取り出すこともできる",
   inputs: {
-    in: { doc: "元の画像。アルファのある所を「絵」として、その外側に縁を付ける" },
+    in: { doc: "元の画像。アルファのある部分を「絵」として、その外側に縁を付ける" },
   },
   params: {
     widthPx: p.number({ default: 1, hardMin: 0, hardMax: 32, unit: "px", doc: "縁の太さ（px）。0 で縁なし" }),

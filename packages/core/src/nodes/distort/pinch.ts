@@ -9,7 +9,7 @@ export default defineNode({
   },
   params: {
     center: p.vec2({ default: [0.5, 0.5], doc: "ゆがみの中心（UV）" }),
-    radius: p.number({ default: 0.45, hardMin: 0.001, min: 0.05, max: 1, doc: "ゆがみが効く半径（短辺を 1.0 とする長さ）。これより外は変わらない" }),
+    radius: p.number({ default: 0.45, hardMin: 0.001, min: 0.05, max: 1, doc: "ゆがみが適用される半径（短辺を 1.0 とする長さ）。これより外は変わらない" }),
     strength: p.number({
       default: 0.5,
       hardMin: -1,

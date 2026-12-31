@@ -18,8 +18,8 @@ import { EMPTY_AI_REVIEW_DRAFT, EditorContext, SessionContext, useEditor, useUi,
 import { TuneScreen } from "./TuneScreen";
 
 /**
- * グラフが読み込む画像の中身を取ってくる。全部そろうまでは null。
- * 中身はキー（ハッシュ）で覚えておき、同じ画像を 2 度は取らない。
+ * グラフが読み込む画像の内容を取ってくる。全部そろうまでは null。
+ * 内容はキー（ハッシュ）で覚えておき、同じ画像を 2 度は取らない。
  */
 function useImages(transport: Transport, entries: Record<string, ImageEntry>): ReadonlyMap<string, SourceImage> | null {
   const [cache] = useState(() => new Map<string, SourceImage>());
@@ -60,7 +60,7 @@ function useImages(transport: Transport, entries: Record<string, ImageEntry>): R
 
 export function App({ editor, transport }: { editor: Editor; transport: Transport }): ReactNode {
   const doc = useSyncExternalStore(editor.doc.subscribe, editor.doc.getState);
-  // 点をつまんで動かしている間の、試しの編集。ファイルには書かず、画面とプレビューだけを変える（SPEC 14.3）。
+  // 点をドラッグして動かしている間の、試しの編集。ファイルには書かず、画面とプレビューだけを変える（SPEC 14.3）。
   const [draft, setDraft] = useState<EditOp | null>(null);
   const text = useMemo(() => {
     if (!draft || !doc.editable) return doc.text;
@@ -130,8 +130,8 @@ export function App({ editor, transport }: { editor: Editor; transport: Transpor
     return buildModel(patched, doc.images)?.compiled ?? null;
   }, [activeVariant, model, text, doc.images]);
 
-  // どこでも使っていない部品を開いている間は、絵を出すために、部品を使うノードを仮に足したグラフを描く（SPEC 14.5）。
-  // 足したノードは、出力につながらないので、最終の絵は変わらない。ファイルには書かない。
+  // どこでも使っていない部品を開いている間は、絵を出すために、部品を使うノードを仮に追加したグラフを描く（SPEC 14.5）。
+  // 追加したノードは、出力につながらないので、最終の絵は変わらない。ファイルには書かない。
   const opened = useSyncExternalStore(editor.ui.subscribe, () => editor.ui.getState().openPart?.part ?? null);
   const shadow = useMemo<ShadowGraph | null>(() => {
     const part = opened === null ? undefined : model?.parts.find((candidate) => candidate.name === opened);
@@ -645,7 +645,7 @@ function ShortcutsDialog({ onClose }: { onClose: () => void }): ReactNode {
   );
 }
 
-/** 問題の一覧。コード、場所、メッセージ、直し方の 4 点（`fxgraph validate` と同じ）と、そのノードを開くボタン。 */
+/** 問題の一覧。コード、場所、メッセージ、修正方法の 4 点（`fxgraph validate` と同じ）と、そのノードを開くボタン。 */
 function Problems({ issues, model, onOpen }: { issues: Issue[]; model: GraphModel; onOpen: () => void }): ReactNode {
   const { ui } = useEditor();
   const ids = new Set(model.nodes.map((node) => node.id));
@@ -675,7 +675,7 @@ function Problems({ issues, model, onOpen }: { issues: Issue[]; model: GraphMode
               </div>
               <span className="fx-problem__path">{issue.path}</span>
               <p>{issue.message}</p>
-              {issue.hint && <p className="fx-problem__hint">直し方: {issue.hint}</p>}
+              {issue.hint && <p className="fx-problem__hint">修正方法: {issue.hint}</p>}
               {node !== null && ids.has(node) && (
                 <div className="fx-problem__open">
                   <Button
@@ -811,7 +811,7 @@ function Banners({ doc, hasContent }: { doc: DocState; hasContent: boolean }): R
   if (doc.phase === "unreachable") {
     banners.push(
       <Alert key="unreachable" tone="danger" title="サーバーに接続できません">
-        `fxgraph editor` が動いているかを確かめてから、このページを読み込み直してください。
+        `fxgraph editor` が動いているかを確認してから、このページを読み込み直してください。
       </Alert>,
     );
   }
@@ -839,7 +839,7 @@ function Banners({ doc, hasContent }: { doc: DocState; hasContent: boolean }): R
   return banners.length > 0 ? <div className="fx-banners">{banners}</div> : null;
 }
 
-// ---- 知らせ ----
+// ---- 通知 ----
 
 function Notices({ notices, canCompare }: { notices: Notice[]; canCompare: boolean }): ReactNode {
   const { doc, ui } = useEditor();
@@ -849,7 +849,7 @@ function Notices({ notices, canCompare }: { notices: Notice[]; canCompare: boole
     <div className="fx-notices">
       {notices.map((notice) => {
         if (notice.kind !== "external") {
-          // 書き込めなかった知らせは、Aizome の Alert で出す（キャンバスの「書き込みがぶつかったとき」）。
+          // 書き込めなかった通知は、Aizome の Alert で出す（キャンバスの「書き込みが競合したとき」）。
           return (
             <div key={notice.id} className="fx-notice-alert" data-kind={notice.kind}>
               <Alert

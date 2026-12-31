@@ -5,13 +5,13 @@ import { shortLabel } from "../model/labels";
 import { partName, registryFor } from "../model/parts";
 
 export interface Changes {
-  /** 知らせに出す文。 */
+  /** 通知に出す文。 */
   lines: string[];
-  /** 変わったノード（足されたノードを含む。なくなったノードは含まない）。 */
+  /** 変わったノード（追加されたノードを含む。なくなったノードは含まない）。 */
   nodes: string[];
 }
 
-/** 知らせに出す文の数の上限。これを超えた分は、件数だけを出す。 */
+/** 通知に出す文の数の上限。これ超過分は、件数だけを出す。 */
 const MAX_LINES = 4;
 
 const CANVAS_LABELS: Record<string, string> = { size: "大きさ", frames: "フレーム数", fps: "再生の速さ", loop: "ループ" };
@@ -50,7 +50,7 @@ function paramValue(entry: JsonValue | undefined): JsonValue | undefined {
   return isObject(entry) ? entry.value : entry;
 }
 
-/** 2 つの中身（どちらも JSON として読めるもの）を比べる。 */
+/** 2 つの内容（どちらも JSON として読めるもの）を比べる。 */
 export function describeChanges(beforeText: string, afterText: string): Changes {
   let before: JsonValue;
   let after: JsonValue;
@@ -84,7 +84,7 @@ export function describeChanges(beforeText: string, afterText: string): Changes 
       lines.push(`${id} の種類が ${String(old.type)} から ${String(node.type)} になりました。`);
       continue;
     }
-    // 部品を使っているノード（SPEC 2.6）の欄の名前は、部品の定義（新しい中身）から引く。
+    // 部品を使っているノード（SPEC 2.6）の欄の名前は、部品の定義（新しい内容）から引く。
     const def = registryFor(afterText).get(String(node.type));
     for (const key of new Set([...Object.keys(old), ...Object.keys(node)])) {
       if (same(old[key], node[key])) continue;
@@ -111,7 +111,7 @@ export function describeChanges(beforeText: string, afterText: string): Changes 
     if (newNodes[id] === undefined) lines.push(`ノード ${id} がなくなりました。`);
   }
 
-  // 部品。中が変わったら、その部品を使っているノードにも、変更の印を付ける。
+  // 部品。中が変わったら、その部品を使っているノードにも、変更のマークを付ける。
   const oldParts = section(before, "parts");
   const newParts = section(after, "parts");
   const partLabel = (name: string, part: JsonValue | undefined): string => (isObject(part) && typeof part.label === "string" ? `部品「${part.label}」` : `部品 ${name} `);

@@ -116,7 +116,7 @@ describe("式の誤り", () => {
     expect(problem("sin").message).toContain("sin は関数です");
   });
 
-  it("未知の名前には、使える名前を示す。$ の付け忘れには直し方を示す", () => {
+  it("未知の名前には、使える名前を示す。$ の付け忘れには修正方法を示す", () => {
     expect(problem("height * 2").message).toContain("このノードで使える名前は t、frame、frames、radius、width です");
     expect(problem("size * 2").hint).toBe('"$size" と書く。');
     expect(problem("pi").hint).toBe('"PI" と書く（大文字）。');

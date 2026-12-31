@@ -1,6 +1,6 @@
 # グラフファイルの書き方
 
-`*.fx.json` は UTF-8 の JSON。コメントと末尾のカンマは書けない。ノードごとの入力とパラメータは `fxgraph nodes <type>` で確かめる。
+`*.fx.json` は UTF-8 の JSON。コメントと末尾のカンマは書けない。ノードごとの入力とパラメータは `fxgraph nodes <type>` で確認する。
 
 ## 全体
 
@@ -111,7 +111,7 @@
 
 ## parts（部品）
 
-同じ形のノードの並びを、値だけ変えて何回も使うときは、部品にまとめる。式を 1 か所に書けば済み、直す所も 1 か所になる。
+同じ形のノードの並びを、値だけ変えて何回も使うときは、部品にまとめる。式を 1 か所に書けば済み、修正する箇所も 1 か所になる。
 
 ```json
 {
@@ -177,7 +177,7 @@
 | `+ - * /`、かっこ | 四則演算。数値や `$名前` の前の `-` も書ける（`"$size * -0.5"`、`"-$rise"`） |
 | `PI`、`TAU`、`shortSide`、`canvasWidth`、`canvasHeight` | 円周率とその 2 倍、および現在のキャンバス短辺・幅・高さ（px）。`canvas.refSize` を使わず個別に短辺比で `*Px` を書くときに `shortSide * 0.05` のように使える |
 | `min(a, b, ...)`、`max(a, b, ...)`、`clamp(x, 下限, 上限)` | 範囲に収める |
-| `mix(a, b, 割合)`、`remap(x, 元下限, 元上限, 先下限, 先上限)` | a から b へ混ぜる / 範囲を線形に写す |
+| `mix(a, b, 割合)`、`remap(x, 元下限, 元上限, 先下限, 先上限)` | a から b へ混ぜる / 範囲を線形に変換する |
 | `abs(x)`、`sign(x)`、`floor(x)`、`ceil(x)`、`round(x)`、`fract(x)`、`mod(x, 周期)`、`pingpong(x)` | `pingpong` は 0〜1 を往復する三角波（周期 2） |
 | `sqrt(x)`、`pow(x, 指数)` | `^` は使えない |
 | `sin(x)`、`cos(x)`、`atan2(y, x)` | 角度は**ラジアン**。1 周は `TAU` |
@@ -311,7 +311,7 @@
 - 名前が `Px` で終わるパラメータ（`radiusPx`、`widthPx`、`sizePx`）は px。
 - **角度**は度。0 度が右向きで、**時計回り**が正。上向きは −90（か 270）。式の `sin`、`cos` だけはラジアン。
 - 図形（`shape.*`）の出力は白で、アルファが形。ノイズとグラデーション（`noise.*`、`gradient.*`）の出力は不透明なグレースケール。色は `color.ramp` で付ける。
-- 色は内部で 1.0 を超えられる（`filter.glow` や加算）。書き出すときに 1.0 で切られ、超えた分は白く飛ぶ。
+- 色は内部で 1.0 を超えられる（`filter.glow` や加算）。書き出すときに 1.0 で切られ、超過分は白く飛ぶ。
 
 ## 検証のメッセージ
 
@@ -320,17 +320,17 @@
 ```text
 error E_UNKNOWN_KEY nodes.glow.radius
   ノード "glow"（filter.glow）に "radius" というパラメータはありません。
-  直し方: "radiusPx" を使う。
+  修正方法: "radiusPx" を使う。
 ```
 
-2 行目が場所（JSON の経路）、「直し方」があればそのとおりに直す。`error` があると描画されない。`warning` は描画されるが、読んで直す。
+2 行目が場所（JSON の経路）、「修正方法」があればそのとおりに直す。`error` があると描画されない。`warning` は描画されるが、読んで修正する。
 
 よく出るもの:
 
 | コード | 意味 |
 |---|---|
-| `E_UNKNOWN_KEY` | そのノードにないパラメータ名。`fxgraph nodes <type>` で確かめる |
-| `E_UNKNOWN_TYPE` | ないノードの種類。`fxgraph nodes` で確かめる |
+| `E_UNKNOWN_KEY` | そのノードにないパラメータ名。`fxgraph nodes <type>` で確認する |
+| `E_UNKNOWN_TYPE` | ないノードの種類。`fxgraph nodes` で確認する |
 | `E_MISSING_INPUT`、`E_BAD_REF` | 入力がつながっていない。指すノードや params がない |
 | `E_TYPE` | 型が違う。動かせないパラメータに tween を書いた |
 | `E_RANGE` | 厳密な範囲の外 |
@@ -338,9 +338,9 @@ error E_UNKNOWN_KEY nodes.glow.radius
 | `E_EXPR` | 式、色の式の誤り。何文字目かと、そこに何が要るかが出る |
 | `E_OUTPUT` | 出力ノードがない。同じ種類が 2 つある。`in` がそろっていない |
 | `E_IMAGE` | 画像がない、読めない、パスの形が違う |
-| `E_PART` | 部品の決まりに合わない。`out`/`outputs` がない、部品内に出力ノードがある、入力と調整値や中のノードが同じ名前など（部品の循環呼び出しは `E_CYCLE`） |
+| `E_PART` | 部品の規則に合わない。`out`/`outputs` がない、部品内に出力ノードがある、入力と調整値や中のノードが同じ名前など（部品の循環呼び出しは `E_CYCLE`） |
 | `W_RANGE` | 目安の範囲の外。値はそのまま使われる |
 | `W_PARAM_RANGE` | params をスライダーの端（`min`、`max`）にするとエラーになる。`min`、`max` を狭めるか、式を `clamp` で囲む |
 | `W_UNREACHABLE`、`W_UNUSED_PARAM`、`W_UNUSED_PART` | 使われていないノード、params、部品 |
 
-`W_PARAM_RANGE` が調べるのは、端でエラーになるかどうかだけ。端で絵が切れる、小さすぎて形がつぶれる、は分からない。`fxgraph render <file> --set <名前>=<値>` で描いて確かめる。
+`W_PARAM_RANGE` が調べるのは、端でエラーになるかどうかだけ。端で絵が切れる、小さすぎて形がつぶれる、は分からない。`fxgraph render <file> --set <名前>=<値>` で描いて確認する。

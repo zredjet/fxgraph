@@ -43,7 +43,7 @@
     "poolDim": { "type": "color.opacity", "in": "pool", "opacity": 0.6 },
 
     "shape": { "type": "composite.layers", "in1": "poolDim", "in2": "bubbles", "mode": "max" },
-    "tint": { "type": "color.ramp", "in": "shape", "stops": [[0, "#00000000"], [0.3, "alpha(darken($color, 0.5), 0.6)"], [0.65, "$color"], [1, "lighten($color, 0.5)"]], "comment": "薄い所（泡の中）は半透明の暗い色、濃い所（泡の縁、つや）は明るい色。どれも主役の色から作る" },
+    "tint": { "type": "color.ramp", "in": "shape", "stops": [[0, "#00000000"], [0.3, "alpha(darken($color, 0.5), 0.6)"], [0.65, "$color"], [1, "lighten($color, 0.5)"]], "comment": "薄い部分（泡の中）は半透明の暗い色、濃い部分（泡の縁、つや）は明るい色。どれも主役の色から作る" },
     "aura": { "type": "filter.glow", "in": "tint", "radiusPx": 3, "strength": 0.8, "color": "$color", "mode": "behind" },
     "out": { "type": "output.spritesheet", "in": "aura" }
   }

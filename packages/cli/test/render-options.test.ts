@@ -122,7 +122,7 @@ describe("render のオプション", () => {
     const missing = runCli("render", "examples/shockwave.fx.json", "--out", out, "--set", "pwer=1");
     expect(missing.status).toBe(1);
     expect(missing.stderr).toContain('params に "pwer" はありません。あるのは color、power です。');
-    expect(missing.stderr).toContain("直し方: --set power=… と書く。");
+    expect(missing.stderr).toContain("修正方法: --set power=… と書く。");
     expect(runCli("render", "examples/shockwave.fx.json", "--out", out, "--set", "power=strong").stderr).toContain("値 strong を読めません");
     expect(runCli("render", "examples/shockwave.fx.json", "--out", out, "--set", "power").stderr).toContain("「名前=値」の形");
     // 型が合わない値は、検証のエラーになる。
@@ -146,7 +146,7 @@ describe("render のオプション", () => {
     const missing = runCli("render", "examples/shockwave.fx.json", "--out", join(temp, "node-missing"), "--node", "rnig");
     expect(missing.status).toBe(1);
     expect(missing.stderr).toContain("error E_ARGS --node");
-    expect(missing.stderr).toContain("直し方: --node ring と書く。");
+    expect(missing.stderr).toContain("修正方法: --node ring と書く。");
     const output = runCli("render", "examples/shockwave.fx.json", "--out", join(temp, "node-output"), "--node", "out");
     expect(output.status).toBe(1);
     expect(output.stderr).toContain("出力ノードなので");
@@ -280,7 +280,7 @@ describe("particle.emit（SPEC 8.4）", () => {
   it("loop: true なら、どのフレームにも粒があり、継ぎ目がつながる", () => {
     const { stats } = render("emit-loop", true);
     expect(stats.frames.every((frame) => frame.coverage > 0)).toBe(true);
-    // 白い円のままなので W_BLOWN_OUT は出る。継ぎ目の警告が出ないことを確かめる。
+    // 白い円のままなので W_BLOWN_OUT は出る。継ぎ目の警告が出ないことを確認する。
     expect(stats.warnings.map((warning) => warning.code)).not.toContain("W_LOOP_SEAM");
     expect(stats.loopSeam!.seam).toBeLessThan(stats.loopSeam!.typical * 2);
   });
@@ -311,7 +311,7 @@ describe("particle.emit（SPEC 8.4）", () => {
     expect(render("emit-start-end", false, { start: 1 }).stats.frames.every((frame) => frame.coverage === 0)).toBe(true);
   });
 
-  it("start: loop: true なら、出る時刻の全体が、その分だけ後ろへずれる（継ぎ目はつながったまま）", () => {
+  it("start: loop: true なら、出る時刻の全体が、その時間だけ後ろへずれる（継ぎ目はつながったまま）", () => {
     const base = render("emit-loop-base", true).stats;
     // 9 フレームなので、1/3 周は 3 フレーム分。フレーム f の絵は、start が 0 のときのフレーム f − 3 と同じになる。
     const shifted = render("emit-loop-shifted", true, { start: "1 / 3" }).stats;
@@ -556,7 +556,7 @@ describe("複数のグラフ、フォルダ（SPEC 10.2）", () => {
   });
 });
 
-describe("見張って、描き直す（--watch。SPEC 14.6）", () => {
+describe("監視して、描き直す（--watch。SPEC 14.6）", () => {
   const work = join(temp, "watch");
   const graph = join(work, "fx", "shockwave.fx.json");
   const sprite = join(work, "fx", "sprite-recolor.fx.json");
@@ -578,7 +578,7 @@ describe("見張って、描き直す（--watch。SPEC 14.6）", () => {
     running = startCliIn(work, "render", "fx", "--watch", "--export", "assets", "--format", "texturepacker");
     const cli = running;
     await cli.waitFor((output) => count(output, / rendered /g) === 2);
-    expect(cli.output()).toContain("見張っています: fx。");
+    expect(cli.output()).toContain("監視しています: fx。");
     expect(atlas().meta.fps).toBe(24);
     expect(listFiles(join(work, "assets"))).toEqual(["shockwave.json", "shockwave.png", "sprite-recolor.json", "sprite-recolor.png"]);
 
@@ -599,7 +599,7 @@ describe("見張って、描き直す（--watch。SPEC 14.6）", () => {
     await cli.waitFor((output) => count(output, / (rendered|ng) fx\/sprite-recolor\.fx\.json/g) === 3);
     expect(readFileSync(join(work, "assets", "sprite-recolor.png")).equals(before)).toBe(true);
 
-    // 壊れたグラフ。エラーを出して、前に書き出したファイルを残す。見張りは続く。
+    // 壊れたグラフ。エラーを出して、前に書き出したファイルを残す。監視は続く。
     writeFileSync(graph, "{ broken");
     await cli.waitFor((output) => output.includes("ng fx/shockwave.fx.json"));
     expect(cli.output()).toContain("前に書き出したファイルは、そのままです。");
@@ -608,7 +608,7 @@ describe("見張って、描き直す（--watch。SPEC 14.6）", () => {
     await cli.waitFor((output) => count(output, / rendered fx\/shockwave\.fx\.json /g) === 3);
     expect(atlas().meta.fps).toBe(24);
 
-    // 足したグラフも描く。消したグラフは、書き出したファイルを残す。
+    // 追加したグラフも描く。消したグラフは、書き出したファイルを残す。
     copyFileSync(join(root, "examples", "pixel-fire.fx.json"), join(work, "fx", "pixel-fire.fx.json"));
     await cli.waitFor((output) => output.includes(" rendered fx/pixel-fire.fx.json "));
     rmSync(join(work, "fx", "pixel-fire.fx.json"));
@@ -617,7 +617,7 @@ describe("見張って、描き直す（--watch。SPEC 14.6）", () => {
 
     expect(await cli.stop("SIGINT")).toBe(0);
     running = null;
-    expect(cli.output()).toContain("見張りを終わります。");
+    expect(cli.output()).toContain("監視を終了します。");
   });
 
   it("--node、--set とは、一緒に使えない", () => {
@@ -708,7 +708,7 @@ describe("画像ごとに描く（--image。SPEC 14.6「一括適用」）", () 
     expect(meta("wide-sprite-recolor").frameSize).toEqual([264, 72]);
   });
 
-  it("--watch と一緒に使える。足した画像を描き、グラフが変わると、全部の画像を描き直す", async () => {
+  it("--watch と一緒に使える。追加した画像を描き、グラフが変わると、全部の画像を描き直す", async () => {
     running = startCliIn(work, "render", "fx/sprite-recolor.fx.json", "--image", "sprites", "--watch");
     const cli = running;
     const count = (pattern: RegExp): number => cli.output().match(pattern)?.length ?? 0;
@@ -1125,7 +1125,7 @@ describe("anchor・trim・additive と --sweep（Wave 6）", () => {
       expect(readFileSync(join(out1, file)).equals(readFileSync(join(out2, file))), file).toBe(true);
     }
 
-    // 端切れを起こす値を混ぜると W_CLIPPED が記録される。
+    // 端切れを発生させる値を混ぜると W_CLIPPED が記録される。
     const outClip = join(temp, "sweep-clip");
     const rClip = runCli("render", "examples/trim-additive.fx.json", "--sweep", "size=0.25,0.45", "--out", outClip);
     expect(rClip.status, rClip.stdout + rClip.stderr).toBe(0);

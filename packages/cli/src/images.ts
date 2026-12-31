@@ -132,7 +132,7 @@ export class ImageStore {
     };
   };
 
-  /** 読もうとした画像の、絶対パス。読めなかったものも含む。見張るとき（render --watch）に使う。 */
+  /** 読もうとした画像の、絶対パス。読めなかったものも含む。監視するとき（render --watch）に使う。 */
   files(): string[] {
     return [...this.cache.keys()].map((path) => resolve(this.baseDir, path));
   }

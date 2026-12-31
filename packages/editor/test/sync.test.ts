@@ -11,7 +11,7 @@ import type { PutResult, Transport } from "../src/sync/transport";
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const shockwave = readFileSync(`${root}examples/shockwave.fx.json`, "utf8");
 
-/** サーバーの代わり。ファイルの中身を持ち、書き込みには、元にした中身のハッシュを確かめる（SPEC 14.1「サーバー」と同じ規則）。 */
+/** サーバーの代わり。ファイルの内容を持ち、書き込みには、元にした内容のハッシュを確認する（SPEC 14.1「サーバー」と同じ規則）。 */
 class FakeServer implements Transport {
   text: string | null;
   private version = 1;
@@ -87,18 +87,18 @@ async function open(text: string | null = shockwave): Promise<{ server: FakeServ
 const radius = (value: number) => nodeValueOp("glow", "radiusPx", "ぼかしの半径", value);
 
 describe("開いているファイルと、その編集", () => {
-  it("読み込む。編集すると、すぐに画面の中身が変わり、ファイルへ書き戻す", async () => {
+  it("読み込む。編集すると、すぐに画面の内容が変わり、ファイルへ書き戻す", async () => {
     const { server, doc } = await open();
     expect(doc.getState()).toMatchObject({ phase: "ready", name: "shockwave.fx.json", text: shockwave, editable: true, sync: "synced", canUndo: false });
 
     doc.edit(radius(9));
-    // 書き込みが済む前に、画面の中身は変わっている。
+    // 書き込みが済む前に、画面の内容は変わっている。
     expect(doc.getState().text).toBe(setNodeValue(shockwave, registry, "glow", "radiusPx", 9));
     expect(doc.getState().sync).toBe("saving");
     await doc.settled();
     expect(server.text).toBe(doc.getState().text);
     expect(doc.getState()).toMatchObject({ sync: "synced", canUndo: true, notices: [] });
-    // 自分の書き込みの通知では、読み直さない（知らせも出さない）。
+    // 自分の書き込みの通知では、読み直さない（通知も出さない）。
     expect(doc.getState().changedNodes).toEqual([]);
   });
 
@@ -136,7 +136,7 @@ describe("開いているファイルと、その編集", () => {
     expect(doc.getState()).toMatchObject({ canUndo: true, canRedo: false });
   });
 
-  it("外部でファイルが変わったら読み直し、どのノードの何が変わったかを知らせる。それより前には戻れない", async () => {
+  it("外部でファイルが変わったら読み直し、どのノードの何が変わったかを通知する。それより前には戻れない", async () => {
     const { server, doc } = await open();
     doc.edit(paramValueOp("power", "光の強さ", 2));
     await doc.settled();
@@ -150,17 +150,17 @@ describe("開いているファイルと、その編集", () => {
     expect(state.changedNodes).toEqual(["glow"]);
     expect(state.canUndo).toBe(false);
 
-    // 知らせを閉じると、「変更」の印も消える。
+    // 通知を閉じると、「変更」のマークも消える。
     doc.dismissNotice(state.notices[0]!.id);
     expect(doc.getState()).toMatchObject({ notices: [], changedNodes: [] });
   });
 
-  it("書き込みがぶつかったら、返ってきた中身に対して、操作をやり直す（外部の変更を上書きしない）", async () => {
+  it("書き込みが競合したら、返ってきた内容に対して、操作をやり直す（外部の変更を上書きしない）", async () => {
     const { server, doc } = await open();
     let release = (): void => undefined;
     server.gate = new Promise((done) => (release = done));
     doc.edit(radius(9));
-    // 書き込みの途中で、Claude が別の所を変えた。
+    // 書き込みの途中で、Claude が別の部分を変えた。
     server.text = setGraphParamValue(shockwave, "color", "#2060ff");
     server.external(server.text);
     server.gate = null;
@@ -175,7 +175,7 @@ describe("開いているファイルと、その編集", () => {
     expect(doc.getState().sync).toBe("synced");
   });
 
-  it("やり直せなかった操作は捨てて、書き込めなかったことと、その理由を知らせる", async () => {
+  it("やり直せなかった操作は捨てて、書き込めなかったことと、その理由を通知する", async () => {
     const { server, doc } = await open();
     let release = (): void => undefined;
     server.gate = new Promise((done) => (release = done));
@@ -193,7 +193,7 @@ describe("開いているファイルと、その編集", () => {
     expect(conflict.lines.join("")).toBe("同じときに、ファイルが外部で変更されました。glow がなくなったため、ぼかしの半径の変更は取り消しました。");
   });
 
-  it("ファイルを JSON として読めない間は、直前に読めた中身を出したまま、編集を止める。直ったら読み直す", async () => {
+  it("ファイルを JSON として読めない間は、直前に読めた内容を出したまま、編集を止める。直ったら読み直す", async () => {
     const { server, doc } = await open();
     server.external(shockwave.replace('"version": 1,', '"version": 1,,'));
     await doc.settled();
@@ -211,7 +211,7 @@ describe("開いているファイルと、その編集", () => {
     expect(doc.getState().notices[0]).toMatchObject({ kind: "external", lines: ["glow のぼかしの半径が 6 から 12 になりました。"] });
   });
 
-  it("ファイルがなくなったら知らせ、戻ったら読み直す。はじめからなければ、ないと分かる", async () => {
+  it("ファイルがなくなったら通知し、戻ったら読み直す。はじめからなければ、ないと分かる", async () => {
     const { server, doc } = await open();
     server.external(null);
     await doc.settled();
@@ -247,7 +247,7 @@ describe("開いているファイルと、その編集", () => {
     expect(server.puts).toBe(0);
   });
 
-  it("ノードを足す、調整値を消す、を 1 回の操作として書く", async () => {
+  it("ノードを追加する、調整値を消す、を 1 回の操作として書く", async () => {
     const { server, doc } = await open();
     const { op, id } = addNodeOp(doc.getState().text, "filter.blur");
     expect(id).toBe("blur");
@@ -255,7 +255,7 @@ describe("開いているファイルと、その編集", () => {
     doc.edit(removeParamOp("power"));
     await doc.settled();
     expect(server.text).toContain('    "blur": { "type": "filter.blur" },');
-    // 調整値を消すと、使っていた所は、今の値になる。
+    // 調整値を消すと、使用箇所は、今の値になる。
     expect(server.text).toContain('"strength": 1 }');
     expect(server.text).not.toContain("power");
     doc.undo();
@@ -264,7 +264,7 @@ describe("開いているファイルと、その編集", () => {
     expect(server.text).toBe(shockwave);
   });
 
-  it("外部の変更が届くと変更前スナップショットを保持し、編集または知らせを閉じると消える（Wave 7）", async () => {
+  it("外部の変更が届くと変更前スナップショットを保持し、編集または通知を閉じると消える（Wave 7）", async () => {
     const { server, doc } = await open();
     expect(doc.getState().beforeExternalText).toBeNull();
     const modified = setNodeValue(shockwave, registry, "glow", "radiusPx", 12);
@@ -273,7 +273,7 @@ describe("開いているファイルと、その編集", () => {
     expect(doc.getState().text).toBe(modified);
     expect(doc.getState().beforeExternalText).toBe(shockwave);
 
-    // 外部変更の知らせを閉じるとスナップショットも消える。
+    // 外部変更の通知を閉じるとスナップショットも消える。
     const noticeId = doc.getState().notices.find((n) => n.kind === "external")!.id;
     doc.dismissNotice(noticeId);
     expect(doc.getState().beforeExternalText).toBeNull();
@@ -366,7 +366,7 @@ describe("外部の変更を、文にする", () => {
   it("ノードの値、つなぎ先、追加と削除", () => {
     expect(change((text) => setNodeValue(text, registry, "glow", "radiusPx", 9))).toEqual(["glow のぼかしの半径が 6 から 9 になりました。"]);
     // 書かれていなかった値は、既定値から変わったものとして書く。
-    expect(change((text) => setNodeValue(text, registry, "glow", "mode", "behind"))).toEqual(["glow のにじみの足し方が add から behind になりました。"]);
+    expect(change((text) => setNodeValue(text, registry, "glow", "mode", "behind"))).toEqual(["glow のにじみの合成方法が add から behind になりました。"]);
     // 短く書けない値（トゥイーンなど）は、変わったことだけを書く。
     expect(change((text) => setNodeValue(text, registry, "ring", "radius", { from: 0.1, to: 0.4 }))).toEqual(["ring の中心線の半径が変わりました。"]);
     expect(change((text) => text.replace('"in": "tint"', '"in": "warp"'))).toEqual(["glow の元の画像（in）のつなぎ先が tint から warp になりました。"]);
@@ -383,11 +383,11 @@ describe("外部の変更を、文にする", () => {
     expect(change((text) => text.replace("[128, 128]", "[256, 128]"))).toEqual(["キャンバスの大きさが 128×128 から 256×128 になりました。"]);
     expect(change((text) => text.replace('"frames": 16', '"frames": 24'))).toEqual(["キャンバスのフレーム数が 16 から 24 になりました。"]);
     expect(change((text) => text.replace("衝撃波", "波"))).toEqual(["説明が変わりました。"]);
-    // 中身が同じで、書き方だけが違う。
+    // 内容が同じで、書き方だけが違う。
     expect(change((text) => text.replace('"value": 1.0', '"value": 1'))).toEqual(["書き方だけが変わりました。グラフの内容は同じです。"]);
   });
 
-  it("部品（SPEC 2.6）を使っているノードの値は、部品の調整値の名前で書く。部品の中が変わったら、使っているノードの全部に印を付ける", () => {
+  it("部品（SPEC 2.6）を使っているノードの値は、部品の調整値の名前で書く。部品の中が変わったら、使っているノードの全部にマークを付ける", () => {
     const parts = readFileSync(`${root}examples/parts.fx.json`, "utf8");
     expect(describeChanges(parts, nodeValueOp("orbB", "size", "玉の大きさ", 0.06).apply(parts))).toEqual({ lines: ["orbB の玉の大きさが 0.04 から 0.06 になりました。"], nodes: ["orbB"] });
     // 書かれていなかった値は、部品の調整値の既定値から変わったものとして書く。

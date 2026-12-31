@@ -254,14 +254,14 @@ export default defineNode({
       hardMin: 0,
       hardMax: 1,
       animatable: false,
-      doc: "粒が出始める時刻（t の 0〜1）。最初の粒が、ちょうどこの時刻に出る。loop: false の素材では、これより前は何も出ない。途中の時刻に一斉に出すなら、start をその時刻に、stagger を 0 にする（砕ける瞬間に破片を飛ばす、稲妻が届いてから火花を出す）。loop: true の素材では、出る時刻の全体を、この分だけ後ろへずらす",
+      doc: "粒が出始める時刻（t の 0〜1）。最初の粒が、ちょうどこの時刻に出る。loop: false の素材では、これより前は何も出ない。途中の時刻に一斉に出すなら、start をその時刻に、stagger を 0 にする（砕ける瞬間に破片を飛ばす、稲妻が届いてから火花を出す）。loop: true の素材では、出る時刻の全体を、この時間だけ後ろへずらす",
     }),
     life: p.number({
       default: 0.5,
       hardMin: 0.01,
       hardMax: 1,
       animatable: false,
-      doc: "粒 1 つが見えている長さ。全体の時間（t の 0〜1）に対する割合。0.5 なら、全体の半分の間、見えている。loop: false の素材では、start + life が 1 を超える分を縮める（どの粒も t = 1 までに消える。エラーにはならない）。1 にしておけば、start から最後まで見えている。loop: true の素材で 1 にすると、消えた瞬間に次が出る",
+      doc: "粒 1 つが見えている長さ。全体の時間（t の 0〜1）に対する割合。0.5 なら、全体の半分の間、見えている。loop: false の素材では、start + life が 1 を超過分を縮める（どの粒も t = 1 までに消える。エラーにはならない）。1 にしておけば、start から最後まで見えている。loop: true の素材で 1 にすると、消えた瞬間に次が出る",
     }),
     stagger: p.number({
       default: 1,
@@ -308,7 +308,7 @@ export default defineNode({
     mode: p.enum({
       default: "normal",
       options: ["normal", "add", "max"],
-      doc: "粒どうしの重ね方。normal は上書き（番号が後の粒が上）。add は加算（重なった所が明るくなる）。max は明るいほうを採る（重なっても明るさが変わらない。白い図形の粒を、後で color.ramp で色付けするときに向く）",
+      doc: "粒どうしの重ね方。normal は上書き（番号が後の粒が上）。add は加算（重なった部分が明るくなる）。max は明るいほうを採る（重なっても明るさが変わらない。白い図形の粒を、後で color.ramp で色付けするときに向く）",
     }),
     seed: p.int({ default: 0, doc: "乱数の種。変えると、粒ごとの時刻、位置、向き、距離、大きさが変わる。同じ seed の particle.emit を 2 つ置くと、同じ番号の粒が同じ時刻に出るので、別の出方にしたいときは seed を変える" }),
   },

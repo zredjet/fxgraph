@@ -13,7 +13,7 @@
     "disc": { "type": "shape.circle", "radius": 0.1, "softness": 0.03 },
     "billow": { "type": "noise.fbm", "scale": 5, "seed": "$seed" },
     "lump": { "type": "distort.displace", "in": "disc", "map": "billow", "amount": 0.035, "comment": "輪郭をでこぼこにする" },
-    "light": { "type": "gradient.radial", "center": [0.46, 0.43], "radius": 0.17, "comment": "左上から光が当たる。明るい所が 0、縁が 1" },
+    "light": { "type": "gradient.radial", "center": [0.46, 0.43], "radius": 0.17, "comment": "左上から光が当たる。明るい部分が 0、縁が 1" },
     "shading": { "type": "color.ramp", "in": "light", "stops": [[0, "#ffffff"], [0.5, "#d0d0d0"], [1, "#707070"]] },
     "puff": { "type": "composite.mask", "in": "shading", "mask": "lump", "comment": "煙のかたまり 1 つ。陰影を付けておくと、重なったときに、もくもくして見える" },
     "smoke": {

@@ -12,7 +12,7 @@
   },
   "nodes": {
     "diamond": { "type": "shape.polygon", "sides": 4, "radius": "$size", "softness": 0.004, "comment": "頂点が上を向いたひし形" },
-    "crystal": { "type": "transform.affine", "in": "diamond", "stretch": [0.5, 1.25], "translate": [0, "$size * -0.15"], "comment": "縦に伸ばして、結晶の形にする。破片が下へずれる分だけ、上に寄せる" },
+    "crystal": { "type": "transform.affine", "in": "diamond", "stretch": [0.5, 1.25], "translate": [0, "$size * -0.15"], "comment": "縦に伸ばして、結晶の形にする。破片が下へずれる量だけ、上に寄せる" },
     "light": { "type": "gradient.linear", "start": [0.49, 0.5], "end": [0.51, 0.5], "comment": "左半分が 0、右半分が 1。面を左右で塗り分けるために使う" },
     "lightLevels": { "type": "color.levels", "in": "light", "outMin": 1, "outMax": 0.5, "comment": "左の面を明るく（1）、右の面を暗く（0.5）" },
     "faces": { "type": "composite.blend", "a": "crystal", "b": "lightLevels", "mode": "multiply", "comment": "白い形に、不透明なグレーを掛ける。形はそのままで、面ごとに明るさが変わる" },
@@ -20,7 +20,7 @@
 
     "cellEdges": { "type": "noise.voronoi", "scale": "$pieces / $size", "mode": "edge", "seed": "$seed" },
     "cracks": { "type": "filter.threshold", "in": "cellEdges", "level": { "from": 0, "to": "0.007 * $pieces / $size", "start": 0.25, "end": 0.45 }, "softness": "level * 0.5", "invert": true, "comment": "区画の境界を細い線にする。level を上げて、ひびを太らせる。level が 0 の間は、線が出ない。level は区画の幅に対する割合なので、区画の細かさ（pieces / size）に比例させて、ひびの太さを px でほぼ一定に保つ（固定の値だと、size を下げたときに 1px を切って点線になる）" },
-    "cracked": { "type": "composite.mask", "in": "grow", "mask": "cracks", "invert": true, "comment": "ひびの線の所を切り抜く" },
+    "cracked": { "type": "composite.mask", "in": "grow", "mask": "cracks", "invert": true, "comment": "ひびの線の部分を切り抜く" },
 
     "cellValues": { "type": "noise.voronoi", "scale": "$pieces / $size", "mode": "cell", "seed": "$seed", "comment": "ひびと同じ区画に、区画ごとの乱数を入れる" },
     "slide": { "type": "distort.displace", "in": "cracked", "map": "cellValues", "amount": { "from": 0, "to": "$size * 0.35", "start": 0.45, "end": 1, "ease": "outCubic" }, "comment": "区画ごとに別の向きへずらす。割れて崩れる" },
@@ -50,7 +50,7 @@
       "seed": "$seed",
       "comment": "砕ける瞬間（start 0.45。slide が始まる時刻）に、結晶のあった範囲から、全方向へ一斉に飛ばす（stagger 0）。life 1 は、start から最後まで。勢いよく出て減速し、縮みながら消える"
     },
-    "broken": { "type": "composite.layers", "in1": "shards", "in2": "vanish", "comment": "崩れる結晶の後ろに、飛び散る破片を置く。破片は、結晶の輪郭の外へ出た所から見える" },
+    "broken": { "type": "composite.layers", "in1": "shards", "in2": "vanish", "comment": "崩れる結晶の後ろに、飛び散る破片を置く。破片は、結晶の輪郭の外へ出た位置から見える" },
 
     "tint": { "type": "color.ramp", "in": "broken", "stops": [[0, "#00000000"], [0.25, "darken(saturate(hue($color, 16), 1.22), $shade)"], [0.55, "$color"], [1, "lighten($color, 0.92)"]], "comment": "影と明るい面の色は、主役の色から作る。色を変えると、影も縁も追従する。影は、暗くするだけでなく、色相を少し回して彩度を上げると、濁らない" },
     "edged": { "type": "filter.outline", "in": "tint", "widthPx": 1.2, "color": "darken(saturate(hue($color, 16), 1.22), $shade)", "comment": "濃い色の縁。影と同じ色。明るい背景でも輪郭が読める" },

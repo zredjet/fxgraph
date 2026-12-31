@@ -1,11 +1,11 @@
-// 2 つの画面で使う部品。浮いている面、確定してから書き込む入力欄、絵を写す canvas、再生のボタン。
+// 2 つの画面で使う部品。浮いている面、確定してから書き込む入力欄、絵を描きコピーする canvas、再生のボタン。
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Badge, Button, Icon, TextField, type TextFieldProps } from "../aizome/components";
 import { useEditor, usePreviewVersion, useUi, type PlaybackSpeed } from "./state";
 
-// ---- 浮いている面（メニュー、入力の小窓） ----
+// ---- 浮いている面（メニュー、入力のポップオーバー） ----
 
 export interface LayerProps {
   /** この要素の下に出す。 */
@@ -48,7 +48,7 @@ export function Layer({ anchor, point, align = "start", onClose, children }: Lay
       setPosition({ left, top });
     };
     place();
-    // 中身が入れ替わって大きさが変わったら（メニューから入力の小窓へ、など）、置き直す。
+    // 内容が入れ替わって大きさが変わったら（メニューから入力のポップオーバーへ、など）、置き直す。
     const observer = new ResizeObserver(place);
     observer.observe(layer);
     window.addEventListener("resize", place);
@@ -125,7 +125,7 @@ export function CommitField({ value, onCommit, ...rest }: CommitFieldProps): Rea
 
 // ---- 絵 ----
 
-/** ImageData を、そのままの大きさの canvas に写す。表示の大きさは CSS で決める。 */
+/** ImageData を、そのままの大きさの canvas に描きコピーする。表示の大きさは CSS で決める。 */
 export function ImageCanvas({ image, className, style, label }: { image: ImageData | null | undefined; className?: string; style?: CSSProperties; label?: string }): ReactNode {
   const ref = useRef<HTMLCanvasElement>(null);
   useLayoutEffect(() => {
@@ -245,7 +245,7 @@ function tintImage(image: ImageData | null, rgb: readonly [number, number, numbe
 
 /**
  * オニオンスキン。前フレーム（シアン）と次フレーム（マゼンタ）を薄く重ねる。
- * ループ素材では先頭と末尾がつながるので、継ぎ目のズレもその場で確かめられる。
+ * ループ素材では先頭と末尾がつながるので、継ぎ目のズレもその場で確認できる。
  */
 export function OnionSkinOverlay({ frame, frames, loop }: { frame: number; frames: number; loop: boolean }): ReactNode {
   const { onionSkin } = useUi();
@@ -319,7 +319,7 @@ export function RenderWarningsButton(): ReactNode {
                     <span>{warning.code}</span>
                   </div>
                   <p>{warning.message}</p>
-                  {warning.hint && <p className="fx-problem__hint">直し方: {warning.hint}</p>}
+                  {warning.hint && <p className="fx-problem__hint">修正方法: {warning.hint}</p>}
                   {warning.frames && warning.frames.length > 0 && (
                     <div className="fx-problem__frames">
                       {warning.frames.slice(0, 6).map((frameIndex) => (
@@ -467,7 +467,7 @@ export function FieldHead({
   );
 }
 
-/** 折りたたんである中身。見出しのボタンを押すと、開く（キーの一覧、色の一覧）。 */
+/** 折りたたんである内容。見出しのボタンを押すと、開く（キーの一覧、色の一覧）。 */
 export function Disclosure({ label, children }: { label: string; children: ReactNode }): ReactNode {
   const [open, setOpen] = useState(false);
   return (

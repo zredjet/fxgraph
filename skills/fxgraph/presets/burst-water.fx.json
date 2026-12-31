@@ -14,7 +14,7 @@
 
     "bodyShape": { "type": "shape.circle", "radius": { "keys": [[0, "$size * 0.3", "outExpo"], [0.22, "$size * 0.8"], [0.7, "$size * 1.2"]] }, "softness": "radius * 0.45" },
     "bodyWarp": { "type": "distort.displace", "in": "bodyShape", "map": "wobble", "amount": "$size * 0.28" },
-    "bodyColor": { "type": "color.ramp", "in": "bodyWarp", "stops": [[0, "#00000000"], [0.14, "lighten(hue($waterColor, -14), 0.8)"], [0.34, "$waterColor"], [0.62, "alpha(darken(saturate(hue($waterColor, 14), 1.2), 0.3), 0.75)"], [1, "alpha($waterColor, 0.5)"]], "comment": "水の膜。縁が明るく、中は透ける。炎とは逆に、明るい色を縁に置く。色相は青を想定（明るい所を水色へ、影を藍へ）" },
+    "bodyColor": { "type": "color.ramp", "in": "bodyWarp", "stops": [[0, "#00000000"], [0.14, "lighten(hue($waterColor, -14), 0.8)"], [0.34, "$waterColor"], [0.62, "alpha(darken(saturate(hue($waterColor, 14), 1.2), 0.3), 0.75)"], [1, "alpha($waterColor, 0.5)"]], "comment": "水の膜。縁が明るく、中は透ける。炎とは逆に、明るい色を縁に置く。色相は青を想定（明るい部分を水色へ、影を藍へ）" },
     "breakCenter": { "type": "gradient.radial", "radius": "$size * 1.35" },
     "breakMap": { "type": "composite.blend", "a": "breakCenter", "b": "wobble", "opacity": 0.45, "comment": "消える順。中心が先で、外が後。ノイズを混ぜて、穴の縁をふぞろいにする" },
     "body": { "type": "filter.dissolve", "in": "bodyColor", "map": "breakMap", "amount": { "from": 0, "to": 1, "start": 0.04, "end": 0.66 }, "softness": 0.04, "edgeWidth": 0.1, "edgeColor": "lighten(hue($waterColor, -14), 0.75)", "comment": "中から穴があいて、輪になり、ちぎれて消える" },

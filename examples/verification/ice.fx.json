@@ -30,7 +30,7 @@
     "clusterShifted": { "type": "distort.displace", "in": "clusterPlaced", "map": "cells", "amount": { "keys": [[0.42, 0, "linear"], [0.5, "$size * 0.04", "outCubic"], [1, "$size * 0.26"]] }, "comment": "区画ごとに別の向きへずらして、破片に割る" },
     "crackEdges": { "type": "noise.voronoi", "scale": "2.08 / $size", "mode": "edge", "seed": "$seed", "comment": "cells と同じ scale と seed にして、ひびを区画の境界に合わせる" },
     "crackLines": { "type": "filter.threshold", "in": "crackEdges", "level": { "keys": [[0.28, 0], [0.45, 0.05], [0.9, 0.14]] }, "invert": true, "comment": "区画の境界の細い線。凍りついた後に現れて、太っていく" },
-    "clusterCracked": { "type": "composite.mask", "in": "clusterShifted", "mask": "crackLines", "invert": true, "comment": "線の所を切り抜いて、ひびにする" },
+    "clusterCracked": { "type": "composite.mask", "in": "clusterShifted", "mask": "crackLines", "invert": true, "comment": "線の部分を切り抜いて、ひびにする" },
     "clusterBroken": { "type": "filter.dissolve", "in": "clusterCracked", "map": "cells", "amount": { "from": 0, "to": 1, "start": 0.5, "end": 0.92 }, "softness": 0, "edgeWidth": 0.06, "edgeColor": "#ffffff", "comment": "破片が区画ごとに、白く光ってから消える" },
     "clusterBurst": { "type": "transform.affine", "in": "clusterBroken", "scale": { "from": 1, "to": 1.2, "start": 0.5, "end": 1, "ease": "outCubic" }, "comment": "砕けた破片が外へ広がる" },
 

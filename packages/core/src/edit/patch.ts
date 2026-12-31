@@ -1,7 +1,7 @@
 // JSON の文字列の一部だけを書き換える。変えていない部分は 1 バイトも変えない（SPEC 14.1）。
 //
 // 新しく書く値の整形は固定する。オブジェクトは `{ "a": 1, "b": 2 }`、配列は `[1, 2]`、キーと値の間は `": "`。
-// 足す要素の置き方は、足す先のオブジェクトの書き方に合わせる（要素ごとに改行しているなら、同じ字下げで 1 行足す）。
+// 追加する要素の置き方は、追加する先のオブジェクトの書き方に合わせる（要素ごとに改行しているなら、同じ字下げで 1 行追加する）。
 
 import type { JsonValue } from "../graph/types";
 import type { CstArray, CstMember, CstObject, CstNode } from "./cst";
@@ -89,14 +89,14 @@ export function renameKey(text: string, member: CstMember, key: string): string 
 }
 
 export interface InsertOptions {
-  /** 足す位置（0 で先頭）。省略すると末尾。 */
+  /** 追加する位置（0 で先頭）。省略すると末尾。 */
   index?: number;
-  /** 空のオブジェクトに足すとき、要素ごとに改行する書き方にする。 */
+  /** 空のオブジェクトに追加するとき、要素ごとに改行する書き方にする。 */
   multiline?: boolean;
 }
 
 /**
- * オブジェクトに、1 つの要素（`"キー": 値` の文字列）を足す。entry には、その要素を置く行の字下げを渡す
+ * オブジェクトに、1 つの要素（`"キー": 値` の文字列）を追加する。entry には、その要素を置く行の字下げを渡す
  * （値が複数の行にわたるときに、2 行目からの字下げを合わせるため）。
  */
 function insertEntry(text: string, object: CstObject, entry: (indent: string) => string, options: InsertOptions): string {
@@ -129,14 +129,14 @@ function insertEntry(text: string, object: CstObject, entry: (indent: string) =>
   return splice(text, next.keyStart, next.keyStart, `${entry(indentAt(text, next.keyStart))}, `);
 }
 
-/** オブジェクトに要素を足す。 */
+/** オブジェクトに要素を追加する。 */
 export function insertMember(text: string, object: CstObject, key: string, value: JsonValue, options: InsertOptions = {}): string {
   const entry = `${JSON.stringify(key)}: ${formatValue(value)}`;
   return insertEntry(text, object, () => entry, options);
 }
 
 /**
- * オブジェクトに要素を足す。値は、すでに書かれている JSON の文字列（raw）を、書き方のまま使う。
+ * オブジェクトに要素を追加する。値は、すでに書かれている JSON の文字列（raw）を、書き方のまま使う。
  * ノードを、別の場所へ移すとき（部品にする、解く。SPEC 14.5）に、中の書き方（`1.0`、空白、改行）を変えないため。
  * raw が複数の行にわたるときは、2 行目からの字下げを、移した先に合わせる。fromIndent は、raw が元あった行の字下げ。
  */
@@ -158,7 +158,7 @@ export function lineIndent(text: string, pos: number): string {
   return indentAt(text, pos);
 }
 
-/** 配列の末尾に、要素を足す。すでにある要素の書き方は、変えない。 */
+/** 配列の末尾に、要素を追加する。すでにある要素の書き方は、変えない。 */
 export function appendItem(text: string, array: CstArray, value: JsonValue): string {
   const last = array.items[array.items.length - 1];
   if (!last) return splice(text, array.start, array.end, `[${formatValue(value)}]`);

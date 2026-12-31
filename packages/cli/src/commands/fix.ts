@@ -112,7 +112,7 @@ export async function runFix(args: string[]): Promise<number> {
   if (!validated.ok || !validated.graph || validated.json === undefined) {
     for (const issue of validated.issues) console.error(formatIssue(issue));
     const { errors, warnings } = countIssues(validated.issues);
-    console.error(`ng ${file}（エラー ${errors} 件、警告 ${warnings} 件）。検証エラーを直してから fix を実行してください。`);
+    console.error(`ng ${file}（エラー ${errors} 件、警告 ${warnings} 件）。検証エラーを修正してから fix を実行してください。`);
     return 1;
   }
 

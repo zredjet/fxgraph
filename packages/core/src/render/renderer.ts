@@ -818,7 +818,7 @@ export class Renderer {
       consumers.set(this.graph.emissiveSource, (consumers.get(this.graph.emissiveSource) ?? 0) + 1);
     }
     const stateful = order.filter((id) => this.registry.get(nodes[id]!.type)?.stateful === true && nodes[id]!.disabled !== true);
-    // 状態を持つノードと、その上流。order は評価順なので、後ろからたどれば、上流を 1 回で拾える。
+    // 状態を持つノードと、その上流。order は評価順なので、後ろからたどれば、上流を 1 回で取得できる。
     const needed = new Set(stateful);
     for (const id of [...order].reverse()) {
       if (!needed.has(id)) continue;
@@ -895,7 +895,7 @@ export class Renderer {
   }
 
   /**
-   * 状態を持つノードを、frame を描ける所まで進める（SPEC 14.2）。
+   * 状態を持つノードを、frame を描ける位置まで進める（SPEC 14.2）。
    * どのノードも、frame か、その 1 つ前まで進んでいれば、何もしない（続きから描ける）。
    * そうでなければ、最初から計算し直す。ループ素材では、先頭のフレームの前に PREROLL_LAPS 周ぶんを空回しする。
    */
@@ -1423,7 +1423,7 @@ export class Renderer {
       const { frames, loop } = this.graph.canvas;
       if (impl.advance) {
         // 状態の進め方を、純粋な計算として書いたノード。絵を描く前に進めて、進めた後の状態を渡す。
-        // params の中身は定義どおりに作ってある。ノード側の細かい型へは、ここで変換する。
+        // params の内容は定義どおりに作ってある。ノード側の細かい型へは、ここで変換する。
         const step = { params, size: [this.width, this.height], t: clock.t, dt: clock.dt, frames, loop, maskPoints, forceField, collider, targetPoints } as unknown as StepContext;
         nextState = impl.advance(base.state, step);
       }
@@ -1503,7 +1503,7 @@ export class Renderer {
         return table as unknown as Tex;
       };
       const gradient = (value: Gradient): Tex => ({ texture: this.lut(value) }) as unknown as Tex;
-      // params と inputs の中身は定義どおりに作ってある。ノード側の細かい型（タプルなど）へは、ここで変換する。
+      // params と inputs の内容は定義どおりに作ってある。ノード側の細かい型（タプルなど）へは、ここで変換する。
       const nextBuffers: Record<string, Target> = {};
       const ctx = {
         params,
@@ -1539,7 +1539,7 @@ export class Renderer {
       try {
         result = impl.render(ctx) as unknown as Target;
         if (!created.includes(result)) {
-          // 入力をそのまま返された場合。入力のテクスチャは別のノードも使うので、写しを作る。
+          // 入力をそのまま返された場合。入力のテクスチャは別のノードも使うので、コピーを作る。
           const copy = this.acquire();
           created.push(copy);
           this.draw(this.program(fragmentSource(COPY), label), copy, builtins, {
@@ -1547,7 +1547,7 @@ export class Renderer {
           });
           result = copy;
         }
-        // 保持バッファとして渡されたテクスチャが、別のノード入力などの借用物なら写しを作って所有権を分離する。
+        // 保持バッファとして渡されたテクスチャが、別のノード入力などの借用物ならコピーを作って所有権を分離する。
         const baseBufferSet = new Set(Object.values(base.buffers));
         kept.add(result);
         for (const [bName, bTarget] of Object.entries(nextBuffers)) {

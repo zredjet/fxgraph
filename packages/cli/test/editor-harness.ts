@@ -14,7 +14,7 @@ export interface Point {
   y: number;
 }
 
-/** before と after で、中身が違う行（after の側）。 */
+/** before と after で、内容が違う行（after の側）。 */
 export const changedLines = (before: string, after: string): string[] => {
   const rest = before.split("\n");
   return after.split("\n").filter((line) => {
@@ -32,4 +32,4 @@ export const centerOf = async (locator: ReturnType<Page["locator"]>): Promise<Po
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 };
 
-export const LEGEND = "点: 粒の位置　矢印: 進む向き　線: 道筋（実線は通った分、破線はこれから）";
+export const LEGEND = "点: 粒の位置　矢印: 進む向き　線: 道筋（実線は通過済み、破線は未通過）";

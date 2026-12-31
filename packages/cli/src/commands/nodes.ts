@@ -36,7 +36,7 @@ function paramRange(def: ParamDef): string {
   return [hard && `厳密 ${hard}`, soft].filter(Boolean).join("、");
 }
 
-/** 使用例。type と必須の入力に、extra のパラメータを足したノード。 */
+/** 使用例。type と必須の入力に、extra のパラメータを追加したノード。 */
 function example(def: NodeDef, extra: Record<string, unknown> = {}): string {
   const id = def.type.slice(def.type.indexOf(".") + 1);
   const node: Record<string, unknown> = { type: def.type };
@@ -143,7 +143,7 @@ function markdownTable(rows: readonly (readonly string[])[]): string[] {
   return [`| ${head!.join(" | ")} |`, `|${head!.map(() => "---").join("|")}|`, ...body.map((row) => `| ${row.map(cell).join(" | ")} |`)];
 }
 
-/** `docs/NODES.md` の中身。ノード定義から作るので、手では編集しない（SPEC 7 章）。 */
+/** `docs/NODES.md` の内容。ノード定義から作るので、手では編集しない（SPEC 7 章）。 */
 function markdown(defs: readonly NodeDef[]): string {
   const lines = [
     "# fxgraph ノード一覧",

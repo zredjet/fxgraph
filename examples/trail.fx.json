@@ -39,7 +39,7 @@
       "fadeOut": 0.5,
       "mode": "max",
       "seed": "$seed",
-      "comment": "origin は、玉と同じ式。粒は、出た時に玉があった所から出て、そこに残る（玉と一緒には動かない）"
+      "comment": "origin は、玉と同じ式。粒は、出た時に玉があった位置から出て、そこに残る（玉と一緒には動かない）"
     },
     "all": { "type": "composite.layers", "in1": "tail", "in2": "dust", "mode": "max" },
     "tint": { "type": "color.ramp", "in": "all", "stops": [[0, "#00000000"], [0.15, "darken($color, 0.5)"], [0.5, "$color"], [1, "lighten($color, 0.9)"]] },

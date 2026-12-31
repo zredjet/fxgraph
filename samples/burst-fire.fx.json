@@ -36,7 +36,7 @@
     "sparkFade": { "type": "color.opacity", "in": "sparkColor", "opacity": { "keys": [[0.05, 0], [0.12, 1], [0.35, 1], [0.6, 0]] } },
 
     "ember": { "type": "shape.circle", "radius": "$size * 0.11", "softness": "radius * 0.4", "comment": "火の粉 1 つ" },
-    "embers": { "type": "particle.simulate", "in": "ember", "count": 24, "area": ["$size * 1.0", "$size * 0.8"], "direction": 90, "spread": 270, "speed": "$size * 4", "speedJitter": 0.5, "start": 0.08, "life": 0.88, "lifeJitter": 0.3, "stagger": 0.3, "gravity": [0, "-$rise * $size * 2.6"], "drag": 4, "turbulence": "$size * 0.8", "turbulenceScale": 5, "scaleEnd": 0.55, "scaleJitter": 0.4, "fadeIn": 0, "fadeOut": 0.3, "mode": "max", "seed": "$seed", "comment": "火の粉。横と下へ飛び散ってすぐに止まり、ゆらぎながら昇る。真上へは出さない（昇る分だけ、上端で切れる）" },
+    "embers": { "type": "particle.simulate", "in": "ember", "count": 24, "area": ["$size * 1.0", "$size * 0.8"], "direction": 90, "spread": 270, "speed": "$size * 4", "speedJitter": 0.5, "start": 0.08, "life": 0.88, "lifeJitter": 0.3, "stagger": 0.3, "gravity": [0, "-$rise * $size * 2.6"], "drag": 4, "turbulence": "$size * 0.8", "turbulenceScale": 5, "scaleEnd": 0.55, "scaleJitter": 0.4, "fadeIn": 0, "fadeOut": 0.3, "mode": "max", "seed": "$seed", "comment": "火の粉。横と下へ飛び散ってすぐに止まり、ゆらぎながら昇る。真上へは出さない（昇る量だけ、上端で切れる）" },
     "emberTails": { "type": "filter.trail", "in": "embers", "length": 0.12, "mode": "max" },
     "emberColor": { "type": "color.ramp", "in": "emberTails", "stops": [[0, "#00000000"], [0.25, "saturate(hue($fireColor, -12), 1.2)"], [0.55, "lighten(hue($fireColor, 10), 0.2)"], [0.9, "lighten(hue($fireColor, 21), 0.8)"]] },
 

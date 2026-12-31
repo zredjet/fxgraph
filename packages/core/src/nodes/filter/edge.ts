@@ -15,7 +15,7 @@ export default defineNode({
       options: ["all", "luma", "color", "alpha"],
       doc: "輪郭の検出元。all は色差とアルファの両方、luma は明暗差、color は RGB 色差、alpha はアルファ境界のみ",
     }),
-    threshold: p.number({ default: 0.22, hardMin: 0.01, hardMax: 2, min: 0.05, max: 1, doc: "線を引く強さのしきい値。小さいほど細かい内部線まで拾う" }),
+    threshold: p.number({ default: 0.22, hardMin: 0.01, hardMax: 2, min: 0.05, max: 1, doc: "線を引く強さのしきい値。小さいほど細かい内部線まで検出する" }),
     softness: p.number({ default: 0.14, hardMin: 0, hardMax: 1, min: 0, max: 0.5, doc: "線画の柔らかさ。0 でくっきり二値的なインク線" }),
     thicknessPx: p.number({ default: 1.2, hardMin: 0.5, hardMax: 6, min: 0.75, max: 3, unit: "px", doc: "サンプリング幅（線の太さの目安）" }),
     color: p.color({ default: "#101624", doc: "抽出する線画の色" }),

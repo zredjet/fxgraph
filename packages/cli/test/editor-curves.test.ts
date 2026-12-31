@@ -9,7 +9,7 @@ import { startEditorServer, type EditorServer } from "../src/editor/server";
 import { LEGEND, centerOf, changedLines, lineOf, shockwave, type Point } from "./editor-harness";
 import { root, runCli } from "./helpers";
 
-describe("エディタの画面（ヘッドレス Chromium: 曲線・つまみ・補助線）", () => {
+describe("エディタの画面（ヘッドレス Chromium: 曲線・ハンドル・補助線）", () => {
   let browser: Browser;
   let context: BrowserContext;
   let dir: string;
@@ -105,7 +105,7 @@ describe("エディタの画面（ヘッドレス Chromium: 曲線・つまみ�
         .map((point) => [point.dataset.key, Number(point.getAttribute("cx")) / width, Number(point.getAttribute("cy")) / height])
         .sort((a, b) => (a[0] < b[0] ? -1 : 1));
     })()`);
-  it("トゥイーンの点をつまんで直す。つまんでいる間はファイルに書かず、指を離すと 1 回で書く。元に戻すのも 1 回（SPEC 14.3）", async () => {
+  it("トゥイーンの点をドラッグして直す。ドラッグ中はファイルに書かず、指を離すと 1 回で書く。元に戻すのも 1 回（SPEC 14.3）", async () => {
     await openEditor("shockwave.fx.json");
     await button("グラフ").click();
     await page.locator('[data-node="out"] canvas').waitFor();
@@ -119,7 +119,7 @@ describe("エディタの画面（ヘッドレス Chromium: 曲線・つまみ�
 
     // 始まりの点を、時刻 0.2（16 フレームの 4 フレーム目）、値 0.8 へ。横はフレームに、縦は 0.01 刻みに吸いつく。
     await dragTo(await centerOf(start), await plotAt("opacity", 0.21, 0.803, 0, 1), async () => {
-      // つまんでいる間は、画面とプレビューだけが変わる。ファイルは変わらない。
+      // ドラッグ中は、画面とプレビューだけが変わる。ファイルは変わらない。
       expect(readFileSync(file, "utf8")).toBe(shockwave);
       expect(await field.locator(".fx-plot__tip").textContent()).toBe("時刻 0.20　値 0.80");
       expect(await field.locator(".fx-plot__ghost").count()).toBe(1);
@@ -160,7 +160,7 @@ describe("エディタの画面（ヘッドレス Chromium: 曲線・つまみ�
     text = await saved();
     expect(lineOf(text, "fade")).toContain('"from": 0.79, "to": 0, "start": 0.2667, "end": 1.0');
 
-    // つまんでいる途中で Esc を押すと、やめる（何も書かない）。
+    // ドラッグしている途中で Esc を押すと、やめる（何も書かない）。
     await dragTo(await centerOf(start), await plotAt("opacity", 0.6, 0.3, 0, 1), async () => {
       await page.keyboard.press("Escape");
       expect(await field.locator(".fx-plot__tip").count()).toBe(0);
@@ -197,7 +197,7 @@ describe("エディタの画面（ヘッドレス Chromium: 曲線・つまみ�
     if (process.env.EDITOR_SCREENSHOT) await page.screenshot({ path: `${process.env.EDITOR_SCREENSHOT}-tween.png` });
   });
 
-  it("キーの点をつまんで直す。足す、消す、隣のキーは追い越せない。Shift で吸いつきを外す（SPEC 14.3）", async () => {
+  it("キーの点をドラッグして直す。追加する、消す、隣のキーは追い越せない。Shift で吸いつきを外す（SPEC 14.3）", async () => {
     await openEditor("shockwave.fx.json");
     await button("グラフ").click();
     await page.locator('[data-node="out"] canvas').waitFor();
@@ -212,7 +212,7 @@ describe("エディタの画面（ヘッドレス Chromium: 曲線・つまみ�
     // 縦の範囲は、スライダーの範囲（0〜64 px）。
     expect(await field.locator(".fx-plot__text").allTextContents()).toEqual(["64", "0", "0", "0.5", "1"]);
 
-    // 曲線の上をダブルクリックすると、その時刻（フレームに吸いつく）に、今の曲線の値で、キーを足す。足したキーを選ぶ。
+    // 曲線の上をダブルクリックすると、その時刻（フレームに吸いつく）に、今の曲線の値で、キーを追加する。追加したキーを選ぶ。
     const empty = await plotAt("radiusPx", 0.41, 30, 0, 64);
     await page.mouse.dblclick(empty.x, empty.y);
     text = await saved();
@@ -226,7 +226,7 @@ describe("エディタの画面（ヘッドレス Chromium: 曲線・つまみ�
       expect(readFileSync(file, "utf8")).toBe(added);
       expect(await field.locator(".fx-plot__tip").textContent()).toBe("時刻 0.60　値 20.00");
       expect(await field.getByText("フレーム 10（t = 0.60）に吸いついています").count()).toBe(1);
-      // つまんでいる間は、ボタンと一覧の代わりに、吸いつきの説明を出す。
+      // ドラッグ中は、ボタンと一覧の代わりに、吸いつきの説明を出す。
       expect(await field.getByText(/Shift を押している間は、吸いつきません/).count()).toBe(1);
       expect(await button("キーを追加").count()).toBe(0);
     });
@@ -275,7 +275,7 @@ describe("エディタの画面（ヘッドレス Chromium: 曲線・つまみ�
     expect(await field.getByText("選んでいるキー（3 つ目）").count()).toBe(1);
     expect(await field.getByRole("button", { name: /^次のキーまでの動き/ }).isDisabled()).toBe(true);
 
-    // 足したキーは、手前のキーの動きを引き継ぐ。
+    // 追加したキーは、手前のキーの動きを引き継ぐ。
     const between = await plotAt("radiusPx", 0.8, 30, 0, 64);
     await page.mouse.dblclick(between.x, between.y);
     text = await saved();
@@ -300,7 +300,7 @@ describe("エディタの画面（ヘッドレス Chromium: 曲線・つまみ�
     if (process.env.EDITOR_SCREENSHOT) await page.screenshot({ path: `${process.env.EDITOR_SCREENSHOT}-keys.png` });
   });
 
-  it("色の帯のつまみで、位置を変える、色を足す、消す。色だけを並べた書き方は、動かした時に [位置, 色] に直す（SPEC 14.3）", async () => {
+  it("グラデーションのハンドルで、位置を変える、色を追加する、消す。色だけを並べた書き方は、動かした時に [位置, 色] に直す（SPEC 14.3）", async () => {
     await openEditor("shockwave.fx.json");
     await button("グラフ").click();
     await page.locator('[data-node="out"] canvas').waitFor();
@@ -315,10 +315,10 @@ describe("エディタの画面（ヘッドレス Chromium: 曲線・つまみ�
     };
     expect(await field.locator("button.fx-gradient__handle").count()).toBe(3);
     expect(await handle(1).getAttribute("aria-label")).toBe("2 つ目の色。位置 0.5。調整値 $color");
-    // 調整値の色のつまみの下に、「$」の印を出す。
+    // 調整値の色のハンドルの下に、「$」のマークを出す。
     expect(await field.locator(".fx-gradient__mark").allTextContents()).toEqual(["$"]);
 
-    // 2 つ目のつまみを、0.62 へ。つまんでいる間は、ファイルに書かない。動かす前の位置に、点線のつまみを残す。
+    // 2 つ目のハンドルを、0.62 へ。ドラッグ中は、ファイルに書かない。動かす前の位置に、点線のハンドルを残す。
     const grab = await centerOf(handle(1));
     await dragTo(grab, { x: (await bandAt(0.62)).x, y: grab.y }, async () => {
       expect(readFileSync(file, "utf8")).toBe(shockwave);
@@ -338,7 +338,7 @@ describe("エディタの画面（ヘッドレス Chromium: 曲線・つまみ�
     expect(await field.getByText("選んでいる色（2 つ目）").count()).toBe(1);
     expect(await saved()).toBe(shockwave);
 
-    // 帯の上にポインタを置くと、足す位置と、その位置の今の色を出す。クリックすると、そこに足す（絵は変わらない）。
+    // バーの上にポインタを置くと、追加する位置と、その位置の今の色を出す。クリックすると、そこに追加する（絵は変わらない）。
     const over = await bandAt(0.25);
     await page.mouse.move(over.x, over.y);
     expect(await field.getByText("位置 0.25　#ffb34780").count()).toBe(1);
@@ -351,7 +351,7 @@ describe("エディタの画面（ヘッドレス Chromium: 曲線・つまみ�
     expect(await field.getByText("選んでいる色（2 つ目）").count()).toBe(1);
     expect(await page.getByLabel("色", { exact: true }).inputValue()).toBe("#ffb34780");
 
-    // 隣のつまみは、追い越せない。同じ位置までは寄せられる。
+    // 隣のハンドルは、追い越せない。同じ位置までは寄せられる。
     const second = await centerOf(handle(1));
     await dragTo(second, { x: (await bandAt(0.8)).x, y: second.y });
     text = await saved();
@@ -368,7 +368,7 @@ describe("エディタの画面（ヘッドレス Chromium: 曲線・つまみ�
     await button("元に戻す").click();
     expect(await saved()).toBe(four);
 
-    // つまみを、帯から下へ引き離すと、その色を消す。元に戻すのは 1 回。
+    // ハンドルを、バーから下へ引き離すと、その色を消す。元に戻すのは 1 回。
     const away = await centerOf(handle(1));
     await dragTo(away, { x: away.x + 6, y: away.y + 70 }, async () => {
       expect(readFileSync(file, "utf8")).toBe(four);
@@ -404,7 +404,7 @@ describe("エディタの画面（ヘッドレス Chromium: 曲線・つまみ�
     if (process.env.EDITOR_SCREENSHOT) await page.screenshot({ path: `${process.env.EDITOR_SCREENSHOT}-gradient.png` });
   });
 
-  it("vec2 のトゥイーンとキーの点をつまんで直す。成分ごとに点があり、横に引くと、X と Y が一緒に動く（SPEC 14.3）", async () => {
+  it("vec2 のトゥイーンとキーの点をドラッグして直す。成分ごとに点があり、横に引くと、X と Y が一緒に動く（SPEC 14.3）", async () => {
     await openEditor("shockwave.fx.json");
     await button("グラフ").click();
     await page.locator('[data-node="out"] canvas').waitFor();
@@ -423,14 +423,14 @@ describe("エディタの画面（ヘッドレス Chromium: 曲線・つまみ�
     expect(await center.locator(".fx-plot--compact").count()).toBe(1);
     expect(await center.locator(".fx-plot__ticks").count()).toBe(0);
     expect(await end("end", "x").getAttribute("aria-label")).toBe("終わりの X の点。時刻 1、値 0.5");
-    // X と Y が同じ値で重なるときは、横へずらして描く（どちらもつまめる）。
+    // X と Y が同じ値で重なるときは、横へずらして描く（どちらもドラッグできる）。
     const overlapX = await centerOf(end("start", "x"));
     const overlapY = await centerOf(end("start", "y"));
     expect(Math.abs(overlapX.y - overlapY.y)).toBeLessThan(1);
     expect(overlapY.x - overlapX.x).toBeGreaterThan(8);
 
     // 終わりの X の点を、時刻 0.8、値 0.85 へ。縦は、その成分の終了値。横は、終わりの時刻。
-    // 重なっていて、横へずらして描いてある点は、ずらした分だけ、ポインタと時刻がずれる。動かす量で指定する（時刻 1 から 0.8 へ）。
+    // 重なっていて、横へずらして描いてある点は、ずらした量だけ、ポインタと時刻がずれる。動かす量で指定する（時刻 1 から 0.8 へ）。
     const grab = await centerOf(end("end", "x"));
     const plot = (await center.locator(".fx-plot").boundingBox())!;
     await dragTo(grab, { x: grab.x + (0.81 - 1) * (plot.width - 16), y: (await plotAt("center", 0.81, 0.853, 0, 1, true)).y }, async () => {
@@ -475,7 +475,7 @@ describe("エディタの画面（ヘッドレス Chromium: 曲線・つまみ�
     expect(await offset.locator(".fx-plot__text").allTextContents()).toEqual(["1", "0", "0", "0.5", "1", "X", "Y"]);
     expect(await offset.locator(".fx-plot__curve--dashed").count()).toBe(1);
 
-    // ダブルクリックで、その時刻に、今の X と Y で、キーを足す。
+    // ダブルクリックで、その時刻に、今の X と Y で、キーを追加する。
     const empty = await plotAt("offset", 0.41, 0.6, 0, 1);
     await page.mouse.dblclick(empty.x, empty.y);
     text = await saved();
@@ -543,7 +543,7 @@ describe("エディタの画面（ヘッドレス Chromium: 曲線・つまみ�
     if (process.env.EDITOR_SCREENSHOT) await page.screenshot({ path: `${process.env.EDITOR_SCREENSHOT}-vec2.png` });
   });
 
-  it("色のトゥイーンとキーのつまみで、時刻を変える。色のキーは、帯の上で足し、引き離して消す（SPEC 14.3）", async () => {
+  it("色のトゥイーンとキーのハンドルで、時刻を変える。色のキーは、バーの上で追加し、引き離して消す（SPEC 14.3）", async () => {
     await openEditor("shockwave.fx.json");
     await button("グラフ").click();
     await page.locator('[data-node="out"] canvas').waitFor();
@@ -562,7 +562,7 @@ describe("エディタの画面（ヘッドレス Chromium: 曲線・つまみ�
     let text = await saved();
     expect(lineOf(text, "glow")).toContain('"color": { "from": "#ffffff", "to": "#ffffff" }');
     const tween = text;
-    // つまみは、始まりと終わりの 2 つ。足すことも、消すこともできない。
+    // ハンドルは、始まりと終わりの 2 つ。追加することも、消すこともできない。
     expect(await field.locator("button.fx-gradient__handle").count()).toBe(2);
     expect(await handle(0).getAttribute("aria-label")).toBe("始まり。時刻 0");
     expect(await handle(1).getAttribute("aria-label")).toBe("終わり。時刻 1");
@@ -572,7 +572,7 @@ describe("エディタの画面（ヘッドレス Chromium: 曲線・つまみ�
     await page.mouse.click(over.x, over.y);
     expect(await saved()).toBe(tween);
 
-    // 始まりのつまみを、時刻 0.4 へ。フレームの時刻に吸いつく。つまんでいる間は、ファイルに書かない。
+    // 始まりのハンドルを、時刻 0.4 へ。フレームの時刻に吸いつく。ドラッグ中は、ファイルに書かない。
     const first = await centerOf(handle(0));
     await dragTo(first, { x: (await bandAt(0.41)).x, y: first.y }, async () => {
       expect(readFileSync(file, "utf8")).toBe(tween);
@@ -607,7 +607,7 @@ describe("エディタの画面（ヘッドレス Chromium: 曲線・つまみ�
     expect(await field.locator("button.fx-gradient__handle").count()).toBe(2);
     expect(await field.getByText("選んでいるキー（1 つ目）").count()).toBe(1);
 
-    // 帯の上にポインタを置くと、足す時刻（フレームに吸いつく）と、その時の色を出す。クリックで、キーを足す。
+    // バーの上にポインタを置くと、追加する時刻（フレームに吸いつく）と、その時の色を出す。クリックで、キーを追加する。
     const at = await bandAt(0.61);
     await page.mouse.move(at.x, at.y);
     expect(await field.getByText("時刻 0.6　#ffffff").count()).toBe(1);
@@ -617,7 +617,7 @@ describe("エディタの画面（ヘッドレス Chromium: 曲線・つまみ�
     await page.mouse.move(at.x, at.y + 300);
     expect(await field.getByText("選んでいるキー（2 つ目）").count()).toBe(1);
 
-    // 選んだキーの色を、調整値にする。つまみの下に「$」の印が出る。
+    // 選んだキーの色を、調整値にする。ハンドルの下に「$」のマークが出る。
     await page.getByLabel("色", { exact: true }).fill("$color");
     await page.keyboard.press("Enter");
     text = await saved();
@@ -626,7 +626,7 @@ describe("エディタの画面（ヘッドレス Chromium: 曲線・つまみ�
     expect(await handle(1).getAttribute("aria-label")).toBe("2 つ目のキー。時刻 0.6。調整値 $color");
     const three = text;
 
-    // つまみを、時刻 0.2 へ。隣のキーは、追い越せない。
+    // ハンドルを、時刻 0.2 へ。隣のキーは、追い越せない。
     const second = await centerOf(handle(1));
     await dragTo(second, { x: (await bandAt(0.2)).x, y: second.y }, async () => {
       expect(readFileSync(file, "utf8")).toBe(three);
@@ -651,7 +651,7 @@ describe("エディタの画面（ヘッドレス Chromium: 曲線・つまみ�
     expect(lineOf(text, "glow")).toContain('"color": { "keys": [[0, "#ffffff"], [0.2667, "$color", "outQuad"], [1, "#ffffff"]] }');
     const eased = text;
 
-    // つまみを、帯から下へ引き離すと、そのキーを消す。元に戻すのは 1 回。
+    // ハンドルを、バーから下へ引き離すと、そのキーを消す。元に戻すのは 1 回。
     const away = await centerOf(handle(1));
     await dragTo(away, { x: away.x + 4, y: away.y + 70 }, async () => {
       expect(readFileSync(file, "utf8")).toBe(eased);
@@ -698,7 +698,7 @@ describe("エディタの画面（ヘッドレス Chromium: 曲線・つまみ�
     const zoom = await page.getByLabel("拡大率").textContent();
     const picture = await preview();
 
-    // 出す。粒ごとに、点、矢印、道筋。粒が出る所に、十字。
+    // 出す。粒ごとに、点、矢印、道筋。粒が出る位置に、十字。
     await toggle.click();
     expect(await toggle.getAttribute("aria-pressed")).toBe("true");
     const stage = (what: string) => page.locator(`.fx-stage [data-guide="${what}"]`);
@@ -708,7 +708,7 @@ describe("エディタの画面（ヘッドレス Chromium: 曲線・つまみ�
     expect(await stage("past").count()).toBe(1);
     expect(await stage("future").count()).toBe(1);
     expect(await stage("origin").count()).toBe(1);
-    // 粒の絵（streak）は、中央に描いてある。ずれの線も、知らせも出ない。読み方だけが出る。
+    // 粒の絵（streak）は、中央に描いてある。ずれの線も、通知も出ない。読み方だけが出る。
     expect(await stage("offset").count()).toBe(0);
     expect(await page.locator(".fx-guide-note").count()).toBe(0);
     expect(await page.locator(".fx-stage .fx-guide-legend").textContent()).toBe(LEGEND);
@@ -780,7 +780,7 @@ describe("エディタの画面（ヘッドレス Chromium: 曲線・つまみ�
     }
   });
 
-  it("粒の絵がずれているとき、後ろのノードが絵を動かすときに、プレビューの下で知らせる（SPEC 14.4）", async () => {
+  it("粒の絵がずれているとき、後ろのノードが絵を動かすときに、プレビューの下で通知する（SPEC 14.4）", async () => {
     await openEditor("sparks.fx.json");
     const original = readFileSync(file, "utf8");
     await button("フレーム 9").click();
@@ -816,25 +816,25 @@ describe("エディタの画面（ヘッドレス Chromium: 曲線・つまみ�
     expect(Math.max(...gaps)).toBeLessThan(0.1 * 192 + 0.5);
     expect(Math.min(...gaps)).toBeGreaterThan(2);
 
-    // align を外すと、絵は回らない。知らせの 2 行目が変わる。
+    // align を外すと、絵は回らない。通知の 2 行目が変わる。
     await page.locator('[data-field="align"]').getByRole("switch").click();
     await saved();
-    await page.locator(".fx-mini .fx-guide-note__body", { hasText: "その分だけずれて出ます" }).waitFor();
-    expect(await note.locator(".fx-guide-note__body").textContent()).toBe("絵は、粒の位置から、その分だけずれて出ます。");
-    // 「調整」画面のプレビューの下にも、同じ知らせが出る。
+    await page.locator(".fx-mini .fx-guide-note__body", { hasText: "そのずれの量だけずれて出ます" }).waitFor();
+    expect(await note.locator(".fx-guide-note__body").textContent()).toBe("絵は、粒の位置から、そのずれの量だけずれて出ます。");
+    // 「調整」画面のプレビューの下にも、同じ通知が出る。
     await button("調整").click();
     expect(await page.locator(".fx-stage .fx-guide-note__title").textContent()).toBe("粒の絵（flash）が、中央から下へ 0.10 ずれています");
     await button("グラフ").click();
     await page.locator('[data-node="out"] canvas').waitFor();
 
-    // 元に戻すと、知らせも、ずれの線も消える。
+    // 元に戻すと、通知も、ずれの線も消える。
     await button("元に戻す").click();
     await button("元に戻す").click();
     expect(await saved()).toBe(original);
     await page.locator(".fx-mini .fx-guide-note").waitFor({ state: "detached" });
     expect(await mini("offset").count()).toBe(0);
 
-    // 粒のノードの後ろに、絵を動かすノード（変形）を置く。出力につながらない粒のノードも、足しておく。
+    // 粒のノードの後ろに、絵を動かすノード（変形）を置く。出力につながらない粒のノードも、追加しておく。
     const moved = original
       .replace('"tails": { "type": "filter.trail", "in": "sparks",', '"shake": { "type": "transform.affine", "in": "sparks", "translate": [0.09, 0.05] },\n    "tails": { "type": "filter.trail", "in": "shake",')
       .replace('    "tails": {', '    "extra": { "type": "particle.simulate", "in": "streak", "count": 3, "seed": 2 },\n    "tails": {');
@@ -856,7 +856,7 @@ describe("エディタの画面（ヘッドレス Chromium: 曲線・つまみ�
     await page.locator('[data-node="tint"]').click();
     expect(await nodes()).toEqual(["sparks"]);
 
-    // ここまで、画面からは何も書いていない（ファイルは、外部で書いた中身のまま）。
+    // ここまで、画面からは何も書いていない（ファイルは、外部で書いた内容のまま）。
     expect(readFileSync(file, "utf8")).toBe(moved);
     if (process.env.EDITOR_SCREENSHOT) await page.screenshot({ path: `${process.env.EDITOR_SCREENSHOT}-guides-moving.png` });
   });

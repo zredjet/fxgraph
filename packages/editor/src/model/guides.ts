@@ -1,4 +1,4 @@
-// 粒の補助線（SPEC 14.4）の計算。プレビューに重ねる、粒の位置、進む向き、道筋と、知らせの中身を作る。
+// 粒の補助線（SPEC 14.4）の計算。プレビューに重ねる、粒の位置、進む向き、道筋と、通知の内容を作る。
 //
 // 粒の位置は、core の traceGuides が求める（絵を描かない）。ここでは、それを、画面に描く形にする。
 // どれも、画面に依らない計算。
@@ -7,7 +7,7 @@ import { resolveParams, timeAt, traceGuides, type CompiledGraph, type CompiledNo
 
 /** 粒の絵が、キャンバスの中央から、これより離れていたら、ずれていると見なす（短辺を 1.0 とする長さ）。 */
 export const OFFSET_THRESHOLD = 0.02;
-/** 絵が空と見なす、不透明度の合計（0〜1 の値を、全画素で足したもの）。 */
+/** 絵が空と見なす、不透明度の合計（0〜1 の値を、全画素で追加したもの）。 */
 const EMPTY_ALPHA = 0.5;
 
 /** 絵を動かすノードの分類。粒のノードの後ろにあると、補助線が、最終の絵とずれる。 */
@@ -15,7 +15,7 @@ export const MOVING_CATEGORIES: readonly string[] = ["transform", "distort", "pa
 
 type Registry = ReadonlyMap<string, NodeDef>;
 
-/** 補助線を出せるノード（ノード定義の guides が印）が、グラフに 1 つでもあるか。 */
+/** 補助線を出せるノード（ノード定義の guides がマーク）が、グラフに 1 つでもあるか。 */
 export function hasGuideNodes(graph: CompiledGraph, registry: Registry): boolean {
   return Object.values(graph.nodes).some((node) => registry.get(node.type)?.guides === true);
 }
@@ -78,9 +78,9 @@ export function guideTracks(frames: readonly (readonly GuidePoint[])[], loop: bo
 }
 
 /**
- * 道筋を、通った分（今のフレームまで）と、これからの分に分ける。どちらも、フレームの番号の並び。
- * 今のフレームに、その粒がいないとき。ループでなければ、今より前の道筋は通った分、後の道筋はこれからの分。
- * ループ素材では、終わってからの時間が、次に始まるまでの時間より短ければ、通った分。
+ * 道筋を、通過済み（今のフレームまで）と、未通過に分ける。どちらも、フレームの番号の並び。
+ * 今のフレームに、その粒がいないとき。ループでなければ、今より前の道筋は通過済み、後の道筋は未通過。
+ * ループ素材では、終わってからの時間が、次に始まるまでの時間より短ければ、通過済み。
  */
 export function splitTrack(track: Track, frame: number, total: number, loop: boolean): { past: number[]; future: number[] } {
   const at = track.frames.indexOf(frame);
@@ -91,7 +91,7 @@ export function splitTrack(track: Track, frame: number, total: number, loop: boo
   return ended ? { past: track.frames, future: [] } : { past: [], future: track.frames };
 }
 
-/** 粒が出る所（今の origin。UV）。ノードに origin がなければ null。 */
+/** 粒が出る位置（今の origin。UV）。ノードに origin がなければ null。 */
 export function guideOrigin(node: CompiledNode, canvas: CompiledGraph["canvas"], frame: number): [number, number] | null {
   try {
     const origin = resolveParams(node, timeAt(frame, canvas)).origin;
@@ -151,7 +151,7 @@ export function offsetDirection(offset: Offset): string {
 }
 
 /**
- * 粒ごとの、絵の中心（UV）。粒の位置 + ずれ × 大きさ を、絵の向きだけ回した所。
+ * 粒ごとの、絵の中心（UV）。粒の位置 + ずれ × 大きさ を、絵の向きだけ回した位置。
  * ずれは、短辺を 1.0 とする長さなので、UV へ直すときに、キャンバスの縦横の比を掛ける。
  */
 export function pictureCenter(point: GuidePoint, offset: Offset, canvas: { width: number; height: number }): [number, number] {
@@ -202,7 +202,7 @@ export interface GuideSet {
   picture: string | null;
 }
 
-/** 補助線を出すノードの分を、全部求める。求められなかったノードは、除く。 */
+/** 補助線を出すノードの補助線を、全部求める。求められなかったノードは、除く。 */
 export function buildGuides(graph: CompiledGraph, registry: Registry, only: string | null = null): GuideSet[] {
   const sets: GuideSet[] = [];
   for (const id of guideTargets(graph, registry, only)) {
@@ -226,7 +226,7 @@ export function buildGuides(graph: CompiledGraph, registry: Registry, only: stri
   return sets;
 }
 
-/** 知らせ 1 つ。1 行目（太字）と、2 行目。 */
+/** 通知 1 つ。1 行目（太字）と、2 行目。 */
 export interface GuideNote {
   kind: "offset" | "moving";
   node: string;
@@ -234,17 +234,17 @@ export interface GuideNote {
   body: string;
 }
 
-/** 粒の絵がずれているときの知らせ。 */
+/** 粒の絵がずれているときの通知。 */
 export function offsetNote(node: string, picture: string, offset: Offset, align: boolean): GuideNote {
   return {
     kind: "offset",
     node,
     title: `粒の絵（${picture}）が、中央から${offsetDirection(offset)}へ ${offsetLength(offset).toFixed(2)} ずれています`,
-    body: align ? "絵は、粒の位置からずれて出ます。align がオンなので、進む向きに合わせて、粒の位置のまわりを回ります。" : "絵は、粒の位置から、その分だけずれて出ます。",
+    body: align ? "絵は、粒の位置からずれて出ます。align がオンなので、進む向きに合わせて、粒の位置のまわりを回ります。" : "絵は、粒の位置から、そのずれの量だけずれて出ます。",
   };
 }
 
-/** 後ろのノードが、絵を動かすときの知らせ。 */
+/** 後ろのノードが、絵を動かすときの通知。 */
 export function movingNote(node: string, moving: CompiledNode): GuideNote {
   return {
     kind: "moving",

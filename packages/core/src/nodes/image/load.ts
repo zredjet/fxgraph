@@ -12,7 +12,7 @@ export default defineNode({
     fit: p.enum({
       default: "none",
       options: ["none", "contain", "cover", "stretch"],
-      doc: "キャンバスへの置き方。none は等倍で中央に置く（1 画素が 1 画素になるので、ドット絵がぼけない。キャンバスより大きい分は切れる）。contain は全体が収まるように、cover はキャンバスを埋めるように、縦横比を保って拡大縮小する。stretch は縦横比を無視して引き伸ばす",
+      doc: "キャンバスへの置き方。none は等倍で中央に置く（1 画素が 1 画素になるので、ドット絵がぼけない。キャンバスより大きい場合は、はみ出した部分が切れる）。contain は全体が収まるように、cover はキャンバスを埋めるように、縦横比を保って拡大縮小する。stretch は縦横比を無視して引き伸ばす",
     }),
     filter: p.enum({ default: "linear", options: ["linear", "nearest"], doc: "拡大縮小したときの補間。ドット絵を拡大するときは nearest。fit が none なら、どちらでも同じ" }),
     columns: p.int({
@@ -110,7 +110,7 @@ vec4 node(vec2 uv) {
   }
   vec2 gridCell = vec2(float(index - (index / cols) * cols), float(index / cols));
   if (u_filter == FILTER_NEAREST) local = floor(local) + 0.5;
-  // 隣のコマの色を拾わないように、コマの中の画素の中心までに切り詰める。
+  // 隣のコマの色が混ざらないように、コマの中の画素の中心までに切り詰める。
   else local = clamp(local, vec2(0.5), cellSize - 0.5);
   return texture(u_path, (gridCell * cellSize + local) / u_pathSize);
 }

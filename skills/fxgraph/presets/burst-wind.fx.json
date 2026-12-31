@@ -21,7 +21,7 @@
     "streakWrap": { "type": "distort.polar", "in": "streakNoise", "radius": "$size * 1.7", "rotate": { "from": 0, "to": "$spin * 220", "ease": "outCubic" } },
     "streakBand": { "type": "shape.ring", "radius": { "from": "$size * 0.3", "to": "$size * 1.05", "ease": "outCubic", "end": 0.9 }, "width": "$size * 1.0", "softness": "$size * 0.5" },
     "streakIn": { "type": "composite.blend", "a": "streakWrap", "b": "streakBand", "mode": "multiply", "comment": "流線を、広がる帯の中だけに出す" },
-    "streakLines": { "type": "color.ramp", "in": "streakIn", "stops": [[0.52, "#00000000"], [0.7, "#ffffff80"]], "comment": "ノイズの明るい所だけを残して、まばらな細い筋にする" },
+    "streakLines": { "type": "color.ramp", "in": "streakIn", "stops": [[0.52, "#00000000"], [0.7, "#ffffff80"]], "comment": "ノイズの明るい部分だけを残して、まばらな細い筋にする" },
     "streakCut": { "type": "composite.mask", "in": "streakLines", "mask": "streakBand" },
     "streakFade": { "type": "color.opacity", "in": "streakCut", "opacity": { "keys": [[0, 0], [0.12, 1], [0.6, 0.8], [0.95, 0]] } },
 

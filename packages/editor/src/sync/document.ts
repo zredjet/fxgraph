@@ -1,12 +1,12 @@
 // 開いているグラフファイルと、その編集（SPEC 14.1）。
 //
-// グラフの状態は、ファイルにしかない（設計の柱 1）。ここが持つのは、最後に読んだファイルの中身と、
-// まだ書き込みが済んでいない編集の操作だけ。画面に出す中身は、その 2 つから毎回作る。
+// グラフの状態は、ファイルにしかない（設計の柱 1）。ここが持つのは、最後に読んだファイルの内容と、
+// まだ書き込みが済んでいない編集の操作だけ。画面に出す内容は、その 2 つから毎回作る。
 //
 // - 編集は「文字列を受け取り、書き換えた文字列を返す」操作（@fxgraph/core/edit）として受け取り、すぐに書き戻す。
-// - 書き込みには、元にした中身のハッシュを付ける。ファイルが外部で変わっていれば（409）、返ってきた中身に対して
-//   操作をやり直す。やり直せなかった操作は捨てて、知らせる。
-// - 元に戻す、やり直すは、編集の前後の中身を覚えておいて戻す。ファイルが外部で変わったら、それより前には戻れない。
+// - 書き込みには、元にした内容のハッシュを付ける。ファイルが外部で変わっていれば（409）、返ってきた内容に対して
+//   操作をやり直す。やり直せなかった操作は捨てて、通知する。
+// - 元に戻す、やり直すは、編集の前後の内容を覚えておいて戻す。ファイルが外部で変わったら、それより前には戻れない。
 
 import { parseJson, type ChangeEvent, type GraphResponse, type ImageEntry, type RefInfo } from "@fxgraph/core";
 import { describeChanges } from "./diff";
@@ -14,9 +14,9 @@ import type { CreateFileRequest, Transport } from "./transport";
 
 /** 編集の操作。 */
 export interface EditOp {
-  /** 何の変更か。書き込めなかったときの知らせに出す（「ぼかしの半径の変更」など）。 */
+  /** 何の変更か。書き込めなかったときの通知に出す（「ぼかしの半径の変更」など）。 */
   label: string;
-  /** ファイルの中身を受け取り、書き換えた中身を返す。できなければ例外（EditError）。 */
+  /** ファイルの内容を受け取り、書き換えた内容を返す。できなければ例外（EditError）。 */
   apply(text: string): string;
   /** 続けて行った同じ変更（スライダーを動かしている間など）を、元に戻すときに 1 回にまとめるためのキー。 */
   mergeKey?: string;
@@ -27,7 +27,7 @@ export interface EditOp {
 export type Notice =
   /** ファイルが外部で変更された。lines は、どのノードの何が変わったか。 */
   | { id: number; kind: "external"; lines: string[] }
-  /** 書き込みがぶつかり、操作をやり直せなかった。 */
+  /** 書き込みが競合し、操作をやり直せなかった。 */
   | { id: number; kind: "conflict"; lines: string[] }
   /** そのほかの失敗。 */
   | { id: number; kind: "error"; title: string; lines: string[] };
@@ -37,7 +37,7 @@ export interface DocState {
   phase: "loading" | "ready" | "missing" | "unreachable";
   name: string;
   path: string;
-  /** 画面に出す中身。ファイルが JSON として読めない間は、直前に読めた中身。 */
+  /** 画面に出す内容。ファイルが JSON として読めない間は、直前に読めた内容。 */
   text: string;
   images: Record<string, ImageEntry>;
   /** ファイルを JSON として読めないとき、その場所。読めている間は null。 */
@@ -52,7 +52,7 @@ export interface DocState {
   /** やり直し可能な操作履歴ラベル一覧（次が先頭・UI 表示専用・Wave 16）。 */
   redoLabels: readonly string[];
   notices: Notice[];
-  /** 外部の変更で変わったノード（「変更」の印を付ける）。 */
+  /** 外部の変更で変わったノード（「変更」のマークを付ける）。 */
   changedNodes: readonly string[];
   /** CLI の `--ref` で渡された初期のキャラ参照。なければ null。 */
   ref: RefInfo | null;
@@ -107,9 +107,9 @@ export class DocumentStore {
   private readonly now: () => number;
   private readonly retryMs: number;
 
-  /** 最後に読めた（JSON として読める）ファイルの中身。 */
+  /** 最後に読めた（JSON として読める）ファイルの内容。 */
   private base: { text: string; revision: string } | null = null;
-  /** 最後に見たファイルのハッシュ。読めない中身のときも入る。ファイルがなければ null。まだ見ていなければ undefined。 */
+  /** 最後に見たファイルのハッシュ。読めない内容のときも入る。ファイルがなければ null。まだ見ていなければ undefined。 */
   private seenRevision: string | null | undefined;
   private imagesRevision: string | undefined;
   /** base に重ねてある、まだ書き込みが済んでいない操作。 */
@@ -147,7 +147,7 @@ export class DocumentStore {
     return () => this.listeners.delete(listener);
   };
 
-  /** 読み込みと、変更の見張りを始める。 */
+  /** 読み込みと、変更の監視を始める。 */
   async start(): Promise<void> {
     await this.reload();
     this.unsubscribe = this.transport.subscribe(
@@ -235,7 +235,7 @@ export class DocumentStore {
     if (!this.state.editable) return;
     const entry = this.future.pop();
     if (!entry) return;
-    // 続けて同じ変更をしても、やり直した分とはまとめない。
+    // 続けて同じ変更をしても、やり直した操作とはまとめない。
     this.past.push({ ...entry, mergeKey: undefined });
     this.restore("やり直す操作", entry.before, entry.after);
   }
@@ -274,7 +274,7 @@ export class DocumentStore {
     this.state = {
       ...this.state,
       notices: this.state.notices.filter((candidate) => candidate.id !== id),
-      // 外部の変更の知らせを閉じたら、「変更」の印と比較スナップショットも消す。
+      // 外部の変更の通知を閉じたら、「変更」のマークと比較スナップショットも消す。
       changedNodes: notice.kind === "external" ? [] : this.state.changedNodes,
       beforeExternalText: notice.kind === "external" ? null : this.state.beforeExternalText,
       beforeExternalImages: notice.kind === "external" ? null : this.state.beforeExternalImages,
@@ -287,9 +287,9 @@ export class DocumentStore {
     while (this.writing || this.checking) await new Promise<void>((done) => this.idleWaiters.push(done));
   }
 
-  // ---- 中身 ----
+  // ---- 内容 ----
 
-  /** from の中身を to に戻す。中身が from でなければ（外部で変わった）、できない。 */
+  /** from の内容を to に戻す。内容が from でなければ（外部で変わった）、できない。 */
   private restore(label: string, from: string, to: string): void {
     this.pending.push({
       label,
@@ -307,7 +307,7 @@ export class DocumentStore {
     for (const listener of this.listeners) listener();
   }
 
-  /** 中の状態から、画面に出す状態を作り直して知らせる。 */
+  /** 中の状態から、画面に出す状態を作り直して通知する。 */
   private publish(patch: Partial<DocState> = {}): void {
     const phase = patch.phase ?? this.state.phase;
     const broken = patch.broken !== undefined ? patch.broken : this.state.broken;
@@ -328,7 +328,7 @@ export class DocumentStore {
   }
 
   private notice(notice: Omit<Extract<Notice, { kind: "external" }>, "id"> | Omit<Extract<Notice, { kind: "conflict" }>, "id"> | Omit<Extract<Notice, { kind: "error" }>, "id">): Notice[] {
-    // 同じ種類の古い知らせは、新しいもので置き換える（Claude が続けて編集したときに、知らせが積み上がらないように）。
+    // 同じ種類の古い通知は、新しいもので置き換える（Claude が続けて編集したときに、通知が積み上がらないように）。
     const others = this.state.notices.filter((candidate) => candidate.kind !== notice.kind);
     return [...others, { ...notice, id: this.nextNoticeId++ } as Notice];
   }
@@ -386,14 +386,14 @@ export class DocumentStore {
     const files = file.files ?? (file.name ? [file.name] : []);
     const switched = this.state.path !== "" && file.path !== this.state.path;
     if (!switched && file.revision === this.seenRevision) {
-      // 中身は同じ。画像やフォルダ内一覧だけが変わった。
+      // 内容は同じ。画像やフォルダ内一覧だけが変わった。
       this.publish({ phase: "ready", name: file.name, path: file.path, images: file.images, ref: file.ref ?? null, files });
       return;
     }
     this.rebase(file, switched);
   }
 
-  /** 新しいファイルの中身を元にして、書き込んでいない操作をやり直す。 */
+  /** 新しいファイルの内容を元にして、書き込んでいない操作をやり直す。 */
   private rebase(file: GraphResponse, switched = false): void {
     const previous = switched ? undefined : this.base?.text;
     const previousImages = switched ? null : this.state.images;
@@ -406,7 +406,7 @@ export class DocumentStore {
 
     const parsed = parseJson(file.text);
     if (parsed.value === undefined) {
-      // JSON として読めない。直前に読めた中身を出したまま、編集を止める。
+      // JSON として読めない。直前に読めた内容を出したまま、編集を止める。
       const [line, column] = (parsed.issues[0]?.path ?? "1:1").split(":").map(Number);
       const dropped = this.pending;
       this.pending = [];
@@ -496,7 +496,7 @@ export class DocumentStore {
         const count = this.pending.length;
         const result = await this.transport.put(text, this.base.revision);
         if (result.kind === "ok") {
-          // 書き込みの間に足された操作は、送った中身の上に重ねてあるので、そのまま残す。
+          // 書き込みの間に追加された操作は、送った内容の上に重ねてあるので、そのまま残す。
           this.base = { text, revision: result.revision };
           this.seenRevision = result.revision;
           this.pending.splice(0, count);
@@ -505,7 +505,7 @@ export class DocumentStore {
           this.offline = false;
           this.accept(result.file);
         } else if (result.kind === "rejected") {
-          // やり直しても通らない。操作を捨てて、ファイルの中身に戻す。
+          // やり直しても通らない。操作を捨てて、ファイルの内容に戻す。
           const labels = this.pending.map((op) => op.label).join("、");
           this.pending = [];
           this.past = [];

@@ -1244,8 +1244,8 @@ function PreviewStage(): ReactNode {
   const feelMenu = useLayer();
   // 粒の補助線（SPEC 14.4）。出力につながる、補助線を出せるノードの全部。
   const guides = useGuideView(null);
-  // 補助線の読み方と知らせは、プレビューのすぐ下に出す。その分、絵を出す所が低くなるので、
-  // 画面に合わせる拡大率は、知らせの高さを足した高さで決める（知らせが出ても、絵の大きさは変えない）。
+  // 補助線の読み方と通知は、プレビューのすぐ下に出す。そのため、プレビューの表示領域が低くなるので、
+  // 画面に合わせる拡大率は、通知の高さを足した高さで決める（通知が出ても、絵の大きさは変えない）。
   const [notes, setNotes] = useState<HTMLDivElement | null>(null);
   const [notesHeight, setNotesHeight] = useState(0);
   useLayoutEffect(() => {
@@ -2693,7 +2693,7 @@ function ParamRow({ param, used }: { param: ParamView; used: readonly string[] }
   const row = useRef<HTMLDivElement>(null);
   const id = useId();
 
-  // 「グラフ」画面で、つないである調整値を押して移ってきた。その調整値を見える所へ出す。
+  // 「グラフ」画面で、つないである調整値を押して移ってきた。その調整値を見える位置へ出す。
   useEffect(() => {
     if (focusParam !== param.name) return;
     row.current?.scrollIntoView({ block: "center" });
@@ -2778,7 +2778,7 @@ function ParamRow({ param, used }: { param: ParamView; used: readonly string[] }
                 >
                   削除する
                 </button>
-                {isReferenced(model.json, param.name) && <span className="fx-menu__note">使っている所は、今の値（{paramValueText(param)}）に置き換わります。</span>}
+                {isReferenced(model.json, param.name) && <span className="fx-menu__note">使用箇所は、今の値（{paramValueText(param)}）に置き換わります。</span>}
               </div>
             )}
           </Layer>
@@ -2951,7 +2951,7 @@ function ParamControl({ param, label, id, disabled, onChange }: { param: ParamVi
       </div>
     );
   }
-  return <p className="fx-caption">この値は、ここでは直せません。ファイルを確かめてください。</p>;
+  return <p className="fx-caption">この値は、ここでは変更できません。ファイルを確認してください。</p>;
 }
 
 /**

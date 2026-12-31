@@ -34,7 +34,7 @@ function clamp255(value: number): number {
 }
 
 /**
- * 接線空間法線マップ画像（ストレート RGBA）に仮想 2D ポイントライトを当てた RGBA バッファを返す。
+ * 接線空間法線マップ画像（ストレート RGBA）に仮想 2D ポイントライトを適用した RGBA バッファを返す。
  * OpenGL / Godot 4 既定の +X 右・+Y 上・+Z 手前の法線座標系で計算する。
  */
 export function shadeNormalMapImage(

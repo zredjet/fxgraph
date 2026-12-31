@@ -25,7 +25,7 @@ interface PartSummary {
 function readParts(text: string, file: string): PartSummary[] {
   const parsed = parseJson(text);
   if (!isObject(parsed.value)) {
-    throw new CliError("E_PARSE", file, `${file} を JSON オブジェクトとして読めません。`, "`fxgraph validate` で構文エラーを確かめる。");
+    throw new CliError("E_PARSE", file, `${file} を JSON オブジェクトとして読めません。`, "`fxgraph validate` で構文エラーを確認する。");
   }
   const rawParts = parsed.value.parts;
   if (rawParts === undefined) return [];
@@ -99,7 +99,7 @@ function runImport(args: string[]): number {
     const names = sourceParts.map((part) => part.name);
     const near = suggest(normalizedName, names);
     const list = names.length > 0 ? `あるのは ${names.join("、")} です。` : `${source} に部品はありません。`;
-    throw new CliError("E_ARGS", partName, `${source} に部品 "${normalizedName}" がありません。${list}`, near ? `"${near}" を指定する。` : "`fxgraph part list <source>` で一覧を確かめる。");
+    throw new CliError("E_ARGS", partName, `${source} に部品 "${normalizedName}" がありません。${list}`, near ? `"${near}" を指定する。` : "`fxgraph part list <source>` で一覧を確認する。");
   }
 
   let imported: { text: string; name: string; addedParams: string[] };
@@ -123,7 +123,7 @@ function runImport(args: string[]): number {
       "E_VALIDATE",
       target,
       `部品を取り込んだ後の検証でエラーが出たため、${target} は書き換えていません（エラー ${errors} 件、警告 ${warnings} 件）。`,
-      "部品の定義や取り込み先ファイルのエラーを直してから再実行する。",
+      "部品の定義や取り込み先ファイルのエラーを修正してから再実行する。",
     );
   }
 
@@ -136,7 +136,7 @@ function runImport(args: string[]): number {
   const renamed = imported.name !== normalizedName ? `（別名 part.${imported.name}）` : "";
   const extraParams = imported.addedParams.length > 0 ? `（依存 params も取り込み: ${imported.addedParams.join("、")}）` : "";
   console.log(`imported part.${normalizedName}${renamed} ← ${source} → ${target}${extraParams}`);
-  console.log(`使い方: nodes に "type": "part.${imported.name}" のノードを足してつなぐ。`);
+  console.log(`使い方: nodes に "type": "part.${imported.name}" のノードを追加してつなぐ。`);
   return 0;
 }
 
@@ -170,7 +170,7 @@ function runExtract(args: string[]): number {
   const original = readGraphFile(file);
   const parsed = parseJson(original);
   if (!isObject(parsed.value) || !isObject(parsed.value.nodes)) {
-    throw new CliError("E_PARSE", file, `${file} を有効なグラフ JSON として読めません。`, "`fxgraph validate` で構文エラーを確かめる。");
+    throw new CliError("E_PARSE", file, `${file} を有効なグラフ JSON として読めません。`, "`fxgraph validate` で構文エラーを確認する。");
   }
   const rawNodes = parsed.value.nodes;
   const rawParts = isObject(parsed.value.parts) ? parsed.value.parts : {};
@@ -183,7 +183,7 @@ function runExtract(args: string[]): number {
       "E_VALIDATE",
       file,
       `元のグラフに検証エラーがあるため部品抽出できません（エラー ${errors} 件、警告 ${warnings} 件）。`,
-      "先に `fxgraph validate` のエラーを直してから `part extract` を実行する。",
+      "先に `fxgraph validate` のエラーを修正してから `part extract` を実行する。",
     );
   }
   const extendedRegistry = new Map<string, NodeDef>(registry);

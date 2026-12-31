@@ -1,4 +1,4 @@
-// ノードのレジストリ。ノードを足したら、ここに 1 行足す。
+// ノードのレジストリ。ノードを追加したら、ここに 1 行追加する。
 
 import colorChannel from "./color/channel";
 import colorCurves from "./color/curves";

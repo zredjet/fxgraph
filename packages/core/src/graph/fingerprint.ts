@@ -41,7 +41,7 @@ function isStatefulNode(node: CompiledNode, registry: Registry): boolean {
 
 /**
  * グラフ内の全ノードについて、出力テクスチャを一意に決めるフィンガープリント（16 桁 hex）を計算する。
- * 上流ノードのパラメータ・接続・キャンバス条件・画像版が変わっていなければ同一ハッシュになるため、
+ * 上流ノードのパラメータ・接続・キャンバス条件・画像のバージョンが変わっていなければ同一ハッシュになるため、
  * 下流ノードのみを編集した際に上流ノード（sim.* / particle.simulate / filter.trail 等）の再描画を安全にスキップできる。
  */
 export function computeNodeFingerprints(

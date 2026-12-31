@@ -1,5 +1,5 @@
 // トゥイーン、キー、式の動きを、曲線として描くための計算（SPEC 14.1「曲線の表示」）と、
-// 曲線の点をつまんで直すための計算（SPEC 14.3）。
+// 曲線の点をドラッグして直すための計算（SPEC 14.3）。
 
 import { EASE_NAMES, ease, isEaseSpec, resolveParams, type CompiledCanvas, type CompiledNode, type EaseName, type EaseSpec, type FrameTime, type JsonObject, type JsonValue, type ResolvedValue } from "@fxgraph/core";
 import { colorToHex } from "./values";
@@ -63,10 +63,10 @@ function round1(value: number): number {
   return Math.round(value * 10) / 10;
 }
 
-// ---- つまんで直す曲線（SPEC 14.3） ----
+// ---- ドラッグして直す曲線（SPEC 14.3） ----
 
 
-/** つまんで直す曲線の枠（SVG の座標）。設計キャンバスの絵と同じ。幅は、欄の幅に合わせる（インスペクタでは 288）。 */
+/** ドラッグして直す曲線の枠（SVG の座標）。設計キャンバスの絵と同じ。幅は、欄の幅に合わせる（インスペクタでは 288）。 */
 export interface PlotBox {
   width: number;
   height: number;
@@ -139,7 +139,7 @@ export function frameSpan(canvas: Pick<CompiledCanvas, "frames" | "loop">): numb
 }
 
 /**
- * つまんだ点の時刻を、書く値にする。フレームの時刻に吸いつけて、小数 4 桁に丸める（16 フレームの 6 フレーム目なら 0.3333）。
+ * ドラッグした点の時刻を、書く値にする。フレームの時刻に吸いつけて、小数 4 桁に丸める（16 フレームの 6 フレーム目なら 0.3333）。
  * free（Shift を押している間）は、吸いつけずに、小数 3 桁。
  */
 export function snapTime(t: number, canvas: Pick<CompiledCanvas, "frames" | "loop">, free = false): number {
@@ -156,7 +156,7 @@ export function frameAt(t: number, canvas: Pick<CompiledCanvas, "frames" | "loop
   return Math.abs(Number((index / span).toFixed(4)) - t) < 1e-9 ? index : null;
 }
 
-/** つまんだ点の値を、書く値にする。刻みに吸いつける。free（Shift）は、吸いつけずに、小数 4 桁。厳密な範囲の外へは出さない。 */
+/** ドラッグした点の値を、書く値にする。刻みに吸いつける。free（Shift）は、吸いつけずに、小数 4 桁。厳密な範囲の外へは出さない。 */
 export function snapValue(value: number, step: number, free: boolean, limit: { hardMin?: number; hardMax?: number } = {}): number {
   const decimals = free ? 4 : Math.max(0, Math.ceil(-Math.log10(step) - 1e-9));
   const snapped = free ? value : Math.round(value / step) * step;
@@ -171,7 +171,7 @@ export interface CurveSeries {
 }
 
 /**
- * 曲線を描くための、時刻と値の並び。等間隔の時刻に、角になる時刻（キー、始まり、終わり）を足す。
+ * 曲線を描くための、時刻と値の並び。等間隔の時刻に、角になる時刻（キー、始まり、終わり）を追加する。
  * 数値でも vec2 でもなければ null。
  */
 export function curveSeries(node: CompiledNode, name: string, canvas: Pick<CompiledCanvas, "frames" | "loop">, corners: readonly number[] = [], samples = 136): CurveSeries | null {
@@ -180,7 +180,7 @@ export function curveSeries(node: CompiledNode, name: string, canvas: Pick<Compi
   for (const corner of corners) {
     if (!(corner >= 0 && corner <= 1)) continue;
     wanted.add(corner);
-    // 値が跳ぶ所（同じ時刻のキー、step）を、縦の線で描く。
+    // 値が跳ぶ位置（同じ時刻のキー、step）を、縦の線で描く。
     if (corner > 0) wanted.add(Math.max(0, corner - 1e-6));
   }
   const times = [...wanted].sort((a, b) => a - b);
@@ -213,8 +213,8 @@ export function seriesPoints(data: CurveSeries, index: number): [number, number]
 }
 
 /**
- * 色の動きを、横が時間の帯に描くための、時刻と色（`#rrggbb` か `#rrggbbaa`）の並び。色でなければ null。
- * 角になる時刻（キー、始まり、終わり）を足すので、色が切り替わる所が、ぼやけない。
+ * 色の動きを、横が時間のバーに描くための、時刻と色（`#rrggbb` か `#rrggbbaa`）の並び。色でなければ null。
+ * 角になる時刻（キー、始まり、終わり）を追加するので、色が切り替わる位置が、ぼやけない。
  */
 export function colorSamples(node: CompiledNode, name: string, canvas: Pick<CompiledCanvas, "frames" | "loop">, corners: readonly number[] = [], samples = 48): [number, string][] | null {
   const wanted = new Set<number>();
@@ -300,8 +300,8 @@ export function moveKey(keys: readonly RawKey[], times: readonly number[], index
 }
 
 /**
- * キーを足す。時刻の順になる所に入れる。動きは、その区間の動き（手前のキーに書いてある動き）を引き継ぐ。
- * 同じ時刻のキーがあれば、足さずに、そのキーの番号を返す（added が false）。
+ * キーを追加する。時刻の順になる位置に入れる。動きは、その区間の動き（手前のキーに書いてある動き）を引き継ぐ。
+ * 同じ時刻のキーがあれば、追加せずに、そのキーの番号を返す（added が false）。
  */
 export function insertKey(keys: readonly RawKey[], times: readonly number[], time: number, value: JsonValue): { keys: RawKey[]; index: number; added: boolean } {
   const same = times.findIndex((other) => Math.abs(other - time) < 1e-9);
@@ -317,11 +317,11 @@ export function insertKey(keys: readonly RawKey[], times: readonly number[], tim
 
 // ---- tween と keys を書き換える ----
 
-/** tween と keys のキーの並び。足すキーは、この順になる所に入れる。 */
+/** tween と keys のキーの並び。追加するキーは、この順になる位置に入れる。 */
 export const TWEEN_ORDER = ["from", "to", "start", "end", "ease"];
 export const KEYS_ORDER = ["keys", "ease"];
 
-/** オブジェクトのキーを 1 つ書く。今ないキーは、order の順になる所に足す。 */
+/** オブジェクトのキーを 1 つ書く。今ないキーは、order の順になる位置に追加する。 */
 export function withKey(object: JsonObject, order: readonly string[], key: string, value: JsonValue): JsonObject {
   if (Object.hasOwn(object, key)) return { ...object, [key]: value };
   const result: JsonObject = {};

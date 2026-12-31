@@ -39,7 +39,7 @@ vec4 node(vec2 uv) {
 
 export default defineNode({
   type: "filter.glow",
-  summary: "ぼかした像（にじみ）を元の像に足して光らせる。にじみの色と、足し方（加算、像の後ろに置く、にじみだけ）、発光しきい値（選択的ブルーム）を選べる。発光、にじみ、ビームなど",
+  summary: "ぼかした像（にじみ）を元の像に足して光らせる。にじみの色と、合成方法（加算、像の後ろに置く、にじみだけ）、発光しきい値（選択的ブルーム）を選べる。発光、にじみ、ビームなど",
   inputs: {
     in: { doc: "元の画像" },
   },
@@ -54,7 +54,7 @@ export default defineNode({
     mode: p.enum({
       default: "add",
       options: ["add", "behind", "only"],
-      doc: "にじみの足し方。add は元の像に加算する（像の内側も明るくなり、白い部分があると色の階調まで白く飛ぶ）。behind はにじみを像の後ろに置く（像の内側は変わらず、周りだけが光る）。only はにじみだけを出力する（色もアルファも、ぼかした像の strength 倍。composite.blend などで自分で重ねるときや、color.hsv で暗くして影の層にするとき）",
+      doc: "にじみの合成方法。add は元の像に加算する（像の内側も明るくなり、白い部分があると色の階調まで白く飛ぶ）。behind はにじみを像の後ろに置く（像の内側は変わらず、周りだけが光る）。only はにじみだけを出力する（色もアルファも、ぼかした像の strength 倍。composite.blend などで自分で重ねるときや、color.hsv で暗くして影の層にするとき）",
     }),
   },
   example: { radiusPx: 8, strength: 1.2, color: "#3aa0ff", mode: "behind" },

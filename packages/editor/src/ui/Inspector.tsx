@@ -21,7 +21,7 @@ export function Inspector({ selection }: { selection: readonly string[] }): Reac
   // 設定を出すのは、1 つだけ選んでいるとき。
   const selected = selection.length === 1 ? selection[0] : null;
   const view = model.nodes.find((node) => node.id === selected);
-  // 部品の中のノードは、絵を出す所で展開したノード（SPEC 14.5）。値は、その所の値で求める。
+  // 部品の中のノードは、表示対象の使用箇所で展開したノード（SPEC 14.5）。値は、その使用箇所の値で求める。
   const target = view ? compiledId(model, view.id) : null;
   const compiled = target !== null ? model.compiled?.nodes[target] : undefined;
   const canvas = model.compiled?.canvas;
@@ -51,7 +51,7 @@ export function Inspector({ selection }: { selection: readonly string[] }): Reac
       <aside className="fx-side fx-side--inspector" aria-label="インスペクタ">
         <p className="fx-empty">
           {selection.length > 1
-            ? `${selection.length} 個のノードを選んでいます。まとめて動かす、消すことができます。設定を直すには、1 つだけ選んでください。`
+            ? `${selection.length} 個のノードを選んでいます。まとめて動かす、消すことができます。設定を変更するには、1 つだけ選んでください。`
             : "ノードを選ぶと、ここに設定を表示します。"}
         </p>
       </aside>
@@ -102,7 +102,7 @@ export function Inspector({ selection }: { selection: readonly string[] }): Reac
         </FieldContext.Provider>
       ) : (
         <p className="fx-empty">
-          {view.part !== null ? `「${view.part}」という部品は、使えません（ないか、定義に誤りがあります）。` : `「${view.type}」という種類のノードはありません。`}問題の一覧を確かめてください。
+          {view.part !== null ? `「${view.part}」という部品は、使えません（ないか、定義に誤りがあります）。` : `「${view.type}」という種類のノードはありません。`}問題の一覧を確認してください。
         </p>
       )}
     </aside>

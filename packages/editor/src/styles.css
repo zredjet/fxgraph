@@ -939,7 +939,7 @@ svg.fx-ref {
   font-weight: 600;
 }
 
-/* 部品の設定の見出し。部品のラベルは、ふつうの書体で出す（ノードの ID は、等幅）。 */
+/* 部品の設定の見出し。部品のラベルは、ふつうのフォントで出す（ノードの ID は、等幅）。 */
 .fx-inspector__title--part h2 {
   font-family: var(--font-sans);
 }
@@ -1005,7 +1005,7 @@ svg.fx-ref {
   padding: 12px 16px 16px;
 }
 
-/* 使っている所。押すと、そのノードの値で、絵を出す。 */
+/* 使用箇所。押すと、そのノードの値で、絵を出す。 */
 .fx-uses {
   display: flex;
   flex-direction: column;
@@ -1246,7 +1246,7 @@ svg.fx-ref {
   outline: none;
 }
 
-/* 一覧の、部品の行（SPEC 14.5）。上に部品のラベル、下に種類の名前と、使っている所の数。 */
+/* 一覧の、部品の行（SPEC 14.5）。上に部品のラベル、下に種類の名前と、使用箇所の数。 */
 .fx-palette__item--part {
   flex-direction: column;
   align-items: flex-start;
@@ -1257,7 +1257,7 @@ svg.fx-ref {
   padding: 4px 8px;
 }
 
-/* 部品の行。押すと、その部品を使うノードを足す。右に「中を開く」と「消す」。 */
+/* 部品の行。押すと、その部品を使うノードを追加する。右に「中を開く」と「消す」。 */
 .fx-palette__part {
   flex: none;
   display: flex;
@@ -1401,7 +1401,7 @@ svg.fx-ref {
   padding-top: 2px;
 }
 
-/* ---------- 知らせ ---------- */
+/* ---------- 通知 ---------- */
 
 .fx-notices {
   position: fixed;
@@ -1411,7 +1411,7 @@ svg.fx-ref {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  /* 「グラフ」画面の小さいプレビュー（右から 336px の所で終わる）に重ならない幅。 */
+  /* 「グラフ」画面の小さいプレビュー（右から 336px の位置で終わる）に重ならない幅。 */
   width: 320px;
   max-width: calc(100vw - 32px);
 }
@@ -1534,7 +1534,7 @@ svg.fx-ref {
   box-shadow: 0 0 0 1px var(--danger);
 }
 
-/* 部品を使っているノード（SPEC 14.5）。札を 2 枚重ねた形にして、ふつうのノードと見分ける。 */
+/* 部品を使っているノード（SPEC 14.5）。カードを 2 枚重ねた形にして、ふつうのノードと見分ける。 */
 .fx-node--part {
   box-shadow:
     4px 4px 0 -1px var(--surface),
@@ -1630,7 +1630,7 @@ svg.fx-ref {
   top: 6px;
 }
 
-/* 部品の出力にするノードの印（SPEC 14.5）。エラーや変更の印と重なるときは、その下に出す。 */
+/* 部品の出力にするノードのマーク（SPEC 14.5）。エラーや変更のマークと重なるときは、その下に出す。 */
 .fx-node__out {
   position: absolute;
   right: 8px;
@@ -1771,7 +1771,7 @@ svg.fx-ref {
   padding: 0 12px 8px;
 }
 
-/* ---------- 曲線と色の帯を、つまんで直す（SPEC 14.3。設計キャンバスの 4 段目） ---------- */
+/* ---------- 曲線とグラデーションを、ドラッグして直す（SPEC 14.3。設計キャンバスの 4 段目） ---------- */
 
 .fx-tabular {
   font-variant-numeric: tabular-nums;
@@ -1786,7 +1786,7 @@ svg.fx-ref {
   transform: rotate(180deg);
 }
 
-/* 同じ場所に、2 つの中身を重ねる枠。出していない方も場所を取るので、切り替えても、下の欄が動かない。 */
+/* 同じ場所に、2 つの内容を重ねる枠。出していない方も場所を取るので、切り替えても、下の欄が動かない。 */
 .fx-slot {
   display: grid;
   min-width: 0;
@@ -1800,7 +1800,7 @@ svg.fx-ref {
   min-width: 0;
 }
 
-/* 曲線。幅は欄に合わせ、高さは 140px。点をつまんで動かす。 */
+/* 曲線。幅は欄に合わせ、高さは 140px。点をドラッグして動かす。 */
 .fx-plot {
   display: block;
   width: 100%;
@@ -1841,7 +1841,7 @@ svg.fx-ref {
   pointer-events: none;
 }
 
-/* つまんでいる間に残す、元の曲線。 */
+/* ドラッグ中に残す、元の曲線。 */
 .fx-plot__ghost {
   fill: none;
   stroke: var(--border-strong);
@@ -1879,7 +1879,7 @@ svg.fx-ref {
   cursor: grabbing;
 }
 
-/* 点の、つまめる範囲。フォーカスがあるときは、輪を出す。 */
+/* 点の、ドラッグできる範囲。フォーカスがあるときは、輪を出す。 */
 .fx-plot__hit {
   fill: transparent;
   stroke: transparent;
@@ -1991,7 +1991,7 @@ svg.fx-ref {
   stroke-linejoin: round;
 }
 
-/* 色の帯と、つまみ。帯は、左右に 8px ずつ内側（つまみの幅の半分）。 */
+/* グラデーションと、ハンドル。バーは、左右に 8px ずつ内側（ハンドルの幅の半分）。 */
 .fx-gradient {
   position: relative;
   height: 52px;
@@ -2000,7 +2000,7 @@ svg.fx-ref {
   -webkit-user-select: none;
 }
 
-/* つまみの下に、「式」「$」の印を出すとき。 */
+/* ハンドルの下に、「式」「$」のマークを出すとき。 */
 .fx-gradient--marks {
   height: 68px;
 }
@@ -2027,7 +2027,7 @@ svg.fx-ref {
   height: 100%;
 }
 
-/* 帯の上で、色を足す位置を示す線。 */
+/* バーの上で、色を追加する位置を示す線。 */
 .fx-gradient__line {
   position: absolute;
   top: 0;
@@ -2065,12 +2065,12 @@ svg.fx-ref {
   border-radius: 2px;
 }
 
-/* 帯から下へ引き離している（指を離すと、消える）。 */
+/* バーから下へ引き離している（指を離すと、消える）。 */
 .fx-gradient__handle[data-removing] {
   opacity: 0.35;
 }
 
-/* つまめないつまみ（足す位置の点線、動かす前の位置の点線）。 */
+/* ドラッグできないハンドル（追加する位置の点線、動かす前の位置の点線）。 */
 .fx-gradient__handle--still {
   pointer-events: none;
 }
@@ -2091,7 +2091,7 @@ svg.fx-ref {
   color: var(--primary-text);
 }
 
-/* ---------- vec2 と色の動きを、つまんで直す（SPEC 14.3。設計キャンバスの 4 段目の 4 枚目） ---------- */
+/* ---------- vec2 と色の動きを、ドラッグして直す（SPEC 14.3。設計キャンバスの 4 段目の 4 枚目） ---------- */
 
 .fx-row > .fx-w56 {
   flex: none;
@@ -2144,7 +2144,7 @@ svg.fx-ref {
   color: var(--primary-text);
 }
 
-/* 「調整」画面の、プレビューのすぐ下。補助線の読み方と、知らせ。 */
+/* 「調整」画面の、プレビューのすぐ下。補助線の読み方と、通知。 */
 .fx-guide-notes {
   flex: none;
   display: flex;

@@ -1,5 +1,5 @@
 // `fxgraph doctor [--json]`（Wave 10）。
-// Node・バンドル・Chromium・WebGL2 / RGBA16F・ノード登録・書体アセットの状態を一発診断する。
+// Node・バンドル・Chromium・WebGL2 / RGBA16F・ノード登録・フォントアセットの状態を一発診断する。
 
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -82,13 +82,13 @@ export async function runDoctor(args: string[]): Promise<number> {
     ...(missingBundles.length > 0 ? { hint: "`pnpm build` を実行する。" } : {}),
   });
 
-  // 4. 書体ファイル（IBM Plex）
+  // 4. フォントファイル（IBM Plex）
   const fontFiles = ["IBMPlexSansJP-Regular.woff2", "IBMPlexMono-Regular.woff2"];
   const hasFonts = fontFiles.every((f) => existsSync(join(distDir, f)));
   checks.push({
     name: "fonts",
     status: hasFonts ? "ok" : "warn",
-    detail: hasFonts ? "IBM Plex 同梱フォントあり" : "同梱フォントが dist に見つかりません（代替書体で表示されます）",
+    detail: hasFonts ? "IBM Plex 同梱フォントあり" : "同梱フォントが dist に見つかりません（代替フォントで表示されます）",
     ...(!hasFonts ? { hint: "`pnpm build` を実行する。" } : {}),
   });
 

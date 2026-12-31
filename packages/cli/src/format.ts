@@ -6,7 +6,7 @@ import { CliError } from "./errors";
 export function formatIssue(issue: { severity: string; code: string; path: string; message: string; hint?: string }): string {
   const lines = [`${issue.severity} ${issue.code} ${issue.path}`.trimEnd()];
   for (const line of issue.message.split("\n")) lines.push(`  ${line}`);
-  if (issue.hint) lines.push(`  直し方: ${issue.hint}`);
+  if (issue.hint) lines.push(`  修正方法: ${issue.hint}`);
   return lines.join("\n");
 }
 
@@ -20,7 +20,7 @@ export function readGraphFile(file: string): string {
     return readFileSync(file, "utf8");
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ENOENT") throw new CliError("E_FILE", file, "ファイルがありません。", "パスを確かめる。");
+    if (code === "ENOENT") throw new CliError("E_FILE", file, "ファイルがありません。", "パスを確認する。");
     if (code === "EISDIR") throw new CliError("E_FILE", file, "ファイルではなくディレクトリです。", "`.fx.json` のファイルを指定する。");
     throw new CliError("E_FILE", file, `ファイルを読めません（${code ?? String(error)}）。`);
   }

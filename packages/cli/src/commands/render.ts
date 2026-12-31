@@ -119,7 +119,7 @@ export function parseBackground(text: string | undefined): [number, number, numb
 
 /**
  * グラフの params を、--set の値に置き換えたものを返す。元の JSON は変えない。
- * グラフファイルは書き換えない。スライダーを動かしたときの絵を、ファイルを触らずに確かめるためのもの。
+ * グラフファイルは書き換えない。スライダーを動かしたときの絵を、ファイルを触らずに確認するためのもの。
  */
 export function applyOverrides(json: JsonValue, overrides: readonly Override[]): JsonValue {
   if (typeof json !== "object" || json === null || Array.isArray(json)) return json;
@@ -548,7 +548,7 @@ function writeSpritesheet(context: OutputContext): Written[] {
     written.push({ path: join(outDir, emissiveName), size: `${sheet.width}×${sheet.height}`, note: "同期ペア発光マップシート" });
   }
   if (sheet.webp) {
-    written.push({ path: join(outDir, `${name}.sheet.webp`), size: `${sheet.width}×${sheet.height}`, note: "WebP 版スプライトシート" });
+    written.push({ path: join(outDir, `${name}.sheet.webp`), size: `${sheet.width}×${sheet.height}`, note: "WebP 形式のスプライトシート" });
   }
   written.push({ path: jsonPath, size: "", note: "シートの並べ方と、各フレームの位置（rects）" });
   return written;
@@ -696,7 +696,7 @@ const WRITERS: Record<string, (context: OutputContext) => Written[]> = {
   "output.apng": writeApng,
 };
 
-/** --node で指定されたノードを確かめる。 */
+/** --node で指定されたノードを確認する。 */
 function checkTargets(graph: CompiledGraph, ids: readonly string[]): void {
   for (const id of ids) {
     // 部品を使っているノードの ID は、その部品の出力にするノードを指す（SPEC 2.6）。
@@ -754,7 +754,7 @@ interface ExportTarget {
 }
 
 /**
- * `--export` と `--format` を確かめる（SPEC 14.6）。描画の前に呼ぶ。描いた後で、書き出せないと分かるのを避ける。
+ * `--export` と `--format` を確認する（SPEC 14.6）。描画の前に呼ぶ。描いた後で、書き出せないと分かるのを避ける。
  * `--export` がなければ null。グラフごとの確認（output.spritesheet があるか）は、`checkExportGraph`。
  */
 function parseExport(dir: string | undefined, formatText: string | undefined, confirming: boolean): ExportTarget | null {
@@ -779,17 +779,17 @@ function parseExport(dir: string | undefined, formatText: string | undefined, co
   return { dir, format, resDir: project.resDir };
 }
 
-/** ゲームへ書き出せるグラフかを確かめる。書き出すのは、output.spritesheet のシート。 */
+/** ゲームへ書き出せるグラフかを確認する。書き出すのは、output.spritesheet のシート。 */
 function checkExportGraph(graph: CompiledGraph, file: string): void {
   if (graph.outputs.some((output) => output.type === "output.spritesheet")) return;
-  throw new CliError("E_EXPORT", file, "このグラフには output.spritesheet がありません。ゲームへ書き出すのは、スプライトシートです。", '"out": { "type": "output.spritesheet", "in": "<最後のノードの ID>" } を足す。');
+  throw new CliError("E_EXPORT", file, "このグラフには output.spritesheet がありません。ゲームへ書き出すのは、スプライトシートです。", '"out": { "type": "output.spritesheet", "in": "<最後のノードの ID>" } を追加する。');
 }
 
-/** ブラウザを、要るときに 1 回だけ起動して、使い回す。複数のグラフを描くとき、見張るときに、起動を繰り返さない。 */
+/** ブラウザを、要るときに 1 回だけ起動して、使い回す。複数のグラフを描くとき、監視するときに、起動を繰り返さない。 */
 class Sessions {
   private session: RenderSession | null = null;
 
-  /** ownSignals は、Ctrl+C を、自分で受けるか（見張っているとき。描きかけを終えてから、終了コード 0 で終わる）。 */
+  /** ownSignals は、Ctrl+C を、自分で受けるか（監視しているとき。描きかけを終えてから、終了コード 0 で終わる）。 */
   constructor(private readonly ownSignals: boolean) {}
 
   /** launched は、この呼び出しで起動したか。 */
@@ -880,7 +880,7 @@ interface RenderOptions {
   disabledNodes: readonly string[];
   /** --diagnose。警告が発生したフレームで上流ノードを自動計測し、初発の原因ノードを特定する。 */
   diagnose: boolean;
-  /** --webp。WebP 版シート画像もあわせて書き出す。 */
+  /** --webp。WebP 形式のシート画像もあわせて書き出す。 */
   webp: boolean;
   /** --webp-quality。WebP 品質の上書き（1〜100）。 */
   webpQuality?: number;
@@ -894,7 +894,7 @@ interface RenderOptions {
   hitboxThreshold?: number;
   /** --image-node。画像を差し替える image.load のノード ID。 */
   imageNode: string | undefined;
-  /** 見張っているとき。標準出力を、1 回の描き直しにつき数行に縮める。 */
+  /** 監視しているとき。標準出力を、1 回の描き直しにつき数行に縮める。 */
   compact: boolean;
 }
 
@@ -922,7 +922,7 @@ export function graphName(file: string): string {
   return basename(file).replace(/\.fx\.json$|\.json$/, "");
 }
 
-/** 時刻（HH:MM:SS）。見張っているときの、標準出力にだけ出す。 */
+/** 時刻（HH:MM:SS）。監視しているときの、標準出力にだけ出す。 */
 function clock(): string {
   return new Date().toTimeString().slice(0, 8);
 }
@@ -1382,7 +1382,7 @@ async function renderGraph(
   }
   const ended = performance.now();
 
-  // 見張っているときは、1 行にまとめる。警告は、そのまま出す。
+  // 監視しているときは、1 行にまとめる。警告は、そのまま出す。
   if (compact) {
     const section = sections[0]!;
     const exported = section.written.filter((item) => item.note.startsWith("ゲーム用")).map((item) => item.path);
@@ -1413,7 +1413,7 @@ async function renderGraph(
       console.log("警告の原因ノード診断（--diagnose）:");
       console.log(
         formatTable([
-          ["warning", "frame", "node", "type", "状況", "直し方"],
+          ["warning", "frame", "node", "type", "状況", "修正方法"],
           ...section.diagnostics.map((d) => [d.warning, String(d.frame), d.nodeId, d.nodeType, d.detail, d.hint]),
         ]),
       );
@@ -1616,7 +1616,7 @@ async function runSweep(job: Job, options: RenderOptions, sessions: Sessions): P
   return hadError ? 1 : 0;
 }
 
-/** 見張るときの、変更を見に行く間隔（ミリ秒）。 */
+/** 監視するときの、変更を見に行く間隔（ミリ秒）。 */
 const POLL_MS = 250;
 /** 変更を見つけてから、描き始めるまでに待つ時間（ミリ秒）。書いている途中のファイルを、読まないため。 */
 const SETTLE_MS = 60;
@@ -1772,7 +1772,7 @@ function writeCodegen(
 }
 
 /**
- * グラフと、グラフが読み込む画像を見張って、変わったグラフを描き直す（SPEC 14.6「見張って、書き出し直す」）。
+ * グラフと、グラフが読み込む画像を監視して、変わったグラフを描き直す（SPEC 14.6「監視して、書き出し直す」）。
  * 最初に、全部を 1 回描く。Ctrl+C で終わる。終了コードは 0。
  */
 async function watchGraphs(inputs: readonly string[], imageInputs: readonly string[], options: RenderOptions, sessions: Sessions): Promise<number> {
@@ -1788,7 +1788,7 @@ async function watchGraphs(inputs: readonly string[], imageInputs: readonly stri
   const imageStamps = (images: readonly string[]): string => images.map(stamp).join("|");
   const destination = options.exportTo ? `${options.exportTo.dir}（${options.exportTo.format}）へ書き出します。` : "";
   const watched = [...inputs, ...imageInputs].join("、");
-  console.log(`見張っています: ${watched}。グラフか、読み込む画像が変わると、描き直します。${destination}Ctrl+C で終わります。`);
+  console.log(`監視しています: ${watched}。グラフか、読み込む画像が変わると、描き直します。${destination}Ctrl+C で終わります。`);
 
   let listError = "";
   while (!stopping) {
@@ -1831,7 +1831,7 @@ async function watchGraphs(inputs: readonly string[], imageInputs: readonly stri
         if (!(error instanceof CliError)) throw error;
         printError(error);
       }
-      // 差し替える画像は、読む前に失敗したときも、見張る（直したら、描き直す）。
+      // 差し替える画像は、読む前に失敗したときも、監視する（直したら、描き直す）。
       if (job.image !== null && !images.includes(resolve(job.image))) images = [...images, resolve(job.image)];
       // グラフの状態は、描く前のもの。描いている間に書き換えられたら、次の回に、もう一度描く。
       drawn.set(job.name, { label, graph: graphStamp, images, imageStamps: imageStamps(images), exported });
@@ -1864,7 +1864,7 @@ async function watchGraphs(inputs: readonly string[], imageInputs: readonly stri
     }
     if (!stopping) await sleep(POLL_MS);
   }
-  console.log("見張りを終わります。");
+  console.log("監視を終了します。");
   return 0;
 }
 
@@ -1989,7 +1989,7 @@ export async function runRender(args: string[]): Promise<number> {
     throw new CliError("E_ARGS", "--image-node", "--image-node は、--image と一緒に使います。", "`--image <PNG か、フォルダ> --image-node <ノード ID>` のように書く。");
   }
 
-  // グラフが 1 つで、画像を差し替えず、バリアントもなく、見張らないときだけ、--out、--node、--set、--sweep を使える。
+  // グラフが 1 つで、画像を差し替えず、バリアントもなく、監視しないときだけ、--out、--node、--set、--sweep を使える。
   const jobs = expandJobs(positionals, imageInputs, variants, allVariants);
   const single = jobs.length === 1 && imageInputs.length === 0 && variants.length === 0 && !allVariants && !positionals.some(isDirectory);
   if (!single && values.out !== undefined) {

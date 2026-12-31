@@ -1,5 +1,5 @@
 // `fxgraph init [dir] [--target godot|unity|phaser|pixi|web-ui] [--name <名前>] [--force] [--json]`（Wave 22）。
-// ターゲット別の fxgraph.config.json・推奨ディレクトリ・予算設定・サンプルグラフ・CI ひな形を安全に生成する。
+// ターゲット別の fxgraph.config.json・推奨ディレクトリ・予算設定・サンプルグラフ・CI テンプレートを安全に生成する。
 // 既存ファイルは `--force` なしでは絶対に上書きしない。
 
 import { existsSync, lstatSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";

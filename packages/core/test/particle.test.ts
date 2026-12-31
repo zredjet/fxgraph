@@ -135,7 +135,7 @@ describe("粒を出す", () => {
       expect(third).toHaveLength(second.length);
       second.forEach((sprite, i) => {
         for (const key of ["x", "y", "size", "opacity"] as const) expect(third[i]![key], `${frame}/${i}/${key}`).toBeCloseTo(sprite[key], 6);
-        // 向きは、回った分（1 周ぶんの時間 × spin）を除いて同じ。
+        // 向きは、回転量（1 周ぶんの時間 × spin）を除いて同じ。
         expect(Math.cos(((third[i]!.angle - sprite.angle) * Math.PI) / 180)).toBeCloseTo(1, 6);
       });
     }

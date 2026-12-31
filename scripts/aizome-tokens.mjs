@@ -1,6 +1,6 @@
 // デザインシステム Aizome の tokens.json から、CSS 変数を作る。
 //
-// エディタの色、余白、角丸などの値は、tokens.json のとおりに使う（SPEC 14.1）。値を手で写すと食い違うので、
+// エディタの色、余白、角丸などの値は、tokens.json のとおりに使う（SPEC 14.1）。値を手で転記すると食い違うので、
 // ビルドのたびに tokens.json から作る。ダークを既定にし、`data-theme="light"` でライトに切り替わる。
 
 /** `{sumi-50}` の形の参照を `var(--sumi-50)` にする。 */
@@ -9,7 +9,7 @@ function reference(value) {
 }
 
 /**
- * @param {string} json tokens.json の中身。
+ * @param {string} json tokens.json の内容。
  * @returns {string} CSS。
  */
 export function tokensToCss(json) {

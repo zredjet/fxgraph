@@ -133,7 +133,7 @@ class Reader {
     }
   }
 
-  /** 文字列を読み進めて、中身を返す。 */
+  /** 文字列を読み進めて、内容を返す。 */
   private string(): string {
     const start = this.pos;
     this.pos++;

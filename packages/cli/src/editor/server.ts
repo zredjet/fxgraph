@@ -1,10 +1,10 @@
 // `fxgraph editor` のローカルサーバー（SPEC 14.1）。
 //
-// 役目は 3 つだけ。グラフファイルを読んで渡す、書き戻す、外部で変わったら知らせる。
-// グラフの状態はファイルにしかない（設計の柱 1）。サーバーが覚えているのは、最後に読んだ中身とそのハッシュだけ。
+// 役目は 3 つだけ。グラフファイルを読んで渡す、書き戻す、外部で変わったら通知する。
+// グラフの状態はファイルにしかない（設計の柱 1）。サーバーが覚えているのは、最後に読んだ内容とそのハッシュだけ。
 //
 // 127.0.0.1 でだけ待ち受ける。ほかのサイトのページからファイルを書き換えられないように、
-// Host と Origin を確かめる（DNS リバインディングと、別サイトからのリクエストへの対策）。
+// Host と Origin を確認する（DNS リバインディングと、別サイトからのリクエストへの対策）。
 
 import { createHash, randomBytes } from "node:crypto";
 import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, watch, writeFileSync, type FSWatcher } from "node:fs";
@@ -46,7 +46,7 @@ import { EDITOR_HTML } from "./page";
 
 /** グラフファイルの大きさの上限（バイト）。 */
 const MAX_GRAPH_BYTES = 4 * 1024 * 1024;
-/** ファイルの変更を見に行く間隔（ミリ秒）。fs.watch が知らせてこない環境のための保険。 */
+/** ファイルの変更を見に行く間隔（ミリ秒）。fs.watch が通知してこない環境のための保険。 */
 const POLL_MS = 1000;
 /** 変更の通知をまとめる時間（ミリ秒）。エディタの保存は、短い間に何度か通知が来る。 */
 const DEBOUNCE_MS = 40;
@@ -60,7 +60,7 @@ interface Snapshot {
   images: Record<string, ImageEntry>;
   imagesRevision: string;
   imageData: Map<string, EncodedImage>;
-  /** 見張るファイル（グラフと画像）の絶対パスと、読んだときの更新時刻。 */
+  /** 監視するファイル（グラフと画像）の絶対パスと、読んだときの更新時刻。 */
   watched: Map<string, number>;
 }
 
@@ -106,12 +106,12 @@ function findBundleDir(): string | null {
   return null;
 }
 
-/** 画面のバンドルとして渡すファイル。これと、書体のファイルのほかは渡さない。 */
+/** 画面のバンドルとして渡すファイル。これと、フォントのファイルのほかは渡さない。 */
 const BUNDLE_FILES: Record<string, string> = { "/editor.js": "text/javascript", "/editor.css": "text/css", "/IBMPlex-LICENSE.txt": "text/plain" };
-/** 書体のファイル（IBM Plex。SPEC 14.1）。名前がこの形のものだけを渡す。 */
+/** フォントのファイル（IBM Plex。SPEC 14.1）。名前がこの形のものだけを渡す。 */
 const FONT_FILE = /^\/IBMPlex[A-Za-z]+-[A-Za-z]+\.woff2$/;
 
-/** 単一ファイル記述子からメタデータと中身を一貫取得し、同一タイムスタンプ上書きや書込み途中キャッシュを防ぐ。 */
+/** 単一ファイル記述子からメタデータと内容を一貫取得し、同一タイムスタンプ上書きや書込み途中キャッシュを防ぐ。 */
 function createStaticFileCache(): {
   readText(path: string): string | null;
   readBuffer(path: string): Buffer | null;
@@ -288,7 +288,7 @@ function loadGalleryEntry(filePath: string): GalleryFileEntry {
   };
 }
 
-/** 途中で切れた中身を残さないように、別名で書いてから置き換える。 */
+/** 途中で切れた内容を残さないように、別名で書いてから置き換える。 */
 function writeAtomic(file: string, text: string): void {
   const temporary = join(dirname(file), `.${basename(file)}.${randomBytes(4).toString("hex")}.tmp`);
   let mode: number | undefined;
@@ -350,7 +350,7 @@ export async function startEditorServer(options: EditorServerOptions): Promise<E
     client.write(`event: change\ndata: ${JSON.stringify(changeEvent())}\n\n`);
   };
 
-  /** ファイルを読み直す。中身が変わっていれば、つないでいるページに知らせる。 */
+  /** ファイルを読み直す。内容が変わっていれば、つないでいるページに通知する。 */
   const refresh = (forceNotify = false): void => {
     const before = changeEvent();
     snapshot = load(file);
@@ -471,8 +471,8 @@ export async function startEditorServer(options: EditorServerOptions): Promise<E
       const path = bundleDir === null ? null : join(bundleDir, url.pathname.slice(1));
       // 読み込み完了前に 200 + immutable ヘッダを送らない（欠損・競合時の 0 バイト長期キャッシュを防ぐ）。
       const buf = path === null ? null : staticCache.readBuffer(path);
-      if (buf === null) return json(response, 404, { error: "書体のファイルがありません。`pnpm build` を実行してください。" });
-      // IBM Plex 書体は不変のためブラウザキャッシュを許可し、再読込ごとの 7MB 再展開を避ける。
+      if (buf === null) return json(response, 404, { error: "フォントのファイルがありません。`pnpm build` を実行してください。" });
+      // IBM Plex フォントは不変のためブラウザキャッシュを許可し、再読込ごとの 7MB 再展開を避ける。
       response.writeHead(200, { "Content-Type": "font/woff2", "Cache-Control": "public, max-age=86400, immutable", "X-Content-Type-Options": "nosniff" });
       response.end(buf);
       return;
@@ -866,7 +866,7 @@ export async function startEditorServer(options: EditorServerOptions): Promise<E
     }
 
     if (method === "PUT" && url.pathname === "/api/graph") {
-      // ブラウザは、別のサイトからのリクエストに Origin を付ける。自分のページ以外からの書き込みは断る。
+      // ブラウザは、別のサイトからのリクエストに Origin を付ける。自分のページ以外からの書き込みは拒否する。
       const origin = request.headers.origin;
       if (origin !== undefined && !origins.includes(origin)) return json(response, 403, { error: "このページからは書き込めません。" });
       if (!(request.headers["content-type"] ?? "").startsWith("application/json")) {
@@ -883,10 +883,10 @@ export async function startEditorServer(options: EditorServerOptions): Promise<E
         return json(response, 400, { error: "本文は { text, baseRevision } の形にしてください。" });
       }
       if (Buffer.byteLength(payload.text) > MAX_GRAPH_BYTES) return json(response, 413, { error: "グラフファイルが大きすぎます。" });
-      // 壊れた中身でファイルを上書きしない。検証エラーのあるグラフは書ける（編集の途中の状態）。
-      if (parseJson(payload.text).value === undefined) return json(response, 422, { error: "JSON として読めない中身は書き込めません。" });
+      // 壊れた内容でファイルを上書きしない。検証エラーのあるグラフは書ける（編集の途中の状態）。
+      if (parseJson(payload.text).value === undefined) return json(response, 422, { error: "JSON として読めない内容は書き込めません。" });
 
-      // 送り元が見ていた中身と、今のファイルが違えば、書かずに今の中身を返す（外部の変更を上書きしない）。
+      // 送り元が見ていた内容と、今のファイルが違えば、書かずに今の内容を返す（外部の変更を上書きしない）。
       refresh();
       if ((snapshot?.revision ?? null) !== payload.baseRevision) {
         return json(response, 409, snapshot ? graphResponse(snapshot) : { error: `${basename(file)} がありません。`, path: file });
@@ -910,7 +910,7 @@ export async function startEditorServer(options: EditorServerOptions): Promise<E
     });
   });
 
-  /** ファイルの見張りを止める。止めないと、プロセスが終わらない。 */
+  /** ファイルの監視を止める。止めないと、プロセスが終わらない。 */
   const stopWatching = (): void => {
     clearInterval(poll);
     clearTimeout(debounce);

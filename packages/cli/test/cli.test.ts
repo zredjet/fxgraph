@@ -33,7 +33,7 @@ describe("fxgraph validate", () => {
     expect(result.stdout).toBe("ok examples/shockwave.fx.json（警告 0 件）\n");
   });
 
-  it("エラーがあれば終了コード 1。コード、場所、メッセージ、直し方を出す（SPEC 10.1）", () => {
+  it("エラーがあれば終了コード 1。コード、場所、メッセージ、修正方法を出す（SPEC 10.1）", () => {
     const file = write("broken.fx.json", broken);
     const result = runCli("validate", file);
     expect(result.status).toBe(1);
@@ -41,7 +41,7 @@ describe("fxgraph validate", () => {
       [
         "error E_UNKNOWN_KEY nodes.glow.radius",
         '  ノード "glow"（filter.glow）に "radius" というパラメータはありません。',
-        '  直し方: "radiusPx" を使う。',
+        '  修正方法: "radiusPx" を使う。',
         `ng ${file}（エラー 1 件、警告 0 件）`,
         "",
       ].join("\n"),
@@ -77,7 +77,7 @@ describe("fxgraph validate", () => {
     expect(result.status).toBe(1);
     // 場所は、閉じ括弧ではなくカンマを指す。
     expect(result.stdout).toContain("error E_PARSE 2:15");
-    expect(result.stdout).toContain("直し方: 末尾のカンマを消す。");
+    expect(result.stdout).toContain("修正方法: 末尾のカンマを消す。");
   });
 
   it("ファイルがなければ終了コード 1", () => {
@@ -153,7 +153,7 @@ describe("fxgraph nodes", () => {
     const unknown = runCli("nodes", "shape.ring", "transform.afine");
     expect(unknown.status).toBe(1);
     expect(unknown.stdout).toBe("");
-    expect(unknown.stderr).toContain('直し方: "transform.affine" を使う。');
+    expect(unknown.stderr).toContain('修正方法: "transform.affine" を使う。');
   });
 
   it("--json で機械可読にする", () => {
@@ -167,7 +167,7 @@ describe("fxgraph nodes", () => {
   it("未知の type には候補を示す", () => {
     const result = runCli("nodes", "shape.rign");
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain('直し方: "shape.ring" を使う。');
+    expect(result.stderr).toContain('修正方法: "shape.ring" を使う。');
   });
 
   it("file 型のパラメータは「必須」と出し、使用例に仮のパスを入れる", () => {
@@ -213,7 +213,7 @@ describe("画像の読み込み（image.load）", () => {
     expect(result.status).toBe(1);
     expect(result.stdout).toContain("error E_IMAGE nodes.sprite.path");
     expect(result.stdout).toContain(`画像 "art/nothing.png" がありません（探した場所: `);
-    expect(result.stdout).toContain("直し方: パスは、グラフファイルのあるフォルダからの相対パスで書く。");
+    expect(result.stdout).toContain("修正方法: パスは、グラフファイルのあるフォルダからの相対パスで書く。");
   });
 
   it("E_IMAGE: PNG として読めない", () => {
@@ -234,9 +234,9 @@ describe("画像の読み込み（image.load）", () => {
     expect(result.stdout).toContain(message);
   });
 
-  it("バックスラッシュの区切りには、直し方を示す", () => {
+  it("バックスラッシュの区切りには、修正方法を示す", () => {
     const result = runCli("validate", write("image-backslash.fx.json", graph("art\\slime.png")));
-    expect(result.stdout).toContain('直し方: "art/slime.png" と書く。');
+    expect(result.stdout).toContain('修正方法: "art/slime.png" と書く。');
   });
 
   it("E_MISSING_PARAM: path がない", () => {
@@ -260,7 +260,7 @@ describe("examples", () => {
 describe("スキル（skills/fxgraph）", () => {
   const skill = join(root, "skills/fxgraph");
 
-  it("レシピは、examples/ の recipe-*.fx.json の写し（作り直すには pnpm skill:sync）", () => {
+  it("レシピは、examples/ の recipe-*.fx.json のコピー（作り直すには pnpm skill:sync）", () => {
     const sources = readdirSync(join(root, "examples")).filter((name) => name.startsWith("recipe-") && name.endsWith(".fx.json"));
     expect(sources.map((name) => name.replace(/^recipe-/, "")).sort()).toEqual(readdirSync(join(skill, "recipes")).sort());
     expect(sources).toHaveLength(7);
@@ -269,8 +269,8 @@ describe("スキル（skills/fxgraph）", () => {
     }
   });
 
-  it("プリセットは、samples/ の写し。一覧（presets.md）は、グラフの中身から作ったもの（作り直すには pnpm skill:sync）", () => {
-    // 写しと一覧が、原本と合っているかは、写しを作るスクリプトに調べさせる。
+  it("プリセットは、samples/ のコピー。一覧（presets.md）は、グラフの内容から作ったもの（作り直すには pnpm skill:sync）", () => {
+    // コピーと一覧が、原本と合っているかは、コピーを作るスクリプトに調べさせる。
     const result = spawnSync(process.execPath, [join(root, "scripts/sync-skill.mjs"), "--check"], { encoding: "utf8" });
     expect(result.status, result.stdout).toBe(0);
     const samples = readdirSync(join(root, "samples"))
@@ -337,7 +337,7 @@ describe("レシピの色（色の式で作った影、縁、明るい色）", (
     near(stop(params("explosion", "shockColor").stops!, 1), "#ffd9a0", "衝撃波");
     const spark = params("explosion", "sparkColor").stops!;
     near(stop(spark, 1), "#ffb347", "火花");
-    near(stop(spark, 2), "#fff4d0", "火花の明るい所");
+    near(stop(spark, 2), "#fff4d0", "火花の明るい部分");
     near(stop(params("explosion", "smokeColor").stops!, 1), "#2a2830c0", "煙の影");
   });
 
@@ -372,17 +372,17 @@ describe("サンプル集（samples）", () => {
 });
 
 describe("fxgraph new", () => {
-  it.each(["effect", "loop"])("ひな形 %s を作る。そのまま検証を通り、警告もない", (template) => {
+  it.each(["effect", "loop"])("テンプレート %s を作る。そのまま検証を通り、警告もない", (template) => {
     const file = join(temp, `new-${template}.fx.json`);
     const created = runCli("new", file, "--template", template, "--size", "64x48", "--frames", "6");
     expect(created.status, created.stderr).toBe(0);
-    expect(created.stdout).toContain(`created ${file}（ひな形 ${template}）`);
+    expect(created.stdout).toContain(`created ${file}（テンプレート ${template}）`);
     const graph = JSON.parse(readFileSync(file, "utf8")) as { canvas: { size: number[]; frames: number } };
     expect(graph.canvas).toMatchObject({ size: [64, 48], frames: 6 });
     expect(runCli("validate", file).stdout).toBe(`ok ${file}（警告 0 件）\n`);
   });
 
-  it("--image を付けると、スプライトの加工のひな形になる。パスは相対パスで、キャンバスは画像より 4px 大きい", () => {
+  it("--image を付けると、スプライトの加工のテンプレートになる。パスは相対パスで、キャンバスは画像より 4px 大きい", () => {
     mkdirSync(join(temp, "sprites"), { recursive: true });
     copyFileSync(join(root, "examples/assets/slime.png"), join(temp, "sprites/slime.png"));
     const file = join(temp, "fx/new-sprite.fx.json");
@@ -866,13 +866,13 @@ describe("fxgraph info（Wave 9）", () => {
       expect(res.status, bad).toBe(1);
       expect(res.stderr, bad).toContain("error E_ARGS");
       expect(res.stderr, bad).toContain("--browsers");
-      expect(res.stderr, bad).toContain("直し方:");
+      expect(res.stderr, bad).toContain("修正方法:");
     }
     const envBad = runCliWithEnv({ FXGRAPH_DAEMON_BROWSERS: "99" }, "daemon", "start");
     expect(envBad.status).toBe(1);
     expect(envBad.stderr).toContain("error E_ARGS");
     expect(envBad.stderr).toContain("FXGRAPH_DAEMON_BROWSERS");
-    expect(envBad.stderr).toContain("直し方:");
+    expect(envBad.stderr).toContain("修正方法:");
     // 空文字は未指定扱い（--idle の範囲外チェックへ到達して --browsers エラーにはならない）。
     const envEmpty = runCliWithEnv({ FXGRAPH_DAEMON_BROWSERS: "" }, "daemon", "start", "--idle", "1");
     expect(envEmpty.status).toBe(1);

@@ -33,7 +33,7 @@ export function traceGuides(graph: CompiledGraph, registry: ReadonlyMap<string, 
   const frames: GuidePoint[][] = [];
   const run = (frame: number, collect: boolean): void => {
     for (const moment of frameMoments(canvas, frame, frameSlices(graph, registry, frame))) {
-      // params の中身は、定義どおりに作ってある。ノード側の細かい型へは、レンダラと同じく、ここで変換する。
+      // params の内容は、定義どおりに作ってある。ノード側の細かい型へは、レンダラと同じく、ここで変換する。
       const step = {
         params: resolveParams(node, moment.time),
         size,

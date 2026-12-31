@@ -217,7 +217,7 @@ export function evaluateVisualScore(
       contrast = clamp100(lightPart + darkPart + glassBonus - blownPenalty);
     }
     if (avgLightCompVis * alphaGate < 0.07) {
-      suggestions.push("白背景 UI 上での色差・透明ハイライトが弱めです。filter.iridescence や filter.chromatic、彩度のあるプリズム層を足すと透明感を保ったまま映えます。");
+      suggestions.push("白背景 UI 上での色差・透明ハイライトが弱めです。filter.iridescence や filter.chromatic、彩度のあるプリズム層を追加すると透明感を保ったまま映えます。");
     }
     if (warnings.includes("W_BLOWN_OUT")) {
       suggestions.push("白飛び（W_BLOWN_OUT）が強すぎます。color.tonemap（aces）や bloom の strength を抑えるとガラスの階調が残ります。");
@@ -232,7 +232,7 @@ export function evaluateVisualScore(
       contrast = clamp100(lightScore - blownPenalty);
     }
     if (avgLightCompVis * alphaGate < 0.08) {
-      suggestions.push("ライト背景（白 UI）に溶け込んでいます。彩度のある中間色・プリズム色収差、または少し濃いアクセント層を足すと視認性が上がります。");
+      suggestions.push("ライト背景（白 UI）に溶け込んでいます。彩度のある中間色・プリズム色収差、または少し濃いアクセント層を追加すると視認性が上がります。");
     }
     if (warnings.includes("W_BLOWN_OUT")) {
       suggestions.push("白飛び（W_BLOWN_OUT）が出ています。ライト背景上では白い光が背景と同化しやすいため、彩度を残すか color.tonemap を挟んでください。");
@@ -316,7 +316,7 @@ export function evaluateVisualScore(
     const edgeDensity = opaquePixSum > 0 ? edgeEnergySum / opaquePixSum : 0;
     if (edgeDensity < 0.06) {
       clarity = clamp100(55 + (edgeDensity / 0.06) * 40);
-      suggestions.push("輪郭がややぼんやりしています。softness を下げるか core 層・filter.edge / outline を足すと締まります。");
+      suggestions.push("輪郭がややぼんやりしています。softness を下げるか core 層・filter.edge / outline を追加すると締まります。");
     } else if (edgeDensity <= 0.65) {
       clarity = clamp100(95 - Math.abs(edgeDensity - 0.24) * 28);
     } else {

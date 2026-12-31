@@ -34,7 +34,7 @@
     "fireWarp":           { "type": "distort.displace", "in": "fireShape", "map": "warpNoise", "amount": { "from": 0.03, "to": "$turbulence", "end": 0.5 } },
     "fireTexture":        { "type": "composite.blend", "a": "fireNoiseWarp", "b": "fireWarp", "mode": "multiply", "comment": "ノイズを火球の形で切り抜く" },
     "fireHeat":           { "type": "composite.blend", "a": "fireTexture", "b": "fireWarp", "mode": "add", "opacity": { "keys": [[0, 0.6], [0.15, 0.45], [0.5, 0.1], [0.75, 0]] }, "comment": "序盤は全体を一様に熱く、後半はノイズのムラだけにする" },
-    "fireCool":           { "type": "color.opacity", "in": "fireHeat", "opacity": { "keys": [[0.3, 1], [0.85, 0]] }, "comment": "熱を下げる。ramp のしきい値を下回った所から穴があいて消える" },
+    "fireCool":           { "type": "color.opacity", "in": "fireHeat", "opacity": { "keys": [[0.3, 1], [0.85, 0]] }, "comment": "熱を下げる。ramp のしきい値を下回った部分から穴があいて消える" },
     "fireTint":           { "type": "color.ramp", "in": "fireCool", "stops": [[0, "#00000000"], [0.1, "#00000000"], [0.2, "$emberColor"], [0.42, "$fireColor"], [0.72, "$coreColor"], [1, "#ffffff"]] },
 
     "flashBall":          { "type": "shape.circle", "radius": { "keys": [[0, 0.1], [0.07, 0.3], [0.27, 0.36]] }, "softness": { "keys": [[0, 0.1], [0.07, 0.3], [0.27, 0.36]] } },
@@ -70,7 +70,7 @@
     "smokeWarp":          { "type": "distort.displace", "in": "smokeBall", "map": "smokeNoise", "amount": 0.08 },
     "smokeTexture":       { "type": "composite.blend", "a": "smokeNoiseContrast", "b": "smokeWarp", "mode": "multiply" },
     "smokeBody":          { "type": "composite.blend", "a": "smokeTexture", "b": "smokeWarp", "mode": "add", "opacity": 0.25 },
-    "smokeThin":          { "type": "color.opacity", "in": "smokeBody", "opacity": { "keys": [[0.5, 1], [1, 0.3]] }, "comment": "後半は薄い所から穴があいていく" },
+    "smokeThin":          { "type": "color.opacity", "in": "smokeBody", "opacity": { "keys": [[0.5, 1], [1, 0.3]] }, "comment": "後半は薄い部分から穴があいていく" },
     "smokeTint":          { "type": "color.ramp", "in": "smokeThin", "stops": [[0, "#00000000"], [0.12, "#00000000"], [0.3, "$smokeColor"], [1, "#8a7a70"]] },
     "smokeFade":          { "type": "color.opacity", "in": "smokeTint", "opacity": { "keys": [[0.25, 0], [0.45, "$smokeAmount"], [0.8, "$smokeAmount"], [1, 0]] } },
 

@@ -31,7 +31,7 @@ export default defineNode({
     }),
     flip: p.bool({
       default: false,
-      doc: "反転して写す（horizontal は右側を左へ、vertical は下側を上へ写す）",
+      doc: "反転してコピーする（horizontal は右側を左へ、vertical は下側を上へコピーする）",
     }),
   },
   example: { mode: "kaleidoscope", slices: 6, angle: 0 },

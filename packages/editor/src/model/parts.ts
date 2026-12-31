@@ -31,7 +31,7 @@ export function partName(type: string): string | null {
 
 type Registry = ReadonlyMap<string, NodeDef>;
 
-/** 中身（文字列）ごとの、ノード定義の一覧。同じ中身を、何度も検証しないために覚えておく。 */
+/** 内容（文字列）ごとの、ノード定義の一覧。同じ内容を、何度も検証しないために覚えておく。 */
 const cache = new Map<string, Registry>();
 const CACHE_SIZE = 8;
 
@@ -46,15 +46,15 @@ function remember(text: string, value: Registry): Registry {
   return value;
 }
 
-/** 検証の結果から、その中身のノード定義の一覧を覚えておく（画面用の形を作るときに呼ぶ。検証は 1 回で済む）。 */
+/** 検証の結果から、その内容のノード定義の一覧を覚えておく（画面用の形を作るときに呼ぶ。検証は 1 回で済む）。 */
 export function rememberParts(text: string, parts: ReadonlyMap<string, NodeDef>): Registry {
   return remember(text, merge(parts));
 }
 
 /**
- * その中身に対する、ノード定義の一覧。ふつうのノード定義に、その中身の部品（`part.<名前>`）を足したもの。
- * 編集の操作（つなぐ、値を書く、足す、消す、名前を変える）は、これを使う。部品を使っているノードも、
- * ふつうのノードと同じ操作で直せる。部品のない中身なら、ふつうのノード定義の一覧そのもの。
+ * その内容に対する、ノード定義の一覧。ふつうのノード定義に、その内容の部品（`part.<名前>`）を追加したもの。
+ * 編集の操作（つなぐ、値を書く、追加する、消す、名前を変える）は、これを使う。部品を使っているノードも、
+ * ふつうのノードと同じ操作で直せる。部品のない内容なら、ふつうのノード定義の一覧そのもの。
  */
 export function registryFor(text: string): Registry {
   // 部品がなければ、検証しない（ほとんどのグラフは、ここで終わる）。
@@ -91,7 +91,7 @@ function constantValue(kind: ParamDef["kind"], value: JsonValue | undefined): Re
  */
 export function partValues(def: NodeDef, raw: JsonObject, params: readonly { name: string; type: string; value: JsonValue }[]): Record<string, ResolvedValue> {
   const byName = new Map(params.map((param) => [param.name, param]));
-  // 求められない参照。メッセージは使わない（誤りは、検証が知らせる）。
+  // 求められない参照。メッセージは使わない（誤りは、検証が通知する）。
   const unknown = { pos: -1, message: "" };
   const scope: ColorExprScope = {
     ref: (name) => {
@@ -137,8 +137,8 @@ export function partValues(def: NodeDef, raw: JsonObject, params: readonly { nam
 }
 
 /**
- * どこでも使っていない部品の絵を出すための、仮の中身（SPEC 14.5）。部品を使うノードを 1 つ足す。調整値は、既定値のまま。
- * 入力には、透明な絵（半径 0 の円。何も描かれない）をつなぐ。足したノードは、出力につながらないので、最終の絵は変わらない。
+ * どこでも使っていない部品の絵を出すための、仮の内容（SPEC 14.5）。部品を使うノードを 1 つ追加する。調整値は、既定値のまま。
+ * 入力には、透明な絵（半径 0 の円。何も描かれない）をつなぐ。追加したノードは、出力につながらないので、最終の絵は変わらない。
  * ファイルには書かない。作れなければ null。
  */
 export function shadowText(text: string, part: string, inputs: readonly string[]): { text: string; site: string; sources: Record<string, string | null> } | null {

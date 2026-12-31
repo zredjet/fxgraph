@@ -140,7 +140,7 @@ export function resolvePresetSource(spec: string): { path: string; label: string
     "E_ARGS",
     "--from",
     `"${spec}" に一致するプリセット・レシピ、またはファイルが見つかりません。`,
-    near ? `--from ${near} と書くか、\`fxgraph presets\` で一覧を確かめる。` : "`fxgraph presets` でプリセットとレシピの一覧を見る。",
+    near ? `--from ${near} と書くか、\`fxgraph presets\` で一覧を確認する。` : "`fxgraph presets` でプリセットとレシピの一覧を見る。",
   );
 }
 

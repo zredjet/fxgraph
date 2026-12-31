@@ -801,7 +801,7 @@ function rewriteMultiSwizzleAssign(lhs: string, op: string, rhs: string, env: Re
   return `{ let _sw = ${valExpr}; ${base} = ${vecCtor}(${slots.join(", ")}); }`;
 }
 
-/** 関数本体（波括弧の中身）をステートメント単位で WGSL へ変換する。 */
+/** 関数本体（波括弧の内容）をステートメント単位で WGSL へ変換する。 */
 function translateBlockBody(rawBody: string, env: Map<string, string>): string {
   const braced = wrapBracelessControlFlow(rawBody);
   let out = "";

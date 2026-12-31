@@ -33,7 +33,7 @@ export default defineNode({
   summary: "像を、ノイズの模様に沿って虫食いのように消していく（ディゾルブ）。amount を 0 から 1 へ動かすと、穴があいて広がり、消える。爆発や煙の消え際、焼け落ちる、溶ける、現れる（1 から 0）など。全体を薄くする color.opacity より、消え方に質感が出る",
   inputs: {
     in: { doc: "消していく画像" },
-    map: { doc: "消える順番を決める画像。暗い所から先に消える。つながなければ、内蔵のノイズ（scale、seed）を使う", optional: true },
+    map: { doc: "消える順番を決める画像。暗い部分から先に消える。つながなければ、内蔵のノイズ（scale、seed）を使う", optional: true },
   },
   params: {
     amount: p.number({ default: 0.5, hardMin: 0, hardMax: 1, doc: "消す割合。0 で全部残り、1 で全部消える" }),

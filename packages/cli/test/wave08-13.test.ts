@@ -148,7 +148,7 @@ describe.concurrent("Wave 8〜13 統合テスト", () => {
     const rClean = await runCliAsync("render", "examples/mirror-crest.fx.json", "--out", cleanOut, "--strict");
     expect(rClean.status, rClean.stdout + rClean.stderr).toBe(0);
 
-    // 端切れを起こす --set を付けた描画は --strict で終了コード 1。
+    // 端切れを発生させる --set を付けた描画は --strict で終了コード 1。
     const clipOut = join(temp, "strict-clip");
     const rClip = await runCliAsync("render", "examples/trim-additive.fx.json", "--set", "size=0.45", "--out", clipOut, "--strict");
     expect(rClip.status).toBe(1);

@@ -1,6 +1,6 @@
 // `fxgraph audit <file または フォルダ>... [--bounds] [--strict] [--json]`（Wave 10）。
 // 単一の Chromium セッションでプロジェクト内の全グラフを一括監査し、検証警告・描画警告・
-// 境界スイープ（--bounds）・トリミング容量削減見込みを集計する。
+// 境界スイープ（--bounds）・トリミング容量の削減見積もりを集計する。
 
 import { parseArgs } from "node:util";
 import { compileGraph, constParams, frameTrimBox, parseJson, registry, validateText, type CompiledGraph, type JsonValue } from "@fxgraph/core";

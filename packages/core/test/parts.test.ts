@@ -150,7 +150,7 @@ describe("部品の定義の誤り", () => {
     delete graph.parts.orb!.out;
     const issue = find(check(graph), "E_PART");
     expect(issue.path).toBe("parts.orb.out");
-    expect(issue.hint).toBe('"out": "soft" を足す。');
+    expect(issue.hint).toBe('"out": "soft" を追加する。');
   });
 
   it("E_BAD_REF: out が、中にないノードを指す", () => {

@@ -4,7 +4,7 @@
   "canvas": { "size": [128, 128], "frames": 20, "fps": 12, "loop": true },
   "params": {
     "color": { "type": "color", "value": "#b44dff", "label": "毒の色（主役）" },
-    "shade": { "type": "color", "value": "#2b0a45", "label": "影の色（泡の縁、霧の暗い所）" },
+    "shade": { "type": "color", "value": "#2b0a45", "label": "影の色（泡の縁、霧の暗い部分）" },
     "size": { "type": "number", "value": 0.42, "min": 0.25, "max": 0.46, "label": "全体の大きさ（中心から端まで）" },
     "mist": { "type": "number", "value": 0.6, "min": 0, "max": 1, "label": "霧の濃さ" },
     "glow": { "type": "number", "value": 0.8, "min": 0, "max": 2, "label": "泡のにじみの強さ" },
@@ -17,7 +17,7 @@
     "mistWisp": { "type": "noise.fbm", "scale": "2.1 / $size", "stretch": [1.6, 1], "offset": ["$size * 0.07 * cos(t * TAU)", "$size * 0.07 * sin(t * TAU)"], "evolve": "0.4 + 0.4 * sin(t * TAU)", "seed": "$seed", "comment": "霧の中の濃淡。横にたなびく。小さな円を描いて流れながら、ゆっくり沸く" },
     "mistDensity": { "type": "color.levels", "in": "mistWisp", "inMin": 0.25, "inMax": 0.7, "outMin": 0.15, "outMax": 0.85 },
     "mistShape": { "type": "composite.mask", "in": "mistWarp", "mask": "mistDensity", "channel": "luminance" },
-    "mistTint": { "type": "color.ramp", "in": "mistShape", "stops": [[0, "#00000000"], [0.18, "$shade"], [0.55, "$color"], [0.7, "$color"], [1, "#ffffff"]], "comment": "薄い所は影の色、中ほどは毒の色。最も濃い所（0.85）だけ、白へ半分寄せた明るい色にする" },
+    "mistTint": { "type": "color.ramp", "in": "mistShape", "stops": [[0, "#00000000"], [0.18, "$shade"], [0.55, "$color"], [0.7, "$color"], [1, "#ffffff"]], "comment": "薄い部分は影の色、中ほどは毒の色。最も濃い部分（0.85）だけ、白へ半分寄せた明るい色にする" },
     "mistThin": { "type": "color.opacity", "in": "mistTint", "opacity": "$mist" },
 
     "bubbleA": { "type": "shape.circle", "center": ["0.5 + $size * (-0.55 + 0.05 * sin((t + 0.00) * TAU * 2))", "0.5 + $size * (0.55 - 1.15 * fract(t + 0.00))"], "radius": "$size * 0.21 * smoothstep(0, 0.25, fract(t + 0.00)) * step(fract(t + 0.00), 0.82)", "softness": "max(radius, 0.002)", "comment": "泡 1 つ。fract(t + 位相) が泡の一生（0 で生まれ、0.82 ではじける）。位相をずらして 7 つ置く" },

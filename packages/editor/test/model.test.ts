@@ -176,7 +176,7 @@ describe("画面に出す名前（ノード定義の説明文から作る）", (
   });
 });
 
-describe("ファイルの中身から、画面用の形を作る", () => {
+describe("ファイルの内容から、画面用の形を作る", () => {
   it("調整値、ノード、キャンバスを読む", () => {
     const model = buildModel(shockwave)!;
     expect(model.description).toBe("中心から広がって消える衝撃波");
@@ -364,13 +364,13 @@ describe("Aizome のトークン", () => {
     expect(dark).toContain("--shadow-md: 0 8px 20px -4px #000000a6;");
     expect(light).toContain("--bg: var(--sumi-50);");
     expect(light).toContain("--primary: var(--ai-800);");
-    // ページは外部から何も読み込めない。書体は、代替の書体まで書いてある。
+    // ページは外部から何も読み込めない。フォントは、代替のフォントまで書いてある。
     expect(css).toContain('--font-sans: "IBM Plex Sans JP", "Hiragino Sans"');
     expect(css).not.toContain("http");
   });
 
   it("部品のスタイルは、外部から何も読み込まない", () => {
-    // 書体は、同じフォルダのファイルだけを読む。IBM が配っているファイルを、名前を変えずに置き、ライセンス文を添えてある。
+    // フォントは、同じフォルダのファイルだけを読む。IBM が配っているファイルを、名前を変えずに置き、ライセンス文を添えてある。
     const fonts = readFileSync(`${root}packages/editor/src/aizome/fonts.css`, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
     const urls = [...fonts.matchAll(/url\("([^"]+)"\)/g)].map((match) => match[1]!);
     expect(urls).toEqual([
@@ -395,7 +395,7 @@ describe("Aizome のトークン", () => {
   });
 });
 
-describe("曲線の点を、つまんで直す（SPEC 14.3）", () => {
+describe("曲線の点を、ドラッグして直す（SPEC 14.3）", () => {
   const canvas = { frames: 16, loop: false };
   const loop = { frames: 16, loop: true };
 
@@ -462,19 +462,19 @@ describe("曲線の点を、つまんで直す（SPEC 14.3）", () => {
     expect(keys[1]).toEqual([0.2, 1, "outQuad"]);
   });
 
-  it("キーを足す。時刻の順に入れ、その区間の動きを引き継ぐ。同じ時刻のキーがあれば、足さない", () => {
+  it("キーを追加する。時刻の順に入れ、その区間の動きを引き継ぐ。同じ時刻のキーがあれば、追加しない", () => {
     const keys = [[0, 0, "outExpo"], [0.5, 1], [1, 0]];
     const times = [0, 0.5, 1];
     expect(insertKey(keys, times, 0.2, 0.7)).toEqual({ keys: [[0, 0, "outExpo"], [0.2, 0.7, "outExpo"], [0.5, 1], [1, 0]], index: 1, added: true });
-    // 手前のキーに動きを書いていなければ（全体の ease を使う）、足すキーにも書かない。
+    // 手前のキーに動きを書いていなければ（全体の ease を使う）、追加するキーにも書かない。
     expect(insertKey(keys, times, 0.8, 0.4).keys).toEqual([[0, 0, "outExpo"], [0.5, 1], [0.8, 0.4], [1, 0]]);
     expect(insertKey(keys, times, 0.5, 9)).toEqual({ keys, index: 1, added: false });
-    // 最初のキーより前、最後のキーより後にも足せる。
+    // 最初のキーより前、最後のキーより後にも追加できる。
     expect(insertKey([[0.3, 1], [0.6, 0]], [0.3, 0.6], 0.1, 1)).toMatchObject({ keys: [[0.1, 1], [0.3, 1], [0.6, 0]], index: 0 });
     expect(insertKey([[0.3, 1, "step"], [0.6, 0]], [0.3, 0.6], 0.9, 0)).toMatchObject({ keys: [[0.3, 1, "step"], [0.6, 0], [0.9, 0]], index: 2 });
   });
 
-  it("曲線の点の並びに、角になる時刻を入れる。値が跳ぶ所は、縦の線になる", () => {
+  it("曲線の点の並びに、角になる時刻を入れる。値が跳ぶ位置は、縦の線になる", () => {
     const fade = validateText(setNodeValue(shockwave, registry, "fade", "opacity", { keys: [[0, 0], [0.5, 1], [0.5, 0.2], [1, 0]] }), registry).graph!.nodes.fade!;
     const points = curvePoints(fade, "opacity", canvas, [0, 0.5, 0.5, 1])!;
     expect(points[0]).toEqual([0, 0]);
@@ -503,7 +503,7 @@ describe("曲線の点を、つまんで直す（SPEC 14.3）", () => {
     expect(isEaseName("bounce")).toBe(false);
   });
 
-  it("tween のキーは、決まった順に足す。既定値と同じ値は、書かない", () => {
+  it("tween のキーは、決まった順に追加する。既定値と同じ値は、書かない", () => {
     const tween = { from: 1, to: 0 };
     expect(withTweenKey(tween, "start", 0, 0)).toBe(tween);
     expect(Object.keys(withTweenKey(tween, "start", 0.2, 0))).toEqual(["from", "to", "start"]);
@@ -513,7 +513,7 @@ describe("曲線の点を、つまんで直す（SPEC 14.3）", () => {
   });
 });
 
-describe("色の帯を、つまみで直す（SPEC 14.3）", () => {
+describe("グラデーションを、ハンドルで直す（SPEC 14.3）", () => {
   const stopsOf = (text: string) => {
     const expr = validateText(text, registry).graph!.nodes.tint!.params.stops!;
     if (expr.kind !== "gradient") throw new Error("gradient ではありません");
@@ -561,7 +561,7 @@ describe("色の帯を、つまみで直す（SPEC 14.3）", () => {
     expect(moveStop(stops, positions, 0, -0.3)).toEqual([[0, "#00000000"], [0.5, "$color"], [1, "#ffffff"]]);
   });
 
-  it("色を足す。位置の順に入れる。足しても、絵は変わらない", () => {
+  it("色を追加する。位置の順に入れる。追加しても、絵は変わらない", () => {
     const view = readGradient(["#00000000", "$color", "#ffffff"]);
     const before = stopsOf(shockwave);
     const result = insertStop(view.stops, [0, 0.5, 1], 0.75, gradientHexAt(before, 0.75));
@@ -569,9 +569,9 @@ describe("色の帯を、つまみで直す（SPEC 14.3）", () => {
     const after = stopsOf(setNodeValue(shockwave, registry, "tint", "stops", result.stops));
     const a = gradientLut({ stops: before }, 64);
     const b = gradientLut({ stops: after }, 64);
-    // 足した色は 8 ビットに丸めるので、その分（1 階調の半分）だけの差は出る。
+    // 追加した色は 8 ビットに丸めるので、丸め誤差（1 階調の半分）だけの差は出る。
     for (let i = 0; i < a.length; i++) expect(Math.abs(a[i]! - b[i]!)).toBeLessThan(1 / 255);
-    // 同じ位置に足すと、その色の後ろに入る。
+    // 同じ位置に追加すると、その色の後ろに入る。
     expect(insertStop(view.stops, [0, 0.5, 1], 0.5, "#123456").index).toBe(2);
   });
 
@@ -583,7 +583,7 @@ describe("色の帯を、つまみで直す（SPEC 14.3）", () => {
   });
 });
 
-describe("vec2 と色の動きを、つまんで直す（SPEC 14.3）", () => {
+describe("vec2 と色の動きを、ドラッグして直す（SPEC 14.3）", () => {
   const canvas = { frames: 16, loop: false };
   const withCenter = (value: JsonValue) => validateText(setNodeValue(shockwave, registry, "ring", "center", value), registry).graph!.nodes.ring!;
   const withColor = (value: JsonValue) => validateText(setNodeValue(shockwave, registry, "glow", "color", value), registry).graph!.nodes.glow!;
@@ -622,7 +622,7 @@ describe("vec2 と色の動きを、つまんで直す（SPEC 14.3）", () => {
     expect(insertKey(keys, [0, 0.5, 1], 0.8, [0.5, 0.48])).toMatchObject({ keys: [[0, [0.5, 0.6]], [0.5, [0.5, 0.3], "outQuad"], [0.8, [0.5, 0.48], "outQuad"], [1, [0.5, 0.6]]], index: 2 });
   });
 
-  it("色の動きは、時刻と色の並びにして、横が時間の帯に描く。ある時刻の色は、その時の色", () => {
+  it("色の動きは、時刻と色の並びにして、横が時間のバーに描く。ある時刻の色は、その時の色", () => {
     const glow = withColor({ keys: [[0, "#ffffff"], [0.3, "$color"], [1, "#ffb34700"]] });
     const samples = colorSamples(glow, "color", canvas, [0, 0.3, 1])!;
     expect(samples[0]).toEqual([0, "#ffffff"]);
@@ -687,11 +687,11 @@ describe("粒の補助線（SPEC 14.4）", () => {
     expect(guideTracks([[point("a")], [point("a")], [point("a")]], true)).toEqual([{ key: "a", frames: [0, 1, 2] }]);
   });
 
-  it("道筋を、通った分（今のフレームまで）と、これからの分に分ける", () => {
+  it("道筋を、通過済み（今のフレームまで）と、未通過に分ける", () => {
     const track = { key: "a", frames: [2, 3, 4, 5] };
     expect(splitTrack(track, 4, 10, false)).toEqual({ past: [2, 3, 4], future: [4, 5] });
     expect(splitTrack(track, 2, 10, false)).toEqual({ past: [2], future: [2, 3, 4, 5] });
-    // 今のフレームに、その粒がいない。前の道筋は通った分、後の道筋はこれからの分。
+    // 今のフレームに、その粒がいない。前の道筋は通過済み、後の道筋は未通過。
     expect(splitTrack(track, 8, 10, false)).toEqual({ past: [2, 3, 4, 5], future: [] });
     expect(splitTrack(track, 0, 10, false)).toEqual({ past: [], future: [2, 3, 4, 5] });
     // ループ素材の、継ぎ目をまたぐ道筋。
@@ -719,7 +719,7 @@ describe("粒の補助線（SPEC 14.4）", () => {
     expect(offsetDirection({ x: 0.1, y: -0.02 })).toBe("右");
   });
 
-  it("粒ごとの絵の中心は、粒の位置 + ずれ × 大きさ を、絵の向きだけ回した所", () => {
+  it("粒ごとの絵の中心は、粒の位置 + ずれ × 大きさ を、絵の向きだけ回した位置", () => {
     const square = { width: 128, height: 128 };
     const at = (angle: number, size = 1) => pictureCenter({ ...point("a"), angle, size }, { x: 0, y: 0.1 }, square).map((value) => Number(value.toFixed(4)));
     // 絵が回っていなければ、そのまま下へ。上へ進む粒（-90 度）では、右へ出る。下へ進む粒（90 度）では、左へ。
@@ -745,7 +745,7 @@ describe("粒の補助線（SPEC 14.4）", () => {
     expect(MOVING_CATEGORIES).toEqual(["transform", "distort", "particle"]);
   });
 
-  it("補助線の中身を、全フレームぶん作る。粒が出る所、絵を回すかどうかも、今の値から求める", () => {
+  it("補助線の内容を、全フレームぶん作る。粒が出る位置、絵を回すかどうかも、今の値から求める", () => {
     const graph = graphOf(sparks);
     const [set] = buildGuides(graph, registry);
     expect(set!.node.id).toBe("sparks");
@@ -762,14 +762,14 @@ describe("粒の補助線（SPEC 14.4）", () => {
     expect(buildGuides(graphOf(shockwave), registry)).toEqual([]);
   });
 
-  it("知らせの文言", () => {
+  it("通知の文言", () => {
     expect(offsetNote("sparks", "flash", { x: 0, y: 0.1 }, true)).toEqual({
       kind: "offset",
       node: "sparks",
       title: "粒の絵（flash）が、中央から下へ 0.10 ずれています",
       body: "絵は、粒の位置からずれて出ます。align がオンなので、進む向きに合わせて、粒の位置のまわりを回ります。",
     });
-    expect(offsetNote("sparks", "flash", { x: -0.05, y: -0.05 }, false)).toMatchObject({ title: "粒の絵（flash）が、中央から左上へ 0.07 ずれています", body: "絵は、粒の位置から、その分だけずれて出ます。" });
+    expect(offsetNote("sparks", "flash", { x: -0.05, y: -0.05 }, false)).toMatchObject({ title: "粒の絵（flash）が、中央から左上へ 0.07 ずれています", body: "絵は、粒の位置から、そのずれの量だけずれて出ます。" });
     const shaken = graphOf(
       sparks.replace('"tails": { "type": "filter.trail", "in": "sparks",', '"shake": { "type": "transform.affine", "in": "sparks", "translate": [0.09, 0.05] },\n    "tails": { "type": "filter.trail", "in": "shake",'),
     );
@@ -844,7 +844,7 @@ describe("部品（SPEC 2.6）を使っているノードを、1 つのノード
     expect(partName("shape.circle")).toBeNull();
   });
 
-  it("ノード定義の一覧に、そのファイルの部品を足す。部品のないファイルでは、ふつうの一覧そのもの", () => {
+  it("ノード定義の一覧に、そのファイルの部品を追加する。部品のないファイルでは、ふつうの一覧そのもの", () => {
     expect(registryFor(shockwave)).toBe(registry);
     const merged = registryFor(parts);
     expect(merged.size).toBe(registry.size + 1);
@@ -859,11 +859,11 @@ describe("部品（SPEC 2.6）を使っているノードを、1 つのノード
       ["size", "number", "玉の大きさ", false],
     ]);
     expect(Object.keys(registryFor(LIT).get("part.glowing")!.inputs)).toEqual(["in"]);
-    // 同じ中身なら、作り直さない。
+    // 同じ内容なら、作り直さない。
     expect(registryFor(parts)).toBe(merged);
-    // JSON として読めない中身でも、止まらない。
+    // JSON として読めない内容でも、止まらない。
     expect(registryFor('{ "parts": ')).toBe(registry);
-    // ふつうのノード定義の一覧には、足さない。
+    // ふつうのノード定義の一覧には、追加しない。
     expect(registry.has("part.orb")).toBe(false);
   });
 
@@ -909,8 +909,8 @@ describe("部品（SPEC 2.6）を使っているノードを、1 つのノード
     expect(issuePart({ severity: "error", code: "E_CANVAS", path: "canvas.size", message: "" })).toBeNull();
   });
 
-  it("値を書く、つなぐ、足す、消す、名前を変える。どれも、ふつうのノードと同じ操作で、そのノードの行だけが変わる", () => {
-    // 値。部品の調整値の順（soft、amount）に足す。部品にないキーは断る。
+  it("値を書く、つなぐ、追加する、消す、名前を変える。どれも、ふつうのノードと同じ操作で、そのノードの行だけが変わる", () => {
+    // 値。部品の調整値の順（soft、amount）に追加する。部品にないキーは拒否する。
     const valued = nodeValueOp("lit", "amount", "強さ", 0.5).apply(LIT);
     expect(changedLines(LIT, valued)).toEqual(['    "lit": { "type": "part.glowing", "in": "pre", "soft": "$soft", "amount": 0.5 },']);
     expect(errorsOf(valued)).toEqual([]);
@@ -922,7 +922,7 @@ describe("部品（SPEC 2.6）を使っているノードを、1 つのノード
     expect(() => connectOp("pre", "in", "lit").apply(LIT)).toThrow('"lit" を "pre" の in につなぐと、循環になります。');
     expect(() => connectOp("lit", "mask", "dot").apply(LIT)).toThrow('ノード "lit" に "mask" という入力はありません。');
 
-    // 足す。ID は、部品の名前から作る。
+    // 追加する。ID は、部品の名前から作る。
     const added = addNodeOp(LIT, "part.glowing");
     expect(added.id).toBe("glowing");
     expect(changedLines(LIT, added.op.apply(LIT))).toEqual(['    "glowing": { "type": "part.glowing" },']);
@@ -972,7 +972,7 @@ describe("部品（SPEC 2.6）を使っているノードを、1 つのノード
     expect(convertValue(tone.params.tone!, "$color", "const", partValues(tone, { tone: "$color" }, params).tone)).toBe("#6fd0ff");
   });
 
-  it("部品の中を見るときの形。中のノードと、入力だけのノード。絵を出す所から、展開した後の ID が決まる（SPEC 14.5）", () => {
+  it("部品の中を見るときの形。中のノードと、入力だけのノード。表示対象の使用箇所から、展開した後の ID が決まる（SPEC 14.5）", () => {
     const model = buildModel(parts)!;
     const orb = model.parts[0]!;
     expect([orb.rawLabel, orb.inputs, orb.params.map((param) => [param.name, param.value, param.min, param.max, param.label]), orb.out, orb.nodes.map((node) => node.id), orb.uses]).toEqual([
@@ -1000,14 +1000,14 @@ describe("部品（SPEC 2.6）を使っているノードを、1 つのノード
     ]);
     expect(inside.scope).toEqual({ part: "orb", site: "orbB", unused: false, sources: {} });
     expect(editScope(inside)).toEqual({ part: "orb" });
-    // 中のノードの値は、絵を出す所で展開したノードから求める。
+    // 中のノードの値は、表示対象の使用箇所で展開したノードから求める。
     expect(compiledId(inside, "ball")).toBe("orbB.ball");
     expect(inside.compiled!.nodes[compiledId(inside, "ball")!]!.type).toBe("shape.circle");
-    // ない所を渡したら、絵を出す所は、ない。
+    // 存在しない使用箇所を渡したら、表示対象の使用箇所は、ない。
     expect(scopeModel(model, orb, "nothing", null).scope!.site).toBeNull();
     expect(compiledId(scopeModel(model, orb, "nothing", null), "ball")).toBeNull();
 
-    // 入力のある部品。入力は、入力だけのノードとして、先頭に並べる。絵は、絵を出す所で、つないであるノードの絵。
+    // 入力のある部品。入力は、入力だけのノードとして、先頭に並べる。絵は、表示対象の使用箇所で、つないであるノードの絵。
     const lit = buildModel(LIT)!;
     const litInside = scopeModel(lit, lit.parts[0]!, "lit", null);
     expect(litInside.nodes.map((node) => [node.id, node.kind, node.inputs])).toEqual([
@@ -1025,14 +1025,14 @@ describe("部品（SPEC 2.6）を使っているノードを、1 つのノード
     expect(issueInner(issue("nodes.orbB"), "orb")).toBeNull();
   });
 
-  it("どこでも使っていない部品は、部品を使うノードを仮に足して、絵を出す。最終の絵は、変わらない（SPEC 14.5）", () => {
+  it("どこでも使っていない部品は、部品を使うノードを仮に追加して、絵を出す。最終の絵は、変わらない（SPEC 14.5）", () => {
     const unused = LIT.replace('    "lit": { "type": "part.glowing", "in": "pre", "soft": "$soft" },\n', "").replace('"in": "lit"', '"in": "pre"');
     const model = buildModel(unused)!;
     expect(model.errors).toEqual([]);
     const part = model.parts[0]!;
     expect(part.uses).toEqual([]);
 
-    // 仮の中身。部品を使うノードを 1 つ足して、入力に、透明な絵をつなぐ。
+    // 仮の内容。部品を使うノードを 1 つ追加して、入力に、透明な絵をつなぐ。
     const stand = shadowText(unused, "glowing", part.inputs)!;
     expect([stand.site, stand.sources]).toEqual(["glowing", { in: "circle" }]);
     const shadow = buildModel(stand.text)!;
@@ -1040,7 +1040,7 @@ describe("部品（SPEC 2.6）を使っているノードを、1 つのノード
     expect(Object.keys(shadow.compiled!.nodes).sort()).toEqual(["circle", "dot", "glowing.blur", "glowing.bright", "out", "pre"]);
     // 透明な絵は、半径 0 の円。
     expect(shadow.compiled!.nodes["glowing.blur"]!.inputs).toEqual({ in: "circle" });
-    // 足したノードは、出力につながらない。最終の絵を作るノードは、同じ。
+    // 追加したノードは、出力につながらない。最終の絵を作るノードは、同じ。
     expect(shadow.compiled!.order).toEqual(model.compiled!.order);
 
     const inside = scopeModel(model, part, null, { part: "glowing", site: stand.site, sources: stand.sources, compiled: shadow.compiled });
@@ -1092,7 +1092,7 @@ describe("部品（SPEC 2.6）を使っているノードを、1 つのノード
     expect(removePartOp("wave").apply(after)).not.toContain('"parts"');
   });
 
-  it("粒の補助線は、部品の中の粒のノード（展開した後の ID）にも出す。部品を使っているノードを選ぶと、その中の分だけ", () => {
+  it("粒の補助線は、部品の中の粒のノード（展開した後の ID）にも出す。部品を使っているノードを選ぶと、その中の補助線だけ", () => {
     const graph = validateText(BURST, registry).graph!;
     expect(hasGuideNodes(graph, registry)).toBe(true);
     expect(guideTargets(graph, registry)).toEqual(["a.sim", "b.sim"]);

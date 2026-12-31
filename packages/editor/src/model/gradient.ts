@@ -1,4 +1,4 @@
-// グラデーションの色の帯を、つまんで直すための計算（SPEC 14.3）。
+// グラデーションのバーを、ドラッグして直すための計算（SPEC 14.3）。
 
 import type { GradientStop, JsonValue } from "@fxgraph/core";
 import { colorToHex, round4 } from "./values";
@@ -66,7 +66,7 @@ export function moveStop(stops: readonly StopView[], positions: readonly number[
   return stops.map((stop, i) => [i === index ? limited : stop.pos, stop.color]);
 }
 
-/** 色を足す。位置の順になる所に入れる。`[位置, 色]` の書き方で返す。 */
+/** 色を追加する。位置の順になる位置に入れる。`[位置, 色]` の書き方で返す。 */
 export function insertStop(stops: readonly StopView[], positions: readonly number[], pos: number, color: string): { stops: JsonValue[][]; index: number } {
   let index = 0;
   while (index < positions.length && positions[index]! <= pos) index++;

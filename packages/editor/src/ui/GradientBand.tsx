@@ -1,5 +1,5 @@
-// グラデーションの色の帯（SPEC 14.3。設計キャンバスの 4 段目「色の帯を直す」）。帯とつまみは、StopBand。
-// ここでは、グラデーションの中身（色の並び）から、帯の中身を作る。横は、位置（0〜1）。
+// グラデーションのバー（SPEC 14.3。設計キャンバスの 4 段目「色の帯を直す」）。バーとハンドルは、StopBand。
+// ここでは、グラデーションの内容（色の並び）から、帯の内容を作る。横は、位置（0〜1）。
 
 import type { ReactNode } from "react";
 import type { GradientStop } from "@fxgraph/core";
@@ -9,16 +9,16 @@ import { colorToHex, round4 } from "../model/values";
 import type { CurveWriters } from "./CurveEditor";
 import { StopBand, type BandHover, type BandModel } from "./StopBand";
 
-/** 帯の上で足すとき、これより近い色があれば、足さずに、その色を選ぶ。 */
+/** バーの上で追加するとき、これより近い色があれば、追加せずに、その色を選ぶ。 */
 const SAME_POSITION = 0.005;
 
-/** つまみの下に出す印。式なら「式」、調整値なら「$」。 */
+/** ハンドルの下に出すマーク。式なら「式」、調整値なら「$」。 */
 export function markOf(color: unknown): "" | "式" | "$" {
   const kind = colorKind(typeof color === "string" ? color : "");
   return kind === "expr" ? "式" : kind === "param" ? "$" : "";
 }
 
-/** つまみの、読み上げる名前に足す説明。「。式」「。調整値 $color」「、透明」。 */
+/** ハンドルの、読み上げる名前に追加する説明。「。式」「。調整値 $color」「、透明」。 */
 export function colorDetail(color: unknown, transparent: boolean): string {
   const mark = markOf(color);
   return mark === "式" ? "。式" : mark === "$" ? `。調整値 ${String(color)}` : transparent ? "、透明" : "";
@@ -44,11 +44,11 @@ export function GradientBand({
   selected: number | null;
   onSelect: (index: number) => void;
   onHover: (hover: BandHover | null) => void;
-  /** つまみを、帯から下へ引き離している間は true。 */
+  /** ハンドルを、バーから下へ引き離している間は true。 */
   onRemoving: (removing: boolean) => void;
 } & CurveWriters): ReactNode {
   const positions = shown.map((stop) => stop.pos);
-  // 検証を通っていない間は、つまみを出さない（色の数と、計算した色の数が、合わない）。
+  // 検証を通っていない間は、ハンドルを出さない（色の数と、計算した色の数が、合わない）。
   const ready = shown.length === view.stops.length;
   const limit = (index: number, pos: number): number => Math.min(positions[index + 1] ?? 1, Math.max(positions[index - 1] ?? 0, pos));
   const model: BandModel = {
@@ -65,7 +65,7 @@ export function GradientBand({
         })
       : [],
     css: shown.map((stop) => `${colorToHex(stop.color)} ${round4(stop.pos * 100)}%`).join(", "),
-    describe: `グラデーション。色が ${view.stops.length} 個。帯の上を押すと、その位置に色を足す`,
+    describe: `グラデーション。色が ${view.stops.length} 個。バーの上を押すと、その位置に色を追加する`,
     // 引いている間の位置は、0.01 刻み。Shift を押している間は、0.001 刻み。
     snap: (pos, free) => Number(pos.toFixed(free ? 3 : 2)),
     move: (index, pos) => {

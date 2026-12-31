@@ -172,7 +172,7 @@ vec4 node(vec2 uv) {
     vec4 turn = texelFetch(u_particles, ivec2(i, 1), 0);
     vec4 tint = texelFetch(u_particles, ivec2(i, 2), 0);
     vec4 extra = texelFetch(u_particles, ivec2(i, 3), 0);
-    // 出力の位置を、粒 i の位置、向き、大きさの分だけ戻して、元の絵（キャンバスの中央に描いてある）を読む。
+    // 出力の位置を、粒 i の位置、向き、大きさだけ戻して、元の絵（キャンバスの中央に描いてある）を読む。
     vec2 local = p - place.xy;
     local = vec2(turn.x * local.x + turn.y * local.y, -turn.y * local.x + turn.x * local.y);
     float stretch = max(extra.y, 1.0);
@@ -298,7 +298,7 @@ export default defineNode({
     count: p.int({ default: 24, hardMin: 1, hardMax: MAX_PARTICLES, doc: "粒の数。loop: true の素材では、1 周の間に、この数の粒が 1 回ずつ出る" }),
     origin: p.vec2({
       default: [0.5, 0.5],
-      doc: "粒が出る範囲の中心（UV）。動かすと、粒は、出た時に中心があった所から出て、そこから自分で動く（すでに出ている粒は、一緒には動かない）。動く物の後ろに、粒が残る",
+      doc: "粒が出る範囲の中心（UV）。動かすと、粒は、出た時に中心があった位置から出て、そこから自分で動く（すでに出ている粒は、一緒には動かない）。動く物の後ろに、粒が残る",
     }),
     area: p.vec2({ default: [0, 0], doc: "粒が出る範囲の大きさ（[幅, 高さ]）。emitShape に応じて長方形・楕円の縁・楕円の内側から出る。[0, 0] なら 1 点から出る" }),
     emitShape: p.enum({
@@ -324,14 +324,14 @@ export default defineNode({
       hardMin: 0,
       hardMax: 1,
       animatable: false,
-      doc: "粒が出始める時刻（t の 0〜1）。最初の粒が、ちょうどこの時刻に出る。particle.emit と同じ規則。loop: true の素材では、出る時刻の全体を、この分だけ後ろへずらす",
+      doc: "粒が出始める時刻（t の 0〜1）。最初の粒が、ちょうどこの時刻に出る。particle.emit と同じ規則。loop: true の素材では、出る時刻の全体を、この時間だけ後ろへずらす",
     }),
     life: p.number({
       default: 0.5,
       hardMin: 0.01,
       hardMax: 1,
       animatable: false,
-      doc: "粒 1 つが見えている長さ。全体の時間（t の 0〜1）に対する割合。loop: false の素材では、start + life が 1 を超える分を縮める（どの粒も t = 1 までに消える）",
+      doc: "粒 1 つが見えている長さ。全体の時間（t の 0〜1）に対する割合。loop: false の素材では、start + life が 1 を超過分を縮める（どの粒も t = 1 までに消える）",
     }),
     lifeJitter: p.number({ default: 0, hardMin: 0, hardMax: 1, animatable: false, doc: "寿命のばらつき。粒ごとに、見えている長さを 1〜(1 − この値) 倍にする。消える時刻がふぞろいになる" }),
     stagger: p.number({
@@ -399,7 +399,7 @@ export default defineNode({
       options: ["random", "life", "index"],
       doc: "コマの選び方（random は粒ごとにランダム、life は年齢で順に再生、index は連番）",
     }),
-    subCount: p.int({ default: 0, hardMin: 0, hardMax: 32, doc: "子粒の数（1 回の発火あたり）。0 で子粒を出さない。親粒が消えた所や床へ当たった所から、この数だけ子粒が出る（全体で最大 256 個まで）" }),
+    subCount: p.int({ default: 0, hardMin: 0, hardMax: 32, doc: "子粒の数（1 回の発火あたり）。0 で子粒を出さない。親粒が消えた位置や床へ当たった位置から、この数だけ子粒が出る（全体で最大 256 個まで）" }),
     subTrigger: p.enum({
       default: "death",
       options: ["death", "floor", "bounce", "collide"],
@@ -414,7 +414,7 @@ export default defineNode({
       hardMin: 0.01,
       hardMax: 1,
       animatable: false,
-      doc: "子粒の寿命（t の 0〜1 に対する割合）。loop: false では、発火から t = 1 までの残り時間より長い分を縮める",
+      doc: "子粒の寿命（t の 0〜1 に対する割合）。loop: false では、発火から t = 1 までの残り時間より長い場合は縮める",
     }),
     subGravity: p.vec2({ default: [0, 0], doc: "子粒に掛かる重力（[横, 縦]。加速度）。[0, 3] でしぶきが放物線を描いて落ちる。[0, 0] ならそのまま広がる" }),
     subDrag: p.number({ default: 1.5, hardMin: 0, min: 0, max: 10, doc: "子粒の抵抗。上げると勢いよく出てすぐ減速する（花火、しぶき）" }),
@@ -428,7 +428,7 @@ export default defineNode({
     mode: p.enum({
       default: "normal",
       options: ["normal", "add", "max"],
-      doc: "粒どうしの重ね方。normal は上書き（番号が後の粒が上）。add は加算（重なった所が明るくなる）。max は明るいほうを採る（重なっても明るさが変わらない。白い図形の粒を、後で color.ramp で色付けするときに向く）",
+      doc: "粒どうしの重ね方。normal は上書き（番号が後の粒が上）。add は加算（重なった部分が明るくなる）。max は明るいほうを採る（重なっても明るさが変わらない。白い図形の粒を、後で color.ramp で色付けするときに向く）",
     }),
     trailSteps: p.int({
       default: 0,

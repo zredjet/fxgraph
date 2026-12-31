@@ -16,7 +16,7 @@ export default defineNode({
     mode: p.enum({
       default: "normal",
       options: ["normal", "add", "max"],
-      doc: "複製どうしの重ね方。normal は上書き（後の複製が上）。add は加算（重なった所が明るくなる。中心が白く飛びやすい）。max は明るいほうを採る（重なっても明るさが変わらない）",
+      doc: "複製どうしの重ね方。normal は上書き（後の複製が上）。add は加算（重なった部分が明るくなる。中心が白く飛びやすい）。max は明るいほうを採る（重なっても明るさが変わらない）",
     }),
     seed: p.int({ default: 0, doc: "ばらつきの乱数の種" }),
   },
@@ -33,7 +33,7 @@ vec4 node(vec2 uv) {
     float angle = u_rotate + spacing * (float(i) + u_angleJitter * (fx_hashToFloat(h) - 0.5));
     float size = 1.0 - u_scaleJitter * fx_hashToFloat(fx_hash(h + 0x9e3779b9u));
     if (size <= 0.0) continue;
-    // 出力の位置を、複製 i の回転と大きさの分だけ戻して、元の画像を読む。
+    // 出力の位置を、複製 i の回転と大きさだけ戻して、元の画像を読む。
     vec2 source = fx_unitToUv(fx_rotate(p, -angle) / size + center);
     if (source.x < 0.0 || source.y < 0.0 || source.x > 1.0 || source.y > 1.0) continue;
     vec4 copy = texture(u_in, source);

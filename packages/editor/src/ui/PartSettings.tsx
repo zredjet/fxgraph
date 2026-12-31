@@ -1,5 +1,5 @@
 // 部品の設定（SPEC 14.5。設計キャンバスの「部品の中を直す 案 A」の、右の列）。
-// 部品の中で、ノードを選んでいないときのインスペクタ。部品の調整値、入力、出力にするノード、使っている所、ラベル、コメント。
+// 部品の中で、ノードを選んでいないときのインスペクタ。部品の調整値、入力、出力にするノード、使用箇所、ラベル、コメント。
 
 import { useState, type ReactNode } from "react";
 import { Button, Select, TextField } from "../aizome/components";
@@ -79,7 +79,7 @@ export function PartSettings(): ReactNode {
           )}
         </div>
         {part.params.length === 0 ? (
-          <span className="fx-caption fx-psec__note">調整値はありません。足すと、使う所ごとに、値を変えられます。</span>
+          <span className="fx-caption fx-psec__note">調整値はありません。追加すると、使用箇所ごとに、値を変えられます。</span>
         ) : (
           <div className="fx-psec__rows">
             {part.params.map((param) => (
@@ -103,7 +103,7 @@ export function PartSettings(): ReactNode {
                 label="入力の名前"
                 initial=""
                 used={[...names, ...inner]}
-                description="小文字で始まる半角の英数字と _ が使えます。使っている所では、つなぐまで、検証のエラーになります。"
+                description="小文字で始まる半角の英数字と _ が使えます。使用箇所では、つなぐまで、検証のエラーになります。"
                 submit="追加"
                 onCancel={() => addInput.setOpen(false)}
                 onSubmit={(name) => {
@@ -116,7 +116,7 @@ export function PartSettings(): ReactNode {
           )}
         </div>
         {part.inputs.length === 0 ? (
-          <span className="fx-caption fx-psec__note">入力はありません。足すと、グラフの左端に、入力のノードが出ます。</span>
+          <span className="fx-caption fx-psec__note">入力はありません。追加すると、グラフの左端に、入力のノードが出ます。</span>
         ) : (
           <div className="fx-psec__rows">
             {part.inputs.map((name) => (
@@ -129,12 +129,12 @@ export function PartSettings(): ReactNode {
       <div className="fx-psec__rest">
         <Select size="sm" label="出力にするノード（out）" options={outs} value={part.out !== null && inner.includes(part.out) ? part.out : ""} disabled={!editable || inner.length === 0} onChange={(event) => event.target.value !== "" && void edit(partOutOp(part.name, event.target.value))} />
         <div className="fx-uses">
-          <span className="fx-uses__label">使っている所</span>
+          <span className="fx-uses__label">使用箇所</span>
           {part.uses.length === 0 ? (
             <span className="fx-caption">どこでも使っていません。絵は、既定の値で出しています。</span>
           ) : (
             <>
-              <div className="fx-uses__list" role="group" aria-label="使っている所">
+              <div className="fx-uses__list" role="group" aria-label="使用箇所">
                 {part.uses.map((id) => (
                   <Button key={id} variant={id === scope.site ? "secondary" : "ghost"} size="sm" className="fx-mono" aria-pressed={id === scope.site} onClick={() => ui.set({ openPart: { part: part.name, site: id } })}>
                     {id}
@@ -225,7 +225,7 @@ function PartParamRow({ part, param, used }: { part: PartView; param: ParamView;
                 >
                   削除する
                 </button>
-                <span className="fx-menu__note">部品の中で使っている所は、既定の値（{paramValueText(param)}）に置き換わります。使っている所に書いた値は、消えます。</span>
+                <span className="fx-menu__note">部品の中で使用箇所は、既定の値（{paramValueText(param)}）に置き換わります。使用箇所に書いた値は、消えます。</span>
               </div>
             )}
           </Layer>
@@ -267,7 +267,7 @@ function PartInputRow({ part, name, used }: { part: PartView; name: string; used
               label="入力の名前"
               initial={name}
               used={used}
-              description="小文字で始まる半角の英数字と _ が使えます。中のつなぎと、使っている所のキーも、一緒に変わります。"
+              description="小文字で始まる半角の英数字と _ が使えます。中のつなぎと、使用箇所のキーも、一緒に変わります。"
               submit="変更"
               onCancel={() => menu.setOpen(false)}
               onSubmit={(next) => {
@@ -292,7 +292,7 @@ function PartInputRow({ part, name, used }: { part: PartView; name: string; used
               >
                 削除する
               </button>
-              <span className="fx-menu__note">中のノードの、この入力へのつなぎは、外れます。使っている所のつなぎも、消えます。</span>
+              <span className="fx-menu__note">中のノードの、この入力へのつなぎは、外れます。使用箇所のつなぎも、消えます。</span>
             </div>
           )}
         </Layer>

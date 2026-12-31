@@ -18,9 +18,9 @@
     "rockWarp": { "type": "distort.displace", "in": "rockTail", "map": "turbulence", "amount": "$size * 0.16" },
     "rockColor": { "type": "color.ramp", "in": "rockWarp", "stops": [[0, "#00000000"], [0.1, "darken(saturate(hue($fireColor, -16), 1.2), 0.52)"], [0.4, "$fireColor"], [0.7, "lighten(hue($fireColor, 21), 0.59)"], [1, "#ffffff"]] },
 
-    "domeShape": { "type": "shape.circle", "center": { "from": [0.5, "0.78 - $size * 0.3"], "to": [0.5, "0.78 - $size * 0.75"], "start": 0.42, "end": 0.9 }, "radius": { "keys": [[0.42, "$size * 0.3", "outExpo"], [0.58, "$size * 1.05", "linear"], [0.9, "$size * 1.2"]] }, "softness": "radius * 0.7", "comment": "当たった所でふくらむ炎" },
+    "domeShape": { "type": "shape.circle", "center": { "from": [0.5, "0.78 - $size * 0.3"], "to": [0.5, "0.78 - $size * 0.75"], "start": 0.42, "end": 0.9 }, "radius": { "keys": [[0.42, "$size * 0.3", "outExpo"], [0.58, "$size * 1.05", "linear"], [0.9, "$size * 1.2"]] }, "softness": "radius * 0.7", "comment": "当たった位置でふくらむ炎" },
     "domeWarp": { "type": "distort.displace", "in": "domeShape", "map": "turbulence", "amount": "$size * 0.35" },
-    "aboveGround": { "type": "shape.rect", "center": [0.5, 0.32], "width": 1.2, "height": 1.0, "softness": "$size * 0.45", "comment": "地面（y = 0.78）の少し下までを残す板。softness の分だけ、下の端がぼける" },
+    "aboveGround": { "type": "shape.rect", "center": [0.5, 0.32], "width": 1.2, "height": 1.0, "softness": "$size * 0.45", "comment": "地面（y = 0.78）の少し下までを残す板。softness の幅だけ、下の端がぼける" },
     "domeCut": { "type": "composite.mask", "in": "domeWarp", "mask": "aboveGround", "comment": "地面より下を隠して、半球にする" },
     "domeColor": { "type": "color.ramp", "in": "domeCut", "stops": [[0, "#00000000"], [0.25, "darken(saturate(hue($fireColor, -16), 1.2), 0.52)"], [0.5, "$fireColor"], [0.8, "lighten(hue($fireColor, 21), 0.59)"], [1, "#ffffff"]] },
     "domeGate": { "type": "color.opacity", "in": "domeColor", "opacity": { "keys": [[0.41, 0], [0.42, 1]] }, "comment": "当たるまで、隠す" },
@@ -32,7 +32,7 @@
     "shockColor": { "type": "color.ramp", "in": "shockFlat", "stops": ["#00000000", "$fireColor", "lighten(hue($fireColor, 21), 0.6)"] },
 
     "spark": { "type": "shape.line", "start": ["0.5 - $size * 0.2", 0.5], "end": ["0.5 + $size * 0.2", 0.5], "width": "$size * 0.14", "softness": "width * 0.3", "taper": 1, "comment": "右向きの火花 1 本" },
-    "sparks": { "type": "particle.simulate", "in": "spark", "count": 14, "origin": [0.5, 0.76], "area": ["$size * 0.6", 0], "direction": -90, "spread": 100, "speed": "$size * 7.5", "speedJitter": 0.45, "start": 0.42, "life": 0.5, "lifeJitter": 0.3, "stagger": 0.05, "gravity": [0, "$size * 12"], "drag": 1.6, "scaleEnd": 0.4, "scaleJitter": 0.4, "fadeIn": 0, "fadeOut": 0.3, "align": true, "mode": "max", "seed": "$seed", "comment": "当たった所から跳ねる火花。放物線で落ちる" },
+    "sparks": { "type": "particle.simulate", "in": "spark", "count": 14, "origin": [0.5, 0.76], "area": ["$size * 0.6", 0], "direction": -90, "spread": 100, "speed": "$size * 7.5", "speedJitter": 0.45, "start": 0.42, "life": 0.5, "lifeJitter": 0.3, "stagger": 0.05, "gravity": [0, "$size * 12"], "drag": 1.6, "scaleEnd": 0.4, "scaleJitter": 0.4, "fadeIn": 0, "fadeOut": 0.3, "align": true, "mode": "max", "seed": "$seed", "comment": "当たった位置から跳ねる火花。放物線で落ちる" },
     "sparkColor": { "type": "color.ramp", "in": "sparks", "stops": ["#00000000", "lighten(hue($fireColor, 10), 0.2)", "lighten(hue($fireColor, 21), 0.8)"] },
 
     "flash": { "type": "shape.circle", "center": [0.5, 0.76], "radius": { "from": "$size * 0.5", "to": "$size * 1.3", "start": 0.42, "end": 0.58 }, "softness": "radius" },

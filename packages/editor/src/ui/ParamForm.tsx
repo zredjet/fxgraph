@@ -1,4 +1,4 @@
-// 調整値（params）を足す、設定を変えるための入力（SPEC 14.1。キャンバスの「調整値と名前の操作」）。
+// 調整値（params）を追加する、設定を変えるための入力（SPEC 14.1。キャンバスの「調整値と名前の操作」）。
 
 import { useState, type ReactNode } from "react";
 import { PARAM_TYPES, parseColor, type JsonValue, type ParamType } from "@fxgraph/core";

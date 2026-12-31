@@ -1,7 +1,7 @@
 // 状態を持つノードの描画（SPEC 14.2）。CLI と同じレンダラを、ヘッドレス Chromium で動かす。
 //
 // 状態を持つノード（particle.simulate、filter.trail）は、前のフレームの結果から、今のフレームを作る。
-// それでも、あるフレームの絵は、グラフとフレーム番号だけで決まる（どの順に描いても同じ）ことを確かめる。
+// それでも、あるフレームの絵は、グラフとフレーム番号だけで決まる（どの順に描いても同じ）ことを確認する。
 
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { cpus, tmpdir } from "node:os";

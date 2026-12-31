@@ -35,10 +35,10 @@ import { formatIssue } from "./format";
 
 const USAGE = `使い方:
   fxgraph init [dir] [--target godot|unity|phaser|pixi|web-ui] [--name <プロジェクト名>] [--force] [--json]
-                                          ターゲット別の設定・ディレクトリ・予算・初期サンプル・CI ひな形を安全に生成する
+                                          ターゲット別の設定・ディレクトリ・予算・初期サンプル・CI テンプレートを安全に生成する
   fxgraph new <file> [--template effect|loop|sprite | --from <プリセット|レシピ|パス>]
                      [--size <幅>x<高さ>] [--frames <n>] [--set <名前>=<値>]... [--image <png>] [--force]
-                                          ひな形、またはプリセット・レシピからグラフファイルを作る
+                                          テンプレート、またはプリセット・レシピからグラフファイルを作る
   fxgraph presets [<検索語>] [--json]      組み込みプリセット・レシピの一覧と検索
   fxgraph validate <file> [--json]        検証する
   fxgraph lint <file または フォルダ>... [--strict] [--json]
@@ -63,13 +63,13 @@ const USAGE = `使い方:
                                           --sweep は、params の境界（bounds）や範囲（seed=0..9 等）を一括検証し、比較シートを出す。
                                           --diagnose は、描画警告が出たフレームの上流ノードを自動計測し、初発の原因ノードを特定する。
                                           --strict は、描画時の警告（端切れ等）が 1 件でもあれば終了コード 1 で終わる（CI 用）。
-                                          --webp は、WebP 版のスプライトシート画像もあわせて書き出す（--webp-quality / --webp-mode で品質・圧縮方式を指定可）。
+                                          --webp は、WebP 形式のスプライトシート画像もあわせて書き出す（--webp-quality / --webp-mode で品質・圧縮方式を指定可）。
                                           --quantize は、PNG シートを 16〜256 色のインデックス PNG へ減色圧縮する。
                                           --hitboxes は、フレーム別のタイト当たり判定（*.hitboxes.json・カタログ同梱）を書き出す。
                                           --export は、成果物を、ゲームの素材のフォルダへ、取り込み形式で書き出す。
                                           --manifest は、--export で書き出した一覧を 1 つの JSON にまとめる。
                                           --codegen は、--export の一覧から TypeScript / Godot 4 GDScript / Unity C# の型付きカタログを自動生成する。
-                                          --watch は、グラフと、読み込む画像を見張って、変わったら描き直す（Ctrl+C で終わる）。
+                                          --watch は、グラフと、読み込む画像を監視して、変わったら描き直す（Ctrl+C で終わる）。
                                           --image は、1 つのグラフを、画像ごとに描く（image.load が読む画像を差し替える）
   fxgraph pack <file または フォルダ>... --out <dir> [--name <atlas>] [--format sheet|texturepacker|godot|aseprite|unity]
                         [--variant <名前>:<k>=<v>,...]... [--all-variants] [--trim] [--dedupe] [--webp] [--webp-quality <1-100>] [--webp-mode lossy|near-lossless|lossless] [--quantize <16-256>] [--hitboxes] [--packer shelf|maxrects] [--extrude <px>] [--max-size <n>]
@@ -121,7 +121,7 @@ const USAGE = `使い方:
   fxgraph part extract <file> [partName] (--nodes <id1,id2,...> | --auto) [--label <表示名>] [--write] [--json]
                                           既存グラフのノード群を parts.<partName> へ安全に抽出して 1 ノードへ置き換える
   fxgraph editor <file または フォルダ> [--port <n>] [--ref <silhouette|PNG|GIF>] [--ref-grid <列>x<行>] [--no-open]
-                                          エディタのサーバーを起動する。ファイルの変更を見張り、ブラウザへ反映する
+                                          エディタのサーバーを起動する。ファイルの変更を監視し、ブラウザへ反映する
 
 終了コード: 0 成功、1 入力の誤り（検証エラー、引数、ファイル、--strict の警告）、2 描画時のエラー`;
 
@@ -213,7 +213,7 @@ try {
     process.exitCode = error.exitCode;
   } else if (error instanceof TypeError && "code" in error && String(error.code).startsWith("ERR_PARSE_ARGS")) {
     // node:util の parseArgs が投げる、引数の誤り。
-    const hint = error.message.includes("--bg") ? "色は `--bg '#ffffff'` のように引用符で囲む（# 以降がシェルのコメントになるため）。" : "`fxgraph --help` で使い方を確かめる。";
+    const hint = error.message.includes("--bg") ? "色は `--bg '#ffffff'` のように引用符で囲む（# 以降がシェルのコメントになるため）。" : "`fxgraph --help` で使い方を確認する。";
     console.error(formatIssue({ severity: "error", code: "E_ARGS", path: "", message: `引数が正しくありません: ${error.message}`, hint }));
     process.exitCode = 1;
   } else {

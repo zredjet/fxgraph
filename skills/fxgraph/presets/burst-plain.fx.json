@@ -25,7 +25,7 @@
     "bits": { "type": "particle.emit", "in": "bit", "count": 10, "spread": 360, "distance": "$size * 1.5", "distanceJitter": 0.5, "life": 0.7, "stagger": 0.05, "ease": "outCubic", "scaleStart": 1.2, "scaleEnd": 0.3, "scaleJitter": 0.4, "fadeIn": 0, "fadeOut": 0.3, "mode": "max", "seed": "$seed", "comment": "飛び散るかけら" },
 
     "shapes": { "type": "composite.layers", "in1": "shockSecondFade", "in2": "shockFade", "in3": "linesFade", "in4": "bits", "in5": "burst", "mode": "max" },
-    "tint": { "type": "color.ramp", "in": "shapes", "stops": [[0, "#00000000"], [0.35, "alpha(darken($color, 0.4), 0.75)"], [0.75, "$color"]], "comment": "薄い所は灰色、濃い所は白" },
+    "tint": { "type": "color.ramp", "in": "shapes", "stops": [[0, "#00000000"], [0.35, "alpha(darken($color, 0.4), 0.75)"], [0.75, "$color"]], "comment": "薄い部分は灰色、濃い部分は白" },
     "edged": { "type": "filter.outline", "in": "tint", "widthPx": 1, "color": "alpha(darken($color, 0.6), 0.7)", "comment": "灰色の細い縁。白い背景でも形が読める" },
     "aura": { "type": "filter.glow", "in": "edged", "radiusPx": "$size * 10", "strength": "$glow", "color": "$color", "mode": "behind" },
     "out": { "type": "output.spritesheet", "in": "aura" },

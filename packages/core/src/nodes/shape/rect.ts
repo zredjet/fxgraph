@@ -8,7 +8,7 @@ export default defineNode({
     center: p.vec2({ default: [0.5, 0.5], doc: "中心（UV）" }),
     width: p.number({ default: 0.5, min: 0, max: 2, doc: "幅（短辺を 1.0 とする長さ）" }),
     height: p.number({ default: 0.3, min: 0, max: 2, doc: "高さ（短辺を 1.0 とする長さ）" }),
-    cornerRadius: p.number({ default: 0, min: 0, max: 0.5, doc: "角の丸みの半径。幅と高さの短いほうの半分を超えた分は切り詰める" }),
+    cornerRadius: p.number({ default: 0, min: 0, max: 0.5, doc: "角の丸みの半径。幅と高さの短いほうの半分超過分は切り詰める" }),
     softness: p.number({ default: 0.01, min: 0, max: 0.5, doc: "縁から内側へのぼかし幅。S 字（smoothstep）でぼかす。0 で硬い縁" }),
     rotate: p.number({ default: 0, unit: "deg", doc: "回転。時計回りが正" }),
   },

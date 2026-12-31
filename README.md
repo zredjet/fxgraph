@@ -152,7 +152,7 @@ pnpm fxgraph render examples/emissive-shader.fx.json --all-variants \
 pnpm fxgraph compile-shader examples/card-border-trace.fx.json --target wgsl --verify --out out/card.wgsl
 pnpm fxgraph compile-shader examples/card-border-trace.fx.json --target pixi --verify --out out/card.pixi.frag
 
-# 7. 新規プロジェクト構成（config・サンプル・予算・CI ひな形）をターゲット別に初期化する
+# 7. 新規プロジェクト構成（config・サンプル・予算・CI テンプレート）をターゲット別に初期化する
 pnpm fxgraph init out/my-web-ui --target web-ui
 
 # 8. 複数エフェクトを共有メガアトラスにパックする（MaxRects + Extrude + 並列描画）
@@ -226,8 +226,8 @@ pnpm fxgraph score out/my-thunder.fx.json --profile ui-glass
 ### 作成・編集・描画
 | コマンド | 概要 |
 | --- | --- |
-| `fxgraph init [dir]` | ターゲット別（`godot\|unity\|phaser\|pixi\|web-ui`）に `fxgraph.config.json`・構成・予算・ひな形・CI 雛形を安全に初期化（`--force` なしでは上書きしない） |
-| `fxgraph new <file>` | ひな形・プリセット・レシピ・スプライト加工から新規グラフを作成 |
+| `fxgraph init [dir]` | ターゲット別（`godot\|unity\|phaser\|pixi\|web-ui`）に `fxgraph.config.json`・構成・予算・テンプレート・CI 雛形を安全に初期化（`--force` なしでは上書きしない） |
+| `fxgraph new <file>` | テンプレート・プリセット・レシピ・スプライト加工から新規グラフを作成 |
 | `fxgraph presets [検索語]` | 組み込みプリセット・レシピ・スプライト加工の一覧・検索 |
 | `fxgraph nodes [type...]` | 全 110 ノードの一覧・パラメータ詳細を表示 |
 | `fxgraph validate <file>` | ブラウザ不要の高速な構文・型検証 |

@@ -2,7 +2,7 @@
 //   packages/cli/dist/renderer.js  ブラウザ用。core のレンダラ（SPEC 10.2 の手順 1）
 //   packages/cli/dist/fxgraph.js   Node 用。CLI 本体
 //   packages/cli/dist/editor.js    ブラウザ用。エディタの画面（SPEC 14.1）。スタイルは editor.css に出る。
-//                                  書体のファイル（IBMPlex*.woff2）と、そのライセンス文も、同じ場所に写す
+//                                  フォントのファイル（IBMPlex*.woff2）と、そのライセンス文も、同じ場所にコピーする
 //
 // --if-stale を付けると、ソースがバンドルより新しいときだけ作り直す。
 // --typecheck を付けると、esbuild バンドルと並列に全 tsconfig の型検査を実行する。
@@ -49,7 +49,7 @@ if (process.argv.includes("--if-stale") && !isStale()) {
   if (!ok) process.exitCode = 1;
 } else {
 
-// FXGRAPH_EDITOR_DEV=1 を付けると、エディタの画面を、縮めずに、React の開発用の検査つきでまとめる（不具合を調べるとき用）。
+// FXGRAPH_EDITOR_DEV=1 を付けると、エディタの画面を、圧縮せずに、React の開発用の検査つきでまとめる（不具合を調べるとき用）。
 const editorDev = process.env.FXGRAPH_EDITOR_DEV === "1";
 
 const common = {
@@ -62,7 +62,7 @@ const common = {
 
 /**
  * `aizome-tokens.css` を、Aizome の tokens.json から作る。
- * 色、余白、角丸などの値を手で写さないため（scripts/aizome-tokens.mjs）。
+ * 色、余白、角丸などの値を手で転記しないため（scripts/aizome-tokens.mjs）。
  */
 const aizomeTokens = {
   name: "aizome-tokens",
@@ -109,13 +109,13 @@ try {
       // React は、この値で開発用の検査を外す。ページは外部から何も読み込めないので、ここで 1 本にまとめる。
       define: { "process.env.NODE_ENV": editorDev ? '"development"' : '"production"' },
       plugins: [aizomeTokens],
-      // 書体のファイルは、中身も名前も変えずに、バンドルの隣へ写す（ライセンスの条件。SPEC 14.1）。
+      // フォントのファイルは、内容も名前も変えずに、バンドルの隣へコピーする（ライセンスの条件。SPEC 14.1）。
       loader: { ".woff2": "file" },
       assetNames: "[name]",
     }),
   ]);
 
-  // 書体を配るときは、著作権表示とライセンス文を添える（SIL Open Font License 1.1）。
+  // フォントを配るときは、著作権表示とライセンス文を添える（SIL Open Font License 1.1）。
   copyFileSync(join(root, "packages/editor/src/aizome/fonts/LICENSE.txt"), join(dist, "IBMPlex-LICENSE.txt"));
 } catch (error) {
   typecheckAbort.abort();

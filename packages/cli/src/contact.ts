@@ -311,7 +311,7 @@ export interface ContactOptions {
   scale?: number;
   /** 背景色（RGB、0〜255）。省略すると市松模様。 */
   background?: readonly [number, number, number];
-  /** 市松模様の配色。省略すると暗い配色。明るい背景での見え方は "light" で確かめる。 */
+  /** 市松模様の配色。省略すると暗い配色。明るい背景での見え方は "light" で確認する。 */
   theme?: "dark" | "light";
   /** 奥の層（2 層出力の back）。背景の上、ref と frames の下に重ねる。 */
   backFrames?: readonly Uint8Array[];
@@ -819,7 +819,7 @@ export function frameDiffStats(before: Uint8Array, after: Uint8Array, width: num
   };
 }
 
-/** 差の大きさ（0〜1）をヒートマップ色（シアン→黄→赤）へ写す。 */
+/** 差の大きさ（0〜1）をヒートマップ色（シアン→黄→赤）へ変換する。 */
 function heatmapColor(t: number): Rgb {
   const clamped = Math.max(0, Math.min(1, t));
   if (clamped < 0.35) {

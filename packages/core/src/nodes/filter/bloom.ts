@@ -59,7 +59,7 @@ vec4 node(vec2 uv) {
   float srcA = clamp(src.a, 0.0, 1.0);
   float outA = clamp(srcA + bloomA * (1.0 - srcA), 0.0, 1.0);
   if (u_mode == 1) {
-    // screen: 元の絵が暗い所ほど強く光り、白飛びを抑える。
+    // screen: 元の絵が暗い部分ほど強く光り、白飛びを抑える。
     vec3 clamped = clamp(src.rgb, 0.0, 1.0);
     return vec4(src.rgb + bloomRgb * (1.0 - clamped), outA);
   }

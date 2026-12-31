@@ -160,22 +160,22 @@ function readNodeClipboard(): PasteNodeInput[] | null {
   }
 }
 
-/** ノードの絵と印。ノードを作り直さずに渡すため、別に配る。 */
+/** ノードの絵とマーク。ノードを作り直さずに渡すため、別に配る。 */
 interface GraphContextValue {
   thumbnails: ReadonlyMap<string, ImageData>;
   /**
    * ノードの ID から、サムネイルに出す絵のノード（検証を通ったグラフでの ID）。
    * 部品を使っているノードは、部品の出力にするノード（展開した後の ID。SPEC 2.6）。
-   * 部品の中では、中のノードは、絵を出す所で展開したノード。部品の入力は、絵を出す所で、つないであるノード（SPEC 14.5）。
+   * 部品の中では、中のノードは、表示対象の使用箇所で展開したノード。部品の入力は、表示対象の使用箇所で、つないであるノード（SPEC 14.5）。
    */
   outputs: ReadonlyMap<string, string>;
-  /** 部品の中を見ているなら、その部品の出力にするノード。「出力」の印を付ける。 */
+  /** 部品の中を見ているなら、その部品の出力にするノード。「出力」のマークを付ける。 */
   out: string | null;
   /** 部品の、GUI に出す名前。キーは、部品の名前。 */
   partLabels: ReadonlyMap<string, string>;
-  /** 「変更」の印を付けるノード。 */
+  /** 「変更」のマークを付けるノード。 */
   changed: ReadonlySet<string>;
-  /** 「エラー」の印を付けるノード。 */
+  /** 「エラー」のマークを付けるノード。 */
   failed: ReadonlySet<string>;
   /** 選んでいるノードと、線でつながっている丸（`ノード ID/入力名`、出力は `ノード ID/`）。 */
   active: ReadonlySet<string>;
@@ -212,7 +212,7 @@ export function GraphScreen(): ReactNode {
   const session = useSession();
   // 中を開いている部品（SPEC 14.5）。開いている間は、「グラフ」画面の作りのまま、部品の中のノードを出す。
   const part = openPart ? session.model.parts.find((candidate) => candidate.name === openPart.part) : undefined;
-  // 絵を出す所。開いた所のノードがなくなったら、残っている最初の所の値に替える。
+  // 表示対象の使用箇所。開いた使用箇所のノードがなくなったら、残っている最初の使用箇所の値に替える。
   const site = !part || !openPart ? null : openPart.site !== null && part.uses.includes(openPart.site) ? openPart.site : (part.uses[0] ?? null);
   useEffect(() => {
     if (!openPart) return;
@@ -223,7 +223,7 @@ export function GraphScreen(): ReactNode {
   const scoped = useMemo<Session>(() => (part ? { ...session, model: scopeModel(session.model, part, site, session.shadow) } : session), [session, part, site]);
   return (
     <SessionContext.Provider value={scoped}>
-      {/* グラフと、部品の中を行き来するたびに、作り直す（見ていた所、選んでいるノードを、持ち越さない）。 */}
+      {/* グラフと、部品の中を行き来するたびに、作り直す（見ていた位置、選んでいるノードを、持ち越さない）。 */}
       <GraphBody key={part ? `part:${part.name}` : "graph"} />
     </SessionContext.Provider>
   );
@@ -241,7 +241,7 @@ function GraphBody(): ReactNode {
   );
 }
 
-/** 押したときに出すメニューの中身。menu: 操作の一覧、rename: 名前を変える、replace: 別種別へ差し替え、make: 部品にする、group: グループにまとめる。 */
+/** 押したときに出すメニューの内容。menu: 操作の一覧、rename: 名前を変える、replace: 別種別へ差し替え、make: 部品にする、group: グループにまとめる。 */
 type MenuMode = "menu" | "rename" | "replace" | "make" | "group";
 
 function GraphStage({ selection }: { selection: readonly string[] }): ReactNode {
@@ -318,7 +318,7 @@ function GraphStage({ selection }: { selection: readonly string[] }): ReactNode 
     void flow.setViewport({ x, y, zoom });
   }, [flow, positions, model.nodes]);
 
-  // 開いたときに、全体を見せる。「調整」画面から戻ってきたときは、前に見ていた所を出す。
+  // 開いたときに、全体を見せる。「調整」画面から戻ってきたときは、前に見ていた位置を出す。
   const ready = useRef(false);
   const onInit = useCallback((): void => {
     ready.current = true;
@@ -546,7 +546,7 @@ function GraphStage({ selection }: { selection: readonly string[] }): ReactNode 
         position: { x: positions[view.id]?.[0] ?? 0, y: positions[view.id]?.[1] ?? 0 },
         data: { view },
         selected: picked.has(view.id),
-        // 部品の入力（入力だけのノード）は、選べない、動かせない、消せない。部品の設定で、足す、直す、消す（SPEC 14.5）。
+        // 部品の入力（入力だけのノード）は、選べない、動かせない、消せない。部品の設定で、追加する、直す、消す（SPEC 14.5）。
         selectable: view.kind === "node",
         draggable: editable && view.kind === "node",
         deletable: editable && view.kind === "node",
@@ -616,7 +616,7 @@ function GraphStage({ selection }: { selection: readonly string[] }): ReactNode 
     return list;
   }, [model.nodes, positions, picked, isEdgeOnFlow, editable, collapsedSummary]);
 
-  // React Flow は、ドラッグ中の位置や、測った大きさ、線の選択を、渡したノードと線に書き足していく。
+  // React Flow は、ドラッグ中の位置や、測った大きさ、線の選択を、渡したノードと線に追記していく。
   // ファイルから作り直すたびに、それらを引き継ぐ。
   const [nodes, setNodes] = useState<GraphFlowNode[]>(derivedNodes);
   const [edges, setEdges] = useState<Edge[]>(derivedEdges);
@@ -637,8 +637,8 @@ function GraphStage({ selection }: { selection: readonly string[] }): ReactNode 
   }, [derivedEdges]);
   const onNodesChange = useCallback(
     (changes: NodeChange<GraphFlowNode>[]) => {
-      // どのノードを選んでいるかは、画面の状態（ui）だけが持つ。React Flow が知らせてきた選択の変化は、そこへ移す。
-      // React Flow の側にも持たせると、ノードを足した直後など、2 つが食い違ったときに、互いを直し合って止まらなくなる。
+      // どのノードを選んでいるかは、画面の状態（ui）だけが持つ。React Flow が通知してきた選択の変化は、そこへ移す。
+      // React Flow の側にも持たせると、ノードを追加した直後など、2 つが食い違ったときに、互いを直し合って止まらなくなる。
       const next = new Set(ui.getState().selection);
       let changed = false;
       for (const change of changes) {
@@ -657,9 +657,9 @@ function GraphStage({ selection }: { selection: readonly string[] }): ReactNode 
 
   // ---- ノードに配るもの ----
   const thumbnails = useMemo(() => engine.thumbnails(frame), [engine, frame, version]);
-  // 「変更」の印は、グラフのノードに付ける（外部の変更の知らせは、グラフのノードの ID で持っている）。
+  // 「変更」のマークは、グラフのノードに付ける（外部の変更の通知は、グラフのノードの ID で持っている）。
   const changed = useMemo(() => new Set(inside ? [] : doc.changedNodes), [doc.changedNodes, inside]);
-  // 部品の定義の中の誤りは、その部品を使っているノードの全部に、印を付ける。部品の中では、その中のノードに付ける。
+  // 部品の定義の中の誤りは、その部品を使っているノードの全部に、マークを付ける。部品の中では、その中のノードに付ける。
   const failed = useMemo(() => {
     if (inside) return new Set(model.errors.map((issue) => issueInner(issue, inside.part)).filter((id): id is string => id !== null));
     const result = new Set(model.errors.map(issueNode).filter((id): id is string => id !== null));
@@ -676,7 +676,7 @@ function GraphStage({ selection }: { selection: readonly string[] }): ReactNode 
     for (const view of model.nodes) {
       if (!inside) result.set(view.id, known[view.id]?.out ?? view.id);
       else if (view.kind === "input") {
-        // 部品の入力。絵を出す所で、つないであるノードの絵。そのノードも部品を使っていれば、その出力。
+        // 部品の入力。表示対象の使用箇所で、つないであるノードの絵。そのノードも部品を使っていれば、その出力。
         const source = inside.sources[view.id];
         if (source != null) result.set(view.id, known[source]?.out ?? source);
       } else if (inside.site !== null) result.set(view.id, `${inside.site}.${view.id}`);
@@ -695,7 +695,7 @@ function GraphStage({ selection }: { selection: readonly string[] }): ReactNode 
     }
     return result;
   }, [model.nodes, isEdgeOnFlow]);
-  /** そのつなぎ方ができるか。循環になるつなぎ方などは、編集の操作が断る。 */
+  /** そのつなぎ方ができるか。循環になるつなぎ方などは、編集の操作が拒否する。 */
   const canConnect = useCallback(
     (source: string, target: string, input: string): boolean => {
       try {
@@ -1003,7 +1003,7 @@ function GraphStage({ selection }: { selection: readonly string[] }): ReactNode 
             <span>この部品は、どこでも使われていません。絵は、既定の値で出しています。</span>
           ) : (
             <span>
-              この部品は、{openedPart.uses.length} か所で使われています。ここで直すと、全部に効きます。絵は、<span className="fx-mono">{inside.site}</span> の値で出しています。
+              この部品は、{openedPart.uses.length} か所で使われています。ここで変更すると、すべての使用箇所に反映されます。絵は、<span className="fx-mono">{inside.site}</span> の値で出しています。
             </span>
           )}
           <span className="fx-grow" />
@@ -1538,7 +1538,7 @@ const Card = memo(function Card({ id, data }: NodeProps<CardNode>): ReactNode {
         ? " fx-node--flow"
         : "";
   if (view.kind === "input") {
-    // 部品の入力（SPEC 14.5）。名前、「入力」、出力の口だけ。絵は、絵を出す所で、つないである絵。
+    // 部品の入力（SPEC 14.5）。名前、「入力」、出力ポートだけ。絵は、表示対象の使用箇所で、つないである絵。
     return (
       <div className={`fx-node fx-node--input${flowClass}`} data-node={id} data-input="" {...(flowRole ? { "data-flow": flowRole } : {})}>
         <div className="fx-node__head">
@@ -1607,7 +1607,7 @@ const Card = memo(function Card({ id, data }: NodeProps<CardNode>): ReactNode {
           )}
         </div>
         {view.part !== null ? (
-          // 部品を使っているノード（SPEC 14.5）。種類の所に、部品の名前を出す。札を 2 枚重ねた形にして、ふつうのノードと見分ける。
+          // 部品を使っているノード（SPEC 14.5）。種類の欄に、部品の名前を出す。カードを 2 枚重ねた形にして、ふつうのノードと見分ける。
           <span className="fx-node__type" title={view.type}>
             部品 {context.partLabels.get(view.part) ?? view.part}
           </span>
@@ -2191,7 +2191,7 @@ function Toolbar({ count, onFit, onSearch }: { count: number; onFit: () => void;
               palette.setOpen(false);
             }}
             onOpen={(part) => {
-              // 一覧から開いたときは、ファイルの順で、最初に使っている所の値で、絵を出す。
+              // 一覧から開いたときは、ファイルの順で、最初に使用箇所の値で、絵を出す。
               ui.set({ openPart: { part: part.name, site: part.uses[0] ?? null }, selection: [] });
               palette.setOpen(false);
             }}
@@ -2231,7 +2231,7 @@ function Palette({
   onRemove,
 }: {
   parts: readonly PartView[];
-  /** 部品の中に足すとき。出力ノードと、部品は、出さない（部品の中には、置けない。SPEC 2.6）。 */
+  /** 部品の中に追加するとき。出力ノードと、部品は、出さない（部品の中には、置けない。SPEC 2.6）。 */
   inside: boolean;
   /** 線の間に挟むとき。入力を持つ非出力ノードだけを出す。 */
   onlyWithInput?: boolean;
@@ -2331,7 +2331,7 @@ function Palette({
                     </button>
                   );
                 }
-                // 部品の行（SPEC 14.5 の絵）。上に部品のラベル、下に種類の名前と、使っている所の数。右に「中を開く」と「消す」。
+                // 部品の行（SPEC 14.5 の絵）。上に部品のラベル、下に種類の名前と、使用箇所の数。右に「中を開く」と「消す」。
                 // 定義に誤りがあって読めなかった部品は、置けない（中を開いて、直す）。
                 return (
                   <div key={def.type} className="fx-palette__part" data-part={part.name}>
@@ -2349,7 +2349,7 @@ function Palette({
                         消す
                       </Button>
                     </div>
-                    {part.uses.length > 0 && <p className="fx-caption fx-palette__part-note">{part.uses.length} か所で使われているので、消せません。使っている所を、先に解くか、削除してください。</p>}
+                    {part.uses.length > 0 && <p className="fx-caption fx-palette__part-note">{part.uses.length} か所で使われているので、消せません。使用箇所を、先に解くか、削除してください。</p>}
                   </div>
                 );
               })}
@@ -2455,7 +2455,7 @@ function MakePartForm({ ids, onClose }: { ids: readonly string[]; onClose: () =>
           <dd className="fx-mono">{result.plan.out}</dd>
         </div>
       </dl>
-      <p className="fx-caption">入力と出力は、選んだノードと外との線から決まります。選んだ所には、この部品を使うノードが 1 つ入ります。</p>
+      <p className="fx-caption">入力と出力は、選んだノードと外との線から決まります。選んだ位置には、この部品を使うノードが 1 つ入ります。</p>
       <div className="fx-pop__actions">
         <Button variant="ghost" size="sm" onClick={onClose}>
           キャンセル
@@ -2490,7 +2490,7 @@ function RenameForm({ id, used, onSubmit, onCancel }: { id: string; used: readon
           setName(event.target.value);
           setFailure(null);
         }}
-        description="小文字で始まる半角の英数字と _ が使えます。つないでいる所も、一緒に変わります。"
+        description="小文字で始まる半角の英数字と _ が使えます。つないでいる箇所も、一緒に変わります。"
         error={problem ?? undefined}
         autoComplete="off"
         spellCheck={false}
@@ -2512,7 +2512,7 @@ function RenameForm({ id, used, onSubmit, onCancel }: { id: string; used: readon
 
 // ---- 小さいプレビュー ----
 
-/** 小さいプレビューの、絵を出す所の大きさ（px）。 */
+/** 小さいプレビューの、プレビューの表示領域の大きさ（px）。 */
 const MINI_SIZE = 192;
 
 function MiniPreview({ selection }: { selection: readonly string[] }): ReactNode {
@@ -2541,8 +2541,8 @@ function MiniPreview({ selection }: { selection: readonly string[] }): ReactNode
   const image = useFrameImage(frame);
   const backImage = useBackFrameImage(frame);
   const soloImage = useNodeFrameImage(soloActive ? shownSoloCompiledId : null, frame);
-  // 粒の補助線（SPEC 14.4）。粒のノードを 1 つだけ選んでいる間は、そのノードの分だけを出す。
-  // 部品の中では、選んだノードを、絵を出す所で展開したノードに読み替える（SPEC 14.5）。
+  // 粒の補助線（SPEC 14.4）。粒のノードを 1 つだけ選んでいる間は、そのノードの補助線だけを出す。
+  // 部品の中では、選んだノードを、表示対象の使用箇所で展開したノードに読み替える（SPEC 14.5）。
   const guides = useGuideView(selection.length === 1 ? compiledId(model, selection[0]!) : null);
   // 絵は、縦横の比を保って、192px の中に収める。補助線は、絵と同じ大きさで重ねる。
   const fit = info ? Math.min(MINI_SIZE / info.width, MINI_SIZE / info.height) : 1;

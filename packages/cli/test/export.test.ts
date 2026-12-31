@@ -1,4 +1,4 @@
-// ゲームへ渡す形式（SPEC 14.6）。ファイルの中身を作る関数を、ブラウザなしで確かめる。
+// ゲームへ渡す形式（SPEC 14.6）。ファイルの内容を作る関数を、ブラウザなしで確認する。
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -98,8 +98,8 @@ describe("texturepacker（Phaser、PixiJS）", () => {
     expect(atlas.meta).toMatchObject({ app: "fxgraph", image: "pixel-fire.png", format: "RGBA8888", size: { w: sheet.width, h: sheet.height }, scale: "1", fps: 10, loop: true, premultiplied: false });
   });
 
-  it("ほかの形式として読まれるキーを、足さない", () => {
-    // Phaser は、最上位の pages、textures を、別の形式の印として見る。PixiJS は、meta.related_multi_packs の JSON を、読みに行く。
+  it("ほかの形式として読まれるキーを、追加しない", () => {
+    // Phaser は、最上位の pages、textures を、別の形式の目印として見る。PixiJS は、meta.related_multi_packs の JSON を、読みに行く。
     expect(Object.keys(atlas)).toEqual(["frames", "animations", "meta"]);
     expect(Object.keys(atlas.meta)).not.toContain("related_multi_packs");
   });
@@ -133,7 +133,7 @@ describe("godot（SpriteFrames）", () => {
     expect(godotSpriteFrames(sample({ fps: 12.5, loop: false }), "res://a.png")).toContain('"loop": 0,\n"name": &"default",\n"speed": 12.5\n');
   });
 
-  it("リソースの ID は、英数字とアンダースコアだけ。切り出しは、使う所より前に書く", () => {
+  it("リソースの ID は、英数字とアンダースコアだけ。切り出しは、使用箇所より前に書く", () => {
     const ids = [...text.matchAll(/id="([^"]+)"/g)].map((match) => match[1]!);
     expect(ids).toHaveLength(6);
     for (const id of ids) expect(id).toMatch(/^[A-Za-z0-9_]+$/);

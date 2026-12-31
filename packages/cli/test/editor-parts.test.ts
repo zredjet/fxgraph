@@ -131,12 +131,12 @@ describe("エディタの画面（ヘッドレス Chromium: 部品）", () => {
     await page.locator('[data-node="orbB"]').click();
     expect(await page.locator(".fx-inspector__title").textContent()).toBe("orbBpart.orb中を開く");
     expect(await page.locator(".fx-inspector__head .fx-caption").allTextContents()).toEqual(["だ円の上を 1 周する玉と、そのまわりの輪。奥（上）へ回ると、小さくなる。"]);
-    // 欄の下に、入れられる値の説明と、使っている所の数（設計キャンバスの絵のとおり）。
+    // 欄の下に、入れられる値の説明と、使用箇所の数（設計キャンバスの絵のとおり）。
     expect(await page.locator(".fx-part-notes .fx-caption").allTextContents()).toEqual([
       "部品の調整値に入れられるのは、定数、グラフの調整値、時間を使わない式です。動きは、部品の中で付けます。",
       "部品「回る玉」は、3 か所で使われています。",
     ]);
-    // 札を 2 枚重ねた形（影で、後ろの札を描く）。ふつうのノードには、ない。
+    // カードを 2 枚重ねた形（影で、後ろのカードを描く）。ふつうのノードには、ない。
     const shadow = (id: string): Promise<string> => page.evaluate(`getComputedStyle(document.querySelector('[data-node="${id}"]')).boxShadow`);
     expect((await shadow("orbA")).split("4px 4px").length - 1).toBe(2);
     expect(await shadow("orbs")).toBe("none");
@@ -174,7 +174,7 @@ describe("エディタの画面（ヘッドレス Chromium: 部品）", () => {
     await page.getByRole("menuitemradio", { name: /^定数/ }).click();
     text = await saved();
     expect(changedLines(original, text)).toEqual(['    "orbB": { "type": "part.orb", "phase": 0.333, "size": 0.06 },']);
-    // 書かれていない値（既定値のまま）を書くと、そのキーが、部品の調整値の順に足される。
+    // 書かれていない値（既定値のまま）を書くと、そのキーが、部品の調整値の順に追加される。
     await page.locator('[data-node="orbA"]').click();
     await page.getByLabel("玉の大きさの値").fill("0.03");
     await page.keyboard.press("Enter");
@@ -193,11 +193,11 @@ describe("エディタの画面（ヘッドレス Chromium: 部品）", () => {
     const edited = await saved();
     expect(runCli("validate", file).stdout).toContain("ok ");
 
-    // 足す。「ノードを追加」の一覧に、このグラフの部品も出る（非同期読込の共通部品ライブラリ項目は除く）。
+    // 追加する。「ノードを追加」の一覧に、このグラフの部品も出る（非同期読込の共通部品ライブラリ項目は除く）。
     await button("ノードを追加").click();
     expect(await page.locator(".fx-palette__item:not([data-library])").count()).toBe(registry.size + 1);
     await page.getByLabel("ノードの種類を探す").fill("回る玉");
-    // 部品の行は、上に部品のラベル、下に種類の名前と、使っている所の数。
+    // 部品の行は、上に部品のラベル、下に種類の名前と、使用箇所の数。
     expect(await page.locator(".fx-palette__item").allTextContents()).toEqual(["回る玉part.orb　3 か所"]);
     await page.locator(".fx-palette__item", { hasText: "part.orb" }).click();
     text = await saved();
@@ -206,11 +206,11 @@ describe("エディタの画面（ヘッドレス Chromium: 部品）", () => {
     expect(await page.locator('[data-node="orb"]').getAttribute("data-part")).toBe("orb");
     expect(await page.locator('[data-node="orb"] .fx-node__type').textContent()).toBe("部品 回る玉");
     expect(await page.locator('[data-testid="part-uses"]').textContent()).toBe("部品「回る玉」は、4 か所で使われています。");
-    // 入力のない部品なので、足しただけで描ける。サムネイルが出る。
+    // 入力のない部品なので、追加しただけで描ける。サムネイルが出る。
     expect(await page.locator('[data-node="orb"] .az-badge').count()).toBe(0);
     await expect.poll(async () => (await thumbnail("orb")).lit).toBeGreaterThan(0);
 
-    // つなぐ。足したノードの出力から、orbs の 4 つ目の入力へ線を引く。
+    // つなぐ。追加したノードの出力から、orbs の 4 つ目の入力へ線を引く。
     const from = await centerOf(page.locator('[data-node="orb"] .react-flow__handle.source'));
     await page.mouse.move(from.x, from.y);
     await page.mouse.down();
@@ -245,7 +245,7 @@ describe("エディタの画面（ヘッドレス Chromium: 部品）", () => {
     expect(Object.keys((JSON.parse(text) as { layout: object }).layout)).toEqual(["orbD"]);
     expect(runCli("validate", file).stdout).toContain("ok ");
 
-    // 消す。つないでいた入力と、位置も消える。足す前の中身に戻る。
+    // 消す。つないでいた入力と、位置も消える。追加する前の内容に戻る。
     await page.locator('[data-node="orbD"]').click({ button: "right" });
     await page.getByRole("menuitem", { name: "削除する" }).click();
     expect(await saved()).toBe(edited);
@@ -264,7 +264,7 @@ describe("エディタの画面（ヘッドレス Chromium: 部品）", () => {
   /** 「グラフ」画面の、小さいプレビューの絵。 */
   const miniPicture = (): Promise<string> => page.evaluate('document.querySelector(".fx-mini__frame canvas").toDataURL()');
 
-  it("部品の中を開く。「グラフ」画面が、部品の中のノードに替わる。絵は、開いた所の値で出す。部品の中を直すと、部品の定義の行だけが変わる（SPEC 14.5）", async () => {
+  it("部品の中を開く。「グラフ」画面が、部品の中のノードに替わる。絵は、開いた使用箇所の値で出す。部品の中を直すと、部品の定義の行だけが変わる（SPEC 14.5）", async () => {
     await openEditor("parts.fx.json");
     const original = readFileSync(file, "utf8");
     await button("グラフ").click();
@@ -277,8 +277,8 @@ describe("エディタの画面（ヘッドレス Chromium: 部品）", () => {
     expect(await page.locator(".fx-crumbs").textContent()).toBe("グラフ›orbB の中");
     expect(await page.locator(".fx-head .fx-head__count").textContent()).toBe("部品「回る玉」　4 ノード");
     const band = page.locator('[data-testid="part-band"] > span').first();
-    expect(await band.textContent()).toBe("この部品は、3 か所で使われています。ここで直すと、全部に効きます。絵は、orbB の値で出しています。");
-    // 中のノード。作りは、「グラフ」画面と同じ。出力にするノードに、印。
+    expect(await band.textContent()).toBe("この部品は、3 か所で使われています。ここで変更すると、すべての使用箇所に反映されます。絵は、orbB の値で出しています。");
+    // 中のノード。作りは、「グラフ」画面と同じ。出力にするノードに、マーク。
     const inner = (): Promise<unknown> => page.locator(".fx-node").evaluateAll((nodes) => nodes.map((node) => [node.getAttribute("data-node"), node.querySelector(".fx-node__type")!.textContent]));
     expect(await inner()).toEqual([
       ["ball", "shape.circle"],
@@ -289,7 +289,7 @@ describe("エディタの画面（ヘッドレス Chromium: 部品）", () => {
     expect(await page.locator('[data-testid="part-out"]').count()).toBe(1);
     expect(await page.locator('[data-node="body"] [data-testid="part-out"]').textContent()).toBe("出力");
     expect(await page.locator(".react-flow__edge").count()).toBe(3);
-    // サムネイルは、開いた所（orbB）で展開したノードの絵。
+    // サムネイルは、開いた使用箇所（orbB）で展開したノードの絵。
     const ballB = await thumbnailOf("ball");
     expect(ballB.lit).toBeGreaterThan(0);
     expect((await thumbnailOf("body")).lit).toBeGreaterThan(ballB.lit);
@@ -298,22 +298,22 @@ describe("エディタの画面（ヘッドレス Chromium: 部品）", () => {
     expect(await page.locator(".fx-inspector__title").textContent()).toBe("回る玉part.orb");
     expect(await page.locator(".fx-inspector__head .fx-caption").textContent()).toBe("部品の設定。ノードを選ぶと、そのノードの設定に替わります。");
     expect(await page.locator("[data-part-param]").evaluateAll((rows) => rows.map((row) => row.textContent))).toEqual(["回り始める位置$phasenumber　既定 0　範囲 0〜1", "玉の大きさ$sizenumber　既定 0.05　範囲 0.02〜0.08"]);
-    expect(await page.locator(".fx-psec__note").textContent()).toBe("入力はありません。足すと、グラフの左端に、入力のノードが出ます。");
+    expect(await page.locator(".fx-psec__note").textContent()).toBe("入力はありません。追加すると、グラフの左端に、入力のノードが出ます。");
     expect(await page.getByLabel("出力にするノード（out）").inputValue()).toBe("body");
-    const uses = page.getByRole("group", { name: "使っている所" });
+    const uses = page.getByRole("group", { name: "使用箇所" });
     expect(await uses.getByRole("button").allTextContents()).toEqual(["orbA", "orbB", "orbC"]);
     expect(await uses.getByRole("button", { name: "orbB" }).getAttribute("aria-pressed")).toBe("true");
     expect(await page.getByLabel("ラベル（label）").inputValue()).toBe("回る玉");
     if (process.env.EDITOR_SCREENSHOT) await page.screenshot({ path: `${process.env.EDITOR_SCREENSHOT}-part-inside.png` });
 
-    // 使っている所を替えると、その値で、絵を出す（orbC は、玉が小さい）。ファイルは、変わらない。
+    // 使用箇所を替えると、その値で、絵を出す（orbC は、玉が小さい）。ファイルは、変わらない。
     await uses.getByRole("button", { name: "orbC" }).click();
-    await expect.poll(async () => band.textContent()).toBe("この部品は、3 か所で使われています。ここで直すと、全部に効きます。絵は、orbC の値で出しています。");
+    await expect.poll(async () => band.textContent()).toBe("この部品は、3 か所で使われています。ここで変更すると、すべての使用箇所に反映されます。絵は、orbC の値で出しています。");
     expect(await page.locator(".fx-crumbs").textContent()).toBe("グラフ›orbC の中");
     await expect.poll(async () => (await thumbnailOf("ball")).lit).toBeLessThan(ballB.lit);
     expect(readFileSync(file, "utf8")).toBe(original);
 
-    // 中のノードを選ぶと、そのノードの設定。値は、開いた所の値で求める。値を変えると、部品の定義の、その行だけが変わる。
+    // 中のノードを選ぶと、そのノードの設定。値は、開いた使用箇所の値で求める。値を変えると、部品の定義の、その行だけが変わる。
     const before = await miniPicture();
     await page.locator('[data-node="haloDim"]').click();
     expect(await page.locator(".fx-inspector__title").textContent()).toBe("haloDimcolor.opacity");
@@ -323,17 +323,17 @@ describe("エディタの画面（ヘッドレス Chromium: 部品）", () => {
     await page.keyboard.press("Enter");
     let text = await saved();
     expect(changedLines(original, text)).toEqual(['        "haloDim": { "type": "color.opacity", "in": "halo", "opacity": 0.9 },']);
-    // 全部の所に効く（最終の絵が変わる）。
+    // すべての使用箇所に反映される（最終の絵が変わる）。
     await expect.poll(miniPicture).not.toBe(before);
 
     // 値を調整値につなぐ一覧は、部品の調整値と、グラフの調整値に分かれる。
     await opacity.getByLabel("値の種類").click();
     await page.getByRole("menuitemradio", { name: /調整値/ }).click();
     const menu = page.getByRole("menu", { name: "つなぐ調整値" });
-    expect(await menu.locator(".fx-menu__group").allTextContents()).toEqual(["部品の調整値（使う所ごとに、値を変えられる）", "グラフの調整値（どこでも、同じ値）"]);
+    expect(await menu.locator(".fx-menu__group").allTextContents()).toEqual(["部品の調整値（使用箇所ごとに、値を変えられる）", "グラフの調整値（どこでも、同じ値）"]);
     expect(await menu.getByRole("menuitemradio").evaluateAll((items) => items.map((item) => item.querySelector(".fx-mono")!.textContent))).toEqual(["$phase", "$size", "$reach", "$flat", "$tail"]);
     expect(await menu.getByRole("menuitem").allTextContents()).toEqual(["部品に、新しい調整値を作る", "グラフに、新しい調整値を作る"]);
-    // 部品に、新しい調整値を作る。今の値が、既定の値になる。使っている所の絵は、変わらない。
+    // 部品に、新しい調整値を作る。今の値が、既定の値になる。使用箇所の絵は、変わらない。
     const dimmed = await miniPicture();
     await menu.getByRole("menuitem", { name: "部品に、新しい調整値を作る" }).click();
     expect(await page.getByLabel("名前").inputValue()).toBe("opacity");
@@ -377,7 +377,7 @@ describe("エディタの画面（ヘッドレス Chromium: 部品）", () => {
     expect(changedLines(original, text)).toEqual(['        "haloDim": { "type": "color.opacity", "in": "halo", "opacity": 0.5 },']);
     const plain = text;
 
-    // 入力を足す。入力だけのノードが、左端に出る。使っている所は、つなぐまで、検証のエラーになる。
+    // 入力を追加する。入力だけのノードが、左端に出る。使用箇所は、つなぐまで、検証のエラーになる。
     await button("入力を追加").click();
     await page.getByLabel("入力の名前").fill("ball");
     expect(await page.locator(".fx-pop .az-field__error").textContent()).toBe("「ball」は、すでに使われています。別の名前にしてください。");
@@ -418,7 +418,7 @@ describe("エディタの画面（ヘッドレス Chromium: 部品）", () => {
     text = await saved();
     expect(text).toContain('      "inputs": ["back"],');
     expect(text).toContain('"in3": "back"');
-    // 消す。中のつなぎが外れ、inputs ごと消える。足す前の中身に戻る。
+    // 消す。中のつなぎが外れ、inputs ごと消える。追加する前の内容に戻る。
     await button("入力 back の操作").click();
     await page.getByRole("menuitem", { name: "削除する" }).click();
     expect(await saved()).toBe(plain);
@@ -438,7 +438,7 @@ describe("エディタの画面（ヘッドレス Chromium: 部品）", () => {
     expect(changedLines(plain, text)).toEqual(['      "label": "玉",']);
     expect(await page.locator(".fx-head .fx-head__count").textContent()).toBe("部品「玉」　4 ノード");
 
-    // 中のノードを、足す、名前を変える、動かす、消す。一覧には、出力ノードと、部品は出ない。
+    // 中のノードを、追加する、名前を変える、動かす、消す。一覧には、出力ノードと、部品は出ない。
     await button("ノードを追加").click();
     const outputs = [...registry.keys()].filter((type) => type.startsWith("output.")).length;
     expect(await page.locator(".fx-palette__item").count()).toBe(registry.size - outputs);
@@ -471,7 +471,7 @@ describe("エディタの画面（ヘッドレス Chromium: 部品）", () => {
     expect(changedLines(plain, text)).toEqual(['      "label": "玉",']);
     expect(runCli("validate", file).stdout).toContain("ok ");
 
-    // グラフに戻る。開いていた所のノードを、選んでいる。
+    // グラフに戻る。開いた使用箇所のノードを、選んでいる。
     await button("グラフに戻る").click();
     await page.locator('[data-node="out"] canvas').waitFor();
     expect(await page.locator(".fx-node").count()).toBe(8);
@@ -525,7 +525,7 @@ describe("エディタの画面（ヘッドレス Chromium: 部品）", () => {
     let text = await saved();
     expect(text).toContain('  "parts": {\n    "wave": {\n      "label": "波",\n      "nodes": {\n        "ring": {');
     expect(text).toContain('    "wave":  { "type": "part.wave" },\n    "tint":  { "type": "color.ramp", "in": "wave",');
-    // 選んだ所には、部品を使うノードが 1 つ入る。絵は、変わらない。
+    // 選んだ位置には、部品を使うノードが 1 つ入る。絵は、変わらない。
     expect(await page.locator(".fx-node").count()).toBe(5);
     expect(await page.locator('[data-node="wave"] .fx-node__type').textContent()).toBe("部品 波");
     expect(await page.locator(".fx-inspector__title").textContent()).toBe("wavepart.wave中を開く");
@@ -534,13 +534,13 @@ describe("エディタの画面（ヘッドレス Chromium: 部品）", () => {
     expect(runCli("validate", file).stdout).toContain("ok ");
     const made = text;
 
-    // 部品にできないときは、理由を出して、断る。
+    // 部品にできないときは、理由を出して、拒否する。
     await page.locator('[data-node="tint"]').click();
     await page.locator('[data-node="fade"]').click({ modifiers: ["ControlOrMeta"] });
     await page.locator('[data-node="fade"]').click({ button: "right" });
     await page.getByRole("menuitem", { name: "選んだ 2 個を、部品にする" }).click();
     const refused = page.getByRole("dialog", { name: "部品にできません" });
-    expect(await refused.locator(".fx-pop__text").textContent()).toBe("外へつながるノードが 2 つあります（tint、fade）。部品の出力は 1 つです。1 つにまとまる所まで選んでください。");
+    expect(await refused.locator(".fx-pop__text").textContent()).toBe("外へつながるノードが 2 つあります（tint、fade）。部品の出力は 1 つです。1 つにまとまる位置まで選んでください。");
     await button("閉じる").click();
     expect(await saved()).toBe(made);
 
@@ -550,7 +550,7 @@ describe("エディタの画面（ヘッドレス Chromium: 部品）", () => {
     const row = page.locator('.fx-palette__part[data-part="wave"]');
     expect(await row.locator(".fx-palette__item").textContent()).toBe("波part.wave　1 か所");
     expect(await row.getByRole("button", { name: "消す" }).isDisabled()).toBe(true);
-    expect(await row.locator(".fx-palette__part-note").textContent()).toBe("1 か所で使われているので、消せません。使っている所を、先に解くか、削除してください。");
+    expect(await row.locator(".fx-palette__part-note").textContent()).toBe("1 か所で使われているので、消せません。使用箇所を、先に解くか、削除してください。");
     await page.keyboard.press("Escape");
     await page.locator(".react-flow__pane").click({ position: { x: 40, y: 600 } });
 
@@ -610,7 +610,7 @@ describe("エディタの画面（ヘッドレス Chromium: 部品）", () => {
     expect(await saved()).toBe(shockwave);
   });
 
-  it("部品の中の粒のノードにも、補助線を出す。部品の入力をつなぎ替えられる。部品の定義に誤りがあると、使っているノードの全部に印を付ける（SPEC 2.6、14.4）", async () => {
+  it("部品の中の粒のノードにも、補助線を出す。部品の入力をつなぎ替えられる。部品の定義に誤りがあると、使っているノードの全部にマークを付ける（SPEC 2.6、14.4）", async () => {
     // 中に粒のノードがある部品（入力が 1 つ）を、2 回使う。
     const burst = `{
   "version": 1,
@@ -644,7 +644,7 @@ describe("エディタの画面（ヘッドレス Chromium: 部品）", () => {
     const shown = (scope: string, id: string): Promise<string[]> =>
       page.locator(`${scope} [data-guide-node="${id}"] [data-guide="point"]`).evaluateAll((points) => points.map((point) => point.getAttribute("data-key")!).sort());
 
-    // 「調整」画面。補助線は、部品の中の粒のノード（展開した後の ID）の分を、全部出す。
+    // 「調整」画面。補助線は、部品の中の粒のノード（展開した後の ID）の補助線を、全部出す。
     await button("フレーム 4").click();
     expect(await guideToggle(".fx-stage").isDisabled()).toBe(false);
     await guideToggle(".fx-stage").click();
@@ -655,7 +655,7 @@ describe("エディタの画面（ヘッドレス Chromium: 部品）", () => {
     expect(await shown(".fx-stage", "a.sim")).toEqual(expected("a.sim", 3));
     expect(await shown(".fx-stage", "b.sim")).toEqual(expected("b.sim", 3));
 
-    // 「グラフ」画面。部品を使っているノードを選ぶと、その中の粒のノードの分だけを出す。
+    // 「グラフ」画面。部品を使っているノードを選ぶと、その中の粒のノードの補助線だけを出す。
     await button("グラフ").click();
     await page.locator('[data-node="out"] canvas').waitFor();
     expect(await page.locator(".fx-node").count()).toBe(6);
@@ -684,7 +684,7 @@ describe("エディタの画面（ヘッドレス Chromium: 部品）", () => {
     await page.mouse.up();
     expect(await saved()).toBe(burst);
 
-    // 部品の定義に誤りがある。場所は、部品の中。使っているノードの全部に「エラー」の印が付く。絵は、直前のまま。
+    // 部品の定義に誤りがある。場所は、部品の中。使っているノードの全部に「エラー」のマークが付く。絵は、直前のまま。
     writeFileSync(file, burst.replace('"count": 4', '"cnt": 4'));
     await page.locator('[data-testid="validation"]', { hasText: "エラー 1 件" }).waitFor({ timeout: REFLECT_MS });
     expect(await page.locator(".fx-node--error").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-node")))).toEqual(["a", "b"]);
@@ -699,19 +699,19 @@ describe("エディタの画面（ヘッドレス Chromium: 部品）", () => {
     await button("グラフに戻る").click();
     await page.locator('[data-node="mix"]').waitFor();
 
-    // ない部品を使っているノード。部品の名前をそのまま出し、インスペクタで知らせる。
+    // ない部品を使っているノード。部品の名前をそのまま出し、インスペクタで通知する。
     writeFileSync(file, burst.replace('"b": { "type": "part.burst", "in": "dot", "seed": 7 }', '"b": { "type": "part.nothing" }'));
     await page.locator('[data-node="b"] .fx-node__type', { hasText: "部品 nothing" }).waitFor({ timeout: REFLECT_MS });
     expect(await page.locator(".fx-node--error").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-node")))).toEqual(["b"]);
     await page.locator('[data-node="b"]').click();
-    expect(await page.locator(".fx-side--inspector .fx-empty").textContent()).toBe("「nothing」という部品は、使えません（ないか、定義に誤りがあります）。問題の一覧を確かめてください。");
+    expect(await page.locator(".fx-side--inspector .fx-empty").textContent()).toBe("「nothing」という部品は、使えません（ないか、定義に誤りがあります）。問題の一覧を確認してください。");
 
     // 直ると、また描く。
     writeFileSync(file, burst);
     await page.locator('[data-testid="validation"]', { hasText: "検証は問題なし" }).waitFor({ timeout: REFLECT_MS });
     expect(await page.locator(".fx-node--error").count()).toBe(0);
 
-    // 入力のある部品の中を開く（SPEC 14.5）。入力は、入力だけのノード。絵は、開いた所で、つないである絵。
+    // 入力のある部品の中を開く（SPEC 14.5）。入力は、入力だけのノード。絵は、開いた使用箇所で、つないである絵。
     await page.locator('[data-node="b"]').click();
     await button("中を開く").click();
     await page.locator('[data-node="sim"] canvas').waitFor();
@@ -722,7 +722,7 @@ describe("エディタの画面（ヘッドレス Chromium: 部品）", () => {
     expect(await page.locator(".react-flow__edge").count()).toBe(1);
     await expect.poll(async () => (await thumbnailOf("in")).lit, { timeout: 5000 }).toBeGreaterThan(0);
     expect(await page.locator("[data-part-input]").allTextContents()).toEqual(["in"]);
-    // 部品の中で、粒のノードを選んでいる間は、開いた所の、そのノードの分だけを出す。
+    // 部品の中で、粒のノードを選んでいる間は、開いた使用箇所の、そのノードの補助線だけを出す。
     expect(await guideNodes(".fx-mini")).toEqual(["a.sim", "b.sim"]);
     await page.locator('[data-node="sim"]').click();
     expect(await guideNodes(".fx-mini")).toEqual(["b.sim"]);

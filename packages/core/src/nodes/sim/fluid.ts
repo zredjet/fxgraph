@@ -330,7 +330,7 @@ export default defineNode({
       max: 6,
       hardMin: 0,
       hardMax: 16,
-      doc: "決定的カール乱流の強さ。煙や炎に自然な揺らぎを足す",
+      doc: "決定的カール乱流の強さ。煙や炎に自然な揺らぎを追加する",
     }),
     turbScale: p.number({
       default: 4,

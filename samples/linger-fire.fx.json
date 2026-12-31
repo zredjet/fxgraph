@@ -19,10 +19,10 @@
     "sway": { "type": "distort.displace", "in": "tallShape", "map": "flow", "amount": "$size * 0.3", "comment": "全体を、流れる模様でゆらがせる" },
     "rise": { "type": "gradient.linear", "start": [0.5, "0.86 - $size * $tall * 1.75"], "end": [0.5, "0.86 - $size * 0.1"], "comment": "上ほど暗い。上へ行くほど、模様で欠けやすくなる" },
     "heatShape": { "type": "composite.mask", "in": "sway", "mask": "rise", "channel": "luminance" },
-    "licks": { "type": "composite.blend", "a": "heatShape", "b": "flow", "mode": "multiply", "opacity": 0.9, "comment": "形に模様を掛ける。模様の暗い所が欠けて、炎の舌になる" },
-    "flame": { "type": "color.levels", "in": "licks", "inMin": "$heat * 0.3", "inMax": "$heat", "channel": "alpha", "comment": "薄い所を切り捨て、濃い所を引き伸ばす" },
+    "licks": { "type": "composite.blend", "a": "heatShape", "b": "flow", "mode": "multiply", "opacity": 0.9, "comment": "形に模様を掛ける。模様の暗い部分が欠けて、炎の舌になる" },
+    "flame": { "type": "color.levels", "in": "licks", "inMin": "$heat * 0.3", "inMax": "$heat", "channel": "alpha", "comment": "薄い部分を切り捨て、濃い部分を引き伸ばす" },
     "flameCore": { "type": "transform.affine", "in": "flame", "scale": 0.6, "pivot": [0.5, 0.86], "comment": "同じ形を、足元を軸に縮めて、明るい芯にする" },
-    "flameSum": { "type": "composite.layers", "in1": "flame", "in2": "flameCore", "mode": "add", "comment": "重なった所が明るくなって、芯が白に近づく" },
+    "flameSum": { "type": "composite.layers", "in1": "flame", "in2": "flameCore", "mode": "add", "comment": "重なった部分が明るくなって、芯が白に近づく" },
     "flameColor": { "type": "color.ramp", "in": "flameSum", "stops": [[0, "#00000000"], [0.15, "darken(saturate(hue($fireColor, -16), 1.2), 0.52)"], [0.4, "$fireColor"], [0.7, "lighten(hue($fireColor, 21), 0.59)"], [0.95, "#fff6d8"]], "comment": "炎は、芯が明るく、縁が暗い" },
 
     "ember": { "type": "shape.circle", "radius": "$size * 0.13", "softness": "radius * 0.4", "comment": "火の粉 1 つ" },

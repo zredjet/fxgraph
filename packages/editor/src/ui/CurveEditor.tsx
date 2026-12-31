@@ -1,8 +1,8 @@
-// 曲線の点を、つまんで直す（SPEC 14.3。設計キャンバスの 4 段目「曲線を直す 案 A：インスペクタの中で」
-// 「vec2 と色の動きを、つまんで直す」）。
+// 曲線の点を、ドラッグして直す（SPEC 14.3。設計キャンバスの 4 段目「曲線を直す 案 A：インスペクタの中で」
+// 「vec2 と色の動きを、ドラッグして直す」）。
 //
 // 数値と vec2 の、キー（ひし形の点）とトゥイーン（丸い点）。vec2 は、成分ごとに点がある（実線が X、破線が Y）。
-// つまんでいる間は、画面とプレビューだけを変え（preview）、指を離した時に、ファイルへ 1 回で書く（commit）。
+// ドラッグ中は、画面とプレビューだけを変え（preview）、指を離した時に、ファイルへ 1 回で書く（commit）。
 
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { formatEaseSpec, isCubicBezierEase, type CompiledCanvas, type CubicBezierEase, type EaseSpec, type FrameTime, type JsonObject, type JsonValue, type ParamDef } from "@fxgraph/core";
@@ -45,28 +45,28 @@ export type Vec2Def = Extract<ParamDef, { kind: "vec2" }>;
 /** 曲線で直せる値。数値か、vec2。 */
 export type CurveDef = NumberDef | Vec2Def;
 
-/** 点をつまんで直す欄の、書き込みの 3 つの形。 */
+/** 点をドラッグして直す欄の、書き込みの 3 つの形。 */
 export interface CurveWriters {
   /** 書く。続けて書いたものは、元に戻す 1 回にまとまる（キーボードで動かすとき）。 */
   write: (value: JsonValue) => void;
-  /** つまんで動かした結果を書く。元に戻す 1 回になる。 */
+  /** ドラッグして動かした結果を書く。元に戻す 1 回になる。 */
   commit: (value: JsonValue) => void;
-  /** つまんでいる間。画面とプレビューだけを変える。null で、やめる。 */
+  /** ドラッグ中。画面とプレビューだけを変える。null で、やめる。 */
   preview: (value: JsonValue | null) => void;
 }
 
-/** つまんだと見なす、ポインタの動き（px）。これより小さければ、押しただけ（選ぶだけ）。 */
+/** ドラッグしたと見なす、ポインタの動き（px）。これより小さければ、押しただけ（選ぶだけ）。 */
 const DRAG_START = 3;
 const AXIS_NAMES = ["X", "Y"] as const;
 /** vec2 の、X の点と Y の点が、これより近いとき（px）は、重なっていると見なす。 */
 const SPREAD_NEAR = 8;
 /** 重なっている X の点と Y の点を、左右へずらす量（px）。2 つの点は、10px 離れる。 */
 const SPREAD = 5;
-// vec2 の点の、つまめる範囲は、半径 7px（数値は 11px）。ずらした 2 つの点の中心が、互いの範囲に入らない大きさにしてある。
+// vec2 の点の、ドラッグできる範囲は、半径 7px（数値は 11px）。ずらした 2 つの点の中心が、互いの範囲に入らない大きさにしてある。
 
 /**
  * vec2 の、X の点と Y の点が重なるとき（値が同じ。中心が [0.5, 0.5] など）に、点を横へずらす量。
- * ずらさないと、下になった点をつまめない。X を左、Y を右へ。枠の端では、内側へだけずらす。
+ * ずらさないと、下になった点をドラッグできない。X を左、Y を右へ。枠の端では、内側へだけずらす。
  * ずらすのは、絵だけ。時刻は変わらない。
  */
 function spreadOf(ys: readonly number[], axis: number, x: number, box: PlotBox): number {
@@ -131,7 +131,7 @@ function Frame({
   box: PlotBox;
   range: ValueRange;
   canvas: Pick<CompiledCanvas, "frames" | "loop">;
-  /** 今の時刻。線を出さないときは null（つまんでいる間）。 */
+  /** 今の時刻。線を出さないときは null（ドラッグ中）。 */
   now: number | null;
   label: string;
   compact?: boolean;
@@ -186,7 +186,7 @@ function Frame({
   );
 }
 
-/** つまんでいる点の、今の時刻と値。点の右（入りきらなければ左）に出す。 */
+/** ドラッグしている点の、今の時刻と値。点の右（入りきらなければ左）に出す。 */
 function Tip({ x, y, box, text }: { x: number; y: number; box: PlotBox; text: string }): ReactNode {
   const width = 132;
   const left = x + 19 + width <= box.width - 4 ? x + 19 : Math.max(4, x - 19 - width);
@@ -201,7 +201,7 @@ function Tip({ x, y, box, text }: { x: number; y: number; box: PlotBox; text: st
   );
 }
 
-/** つまんでいる途中の、点から軸への点線と、点のまわりの印。 */
+/** ドラッグしている途中の、点から軸への点線と、点のまわりのマーク。 */
 function Guides({ x, y, box }: { x: number; y: number; box: PlotBox }): ReactNode {
   return (
     <>
@@ -234,31 +234,31 @@ function partsOf(value: unknown, count: number): number[] {
   return [];
 }
 
-/** つまんでいる間の、共通の中身。 */
+/** ドラッグ中の、共通の内容。 */
 interface DragBase {
   pointerId: number;
   startX: number;
   startY: number;
-  /** つまんだ所と、点の中心のずれ。つまんだ瞬間に、点が跳ばないようにする。 */
+  /** ドラッグを開始した位置と、点の中心のずれ。ドラッグを開始した瞬間に、点が跳ばないようにする。 */
   offsetX: number;
   offsetY: number;
   /** 動かし始めたか。押しただけなら false。 */
   moved: boolean;
   /** Shift を押している（吸いつかない）。 */
   free: boolean;
-  /** つまんでいる成分。数値は 0。vec2 は、0 が X、1 が Y。 */
+  /** ドラッグしている成分。数値は 0。vec2 は、0 が X、1 が Y。 */
   axis: number;
-  /** つまんだ時の縦の範囲。動かしている間は、変えない。 */
+  /** ドラッグ開始時の縦の範囲。動かしている間は、変えない。 */
   range: ValueRange;
-  /** つまんだ時の曲線。点線で残す。 */
+  /** ドラッグ開始時の曲線。点線で残す。 */
   ghost: string[];
-  /** つまんだ時の、ファイルの値。 */
+  /** ドラッグ開始時の、ファイルの値。 */
   raw: JsonObject;
   /** 今の位置で書く値。まだ動かしていなければ null。 */
   next: JsonObject | null;
 }
 
-/** つまんでいる間の後始末。Esc でやめる。欄が消えたら、試しの編集を外す。 */
+/** ドラッグ中の後始末。Esc でやめる。欄が消えたら、試しの編集を外す。 */
 function useDragCleanup(active: DragBase | null, cancel: () => void): void {
   const cancelRef = useRef(cancel);
   cancelRef.current = cancel;
@@ -322,9 +322,9 @@ function withKeyPart(key: RawKey, vec: boolean, axis: number, value: number): Js
 }
 
 /**
- * キーの曲線。ひし形の点をつまんで動かすと、時刻と値が変わる。押すと、そのキーを選ぶ。
+ * キーの曲線。ひし形の点をドラッグして動かすと、時刻と値が変わる。押すと、そのキーを選ぶ。
  * vec2 は、キーごとに X の点と Y の点がある。縦に引くと、その成分の値。横に引くと、キーの時刻（X と Y は、一緒に動く）。
- * 曲線の上をダブルクリックすると、その時刻に、今の曲線の値でキーを足す。
+ * 曲線の上をダブルクリックすると、その時刻に、今の曲線の値でキーを追加する。
  */
 export function KeysCurve({
   name,
@@ -346,7 +346,7 @@ export function KeysCurve({
   disabled: boolean;
   selected: number | null;
   onSelect: (index: number) => void;
-  /** つまんで動かしている間は true。 */
+  /** ドラッグして動かしている間は true。 */
   onDragging: (dragging: boolean) => void;
 } & CurveWriters): ReactNode {
   const { compiled, canvas, time } = useField();
@@ -424,7 +424,7 @@ export function KeysCurve({
     if (!current.moved && Math.hypot(event.clientX - current.startX, event.clientY - current.startY) < DRAG_START) return;
     const [x, y] = pointIn(svg, event);
     const key = current.keys[current.index]!;
-    // 式で書いた時刻、式で書いた値は、つまんでも変えない（式を、数値で上書きしない）。
+    // 式で書いた時刻、式で書いた値は、ドラッグしても変えない（式を、数値で上書きしない）。
     const t = typeof key[0] === "number" ? snapTime(plotTime(x - current.offsetX, box), canvas, event.shiftKey) : null;
     const value = withKeyPart(key, vec, current.axis, snapValue(plotValue(y - current.offsetY, current.range, box), scale.step, event.shiftKey, scale.limit));
     const next = withKey(current.raw, KEYS_ORDER, "keys", moveKey(current.keys, current.times, current.index, t, value));
@@ -462,7 +462,7 @@ export function KeysCurve({
     if (JSON.stringify(next) !== JSON.stringify(keys)) write(withKeys(next));
   };
 
-  /** 曲線の上をダブルクリック。その時刻（フレームに吸いつく）に、今の曲線の値で、キーを足す。 */
+  /** 曲線の上をダブルクリック。その時刻（フレームに吸いつく）に、今の曲線の値で、キーを追加する。 */
   const onDoubleClick = (event: ReactMouseEvent<SVGSVGElement>): void => {
     if (disabled || !svg || (event.target as Element).closest("[data-point]")) return;
     const [x] = pointIn(svg, event);
@@ -483,7 +483,7 @@ export function KeysCurve({
   };
   const dragged = moving ? place(moving.index, moving.axis) : null;
   const caption = moving ? snapText(times[moving.index]!, canvas, moving.free) : nowText(time, now);
-  // X と Y の名前を出す所。右寄り（時刻 0.82）。
+  // X と Y の名前を出す欄。右寄り（時刻 0.82）。
   const labelTime = 0.82;
   const labelValues = vec ? partsOf(valueAt(compiled, name, timeOf(labelTime, canvas)), 2) : [];
   const labelAt = vec && !moving && labelValues.every(Number.isFinite) ? { x: plotX(labelTime, box), ys: labelValues.map((value) => plotY(value, range, box)) } : null;
@@ -498,8 +498,8 @@ export function KeysCurve({
         now={moving ? null : time.t}
         label={
           vec
-            ? `${label}の曲線。実線が X、破線が Y。キーが ${keys.length} 個あり、キーごとに、X の点と Y の点がある。点をつまんで動かすと、時刻と値が変わる`
-            : `${label}の曲線。キーが ${keys.length} 個。点をつまんで動かすと、時刻と値が変わる`
+            ? `${label}の曲線。実線が X、破線が Y。キーが ${keys.length} 個あり、キーごとに、X の点と Y の点がある。点をドラッグして動かすと、時刻と値が変わる`
+            : `${label}の曲線。キーが ${keys.length} 個。点をドラッグして動かすと、時刻と値が変わる`
         }
         onDoubleClick={onDoubleClick}
       >
@@ -756,7 +756,7 @@ export function TweenCurve({
         canvas={canvas}
         now={moving ? null : time.t}
         compact={vec}
-        label={vec ? `${label}のトゥイーン。実線が X、破線が Y。始まりと終わりに、X と Y の丸い点がある` : `${label}のトゥイーン。始まりと終わりに、つまめる点がある`}
+        label={vec ? `${label}のトゥイーン。実線が X、破線が Y。始まりと終わりに、X と Y の丸い点がある` : `${label}のトゥイーン。始まりと終わりに、ドラッグできる点がある`}
       >
         {moving && moving.ghost.map((path, axis) => <path key={axis} className="fx-plot__ghost" d={path} />)}
         {dragged && <Guides x={dragged.x} y={dragged.y} box={box} />}
@@ -799,7 +799,7 @@ export function TweenCurve({
   );
 }
 
-/** つまんでいる間に出す説明。 */
+/** ドラッグ中に出す説明。 */
 export function SnapHint({ step }: { step: number }): ReactNode {
   return <p className="fx-caption">横はフレームの刻みに、縦は {step} 刻みに吸いつきます。Shift を押している間は、吸いつきません。指を離すと、ファイルに書きます。</p>;
 }

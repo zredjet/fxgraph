@@ -1,5 +1,5 @@
 // シェーダーの枠組み（SPEC 7 章「枠組みが用意するもの」）。
-// ノードは `vec4 node(vec2 uv)` だけを書く。前後はここで足す。
+// ノードは `vec4 node(vec2 uv)` だけを書く。前後はここで追加する。
 
 import type { NodeDef } from "./define";
 

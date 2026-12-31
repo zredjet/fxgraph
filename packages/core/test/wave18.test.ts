@@ -116,7 +116,7 @@ describe("Wave 18: オプティカルフロー推定＆補間シェーダ生成"
     // 最終フレーム（非ループ）は静止（128）
     expect(r1.frames[2]![(16 * w + 16) * 4]).toBe(128);
 
-    // 3 エンジン向け補間シェーダひな形
+    // 3 エンジン向け補間シェーダテンプレート
     expect(generateFlowBlendShader("godot")).toContain("shader_type canvas_item;");
     expect(generateFlowBlendShader("unity")).toContain('Shader "FxGraph/FlipbookFlowBlend"');
     expect(generateFlowBlendShader("glsl")).toContain("#version 300 es");

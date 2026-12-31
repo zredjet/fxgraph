@@ -51,7 +51,7 @@ export default defineNode({
     highlightTint: p.color({
       default: "#808080",
       animatable: true,
-      doc: "明部の色味。#808080 は無補正。暖色や水色で光の色気を足せる",
+      doc: "明部の色味。#808080 は無補正。暖色や水色で光の色気を追加できる",
     }),
     contrast: p.number({
       default: 1.0,

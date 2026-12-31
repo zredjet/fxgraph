@@ -14,8 +14,8 @@
     "flowWrap": { "type": "distort.polar", "in": "flow", "radius": "$size * 1.55", "innerRadius": "$size * 0.45", "comment": "中心のまわりに巻く。横の流れが、時計回りの回転になる（回転の型）" },
     "tongues": { "type": "color.levels", "in": "flowWrap", "inMin": 0.32, "inMax": 0.72 },
     "band": { "type": "shape.ring", "radius": "$size * 1.02", "width": "$size * 0.95", "softness": "$size * 0.45", "comment": "炎が出る範囲。輪の中心線ほど濃い" },
-    "fireMasked": { "type": "composite.mask", "in": "band", "mask": "tongues", "channel": "luminance", "comment": "模様の暗い所が欠けて、炎の舌になる" },
-    "fireRing": { "type": "color.levels", "in": "fireMasked", "inMin": 0.14, "inMax": 0.8, "channel": "alpha", "comment": "薄い所を切り捨てて、舌の縁をはっきりさせる" },
+    "fireMasked": { "type": "composite.mask", "in": "band", "mask": "tongues", "channel": "luminance", "comment": "模様の暗い部分が欠けて、炎の舌になる" },
+    "fireRing": { "type": "color.levels", "in": "fireMasked", "inMin": 0.14, "inMax": 0.8, "channel": "alpha", "comment": "薄い部分を切り捨てて、舌の縁をはっきりさせる" },
 
     "head": { "type": "shape.ring", "radius": "$size", "width": "$size * 0.34", "arcStart": "360 * t", "arcLength": 64, "softness": "width * 0.45", "taper": 1, "comment": "炎の頭 1 つ。輪の上を、1 ループで 1 周する弧" },
     "headsAll": { "type": "transform.radial", "in": "head", "count": "$heads", "mode": "max", "comment": "等間隔に並べる。頭の数だけ回転対称なので、1 周の何分の 1 かで、同じ絵に戻る" },
@@ -24,7 +24,7 @@
     "fireColor": { "type": "color.ramp", "in": "fireShape", "stops": [[0, "#00000000"], [0.2, "darken(saturate(hue($fireColor, -16), 1.2), 0.52)"], [0.45, "$fireColor"], [0.75, "lighten(hue($fireColor, 21), 0.59)"], [1, "#ffffff"]] },
 
     "ember": { "type": "shape.circle", "radius": "$size * 0.07", "softness": "radius * 0.4", "comment": "火の粉 1 つ" },
-    "embers": { "type": "particle.simulate", "in": "ember", "count": 12, "origin": ["0.5 + $size * cos(TAU * t + 1.4)", "0.5 + $size * sin(TAU * t + 1.4)"], "area": ["$size * 0.3", "$size * 0.3"], "spread": 360, "speed": "$size * 0.9", "speedJitter": 0.6, "life": 0.3, "lifeJitter": 0.4, "drag": 2, "turbulence": "$size * 0.5", "turbulenceScale": 5, "scaleEnd": 0.25, "scaleJitter": 0.5, "fadeIn": 0, "fadeOut": 0.4, "mode": "max", "seed": "$seed", "comment": "出る位置を、炎の頭に合わせて回す。火の粉は、出た所に残る（粒を回す力は、まだない。ROADMAP の候補 1）" },
+    "embers": { "type": "particle.simulate", "in": "ember", "count": 12, "origin": ["0.5 + $size * cos(TAU * t + 1.4)", "0.5 + $size * sin(TAU * t + 1.4)"], "area": ["$size * 0.3", "$size * 0.3"], "spread": 360, "speed": "$size * 0.9", "speedJitter": 0.6, "life": 0.3, "lifeJitter": 0.4, "drag": 2, "turbulence": "$size * 0.5", "turbulenceScale": 5, "scaleEnd": 0.25, "scaleJitter": 0.5, "fadeIn": 0, "fadeOut": 0.4, "mode": "max", "seed": "$seed", "comment": "出る位置を、炎の頭に合わせて回す。火の粉は、出た位置に残る（粒を回す力は、まだない。ROADMAP の候補 1）" },
     "embersAll": { "type": "transform.radial", "in": "embers", "count": "$heads", "mode": "max", "comment": "頭の数だけ複製する" },
     "emberColor": { "type": "color.ramp", "in": "embersAll", "stops": [[0, "#00000000"], [0.25, "saturate(hue($fireColor, -12), 1.2)"], [0.55, "lighten(hue($fireColor, 10), 0.2)"], [0.9, "lighten(hue($fireColor, 21), 0.8)"]] },
 

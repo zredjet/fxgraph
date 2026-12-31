@@ -1,7 +1,7 @@
 // 画面の操作を、編集の操作（@fxgraph/core/edit）の呼び出しに置き換える（SPEC 14.1「編集の操作」）。
 //
-// どれも「ファイルの中身を受け取り、書き換えた中身を返す」操作として作る。書き込みがぶつかったときに、
-// 新しい中身に対して同じ操作をやり直せるようにするため（値ではなく、操作を覚えておく）。
+// どれも「ファイルの内容を受け取り、書き換えた内容を返す」操作として作る。書き込みが競合したときに、
+// 新しい内容に対して同じ操作をやり直せるようにするため（値ではなく、操作を覚えておく）。
 //
 // ノードの操作は、scope を渡すと、部品の中のノードを書き換える（SPEC 14.5）。渡さなければ、グラフのノード。
 
@@ -70,7 +70,7 @@ import { registryFor } from "./parts";
 
 /**
  * ノードの入力以外の値（パラメータ）を書く。value が undefined なら、既定値に戻す。
- * merge が false なら、前後の編集とまとめない（点をつまんで動かした 1 回が、元に戻す 1 回になる。SPEC 14.3）。
+ * merge が false なら、前後の編集とまとめない（点をドラッグして動かした 1 回が、元に戻す 1 回になる。SPEC 14.3）。
  */
 export function nodeValueOp(node: string, key: string, label: string, value: JsonValue | undefined, merge = true, scope?: EditScope): EditOp {
   return {
@@ -86,7 +86,7 @@ export function connectOp(node: string, input: string, source: string | null, sc
   return { label: "配線の変更", node, apply: (text) => connectInput(text, registryFor(text), node, input, source, scope) };
 }
 
-/** ノードを足す。ID は、今の中身から先に決めておく（足した後に、そのノードを選ぶため）。position を渡すと 1 Undo で配置も保存する。 */
+/** ノードを追加する。ID は、今の内容から先に決めておく（追加した後に、そのノードを選ぶため）。position を渡すと 1 Undo で配置も保存する。 */
 export function addNodeOp(
   text: string,
   type: string,
@@ -125,14 +125,14 @@ export function renameNodeOp(node: string, name: string, scope?: EditScope): Edi
   return { label: `${node} の名前の変更`, node, apply: (text) => renameNode(text, registryFor(text), node, name, scope) };
 }
 
-/** 選んだノードを複製する。ID は今の中身から先に決めておく（複製後に選択するため）。 */
+/** 選んだノードを複製する。ID は今の内容から先に決めておく（複製後に選択するため）。 */
 export function duplicateNodesOp(text: string, nodeIds: readonly string[], scope?: EditScope): { op: EditOp; ids: string[] } {
   const { ids } = duplicateNodes(text, registryFor(text), nodeIds, scope);
   const label = nodeIds.length === 1 ? `${nodeIds[0]} の複製` : `${nodeIds.length} 個のノードの複製`;
   return { ids, op: { label, apply: (current) => duplicateNodes(current, registryFor(current), nodeIds, scope).text } };
 }
 
-/** 線の間にノードを 1 つ挟む。ID は今の中身から先に決めておく（挟んだ後に選択するため）。 */
+/** 線の間にノードを 1 つ挟む。ID は今の内容から先に決めておく（挟んだ後に選択するため）。 */
 export function insertNodeOnEdgeOp(text: string, target: string, input: string, type: string, scope?: EditScope): { op: EditOp; id: string } {
   const { id } = insertNodeOnEdge(text, registryFor(text), target, input, type, scope);
   return {
@@ -157,7 +157,7 @@ export function paramValueOp(name: string, label: string, value: JsonValue, merg
   return { label: `${label}の変更`, ...(merge ? { mergeKey: `param:${name}` } : {}), apply: (text) => setGraphParamValue(text, name, value) };
 }
 
-/** ノードの値を、調整値につなぐ所。scope は、そのノードのある場所（部品の中なら、その部品）。 */
+/** ノードの値を、調整値につなぐ箇所。scope は、そのノードのある場所（部品の中なら、その部品）。 */
 export interface ConnectTarget {
   node: string;
   key: string;
@@ -184,7 +184,7 @@ export function editParamOp(name: string, newName: string, meta: GraphParamMeta)
   };
 }
 
-/** 調整値を消す。使っている所は、先に今の値に置き換える（消した直後に、検証エラーにならないように）。 */
+/** 調整値を消す。使用箇所は、先に今の値に置き換える（消した直後に、検証エラーにならないように）。 */
 export function removeParamOp(name: string): EditOp {
   return { label: `調整値 $${name} の削除`, apply: (text) => removeGraphParam(inlineGraphParam(text, name), name) };
 }
@@ -202,7 +202,7 @@ export function canvasOp(key: string, label: string, value: JsonValue | undefine
 
 /**
  * 部品に、調整値を足す。connect を渡すと、同じ操作の中で、部品の中のノードの値を、その調整値につなぐ
- * （今の値を既定値にして作れば、使っている所の絵は、変わらない）。
+ * （今の値を既定値にして作れば、使用箇所の絵は、変わらない）。
  */
 export function addPartParamOp(part: string, name: string, definition: JsonValue, connect?: { node: string; key: string }): EditOp {
   return {
@@ -222,7 +222,7 @@ export function editPartParamOp(part: string, name: string, newName: string, val
   };
 }
 
-/** 部品の調整値を消す。中で使っている所は、既定値に置き換わる。使っているノードに書いた値も、消える。 */
+/** 部品の調整値を消す。中で使用箇所は、既定値に置き換わる。使っているノードに書いた値も、消える。 */
 export function removePartParamOp(part: string, name: string): EditOp {
   return { label: `部品の調整値 $${name} の削除`, apply: (text) => removePartParam(text, part, name) };
 }
@@ -251,14 +251,14 @@ export function partMetaOp(part: string, key: "label" | "comment", value: string
 
 /**
  * 選んだノードを、部品にする。できなければ、理由を例外にする。
- * id は、選んだ所に入る、部品を使うノードの ID（今の中身から、先に決めておく）。
+ * id は、選んだ位置に入る、部品を使うノードの ID（今の内容から、先に決めておく）。
  */
 export function createPartOp(text: string, nodes: readonly string[], name: string, label: string): { op: EditOp; id: string } {
   const { id } = createPart(text, registryFor(text), nodes, name, label);
   return { id, op: { label: `部品 ${name} の作成`, apply: (current) => createPart(current, registryFor(current), nodes, name, label).text } };
 }
 
-/** 部品を解く。ids は、グラフに出る、中のノードの ID（今の中身から、先に決めておく）。 */
+/** 部品を解く。ids は、グラフに出る、中のノードの ID（今の内容から、先に決めておく）。 */
 export function dissolvePartOp(text: string, node: string): { op: EditOp; ids: string[] } {
   const { ids } = dissolvePart(text, registryFor(text), node);
   return { ids, op: { label: `${node} の部品を解く`, apply: (current) => dissolvePart(current, registryFor(current), node).text } };

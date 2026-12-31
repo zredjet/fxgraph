@@ -131,9 +131,9 @@ interface PngSpec {
   rows: readonly (readonly number[])[];
   /** 行ごとのフィルタ種別。数を 1 つだけ渡すと全行に使う。省略すると 0。 */
   filters?: readonly number[] | number;
-  /** PLTE の中身（R、G、B の並び）。 */
+  /** PLTE の内容（R、G、B の並び）。 */
   palette?: readonly number[];
-  /** tRNS の中身。 */
+  /** tRNS の内容。 */
   transparency?: readonly number[];
   interlace?: number;
   /** IDAT をこのバイト数ごとに分ける。省略すると 1 つ。 */
@@ -364,7 +364,7 @@ describe("PNG の読み込み: フィルタ", () => {
     const limit = 2 ** bitDepth;
     const rows = Array.from({ length: height }, (_, y) => samples(width * CHANNELS[colorType]!, limit, 100 + y));
     const palette = colorType === 3 ? samples(limit * 3, 256, 7) : undefined;
-    // フィルタなしで読んだ結果を基準にする（フィルタなしの読み方は、上の describe で確かめてある）。
+    // フィルタなしで読んだ結果を基準にする（フィルタなしの読み方は、上の describe で確認してある）。
     const expected = pixels(makePng({ bitDepth, colorType, palette, rows }));
     expect(expected.length).toBe(width * height);
     for (const filter of [1, 2, 3, 4]) {

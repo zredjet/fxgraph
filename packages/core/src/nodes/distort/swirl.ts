@@ -8,7 +8,7 @@ export default defineNode({
   },
   params: {
     center: p.vec2({ default: [0.5, 0.5], doc: "ねじりの中心（UV）" }),
-    radius: p.number({ default: 0.45, hardMin: 0.001, min: 0.05, max: 1, doc: "ねじりが効く半径（短辺を 1.0 とする長さ）。これより外はねじれない" }),
+    radius: p.number({ default: 0.45, hardMin: 0.001, min: 0.05, max: 1, doc: "ねじりが適用される半径（短辺を 1.0 とする長さ）。これより外はねじれない" }),
     angle: p.number({ default: 180, min: -720, max: 720, unit: "deg", doc: "中心でのねじり角。正で時計回り、負で反時計回りにねじる。中心ほど強く、radius で 0 になる" }),
     falloff: p.number({ default: 1.5, hardMin: 0.1, min: 0.5, max: 4, doc: "外周へ向けた弱まり方。1 で直線的に弱まり、大きいほど中心付近だけが強くねじれる" }),
   },

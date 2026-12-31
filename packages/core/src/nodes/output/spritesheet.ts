@@ -30,7 +30,7 @@ export default defineNode({
       doc: "WebP の圧縮方式。lossy は webpQuality に従う非可逆圧縮（最軽量）、near-lossless は色滲みを抑えた VP8L 準可逆圧縮、lossless は VP8L 可逆圧縮（極低アルファ画素は Canvas 乗算経由の微小丸めあり）",
     }),
     opticalFlow: p.bool({ default: false, doc: "フローマップも出力。オプティカルフローを自動推定して *.flow.png を同期書き出しする（ゲーム内 60fps 滑らか補間シェーダ用）" }),
-    powerOfTwo: p.bool({ default: false, doc: "2 のべき乗に切り上げる（シートの幅と高さ）。増えた分は右と下の余白になる" }),
+    powerOfTwo: p.bool({ default: false, doc: "2 のべき乗に切り上げる（シートの幅と高さ）。増えた領域は右と下の余白になる" }),
   },
   output: true,
   check({ canvas, params }) {

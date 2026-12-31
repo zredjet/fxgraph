@@ -875,7 +875,7 @@ export async function runBuild(args: string[]): Promise<number> {
 
   let watched = first.watchedFiles;
   let lastSnapshot = watched.map((f) => `${f}=${fileStamp(f)}`).join("\n");
-  console.log(`見張っています（${watched.length} ファイル）。変更を検知すると差分ビルドします。Ctrl+C で終わります。`);
+  console.log(`監視しています（${watched.length} ファイル）。変更を検知すると差分ビルドします。Ctrl+C で終わります。`);
 
   while (!stopping) {
     await new Promise((r) => setTimeout(r, 300));
@@ -896,6 +896,6 @@ export async function runBuild(args: string[]): Promise<number> {
       lastSnapshot = current;
     }
   }
-  console.log("見張りを終わります。");
+  console.log("監視を終了します。");
   return 0;
 }

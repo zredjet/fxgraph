@@ -1,9 +1,9 @@
-// スキル（skills/fxgraph/）の中の写しを、原本から作り直す。
+// スキル（skills/fxgraph/）の中のコピーを、原本から作り直す。
 //   pnpm skill:sync            作り直す
 //   node scripts/sync-skill.mjs --check   作り直さずに、原本と合っているかだけを調べる（合っていなければ、終了コード 1）
 //
-// - レシピ（recipes/）: examples/ の recipe-*.fx.json の写し。基準画像つきでテストされているのは examples/ のグラフ。
-// - プリセット（presets/）: samples/（サンプル集）の写し。一覧（presets.md）は、グラフの中身から作る。
+// - レシピ（recipes/）: examples/ の recipe-*.fx.json のコピー。基準画像つきでテストされているのは examples/ のグラフ。
+// - プリセット（presets/）: samples/（サンプル集）のコピー。一覧（presets.md）は、グラフの内容から作る。
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,7 +16,7 @@ const check = process.argv.includes("--check");
 const KINDS = { burst: "放射", gather: "収束", line: "線", rise: "上昇", fall: "落下", spin: "回転", linger: "滞留" };
 const ELEMENTS = { fire: "火", water: "水", ice: "氷", thunder: "雷", wind: "風", earth: "土", poison: "毒", light: "光", dark: "闇", plain: "無" };
 
-/** 写すファイルの一覧。[原本のパス, 写しの名前]。 */
+/** コピーするファイルの一覧。[原本のパス, コピーの名前]。 */
 function sources(dir, keep, rename = (name) => name) {
   return readdirSync(join(root, dir))
     .filter((name) => name.endsWith(".fx.json") && keep(name))
@@ -65,7 +65,7 @@ function presetIndex(files) {
 
 const problems = [];
 
-/** フォルダの中の `*.fx.json` を、原本の写しにそろえる。 */
+/** フォルダの中の `*.fx.json` を、原本のコピーにそろえる。 */
 function syncFolder(to, files) {
   const dir = join(skill, to);
   const wanted = new Set(files.map(([, name]) => name));
@@ -107,6 +107,6 @@ if (check) {
 
 if (check) {
   for (const problem of problems) console.log(problem);
-  console.log(problems.length === 0 ? "ok スキルの写しは、原本と合っている。" : "ng `pnpm skill:sync` で、作り直す。");
+  console.log(problems.length === 0 ? "ok スキルのコピーは、原本と合っている。" : "ng `pnpm skill:sync` で、作り直す。");
   process.exitCode = problems.length === 0 ? 0 : 1;
 }

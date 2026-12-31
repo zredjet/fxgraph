@@ -14,7 +14,7 @@ export interface Issue {
   /** 場所。`nodes.glow.radiusPx` のような JSON 上の経路。E_PARSE は `行:列`。 */
   path: string;
   message: string;
-  /** 直し方。1 つに決まるときだけ付ける。 */
+  /** 修正方法。1 つに決まるときだけ付ける。 */
   hint?: string;
 }
 

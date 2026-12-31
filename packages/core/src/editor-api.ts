@@ -3,7 +3,7 @@
 
 import type { EncodedImage } from "./browser-api";
 
-/** グラフが読み込む画像。読めたときは、中身を `/api/image/<key>` で取るためのキーと大きさ。読めなければ、理由。 */
+/** グラフが読み込む画像。読めたときは、内容を `/api/image/<key>` で取るためのキーと大きさ。読めなければ、理由。 */
 export type ImageEntry = { key: string; width: number; height: number; frames?: number } | { error: string; hint?: string };
 
 /** キャラ重ね確認の初期参照（`fxgraph editor --ref`）。アニメーション参照の場合は frames / frameKeys を持つ。 */
@@ -17,11 +17,11 @@ export interface GraphResponse {
   name: string;
   /** ファイルの絶対パス。 */
   path: string;
-  /** ファイルの中身。 */
+  /** ファイルの内容。 */
   text: string;
-  /** 中身のハッシュ。書き戻すときに、どの中身を元に編集したかを示すために送り返す。 */
+  /** 内容のハッシュ。書き戻すときに、どの内容を元に編集したかを示すために送り返す。 */
   revision: string;
-  /** グラフが読み込む画像。キーはグラフに書かれたパス。中身は `/api/image/<key>` で取る。 */
+  /** グラフが読み込む画像。キーはグラフに書かれたパス。内容は `/api/image/<key>` で取る。 */
   images: Record<string, ImageEntry>;
   /** `--ref` で指定された初期のキャラ参照。指定されていなければ省略。 */
   ref?: RefInfo;
@@ -29,11 +29,11 @@ export interface GraphResponse {
   files?: string[];
 }
 
-/** `/api/events` が送る `change` の中身。 */
+/** `/api/events` が送る `change` の内容。 */
 export interface ChangeEvent {
   /** ファイルがなければ null。 */
   revision: string | null;
-  /** 画像の中身が変わると変わる。 */
+  /** 画像の内容が変わると変わる。 */
   imagesRevision: string;
   /** 開いているファイル名（ファイル切り替えの検知に使う）。 */
   file?: string;
@@ -61,7 +61,7 @@ export interface GalleryFileEntry {
   errors: number;
   /** 検証警告数。 */
   warnings: number;
-  /** ファイルの中身（クライアントでサムネイルを描画するために使う）。 */
+  /** ファイルの内容（クライアントでサムネイルを描画するために使う）。 */
   text: string;
   /** グラフが読み込む画像のエンコード済みデータ（キーはグラフ内の相対パス）。 */
   images: Record<string, EncodedImage>;

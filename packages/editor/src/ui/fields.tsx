@@ -84,11 +84,11 @@ export function ParamField({ name, def }: { name: string; def: ParamDef }): Reac
   const kind = forced === "expr" && typeof raw === "string" ? "expr" : actual;
   const id = useId();
   const write = (value: JsonValue | undefined): void => void edit(nodeValueOp(view.id, name, label, value, true, scope));
-  // 点をつまんで直す欄（SPEC 14.3）。つまんでいる間は、画面とプレビューだけを変える。指を離した時に、1 回で書く。
+  // 点をドラッグして直す欄（SPEC 14.3）。ドラッグ中は、画面とプレビューだけを変える。指を離した時に、1 回で書く。
   const commit = (value: JsonValue | undefined): void => void edit(nodeValueOp(view.id, name, label, value, false, scope));
   const draft = (value: JsonValue | null): void => preview(value === null ? null : nodeValueOp(view.id, name, label, value, true, scope));
 
-  // 選択肢は、ラジオボタンの見出しに名前を出す（キャンバスの「にじみの足し方（mode）」）。
+  // 選択肢は、ラジオボタンの見出しに名前を出す（キャンバスの「にじみの合成方法（mode）」）。
   // Wave 18: enum も $param 参照へ切り替えられるように KindMenu を併設する。
   if (def.kind === "enum") {
     const kindMenuNode = (
@@ -209,9 +209,9 @@ interface BodyProps {
   label: string;
   id: string;
   write: (value: JsonValue | undefined) => void;
-  /** つまんで動かした結果を書く。元に戻す 1 回になる。 */
+  /** ドラッグして動かした結果を書く。元に戻す 1 回になる。 */
   commit: (value: JsonValue | undefined) => void;
-  /** つまんでいる間。画面とプレビューだけを変える。null で、やめる。 */
+  /** ドラッグ中。画面とプレビューだけを変える。null で、やめる。 */
   preview: (value: JsonValue | null) => void;
 }
 
@@ -357,7 +357,7 @@ function KindMenu({
   const { view } = useField();
   const { model, editable, edit } = useSession();
   const layer = useLayer();
-  /** メニューの中身。kinds: 種類の一覧、params: つなぐ調整値の一覧、create: 新しい調整値の入力（グラフに作る）、createPart: 部品に作る。 */
+  /** メニューの内容。kinds: 種類の一覧、params: つなぐ調整値の一覧、create: 新しい調整値の入力（グラフに作る）、createPart: 部品に作る。 */
   const [page, setPage] = useState<"kinds" | "params" | "create" | "createPart">("kinds");
   const close = (): void => layer.setOpen(false);
   const constant = constantOf(def, current);
@@ -448,7 +448,7 @@ function KindMenu({
             <div className="fx-menu" role="menu" aria-label="つなぐ調整値" style={{ width: 288 }}>
               {part && (
                 <>
-                  <span className="fx-menu__group">部品の調整値（使う所ごとに、値を変えられる）</span>
+                  <span className="fx-menu__group">部品の調整値（使用箇所ごとに、値を変えられる）</span>
                   {partCandidates.map((param) => (
                     <button
                       key={param.name}
@@ -512,7 +512,7 @@ function KindMenu({
             />
           )}
           {page === "createPart" && part && (
-            // 今の値を、既定の値にして作り、その値を $名前 に替える。使っている所の絵は、変わらない（SPEC 14.5）。
+            // 今の値を、既定の値にして作り、その値を $名前 に替える。使用箇所の絵は、変わらない（SPEC 14.5）。
             <ParamForm
               mode="add"
               initial={draft()}
@@ -560,7 +560,7 @@ function ReferenceChip({ name }: { name: string }): ReactNode {
 
 // ---- 動きの表示 ----
 
-/** 数値と vec2 の動きを示す曲線。表示だけで、つまんで直すことはできない。 */
+/** 数値と vec2 の動きを示す曲線。表示だけで、ドラッグして直すことはできない。 */
 function Curve({ name, label, keyTimes }: { name: string; label: string; keyTimes?: readonly number[] }): ReactNode {
   const { compiled, canvas, time } = useField();
   const data = compiled && canvas ? sampleCurve(compiled, name, canvas) : null;
@@ -1130,8 +1130,8 @@ function ColorCell({ value, shown, label, disabled, onCommit }: { value: JsonVal
 }
 
 /**
- * 選んだ色の欄（色の帯の色、色のキー）。色の値なら、色を選ぶ窓を出す。
- * 式と調整値で書いた色は、欄を書き換えて変える（色を選ぶ窓は出さない）。欄の名前は、式なら「色の式」。
+ * 選んだ色の欄（グラデーションの色、色のキー）。色の値なら、色を選ぶダイアログを出す。
+ * 式と調整値で書いた色は、欄を書き換えて変える（色を選ぶダイアログは出さない）。欄の名前は、式なら「色の式」。
  */
 function ChosenColor({ value, shown, disabled, onChange }: { value: JsonValue | undefined; shown: string | null; disabled: boolean; onChange: (text: string) => void }): ReactNode {
   const text = typeof value === "string" ? value : "";
@@ -1155,7 +1155,7 @@ function ChosenColor({ value, shown, disabled, onChange }: { value: JsonValue | 
   );
 }
 
-/** 帯の上にポインタを置いている間に出す、足す位置（時刻）と、その色。 */
+/** バーの上にポインタを置いている間に出す、追加する位置（時刻）と、その色。 */
 function HoverInfo({ hover, unit, note }: { hover: BandHover; unit: string; note: string }): ReactNode {
   return (
     <div className="fx-slot__item">
@@ -1202,7 +1202,7 @@ function TweenEditor({ name, def, raw, label, write, commit, preview }: BodyProp
     </div>
   );
 
-  // 色。帯の下のつまみ（始まりと終わり）を、横に引いて、時刻を直せる（SPEC 14.3）。
+  // 色。バーの下のハンドル（始まりと終わり）を、横に引いて、時刻を直せる（SPEC 14.3）。
   if (def.kind === "color") {
     return (
       <>
@@ -1219,12 +1219,12 @@ function TweenEditor({ name, def, raw, label, write, commit, preview }: BodyProp
           <ColorCell value={raw.to} shown={colorOf(expr, (e) => (e.kind === "tween" ? e.to : null))} label="終了の色" disabled={disabled} onCommit={(text) => set("to", text)} />
         </div>
         {timing}
-        <p className="fx-caption">つまみは、始まりと終わりの 2 つ。横に引くと、時刻が変わります。足すことも、消すこともできません。</p>
+        <p className="fx-caption">ハンドルは、始まりと終わりの 2 つ。横に引くと、時刻が変わります。追加することも、消すこともできません。</p>
       </>
     );
   }
 
-  // vec2。丸い点が、成分ごとに 2 つ（始まりと終わり）。つまんで直せる（SPEC 14.3）。
+  // vec2。丸い点が、成分ごとに 2 つ（始まりと終わり）。ドラッグして直せる（SPEC 14.3）。
   if (def.kind === "vec2") {
     const from: JsonValue[] = Array.isArray(raw.from) ? raw.from : [0, 0];
     const to: JsonValue[] = Array.isArray(raw.to) ? raw.to : [0, 0];
@@ -1255,7 +1255,7 @@ function TweenEditor({ name, def, raw, label, write, commit, preview }: BodyProp
     );
   }
 
-  // 数値。丸い点（始まりと終わり）を、つまんで直せる（SPEC 14.3）。
+  // 数値。丸い点（始まりと終わり）を、ドラッグして直せる（SPEC 14.3）。
   return (
     <>
       {def.kind === "number" ? (
@@ -1282,7 +1282,7 @@ function KeysEditor({ name, def, raw, label, write, commit, preview }: BodyProps
   /** 選んでいるキー。画面の状態で、ファイルには書かない。ノードを選び直すと、最初のキーに戻る。 */
   const [selected, setSelected] = useState(0);
   const [dragging, setDragging] = useState(false);
-  /** 色のキーの帯の上で、足そうとしている時刻と色。 */
+  /** 色のキーのバーの上で、追加しようとしている時刻と色。 */
   const [hover, setHover] = useState<BandHover | null>(null);
   const [removing, setRemoving] = useState(false);
   const disabled = !editable;
@@ -1318,7 +1318,7 @@ function KeysEditor({ name, def, raw, label, write, commit, preview }: BodyProps
     return true;
   };
 
-  /** キーを足す。最後のキーが t = 1 より前なら、t = 1 に足す。そうでなければ、最後の 2 つの間に足す。動きは変えない。足したキーを選ぶ。 */
+  /** キーを追加する。最後のキーが t = 1 より前なら、t = 1 に追加する。そうでなければ、最後の 2 つの間に追加する。動きは変えない。追加したキーを選ぶ。 */
   const addKey = (): void => {
     const times = compiledKeys.map((key) => key[0]);
     const last = keys[keys.length - 1];
@@ -1376,7 +1376,7 @@ function KeysEditor({ name, def, raw, label, write, commit, preview }: BodyProps
   /** 1 キー 1 行の並び。折りたたんで残す。 */
   const list = (rows: ReactNode): ReactNode => <Disclosure label={`キーの一覧（${keys.length} 個）`}>{rows}</Disclosure>;
 
-  // 色。色の帯と同じつまみ方（SPEC 14.3）。横が時間の帯の下に、キーごとのつまみ。
+  // 色。グラデーションと同じ操作方法（SPEC 14.3）。横が時間のバーの下に、キーごとのハンドル。
   if (def.kind === "color") {
     const hex = colorOf(expr, (e) => (e.kind === "keys" ? e.keys[chosen]?.[1] : null)) ?? (key && typeof key[1] === "string" && parseColor(key[1]) ? key[1] : null);
     return (
@@ -1395,12 +1395,12 @@ function KeysEditor({ name, def, raw, label, write, commit, preview }: BodyProps
               </div>
               {colorKind(key[1] ?? "") === "expr" && <span className="fx-caption fx-mono">= {hex ?? "—"}</span>}
             </div>
-            {hover && <HoverInfo hover={hover} unit="時刻" note="クリックすると、この時刻に、この色でキーを足します。" />}
+            {hover && <HoverInfo hover={hover} unit="時刻" note="クリックすると、この時刻に、この色でキーを追加します。" />}
           </div>
         )}
         {chosenEase("次のキーまでの動き")}
         {buttons}
-        <p className="fx-caption">色の帯と同じつまみ方です。つまみを横に引くと、キーの時刻が変わります（フレームの刻みに吸いつきます）。帯の上をクリックすると、その時刻に、その時の色でキーを足します。</p>
+        <p className="fx-caption">グラデーションと同じ操作方法です。ハンドルを横に引くと、キーの時刻が変わります（フレームの刻みに吸いつきます）。バーの上をクリックすると、その時刻に、その時の色でキーを追加します。</p>
         {list(
           <>
             <div className="fx-columns">
@@ -1429,7 +1429,7 @@ function KeysEditor({ name, def, raw, label, write, commit, preview }: BodyProps
     );
   }
 
-  // vec2。キーごとに、X の点と Y の点がある。つまんで直せる（SPEC 14.3）。
+  // vec2。キーごとに、X の点と Y の点がある。ドラッグして直せる（SPEC 14.3）。
   if (def.kind === "vec2") {
     const value: JsonValue[] = key && Array.isArray(key[1]) ? key[1] : [];
     return (
@@ -1481,7 +1481,7 @@ function KeysEditor({ name, def, raw, label, write, commit, preview }: BodyProps
     );
   }
 
-  // 数値。ひし形の点を、つまんで直せる（SPEC 14.3）。1 キー 1 行の並びは、折りたたんで残す。
+  // 数値。ひし形の点を、ドラッグして直せる（SPEC 14.3）。1 キー 1 行の並びは、折りたたんで残す。
   const rows = (
     <>
       <div className="fx-columns">
@@ -1527,7 +1527,7 @@ function KeysEditor({ name, def, raw, label, write, commit, preview }: BodyProps
       ) : (
         <>
           {buttons}
-          <p className="fx-caption">曲線の上をダブルクリックしても、キーを足せます。</p>
+          <p className="fx-caption">曲線の上をダブルクリックしても、キーを追加できます。</p>
           {list(rows)}
         </>
       )}
@@ -1559,7 +1559,7 @@ function GradientEditor({ name, def, raw, write, commit, preview }: BodyProps): 
   };
   const setPosition = (index: number, pos: JsonValue): void => write(pairs().map((pair, i) => (i === index ? [pos, pair[1]!] : pair)));
 
-  /** 色を足す。最後の 2 色の間に、その中間の色を入れる。グラデーションの見た目は変わらない。足した色を選ぶ。 */
+  /** 色を追加する。最後の 2 色の間に、その中間の色を入れる。グラデーションの見た目は変わらない。追加した色を選ぶ。 */
   const addStop = (): void => {
     const before = shown[shown.length - 2];
     const last = shown[shown.length - 1];
@@ -1607,7 +1607,7 @@ function GradientEditor({ name, def, raw, write, commit, preview }: BodyProps): 
             </div>
             {colorKind(stop.color) === "expr" && <span className="fx-caption fx-mono">= {hex ?? "—"}</span>}
           </div>
-          {hover && <HoverInfo hover={hover} unit="位置" note="クリックすると、この位置に、この色を足します（絵は変わりません）。" />}
+          {hover && <HoverInfo hover={hover} unit="位置" note="クリックすると、この位置に、この色を追加します（絵は変わりません）。" />}
         </div>
       )}
       <div className="fx-row fx-row--tight">
@@ -1618,7 +1618,7 @@ function GradientEditor({ name, def, raw, write, commit, preview }: BodyProps): 
           この色を削除
         </Button>
       </div>
-      <p className="fx-caption">つまみを横に引くと、位置が変わります。隣のつまみは、追い越せません。つまみを帯から下へ引き離すと、その色を削除します。</p>
+      <p className="fx-caption">ハンドルを横に引くと、位置が変わります。隣のハンドルは、追い越せません。ハンドルをバーから下へ引き離すと、その色を削除します。</p>
       <Disclosure label={`色の一覧（${stops.length} 個）`}>
         <div className="fx-columns">
           <span className="fx-w64">位置</span>

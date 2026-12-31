@@ -66,7 +66,7 @@ export async function runEditor(argv: string[]): Promise<number> {
   }
   let path = resolve(target);
   if (!existsSync(path)) {
-    throw new CliError("E_FILE", target, `${target} がありません。`, "パスを確かめる。新しく作るなら `fxgraph new <file>`。");
+    throw new CliError("E_FILE", target, `${target} がありません。`, "パスを確認する。新しく作るなら `fxgraph new <file>`。");
   }
   const stat = statSync(path);
   if (stat.isDirectory()) {
@@ -78,7 +78,7 @@ export async function runEditor(argv: string[]): Promise<number> {
     }
     path = join(path, graphs[0]!);
   } else if (!stat.isFile()) {
-    throw new CliError("E_FILE", target, `${target} はファイルでもフォルダでもありません。`, "グラフファイルまたはフォルダのパスを確かめる。");
+    throw new CliError("E_FILE", target, `${target} はファイルでもフォルダでもありません。`, "グラフファイルまたはフォルダのパスを確認する。");
   }
   let ref = values.ref;
   const refGrid = parseRefGrid(values["ref-grid"]);

@@ -107,7 +107,7 @@
     },
     "lensFlareFinish": {
       "label": "光学フレア＋トーンマップ仕上げ",
-      "comment": "高輝度部分へアナモルフィック光条とゴーストを足し、ACES で白飛びを抑えるシネマ仕上げ",
+      "comment": "高輝度部分へアナモルフィック光条とゴーストを追加し、ACES で白飛びを抑えるシネマ仕上げ",
       "inputs": ["in"],
       "params": {
         "intensity": { "type": "number", "value": 0.9, "min": 0.1, "max": 2.5, "label": "フレアの強さ" },

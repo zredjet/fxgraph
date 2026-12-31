@@ -109,7 +109,7 @@ export interface UiState {
   tileCheck: boolean;
   /** 「調整」画面の複数ノード・タイミング一覧パネルを開くか（ファイルには書かない）。 */
   timeline: boolean;
-  /** 「グラフ」画面で見ていた所。まだ開いていなければ null。 */
+  /** 「グラフ」画面で見ていた位置。まだ開いていなければ null。 */
   graphView: { x: number; y: number; zoom: number } | null;
   /** プレビューに、粒の補助線を重ねるか（SPEC 14.4）。ブラウザに覚えておく。ファイルには書かない。 */
   guides: boolean;
@@ -120,7 +120,7 @@ export interface UiState {
   /** 2 層出力（output.*.back あり）のプレビューで表示する層。 */
   layerView: LayerView;
   /**
-   * 「グラフ」画面で、中を開いている部品（SPEC 14.5）。site は、絵を出す所（部品を使っているノードの ID。どこでも使っていなければ null）。
+   * 「グラフ」画面で、中を開いている部品（SPEC 14.5）。site は、表示対象の使用箇所（部品を使っているノードの ID。どこでも使っていなければ null）。
    * 開いていなければ null。画面の中だけで持つ（ファイルにも、ブラウザにも書かない。読み込み直すと、グラフに戻る）。
    */
   openPart: { part: string; site: string | null } | null;
@@ -370,7 +370,7 @@ export function usePreviewVersion(): number {
   return useSyncExternalStore(engine.subscribe, engine.getVersion);
 }
 
-/** 今の中身から作った、画面用の形。 */
+/** 今の内容から作った、画面用の形。 */
 export interface Session {
   model: GraphModel;
   /** グラフが読み込む画像。読み込みが済んでいなければ null。 */
@@ -380,7 +380,7 @@ export interface Session {
   /** 編集する。できなければ、理由を返す。できたら null。試しの編集（preview）は、やめる。 */
   edit(op: EditOp): string | null;
   /**
-   * 試しに編集する。画面とプレビューだけを変えて、ファイルには書かない（点をつまんで動かしている間。SPEC 14.3）。
+   * 試しに編集する。画面とプレビューだけを変えて、ファイルには書かない（点をドラッグして動かしている間。SPEC 14.3）。
    * null を渡すと、やめる。
    */
   preview(op: EditOp | null): void;
