@@ -108,6 +108,87 @@ describe("部品を使う", () => {
     expect(compile(base(), "orbB.ball").order).toEqual(["orbB.ball"]);
   });
 
+  describe("部品を無効にする", () => {
+    /** 入力の名前が in でない部品（fade）を、もう 1 つの部品（wrap）が、出力にしている。入力のない部品（disc、frame）も、同じ形。 */
+    const nestedParts = (): ReturnType<typeof base> => {
+      const graph = base();
+      graph.params = {};
+      graph.parts = {
+        fade: { inputs: ["src"], params: {}, nodes: { dim: { type: "color.opacity", in: "src", opacity: 0.5 } }, out: "dim" },
+        wrap: { inputs: ["src"], params: {}, nodes: { soft: { type: "filter.blur", in: "src" }, sub: { type: "part.fade", src: "soft" } }, out: "sub" },
+        disc: { params: {}, nodes: { ball: { type: "shape.circle" } }, out: "ball" },
+        frame: { params: {}, nodes: { sub: { type: "part.disc" } }, out: "sub" },
+      };
+      graph.nodes = {
+        dot: { type: "shape.circle", radius: 0.2 },
+        w: { type: "part.wrap", src: "dot" },
+        f: { type: "part.frame" },
+        both: { type: "composite.layers", in1: "w", in2: "f" },
+        out: { type: "output.spritesheet", in: "both" },
+      };
+      return graph;
+    };
+    const disabledIds = (graph: CompiledGraph): string[] => Object.values(graph.nodes).flatMap((node) => (node.disabled ? [node.id] : []));
+
+    it("出力が子部品でも、末端のノードまで無効になり、無効にした部品の入力を素通しする。入力がなければ、透明", () => {
+      const graph = nestedParts();
+      expect(disabledIds(compile(graph))).toEqual([]);
+      graph.nodes.w!.disabled = true;
+      graph.nodes.f!.disabled = true;
+      const written = compile(graph);
+      expect(disabledIds(written)).toEqual(["w.sub.dim", "f.sub.ball"]);
+      expect(written.nodes["w.sub.dim"]!.inputs).toEqual({ in: "dot" });
+      expect(written.nodes["f.sub.ball"]!.inputs).toEqual({});
+      // 中のほかのノード（w.soft）は、描画に使われない。
+      expect(written.order).toEqual(["dot", "w.sub.dim", "f.sub.ball", "both"]);
+
+      // render --disable の指定も、グラフに書いたときと同じ。
+      const flagged = compileGraph(nestedParts() as unknown as JsonValue, registry, { disabledNodes: new Set(["w", "f"]) });
+      expect(flagged.issues).toEqual([]);
+      expect(flagged.graph).toEqual(written);
+    });
+
+    it("3 段の入れ子と、名前付きの出力でも、末端のノードまで無効になる。出力でないノードは変わらない", () => {
+      const graph = nestedParts();
+      graph.parts.pair = {
+        inputs: ["src"],
+        params: {},
+        nodes: { dim: { type: "part.fade", src: "src" }, ring: { type: "shape.ring" }, ringSoft: { type: "filter.blur", in: "ring" } },
+        outputs: { front: "dim", back: "ringSoft" },
+      } as unknown as (typeof graph.parts)[string];
+      graph.parts.deep = {
+        inputs: ["src"],
+        params: {},
+        nodes: { pair: { type: "part.pair", src: "src" } },
+        outputs: { near: "pair.front", far: "pair.back" },
+      } as unknown as (typeof graph.parts)[string];
+      graph.nodes = {
+        dot: { type: "shape.circle", radius: 0.2 },
+        d: { type: "part.deep", src: "dot", disabled: true },
+        out: { type: "output.spritesheet", in: "d.near", back: "d.far" },
+      };
+      const compiled = compileGraph(graph as unknown as JsonValue, registry);
+      expect(compiled.issues.filter((issue) => issue.severity === "error")).toEqual([]);
+      expect(disabledIds(compiled.graph!)).toEqual(["d.pair.dim.dim", "d.pair.ringSoft"]);
+      expect(compiled.graph!.source).toBe("d.pair.dim.dim");
+      expect(compiled.graph!.nodes["d.pair.dim.dim"]!.inputs).toEqual({ in: "dot" });
+      expect(compiled.graph!.nodes["d.pair.ringSoft"]!.inputs).toEqual({ in: "dot" });
+    });
+
+    it("部品の定義の中で子部品を無効にすると、子部品の入力を素通しする。外側も無効なら、外側の入力を素通しする", () => {
+      const graph = nestedParts();
+      graph.parts.wrap!.nodes.sub!.disabled = true;
+      const inner = compile(graph);
+      expect(disabledIds(inner)).toEqual(["w.sub.dim"]);
+      expect(inner.nodes["w.sub.dim"]!.inputs).toEqual({ in: "w.soft" });
+
+      graph.nodes.w!.disabled = true;
+      const outer = compile(graph);
+      expect(disabledIds(outer)).toEqual(["w.sub.dim"]);
+      expect(outer.nodes["w.sub.dim"]!.inputs).toEqual({ in: "dot" });
+    });
+  });
+
   it("部品の中の、状態を持つノードも、粒の位置を求められる", () => {
     const graph = base();
     graph.parts.burst = {
@@ -226,6 +307,45 @@ describe("部品の定義の誤り", () => {
     expect(paths).toEqual(["parts.orb.params.phase", "parts.orb.nodes.ball"]);
   });
 
+  it("E_PART: 出力の名前が、その出力にするノードではない、中のノードの ID と同じ", () => {
+    const withOutputs = (outputs: JsonObject): Issue[] => {
+      const graph = base();
+      delete graph.parts.orb!.out;
+      graph.parts.orb!.outputs = outputs;
+      const first = `.${Object.keys(outputs)[0]}`;
+      graph.nodes.both = { type: "composite.layers", in1: `orbA${first}`, in2: `orbB${first}` };
+      // 使えない部品の出力につないだ箇所の E_BAD_REF は、数えない。
+      return check(graph).filter((issue) => issue.severity === "error" && issue.code !== "E_BAD_REF");
+    };
+    // "orbA.ball" が、中のノードと出力のどちらを指すか、決まらない。
+    const issues = withOutputs({ ball: "soft", edge: "soft" });
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toMatchObject({ code: "E_PART", path: "parts.orb.outputs.ball" });
+    expect(issues[0]!.message).toContain('"ball"');
+    expect(issues[0]!.hint).toBeTruthy();
+    // 名前の入れ替えは、両方がエラー。
+    expect(withOutputs({ ball: "soft", soft: "ball" }).map((issue) => issue.path)).toEqual(["parts.orb.outputs.ball", "parts.orb.outputs.soft"]);
+    // 出力にするノードと同じ名前なら、使える。
+    expect(withOutputs({ soft: "soft", core: "ball" })).toEqual([]);
+  });
+
+  it("E_PART: 出力の名前が、中で使っている別の部品の ID と同じ。その部品の、主ではない出力を指すときも", () => {
+    const graph = base();
+    graph.parts.pair = {
+      params: {},
+      nodes: { disc: { type: "shape.circle" }, ring: { type: "shape.ring" } },
+      outputs: { front: "disc", back: "ring" },
+    } as unknown as (typeof graph.parts)[string];
+    const wrap = (outputs: JsonObject): Issue[] => {
+      graph.parts.wrap = { params: {}, nodes: { sub: { type: "part.pair" } }, outputs } as unknown as (typeof graph.parts)[string];
+      graph.nodes = { orbA: { type: "part.orb" }, w: { type: "part.wrap" }, both: { type: "composite.layers", in1: "orbA", in2: "w" }, out: { type: "output.spritesheet", in: "both" } };
+      return check(graph).filter((issue) => issue.severity === "error");
+    };
+    expect(wrap({ sub: "sub.back" }).map((issue) => `${issue.code} ${issue.path}`)).toEqual(["E_PART parts.wrap.outputs.sub"]);
+    expect(wrap({ sub: "sub" })).toEqual([]);
+    expect(wrap({ near: "sub.front", far: "sub.back" })).toEqual([]);
+  });
+
   it("E_NAME、E_UNKNOWN_KEY、E_STRUCTURE: 部品の名前、キー、形", () => {
     const graph = base() as unknown as { parts: Record<string, JsonValue>; nodes: Record<string, JsonObject> };
     graph.parts["Bad-name"] = { nodes: {}, out: "x" };
@@ -332,6 +452,60 @@ describe("部品を使うノードの誤り", () => {
     const graph = base();
     graph.nodes.orbC = { type: "part.orb", phase: 0.25 };
     expect(check(graph).map((issue) => [issue.code, issue.path])).toEqual([["W_UNREACHABLE", "nodes.orbC"]]);
+  });
+
+  it("W_UNREACHABLE: 出力（out）と名前付きの出力（outputs）のどれか 1 つでも使っている部品には、出さない", () => {
+    const unreachable = (output: JsonObject, wrap: JsonObject = {}): string[] => {
+      const graph = base();
+      graph.parts.pair = {
+        inputs: ["src"],
+        params: {},
+        nodes: { dim: { type: "color.opacity", in: "src" }, ring: { type: "shape.ring" }, edge: { type: "filter.blur", in: "ring" } },
+        out: "dim",
+        outputs: { front: "ring", back: "edge" },
+      } as unknown as (typeof graph.parts)[string];
+      graph.nodes = {
+        orb: { type: "part.orb" },
+        dot: { type: "shape.circle" },
+        w: { type: "part.pair", src: "dot", ...wrap },
+        out: { type: "output.spritesheet", in: "orb", ...output },
+      };
+      const issues = check(graph);
+      expect(issues.filter((issue) => issue.code !== "W_UNREACHABLE")).toEqual([]);
+      return issues.map((issue) => issue.path);
+    };
+    expect(unreachable({ back: "w" })).toEqual([]);
+    expect(unreachable({ back: "w" }, { disabled: true })).toEqual([]);
+    // dot を使うのは主出力だけ。それでも、部品の入力は省けないので、使っている部品につないだノードには出さない。
+    expect(unreachable({ back: "w.front" })).toEqual([]);
+    expect(unreachable({ back: "w.back" })).toEqual([]);
+    // どの出力も使っていなければ、これまでどおり警告する。
+    expect(unreachable({})).toEqual(["nodes.dot", "nodes.w"]);
+  });
+
+  it("W_UNREACHABLE: 無効にした部品の、素通ししない入力の上流には出さない。使っていない部品の上流には出す", () => {
+    const graph = base();
+    graph.parts.masked = {
+      inputs: ["in", "mask"],
+      params: {},
+      nodes: { m: { type: "composite.mask", in: "in", mask: "mask" } },
+      out: "m",
+    } as unknown as (typeof graph.parts)[string];
+    graph.nodes = {
+      orb: { type: "part.orb" },
+      ring: { type: "shape.ring" },
+      cut: { type: "filter.blur", in: "ring" },
+      inner: { type: "part.masked", in: "orb", mask: "cut" },
+      w: { type: "part.masked", in: "orb", mask: "inner", disabled: true },
+      // w2 は使っていない。名前の先頭が w と同じでも、取り違えない。lone は、w2 だけにつながる。
+      lone: { type: "shape.circle" },
+      w2: { type: "part.masked", in: "orb", mask: "lone" },
+      out: { type: "output.spritesheet", in: "w" },
+    };
+    const { graph: compiled, issues } = compileGraph(graph as unknown as JsonValue, registry);
+    expect(issues.map((issue) => `${issue.code} ${issue.path}`)).toEqual(["W_UNREACHABLE nodes.lone", "W_UNREACHABLE nodes.w2"]);
+    // 描く順には、素通しする入力の上流だけが入る。
+    expect(compiled!.order).toEqual(["orb.ball", "orb.soft", "w.m"]);
   });
 
   it("E_CYCLE: 部品をまたぐ循環", () => {

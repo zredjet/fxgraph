@@ -1142,6 +1142,68 @@ describe("anchor・trim・additive と --sweep（Wave 6）", () => {
     expect(badNode.stderr).toContain("E_ARGS");
   });
 
+  it("--sweep は --disable のノードを、全部の組み合わせで無効にして描く。ないノードはエラー", () => {
+    // big は、端に達する大きな円。無効にすると、端に達しない dot だけが残る。
+    const graph = (bigDisabled: boolean) => ({
+      version: 1,
+      canvas: { size: [32, 32], frames: 2, fps: 12, loop: true },
+      params: { size: { type: "number", value: 0.1, min: 0.1, max: 0.3, label: "大きさ" } },
+      nodes: {
+        dot: { type: "shape.circle", radius: "$size" },
+        big: { type: "shape.circle", radius: 0.7, ...(bigDisabled ? { disabled: true } : {}) },
+        both: { type: "composite.layers", in1: "dot", in2: "big" },
+        tint: { type: "color.ramp", in: "both", stops: [[0, "#00000000"], [1, "#3090ff"]] },
+        out: { type: "output.spritesheet", in: "tint" },
+      },
+    });
+    // 比べる相手は、グラフに disabled: true と書いたもの。ファイルの名前をそろえるため、フォルダを分ける。
+    const files = [false, true].map((bigDisabled) => {
+      const dir = join(temp, `sweep-disable-${bigDisabled}`);
+      mkdirSync(dir, { recursive: true });
+      const file = join(dir, "bypass.fx.json");
+      writeFileSync(file, JSON.stringify(graph(bigDisabled)));
+      return file;
+    });
+    const sweep = (file: string, out: string, ...extra: string[]) => runCli("render", file, "--sweep", "size=0.1,0.2", "--out", join(temp, out), "--strict", ...extra);
+    const read = (out: string, ending: string): Buffer => readFileSync(join(temp, out, `bypass.sweep.${ending}`));
+    const parse = (out: string) => JSON.parse(read(out, "json").toString("utf8")) as { disabled?: string[]; cases: { edgeFrames: number[]; warnings: string[] }[] };
+
+    // 無効にしなければ、big のせいで、どの組み合わせも端切れになる。
+    const plain = sweep(files[0]!, "sweep-disable-plain");
+    expect(plain.status, plain.stdout + plain.stderr).toBe(1);
+    expect(parse("sweep-disable-plain").cases.map((c) => c.warnings.includes("W_CLIPPED"))).toEqual([true, true]);
+    expect(parse("sweep-disable-plain")).not.toHaveProperty("disabled");
+    expect(plain.stdout).not.toContain("--disable");
+
+    const bypassed = sweep(files[0]!, "sweep-disable-flag", "--disable", "big");
+    expect(bypassed.status, bypassed.stdout + bypassed.stderr).toBe(0);
+    expect(bypassed.stdout).toContain("2 通り、--disable big）");
+    const report = parse("sweep-disable-flag");
+    expect(report.disabled).toEqual(["big"]);
+    expect(report.cases.map((c) => [c.edgeFrames, c.warnings])).toEqual([
+      [[], []],
+      [[], []],
+    ]);
+
+    // 絵と統計は、グラフに disabled: true と書いたときと同じ。
+    const written = sweep(files[1]!, "sweep-disable-written");
+    expect(written.status, written.stdout + written.stderr).toBe(0);
+    expect(report.cases).toEqual(parse("sweep-disable-written").cases);
+    for (const ending of ["contact.png", "contact.light.png"]) {
+      expect(read("sweep-disable-flag", ending).equals(read("sweep-disable-written", ending)), ending).toBe(true);
+      expect(read("sweep-disable-flag", ending).equals(read("sweep-disable-plain", ending)), ending).toBe(false);
+    }
+
+    // ないノードと出力ノードは、--sweep を付けないときと同じエラー。何も書き出さない。
+    for (const id of ["bigg", "out"]) {
+      const bad = sweep(files[0]!, "sweep-disable-bad", "--disable", id);
+      expect(bad.status, bad.stdout + bad.stderr).toBe(1);
+      expect(bad.stderr).toContain("E_ARGS");
+      expect(bad.stderr).toBe(runCli("render", files[0]!, "--disable", id, "--out", join(temp, "sweep-disable-bad")).stderr);
+      expect(existsSync(join(temp, "sweep-disable-bad"))).toBe(false);
+    }
+  });
+
   it("color.paletteSwap は指定色だけを置換し、輪郭と目の色を変えない。image.load.cell でコマ止めできる（Wave 7）", () => {
     const dir = join(temp, "swap-cell");
     mkdirSync(dir, { recursive: true });

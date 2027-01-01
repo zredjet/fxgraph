@@ -163,17 +163,19 @@ GUI 上のノード位置。GUI だけが書く。CLI と Claude は読まない
 | `inputs` | | 入力（画像）の名前の並び（`["in", "mask"]`） |
 | `params` | | 部品の調整値。書き方は、グラフの `params`（2.3）と同じ。値は、使う側が書かなかったときの既定値 |
 | `nodes` | ○ | 中のノード。書き方は、グラフの `nodes`（2.4）と同じ |
-| `out` | ○ | 部品の出力にする、中のノードの ID |
+| `out` | ○ | 部品の出力にする、中のノードの ID。`outputs` があれば省ける（`outputs` の最初の出力になる） |
+| `outputs` | | 名前付きの出力（`{ "front": "nodeA", "back": "nodeB" }`）。使う側は `"<ノード ID>.front"` とつなぐ |
 | `layout` | | 中のノードの、GUI 上の位置（2.5） |
 
 - 部品の名前、入力の名前、調整値の名前は `[a-z][a-zA-Z0-9_]*`。入力と調整値、入力と中のノードに、同じ名前は使えない。`type`、`comment` という名前も使えない（`E_PART`）。
-- 使う側は、`"type": "part.<部品の名前>"` のノードを書く。そのノードのキーは、部品の入力（接続元のノード ID）と、部品の調整値、`comment`。定義にないキーは、エラー（ふつうのノードと同じ）。
+- 名前付きの出力の名前に、中のノードの ID は使えない（`E_PART`）。その出力にするノード自身の ID なら使える（`{ "glow": "glow" }`）。中で使っている部品 `sub` の名前付きの出力を、同じ名前で出すこともできない（`{ "sub": "sub.back" }`）。展開した後は、ノードの ID も出力の名前も `<使っているノードの ID>.<名前>` になり、区別できないため。編集の操作も、この重なりを作らない（14.1）。
+- 使う側は、`"type": "part.<部品の名前>"` のノードを書く。そのノードのキーは、部品の入力（接続元のノード ID）と、部品の調整値、`comment`、`disabled`。定義にないキーは、エラー（ふつうのノードと同じ）。
 - 部品の調整値に書けるのは、定数、`"$名前"`、定数の式（`"$reach * 0.2"`）、色の値と、時間を使わない色の式。
   アニメーション（tween、keys、時間を使う式）は書けない。グラフの params と同じく、フレームによらない値にする（決定）。動きは、部品の中で、`t` と調整値を使って書く（`"fract(t + $phase)"`）。
 - 中のノードの `$名前` は、部品の調整値を先に探し、なければ、グラフの params を探す。同じ名前があれば、部品の調整値が優先。部品の中から、グラフの params を、そのまま使える（決定）。
 - 中のノードの入力には、同じ部品の中のノードの ID か、部品の入力の名前を書く。グラフのノードには、つなげない（部品の入力を通す）。
 - グラフのノードが、部品を使っているノードの ID をつなぐと、部品の出力（`out`）につながる。部品の中のノードには、外からつなげない。
-- 部品の中では、部品を使えない（入れ子は不可。決定）。出力ノードも置けない（`E_PART`）。
+- 部品の中で、別の部品を使える（入れ子。Wave 18）。循環は `E_CYCLE`。出力ノードは置けない（`E_PART`）。
 - 部品は、同じファイルの中に書く（決定）。別のファイルの部品は、読み込めない。グラフファイル 1 つが唯一の正（設計の柱 1）のまま。
 
 展開（決定）:
@@ -182,6 +184,8 @@ GUI 上のノード位置。GUI だけが書く。CLI と Claude は読まない
   レンダラ、粒の位置の計算（14.4）、統計は、展開した後のグラフだけを見る。部品のために、レンダラは変えていない。
 - 検証を通ったグラフ（`CompiledGraph`）は、部品を使っているノードの一覧（`instances`）を持つ。ファイルのノード ID から、部品の名前、出力にするノードの展開した後の ID、中のノードの展開した後の ID が分かる。
 - `render --node` には、部品を使っているノードの ID（部品の出力を描く）も、展開した後の ID（`--node orbB.ball`）も書ける。
+- 部品を使っているノードを無効にすると（`disabled: true`、`render --disable`）、部品の出力にするノードが、描く代わりに、部品を使っているノードの入力を素通しする（`in` を優先し、なければ、最初につながっている入力）。入力がなければ、透明。
+  部品の出力が、中で使っている別の部品なら、その部品の出力にするノードまでたどる。名前付きの出力（`outputs`）は、全部が同じ入力を素通しする。外側と内側の両方を無効にしたときは、外側の入力になる。
 - 検証の結果（`compileGraph`、`validateText` の返り値）は、部品を、ノード定義の形（入力と調整値）でも返す（`parts`。キーは、部品の名前）。
   エディタは、部品を使っているノードの欄を、ふつうのノードと同じ仕組みで作る（設計の柱 4）。調整値の `label` が、欄の名前になる。この定義は、描画には使わない。
 
@@ -195,7 +199,7 @@ GUI 上のノード位置。GUI だけが書く。CLI と Claude は読まない
 
 例は `examples/parts.fx.json`（まわりを回る 3 つの光の玉。同じ玉を、回り始める位置と大きさを変えて、3 回使う）。
 
-作っていないもの: 別のファイルの部品の読み込み。部品の中の部品。部品の調整値のアニメーション。GUI での、部品の中の編集（15 章）。
+作っていないもの: 別のファイルの部品の読み込み。部品の調整値のアニメーション。GUI での、部品の中の編集（15 章）。
 
 ## 3. 値の書き方
 
@@ -1064,7 +1068,8 @@ fxgraph render <file または フォルダ>... [--out <dir> | --out-dir <baseDi
 - `--sweep <bounds | 名前=値…>`: `params` の境界値や範囲（`bounds`、`seed=0..9`、`size=0.2..0.4:0.05`、`color=#ff6030,#3aa0ff` など）を 1 つのブラウザセッションで一括検証する（最大 100 通り。複数指定時は直積）。グラフファイルは変えず、成果物も書き出さない。
   - `bounds` を指定すると、既定値・各数値パラメータの `min`/`max`・`bool` 反転・`color` の色相 +120 度シフトを自動展開する。
   - 出力は `<name>.sweep.json` と比較コンタクトシート 2 枚（`<name>.sweep.contact.png`、`<name>.sweep.contact.light.png`。各行＝1 パターン、各列＝代表フレーム最大 5 コマ、端切れフレームは橙枠、16 パターン超は警告のある行を優先）。
-  - `--node`、`--export`、`--watch`、`--image` とは併用できない（`E_ARGS`）。`--set`、`--ref`、`--scale`、`--bg`、`--out` とは併用できる。
+  - `--node`、`--export`、`--watch`、`--image` とは併用できない（`E_ARGS`）。`--set`、`--disable`、`--ref`、`--scale`、`--bg`、`--out` とは併用できる。
+  - `--disable <id>` を付けると、全部の組み合わせを、そのノードを無効にして検証し、描く。ID の検査は、`--sweep` を付けないときと同じ。標準出力の見出しに `--disable <id>` を出し、`<name>.sweep.json` に `disabled`（無効にしたノードの ID の配列）を書く。付けないときは、`disabled` を書かない。
 - `--export <dir>`、`--format <形式>`: 成果物を、ゲームの素材のフォルダへ、取り込み形式で書き出す（14.6「ゲームへの書き出し」）。`--out` の出力は、今までどおり全部出す。
 - `--watch`: グラフと、グラフが読み込む画像を監視して、変わったグラフを描き直す（14.6「監視して、書き出し直す」）。Ctrl+C で終わる。
 - `--image <PNG または フォルダ>`、`--image-node <id>`: 1 つのグラフを、画像ごとに描く（14.6「画像ごとに描く」）。グラフの `image.load` が読む画像を、差し替える。グラフファイルは書き換えない。
@@ -1344,7 +1349,7 @@ fxgraph editor <file または フォルダ> [--port <n>] [--ref <silhouette | P
 | `E_IMAGE` | error | 画像のパスの形が不正。画像がない、PNG として読めない、大きすぎる |
 | `E_MISSING_PARAM` | error | 既定値のないパラメータ（`file` 型）が書かれていない |
 | `E_OUTPUT` | error | 出力ノードが 0 個。同じ種類の出力ノードが 2 個以上。出力ノードの `in` がそろっていない |
-| `E_PART` | error | 部品（2.6）の規則に合わない。`out` がない。部品の中で、部品や出力ノードを使った。入力と、調整値や中のノードが、同じ名前 |
+| `E_PART` | error | 部品（2.6）の規則に合わない。`out` も `outputs` もない。部品の中で、出力ノードを使った。入力と、調整値や中のノードが、同じ名前。出力の名前が、その出力にするノードではない、中のノードの ID と同じ |
 | `W_RANGE` | warning | `min`、`max` の外 |
 | `W_PARAM_RANGE` | warning | params を `min` か `max` にすると、エラーになる |
 | `W_UNREACHABLE` | warning | 出力につながらないノード |
@@ -1382,7 +1387,7 @@ fxgraph editor <file または フォルダ> [--port <n>] [--ref <silhouette | P
 - params の定義に誤りがあるとき、それを参照した側では同じ誤りを重ねて報告しない。
 - `W_UNREACHABLE` は、エラーが 1 件もないときだけ調べる。
 - `W_UNUSED_PARAM` は、`nodes` のどこにも `$名前` が現れない params に出す。式の中の `$名前` も数える。`comment` の中は数えない。
-- `W_UNREACHABLE` は、出力ノードの `in` からたどれないノードに出す。
+- `W_UNREACHABLE` は、出力ノードの入力（`in`、`back`、`normal`、`flow`、`emissive`）からたどれないノードに出す。部品を使っているノードは、`out` と `outputs` のどれか 1 つでも使っていれば、つながっているとみなし、その入力を全部たどる（部品の入力は省けないので、使っていない出力だけの入力や、部品を無効にして素通ししない入力でも、つないだノードは消せない）。
 - `W_PARAM_RANGE` は、エラーが 1 件もないときだけ調べる。ノードごとに、そのノードが使う `number` と `int` の params を `min`、`max` の端にして検証し直し、エラーが出れば警告する。
   既定値だけで調べると、人間がスライダーを動かしたときに初めてエラーになるため。
   - まず 1 つずつ端にする（ほかは既定値）。次に、params が 2〜4 個なら、端の組み合わせをすべて試す（2 つを同時に動かしたときだけ起きる誤りを見つける。`start` と `end` の逆転など）。
@@ -1525,7 +1530,7 @@ Claude が書いたファイルは、書き方がそろっていない（コロ�
   |---|---|
   | `E_EDIT_FILE` | ファイルが JSON として読めない。操作に要る部分（`nodes` など）がない |
   | `E_EDIT_TARGET` | 対象のノード、キー、params がない。その操作では変えられない（`type` など） |
-  | `E_EDIT_NAME` | 名前が規則に合わない。すでに使われている。params の名前を変えると、部品の中の参照の意味が変わる |
+  | `E_EDIT_NAME` | 名前が規則に合わない。すでに使われている（部品の中のノード ID では、部品の入力の名前と、別のノードを指す出力の名前も）。params の名前を変えると、部品の中の参照の意味が変わる |
   | `E_EDIT_CYCLE` | つなぐと循環になる |
 
 - 操作の結果が、検証を通るとは限らない（追加したばかりで、必須の入力がつながっていないノードなど）。検証は `validateText` で別に行う。
@@ -1539,7 +1544,7 @@ Claude が書いたファイルは、書き方がそろっていない（コロ�
   - 部品の中で使っている params の名前を、その部品の調整値と同じ名前に変えると、参照が、部品の調整値を指すようになる（絵が変わる）。`renameGraphParam` は、これを拒否する（`E_EDIT_NAME`）。
   - ノードの操作と、位置の操作（`setNodeValue`、`connectInput`、`addNode`、`removeNode`、`renameNode`、`setLayout`、`clearLayout`）は、最後の引数に、書き換える場所（`{ part: "<部品の名前>" }`）を取る。
     渡すと、その部品の中のノード（`parts.<名前>.nodes`）と、位置（`parts.<名前>.layout`）を書き換える。渡さなければ、グラフのノードと位置。
-    部品の中では、`connectInput` のつなぐ元に、部品の入力の名前も書ける。`addNode` は、出力ノードと、部品を使うノードを拒否する。ノード ID は、部品の入力の名前を避ける。
+    部品の中では、`connectInput` のつなぐ元に、部品の入力の名前も書ける。`addNode` は、出力ノードと、部品を使うノードを拒否する。自動で付けるノード ID は、部品の入力の名前と、別のノードを指す出力の名前（`outputs`。2.6）を避ける。指定した ID が重なれば、`E_EDIT_NAME`。
     `renameNode` は、部品の出力（`out`）が、そのノードなら、一緒に変える。`removeNode` は、`out` を変えない（出力にするノードがなくなると、検証のエラーになる。部品の設定で、選び直す）。
   - 部品の中のキーを追加する位置は、`label`、`comment`、`inputs`、`params`、`nodes`、`out`、`layout` の順になる位置。
   - 部品の入力と調整値の名前は、規則に合わない、その部品の入力、調整値と重なる、`type` か `comment` である、のどれかなら拒否する（`E_EDIT_NAME`）。入力の名前は、中のノードの ID と重なっても拒否する。
@@ -2710,3 +2715,7 @@ Godot の、PNG の取り込みの既定（`process/fix_alpha_border`。Fix Alph
 - 2026-12-27 Wave 21（高解像度 × 透明感 × モダン Web UI 演出向け実戦フィードバック対応）を実装した。① `canvas.refSize`（`[基準幅, 基準高さ]`）を追加し、描画ノードの `unit: "px"` パラメータ（`filter.dropShadow.offsetPx` の `vec2` や `color.dither.pixelSize` 含む全 27 パラメータ）を短辺比 `min(size) / min(refSize)` で自動スケール（未指定時は倍率 1 で 100% バイト互換、`gaussianBlur` の 64px 超帯域制限多段分割＋`ctx.release` による中間 VRAM 抑制、`bloom` の広域上限撤廃、`outline` の 32px 超 JFA+1 厳密距離、`morphology` の 16px 超 Minkowski 多段連鎖、`painterly`/`pixelSort` の大半径対応、`compile-shader` の `fx_pxScale()`/`fx_scalePx()`・`compose` での `refSize` 継承・`info`/`set canvas.refSize` 対応）。あわせて式とエディタで `shortSide` / `canvasWidth` / `canvasHeight` 定数を参照可能にした。② `render --out-dir <baseDir>` を追加し、複数ファイル・`--all-variants`・`--image`・`--sweep`・単体すべてでカレントディレクトリ固定を解消（`--out` 併用・空文字・ベース外パスは `E_ARGS` で拒否）。③ `preview` に `--all-variants` / `--variant`（ファイル単位 `groupId` 分離のプレイグラウンド内バリアント切替チップ）・`--bg <color>`（初期カスタム背景色＋カラーピッカー）・`--ref` / `--ref-grid`（参照画像重ね・GIF コマ尺保持・アンカー整列・前後/濃さ切替・2 層挟み込み）・`--jobs` を追加。④ `evaluateVisualScore` と `score`/`compare`/`evolve` に `--profile default|ui-glass|light-bg` を追加し、淡いガラス・プリズム光や白背景 UI 演出を背景合成後 RGB 視認差と視認性上限キャップで正当評価できるようにした（`default` は既存計算と 100% 同一）。⑤ `output.spritesheet` / `output.webp` に `webpQuality`（既定 95 で 100% 互換）と `webpMode`（`lossy` / `near-lossless` / `lossless`）を追加し、`render`/`pack` の `--webp-quality` / `--webp-mode`・`build` の `fxgraph.config.json` ターゲット設定（不正値検証付き）・256 KB 超時の自動バイト削減ガイドを実装。⑥ グラフ言語の非対称性を解消：`EnumParam.aliases` を導入して `composite.blend` で `"max"`→`"lighten"`、`composite.layers` で `"lighten"`→`"max"` を許容（`--variant`・`replaceNodeType`・GUI エディタ含む）。さらに `int` パラメータで `t` 非依存の定数安全整数式（`"$seed + 13"`、`"floor($scale * 2)"` 等。非整数・安全範囲外は `E_TYPE`、単一 `"$名前"` 参照の型厳格性と引用符外しヒントは維持）を許容し GUI エディタへも同期した。⑦ `output.webp` / `output.apng` に任意 `background`（既定 `#00000000` 透過）を追加し Porter-Duff 合成によるダーク／ライト共有確認出力に対応。⑧ `L_HIGH_NODE_COUNT` で到達ノードのクリーン境界単一出口クラスタ自動検出（`suggestPartClusters`）と共通部品推薦を提示し、`fxgraph part extract <file> [partName] (--nodes ... | --auto) [--write]`（`groups` 追従・展開後 `$param` シェーダ uniform 維持）と `skills/fxgraph/parts/common.fx.json` の UI 透明プリズム部品 3 種（`glassHalo`・`hexBokehParticles`・`prismCaustics`、計 23 部品）を追加した。
 - 2026-12-30 開発スピード最適化（ビルド・CLI 起動・レンダラ・常駐デーモン・テスト基盤）を実装した。① `scripts/typecheck.mjs` の 5 プロジェクト並列型検査と `scripts/build.mjs --typecheck` のビルド並列化、CI での Playwright Chromium キャッシュを追加した。② `packages/cli` で `playwright` を遅延読み込み化し、ブラウザ不要サブコマンド（`validate` / `nodes` / `info` / `lint` 等）の起動時間を約 3 倍短縮した。③ `Renderer.setGraph()` をキャンバス寸法変化時にも WebGL2 コンテキストとコンパイル済み GLSL シェーダーを維持して FBO のみ再生成する方式へ改め、`fxgraph daemon start [--browsers <1-8>]`（`FXGRAPH_DAEMON_BROWSERS`）にウォームページプールと遅延起動マルチブラウザプールを導入し、主要 8 コマンドのフレーム転送を `renderAllLayers()` 一括化・コンタクトシート PNG 圧縮を `level: 6` 化した（成果物スプライトシートは `level: 9` のまま 100% バイト一致）。④ `vitest.config.ts` を `unit` / `cli` / `render`（隔離テスト用 `globalSetup` デーモン共有） / `editor` の 4 プロジェクト・実行グループ分離構成とし、`package.json` に `test:unit` / `test:cli` / `test:render` / `test:editor` を追加、`wave18.test.ts` のグローバルデーモン競合を隔離し、大規模テストファイルの分割と安全な並列化で全 1,585 テストの実行時間を約 4 倍短縮した。
 - 2026-12-30 Wave 22（10 項目一括拡張：レンダラ高速化・表現力拡張・エディタ UX・パイプライン＆AI 協業 CLI・コンテンツ拡充）を実装した。① レンダラ高速化：`computeNodeFingerprints`（`packages/core/src/graph/fingerprint.ts`）と GPU テクスチャ LRU キャッシュ（既定上限 64 MiB、参照カウント pin 保護、ループ `inPreroll` 保護、`OpenOptions.keepCache` による明示的再利用で既存コールド再オープン契約を保持）により、下流編集時に未変更上流（`sim.*`・`particle.simulate`・`filter.trail` 含む）をスキップ再描画し、キャッシュ有無で 100% バイト一致を保証した。また `color.paletteSwap`（32×2 `RGBA32F` LUT）と `color.quantize`（64×1 `RGBA32F` LUT）の GLSL 動的文字列生成を廃止し、パレット色・色数変更時のシェーダー再コンパイルをゼロ（既存基準画像と 100% バイト一致）にした。② 表現力拡張：単一パス GLSL の角丸矩形枠線＆外周周長光トレースノード `shape.border`（**計 110 ノード**、`cornerRadiusPx`/`thicknessPx`/`softnessPx` の `canvas.refSize` 自動スケール、`traceStart`/`traceLength`/`copies`/`taper`/`taperSide`/`headFade`/`tailFade`、`compile-shader` 対応、見本 `examples/card-border-trace.fx.json`＋基準画像）を追加した。また `image.load` に `playback`（`"loop"` 既定 / `"fit"` / `"pingpong"` / `"once"`）・`speed`・`startFrame` を追加し、既存 `cell: -1` 既定出力と 100% バイト互換を保ちつつ GIF / APNG / WebP やスプライトシートの再生制御を式なしで行えるようにした。③ エディタ UX（すべて `UiState` 専用、`.fx.json` 非書き込み）：`sim.fluid` / `sim.wave` / `sim.reaction` の内部バッファ（`Renderer.renderSimBuffer`・アンプリマルチプライなし生読み出し）と上流ソース／障害物マスクをプレビュー上へ半透明可視化する `SimDebugOverlay`（速度ベクトル矢印・波高／濃度ヒートマップ・ソース／障害物輪郭）を追加した。また `AiReviewPopover` を拡張し、プレビュー上の任意フレーム・正規化 UV 座標へ複数ピン留めコメントを付与でき、コピーする構造化プロンプトへフレーム番号・正規化 UV・`inspectContributingNodesAtUv` で自動検出した寄与上流ノード候補と現在値を自動添付するようにした。④ パイプライン＆AI 協業 CLI：`compile-shader --target` に `wgsl`（WebGPU WGSL、`packages/core/src/graph/wgsl.ts` による厳密型・`select()`・16 バイト整列 `FxUniforms` 変換＋`validateWgslStructure`）と `pixi`（PixiJS v8 `GlProgram`/`Filter`、`vTextureCoord`/`finalColor`/プリマルチプライ出力）を追加（`fxgraph build` の `shader` ターゲット・GUI `ShaderExportModal` にも反映）。さらに `compile-shader --verify [--threshold <%>]` を追加し、`glsl`/`pixi` はヘッドレス Chromium で実描画して `fxgraph render` 出力とのピクセル一致を自動検証、`wgsl` は構造・uniform 整合検査＋WebGPU 環境検証を行えるようにした。プロジェクト初期化コマンド `fxgraph init [dir] --target godot|unity|phaser|pixi|web-ui [--force] [--json]`（`fxgraph.config.json`・推奨ディレクトリ・予算設定・初期サンプル・CI テンプレートを安全生成、既存ファイルは `--force` なしでは非上書き）と、スコープ指定・制約付き `evolve`（`--only <p1,p2,...>`・`--no-warnings`＋GUI `EvolveModal` フィルタ）を追加した。⑤ コンテンツ拡充：`samples/` に 7×10 マトリクスの未充足 12 升（`gather-wind`/`earth`、`line-water`/`ice`、`rise-thunder`/`dark`、`fall-water`/`light`、`spin-ice`/`thunder`、`linger-thunder`/`plain`）＋ UI 透明感・カード枠プリセット 3 種（`linger-light-card-frame`・`burst-plain-ui-glass`・`spin-ice-prism-frame`）の計 15 本を追加（計 **76 プリセット**・**78 見本**、全件 `validate` 警告 0・`render` 視覚確認通過・`pnpm skill:sync` 同期済み）。
+- 2027-01-01 `render --sweep` が `--disable` を無視していた不具合を修正した（10.2）。引数の検査は併用を許すのに、検証にも描画にも渡しておらず、ないノードの ID もエラーにならなかった。`<name>.sweep.json` には、`--disable` を付けたときだけ `disabled` を追加する。`--set` の値は `params` に残るのに、無効にしたノードは残らず、ファイルの名前も同じなので、後から区別できないため。
+- 2027-01-01 出力が別の部品になっている部品（入れ子）を無効にしても、効かない不具合を修正した（2.6）。無効化を、直接の持ち主だけで判定していたため、絵がそのまま残り、入力の名前が `in` でなければ `E_MISSING_INPUT` になっていた。展開するときに、出力にする末端のノードへ、無効にした部品のうち、いちばん外側のものを記録する。2.6 の「入れ子は不可」は、Wave 18 の実装に合わせて直した。
+- 2027-01-01 部品の名前付きの出力に、中の別のノードの ID と同じ名前を付けると、`E_PART` にした（2.6、12 章。人間が決定）。展開した後の ID が重なり、正しく見えるグラフで、違う絵が出るか、`E_CYCLE` になっていた。区別して両方を使えるようにもできるが、`"w.glow"` がどちらを指すかを、書く人が見分けられないため、エラーにする。
+- 2027-01-01 `out` と `outputs` の両方がある部品で、`out` だけを使っていると、`W_UNREACHABLE` が出る不具合を修正した（12 章）。`outputs` だけを調べていたため、この警告でノードを消す `clean --write` が、使用中の部品を消していた。使っている部品の入力につないだノードにも、描画に使われない入力なら警告が出て、エディタの整理がグラフを壊していたので、出さないようにした。

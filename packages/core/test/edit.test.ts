@@ -650,6 +650,64 @@ describe("部品の中と、部品そのものを書き換える（SPEC 14.5）"
     expect(errorsOf(renameNode(PARTS, registry, "halo", "orbs", orb))).toEqual([]);
   });
 
+  it("部品の中のノードの ID に、別のノードを指す、部品の出力の名前を使わない（E_PART になるため）", () => {
+    const halo = { part: "halo" };
+    const source = `{
+  "version": 1,
+  "canvas": { "size": [32, 32], "frames": 2 },
+  "parts": {
+    "halo": {
+      "inputs": ["src"],
+      "nodes": {
+        "glow": { "type": "filter.glow", "in": "src" },
+        "disc": { "type": "shape.circle" },
+        "soft": { "type": "filter.blur", "in": "disc" }
+      },
+      "outputs": { "ring": "soft", "blur": "disc", "glow": "glow", "glow2": "soft" }
+    }
+  },
+  "nodes": {
+    "dot": { "type": "shape.circle" },
+    "aura": { "type": "part.halo", "src": "dot" },
+    "both": { "type": "composite.layers", "in1": "aura.ring", "in2": "aura.glow", "in3": "aura.blur", "in4": "aura.glow2" },
+    "out": { "type": "output.spritesheet", "in": "both" }
+  }
+}
+`;
+    expect(errorsOf(source)).toEqual([]);
+
+    // 自動で作る ID は、出力の名前を避ける。
+    const added = addNode(source, registry, "shape.ring", {}, halo);
+    expect(added.id).toBe("ring2");
+    expect(errorsOf(added.text)).toEqual([]);
+    const inserted = insertNodeOnEdge(source, registry, "soft", "in", "filter.blur", halo);
+    expect(inserted.id).toBe("blur2");
+    expect(errorsOf(inserted.text)).toEqual([]);
+    const copied = duplicateNodes(source, registry, ["glow"], halo);
+    expect(copied.ids).toEqual(["glow3"]);
+    expect(errorsOf(copied.text)).toEqual([]);
+    const pasted = pasteNodes(source, registry, [{ id: "ring", raw: { type: "filter.blur", in: "src" } }], halo);
+    expect(pasted.ids).toEqual(["ring2"]);
+    expect(pasted.text).toContain('"ring2": { "type": "filter.blur", "in": "src" }');
+    expect(errorsOf(pasted.text)).toEqual([]);
+
+    // 人が書いた ID は、エラーにする。
+    expectEditError(() => addNode(source, registry, "shape.ring", { id: "ring" }, halo), "E_EDIT_NAME");
+    expectEditError(() => renameNode(source, registry, "disc", "ring", halo), "E_EDIT_NAME");
+
+    // 出力の名前は、つなぐ元にはならない。部品の入力の名前は、これまでどおり、つなぐ元になる。
+    expectEditError(() => connectInput(source, registry, "soft", "in", "ring", halo), "E_EDIT_TARGET");
+    expect(connectInput(source, registry, "soft", "in", "src", halo)).toContain('"soft": { "type": "filter.blur", "in": "src" }');
+    // 貼り付けるノードが、出力の名前につないでいても、つながない。
+    expect(pasteNodes(source, registry, [{ id: "fresh", raw: { type: "filter.blur", in: "ring" } }], halo).text).toContain('"fresh": { "type": "filter.blur" }');
+
+    // 出力の名前と、指すノードの ID が同じなら使える。消したノードを、同じ ID で追加し直せる。
+    const removed = removeNode(source, registry, "glow", halo);
+    expect(addNode(removed, registry, "filter.glow", { values: { in: "src" } }, halo).id).toBe("glow");
+    // グラフのノードの ID は、部品の出力の名前と関係ない。
+    expect(addNode(source, registry, "shape.ring").id).toBe("ring");
+  });
+
   it("部品の中のノードの位置は、部品の layout に書く。グラフの layout は、変えない", () => {
     const placed = setLayout(PARTS, { ball: [10.4, 20], body: [300, 40] }, orb);
     expect(changedLines(PARTS, placed)).toEqual(['      "out": "body",', '      "layout": {', '        "ball": [10, 20],', '        "body": [300, 40]', "      }"]);

@@ -678,6 +678,39 @@ describe("fxgraph info（Wave 9）", () => {
     expect(runCli("clean").status).toBe(1);
   });
 
+  it("clean --write は、主出力（out）だけを使っている、名前付きの出力もある部品を消さない", () => {
+    const source = JSON.stringify(
+      {
+        version: 1,
+        canvas: { size: [32, 32], frames: 4 },
+        parts: {
+          pair: {
+            inputs: ["src"],
+            nodes: { disc: { type: "shape.circle" }, dim: { type: "color.opacity", in: "src" } },
+            out: "disc",
+            outputs: { side: "dim" },
+          },
+        },
+        nodes: {
+          dot: { type: "shape.circle", radius: 0.1 },
+          src: { type: "shape.ring" },
+          dead: { type: "part.pair", src: "src" },
+          aura: { type: "part.pair", src: "src" },
+          out: { type: "output.spritesheet", in: "dot", back: "aura" },
+        },
+      },
+      null,
+      2,
+    );
+    const file = write("clean-part-out.fx.json", source);
+    // src を使うのは、つないでいない出力 side だけ。部品の入力は省けないので、消さない。
+    const applied = runCli("clean", file, "--write");
+    expect(applied.status, applied.stdout + applied.stderr).toBe(0);
+    const expected = JSON.parse(source) as { nodes: Record<string, unknown> };
+    delete expected.nodes.dead;
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual(expected);
+  });
+
   it("Wave 12 回帰: clean の連鎖掃除＆variants 整合・壊れた GIF / manifest の終了コード 1", () => {
     // 1. dead ノードだけが参照する param が連鎖的に消え、variants 側も整合する。
     const cascadeFile = write(

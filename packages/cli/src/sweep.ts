@@ -255,8 +255,8 @@ export function sampleFrameIndices(frameCount: number, maxSamples = 5): number[]
   return [...set].sort((a, b) => a - b);
 }
 
-/** `<name>.sweep.json` の内容を作る。1 パターン 1 ブロックで決定的に書く。 */
-export function formatSweepJson(source: string, reports: readonly SweepCaseReport[]): string {
+/** `<name>.sweep.json` の内容を作る。1 パターン 1 ブロックで決定的に書く。`disabled` は、`--disable` で無効にしたノードがあるときだけ書く。 */
+export function formatSweepJson(source: string, reports: readonly SweepCaseReport[], disabledNodes: readonly string[] = []): string {
   const lines = reports.map((report) => {
     const fields = [
       `"label": ${JSON.stringify(report.label)}`,
@@ -271,5 +271,6 @@ export function formatSweepJson(source: string, reports: readonly SweepCaseRepor
     ];
     return `    { ${fields.join(", ")} }`;
   });
-  return `{\n  "source": ${JSON.stringify(source)},\n  "cases": [\n${lines.join(",\n")}\n  ]\n}\n`;
+  const disabled = disabledNodes.length > 0 ? `  "disabled": [${disabledNodes.map((id) => JSON.stringify(id)).join(", ")}],\n` : "";
+  return `{\n  "source": ${JSON.stringify(source)},\n${disabled}  "cases": [\n${lines.join(",\n")}\n  ]\n}\n`;
 }

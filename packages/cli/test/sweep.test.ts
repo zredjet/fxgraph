@@ -103,4 +103,10 @@ describe("sampleFrameIndices と formatSweepJson", () => {
       cases: [{ label: "default", params: {}, peakCoverage: 0.2, peakSolid: 0.1, maxAlpha: 1, edgeFrames: [], warnings: [] }],
     });
   });
+
+  it("無効にしたノードがあるときだけ、sweep.json に disabled を書く", () => {
+    expect(JSON.parse(formatSweepJson("spark.fx.json", [], ["glow", "ring"]))).toEqual({ source: "spark.fx.json", disabled: ["glow", "ring"], cases: [] });
+    expect(formatSweepJson("spark.fx.json", [], [])).toBe(formatSweepJson("spark.fx.json", []));
+    expect(JSON.parse(formatSweepJson("spark.fx.json", []))).not.toHaveProperty("disabled");
+  });
 });

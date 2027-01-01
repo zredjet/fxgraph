@@ -10,7 +10,7 @@
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { afterAll, describe, expect, it } from "vitest";
@@ -158,6 +158,45 @@ describe("Wave 18: enum / gradient params の --set と fxgraph set", () => {
     const outDir = join(temp, "enum-override");
     const r = runCli("render", copyPath, "--out", outDir, "--set", "blendMode=normal");
     expect(r.status, r.stdout + r.stderr).toBe(0);
+  });
+});
+
+describe("入れ子の部品の無効化", () => {
+  it("無効にした部品の絵が残らない。入力があれば、その絵をそのまま出す", () => {
+    const write = (name: string, wrap: Record<string, JsonValue>, disc: Record<string, JsonValue>, last: string): string => {
+      const file = join(temp, `${name}.fx.json`);
+      writeFileSync(
+        file,
+        JSON.stringify({
+          version: 1,
+          canvas: { size: [32, 32], frames: 2, loop: true },
+          parts: {
+            fade: { inputs: ["src"], nodes: { dim: { type: "color.opacity", in: "src", opacity: 0.5 } }, out: "dim" },
+            wrap: { inputs: ["src"], nodes: { sub: { type: "part.fade", src: "src" } }, out: "sub" },
+            disc: { nodes: { ball: { type: "shape.circle", radius: 0.4 } }, out: "ball" },
+            frame: { nodes: { sub: { type: "part.disc" } }, out: "sub" },
+          },
+          nodes: {
+            dot: { type: "shape.circle", radius: 0.2 },
+            w: { type: "part.wrap", src: "dot", ...wrap },
+            f: { type: "part.frame", ...disc },
+            both: { type: "composite.layers", in1: "w", in2: "f" },
+            out: { type: "output.spritesheet", in: last },
+          },
+        }),
+      );
+      return file;
+    };
+    const sheet = (file: string): Buffer => {
+      const out = join(temp, `${basename(file, ".fx.json")}-out`);
+      const result = runCli("render", file, "--out", out);
+      expect(result.status, result.stdout + result.stderr).toBe(0);
+      return readFileSync(join(out, basename(file).replace(".fx.json", ".sheet.png")));
+    };
+    // 比べる相手は、dot だけを描いたもの。
+    const plain = sheet(write("nested-plain", {}, {}, "dot"));
+    expect(sheet(write("nested-on", {}, {}, "both")).equals(plain)).toBe(false);
+    expect(sheet(write("nested-off", { disabled: true }, { disabled: true }, "both")).equals(plain)).toBe(true);
   });
 });
 
