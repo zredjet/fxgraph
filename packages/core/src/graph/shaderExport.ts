@@ -4,7 +4,7 @@
 
 import type { NodeDef, ParamDef } from "../nodes/define";
 import { parseColor } from "./color";
-import type { ColorAst, ExprAst } from "./expr";
+import { MIDDLE_Z, type ColorAst, type ExprAst } from "./expr";
 import type { Registry } from "./compile";
 import type { CompiledGraph, CompiledNode, EaseSpec, Gradient, JsonObject, JsonValue, Lerpable, ValueExpr } from "./types";
 import { SHARED_HELPERS_WGSL, translateGlslBlockToWgsl, wgslPxScaleHelpers } from "./wgsl";
@@ -108,6 +108,9 @@ function compileExprAst(ast: ExprAst, localPrefix: string, intParams: ReadonlySe
       return "float(u_frame)";
     case "frames":
       return "float(u_frames)";
+    case "z":
+      // 断面を描くノードは変換の対象外。ここへ来るのは、途中のノードだけを変換するとき。
+      return fLit(MIDDLE_Z);
     case "local":
       return intParams.has(ast.name) ? `float(${localPrefix}_${ast.name})` : `${localPrefix}_${ast.name}`;
     case "neg":
@@ -978,6 +981,12 @@ export function exportGraphShader(
         id,
         type: def.type,
         reason: "連番のノードは、別の時刻の絵を先に描いてシートにするので、単一シェーダへ変換できません。スプライトシート書き出しを使用してください。",
+      });
+    } else if (def.impl.kind === "volume") {
+      unsupported.push({
+        id,
+        type: def.type,
+        reason: "立体のノードは、断面を先に描いてシートにするので、単一シェーダへ変換できません。スプライトシート書き出しを使用してください。",
       });
     } else if (def.impl.kind === "render" && !(def.type in INLINE_MULTIPASS_FRAGMENTS)) {
       unsupported.push({

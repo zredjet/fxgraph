@@ -481,7 +481,7 @@ describe("メッセージだけで直せるようにする", () => {
   it("アニメーションを書けないパラメータには、同じノードで動かせるパラメータを示す", () => {
     const graph = base();
     graph.nodes.circle = { type: "noise.fbm", seed: { from: 0, to: 10 } };
-    expect(find(check(graph), "E_TYPE").message).toBe('"seed"（int）にはアニメーション（tween、keys）を書けません。このノードで動かせるのは scale、stretch、offset、evolve です。');
+    expect(find(check(graph), "E_TYPE").message).toBe('"seed"（int）にはアニメーション（tween、keys）を書けません。このノードで動かせるのは scale、stretch、offset、evolve、depth です。');
   });
 
   it("色の書式を一覧で示す。色の名前には書き方を示す", () => {

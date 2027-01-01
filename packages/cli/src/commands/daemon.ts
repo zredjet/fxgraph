@@ -261,7 +261,7 @@ async function runDaemonForeground(idleSec: number, maxBrowsers: number, exitOnS
       return;
     }
 
-    const KNOWN_WORKER_ROUTES = new Set(["/worker/new", "/worker/close", "/worker/open", "/worker/frame", "/worker/layers", "/worker/all", "/worker/node", "/worker/flipbook", "/worker/webp", "/worker/shader-verify"]);
+    const KNOWN_WORKER_ROUTES = new Set(["/worker/new", "/worker/close", "/worker/open", "/worker/frame", "/worker/layers", "/worker/all", "/worker/node", "/worker/flipbook", "/worker/clipped-slices", "/worker/webp", "/worker/shader-verify"]);
     if (!KNOWN_WORKER_ROUTES.has(pathname)) {
       sendJson(res, 404, { ok: false, error: "not found" });
       return;
@@ -346,6 +346,11 @@ async function runDaemonForeground(idleSec: number, maxBrowsers: number, exitOnS
             ([id, from, to]) => globalThis.__fxgraph.renderFlipbook(id, from, to),
             [String(body.nodeId ?? ""), Number(body.from ?? 0), Number(body.to ?? 0)] as const,
           );
+          sendJson(res, 200, { ok: true, result });
+          return;
+        }
+        if (pathname === "/worker/clipped-slices") {
+          const result = await w.page.evaluate(() => globalThis.__fxgraph.clippedSlices());
           sendJson(res, 200, { ok: true, result });
           return;
         }

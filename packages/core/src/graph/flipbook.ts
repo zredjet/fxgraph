@@ -46,7 +46,7 @@ export function flipbookCellOrigin(book: Pick<CompiledFlipbook, "canvas" | "colu
   return [(index % book.columns) * book.canvas.width, Math.floor(index / book.columns) * book.canvas.height];
 }
 
-/** 連番の上流を、コマのキャンバスを持つ 1 つのグラフとして取り出す。連番は入れ子にできないので、flipbooks は空にする。 */
+/** 連番の上流を、コマのキャンバスを持つ 1 つのグラフとして取り出す。連番の中に、別の連番と立体は置けないので、空にする。 */
 export function flipbookGraph(graph: CompiledGraph, book: CompiledFlipbook): CompiledGraph {
   return {
     ...graph,
@@ -60,23 +60,24 @@ export function flipbookGraph(graph: CompiledGraph, book: CompiledFlipbook): Com
     emissiveSource: null,
     outputs: [],
     flipbooks: new Map(),
+    volumes: new Map(),
   };
 }
 
 /**
  * ノードの入力のうち、そのノードと同じ時刻で評価するもの。
- * 連番のノードの上流はコマの時刻で別に描くので、連番のノードでは空になる。
+ * 連番のノードの上流はコマの時刻で、立体のノードの上流は断面ごとに、別に描くので、それらのノードでは空になる。
  */
-export function frameInputs(graph: Pick<CompiledGraph, "nodes" | "flipbooks">, id: string): string[] {
-  if (graph.flipbooks.has(id)) return [];
+export function frameInputs(graph: Pick<CompiledGraph, "nodes" | "flipbooks" | "volumes">, id: string): string[] {
+  if (graph.flipbooks.has(id) || graph.volumes.has(id)) return [];
   return Object.values(graph.nodes[id]?.inputs ?? {}).filter((source): source is string => source !== null);
 }
 
-/** 描画に使う全ノード。order と、order に含まれる連番の上流。重複は除く。 */
+/** 描画に使う全ノード。order と、order に含まれる連番と立体の上流。重複は除く。 */
 export function drawnNodes(graph: CompiledGraph): string[] {
   const ids = new Set(graph.order);
   for (const id of graph.order) {
-    for (const inner of graph.flipbooks.get(id)?.order ?? []) ids.add(inner);
+    for (const inner of (graph.flipbooks.get(id) ?? graph.volumes.get(id))?.order ?? []) ids.add(inner);
   }
   return [...ids];
 }

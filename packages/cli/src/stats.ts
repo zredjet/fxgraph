@@ -1,11 +1,14 @@
 // フレームごとの統計と、描画結果からの警告（SPEC 11 章）。
 // 計算ロジック本体は @fxgraph/core（packages/core/src/graph/stats.ts）にあり、CLI とエディタで共有する。
 
-import { cellWarnings, frameStats, type CompiledGraph, type FrameStats, type LoopSeam, type RenderWarning } from "@fxgraph/core";
+import { cellWarnings, frameStats, sliceWarnings, type CompiledGraph, type FrameStats, type LoopSeam, type RenderWarning } from "@fxgraph/core";
 import type { RenderWorker } from "./browser";
 
-/** 描画に使う連番（SPEC 14.7）のコマを読み出し、コマの端切れを調べる。worker で graph を開いた後に呼ぶ。 */
-export async function flipbookWarnings(worker: RenderWorker, graph: CompiledGraph): Promise<RenderWarning[]> {
+/**
+ * 描画に使う連番（SPEC 14.7）のコマと、立体（SPEC 14.8）の断面の、端切れを調べる。
+ * worker で graph を開いて、全フレームを描いた後に呼ぶ（立体は、描いたときの結果を使う）。
+ */
+export async function nodeWarnings(worker: RenderWorker, graph: CompiledGraph): Promise<RenderWarning[]> {
   const warnings: RenderWarning[] = [];
   for (const id of graph.order) {
     const book = graph.flipbooks.get(id);
@@ -13,6 +16,7 @@ export async function flipbookWarnings(worker: RenderWorker, graph: CompiledGrap
     const cells = await worker.renderFlipbook(id, book);
     warnings.push(...cellWarnings(id, cells.map((cell, index) => frameStats(index, cell, book.canvas.width, book.canvas.height))));
   }
+  if (graph.volumes.size > 0) warnings.push(...sliceWarnings(await worker.clippedSlices()));
   return warnings;
 }
 

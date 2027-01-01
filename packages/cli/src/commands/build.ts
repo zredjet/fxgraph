@@ -32,7 +32,7 @@ import { exportFiles, findGodotProject, manifestEntry, manifestJson, type Export
 import { countIssues, formatIssue, formatTable, readGraphFile } from "../format";
 import { ImageStore } from "../images";
 import type { Override } from "../overrides";
-import { flipbookWarnings, frameStats, loopSeam, renderWarnings } from "../stats";
+import { frameStats, loopSeam, nodeWarnings, renderWarnings } from "../stats";
 import type { VariantSpec } from "../variants";
 import { OutputFeedback, WatchedFiles, printFeedbackWarning, printWatchError, readWatched, recordOutputs, writeOutput as writeFileSync } from "../watch-files";
 import { WEBP_MODES, estimateTrimSavingsPercent, formatByteReductionGuide, prepareWebpEncode, resolveWebpMode, type WebpMode } from "../webp";
@@ -502,7 +502,7 @@ async function runBuildOnce(
           await worker.open(item.job.json, { images: item.encodedImages });
           const { width, height } = item.job.graph.canvas;
           const all = await worker.renderAllLayers();
-          const cellWarnings = await flipbookWarnings(worker, item.job.graph);
+          const cellWarnings = await nodeWarnings(worker, item.job.graph);
           const frames: CachedFrames = { width, height, front: all.front, back: all.back, normal: all.normal, emissive: all.emissive, cellWarnings };
           if (options.useCache) writeRenderCache(config.cacheDir, item.cacheKey, frames);
           return { index: item.index, frames };

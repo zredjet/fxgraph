@@ -37,7 +37,7 @@ export interface CachedFrames {
   back: Uint8Array[] | null;
   normal: Uint8Array[] | null;
   emissive?: Uint8Array[] | null;
-  /** 連番のコマからの警告（SPEC 14.7）。フレームの絵からは計算し直せないので、一緒に保存する。 */
+  /** 連番のコマ（SPEC 14.7）と立体の断面（SPEC 14.8）からの警告。フレームの絵からは計算し直せないので、一緒に保存する。 */
   cellWarnings?: RenderWarning[];
 }
 

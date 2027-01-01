@@ -7,6 +7,7 @@ import type { Registry } from "./compile";
 import { flipbookGraph } from "./flipbook";
 import { frameSlices } from "./pace";
 import { canvasPxScale } from "./resolve";
+import { volumeGraph } from "./volume";
 import type { CompiledGraph, CompiledNode, ValueExpr } from "./types";
 
 /** 2 つの 32bit FNV-1a ハッシュ（異なるシード）を連結した 16 桁 hex（衝突耐性と計算速度の両立）。 */
@@ -62,6 +63,15 @@ export function computeNodeFingerprints(
     return hashString(canonicalStringify({ flipbook: inner.get(book.source) ?? "missing", cells: book.cells, columns: book.columns }));
   };
 
+  /** 立体のノードのハッシュ。断面の絵（上流）と、自身のパラメータ、キャンバスで決まる。 */
+  const computeVolume = (id: string): string => {
+    const volume = graph.volumes.get(id)!;
+    const sources = volume.glow === null ? [volume.source] : [volume.source, volume.glow];
+    const inner = computeNodeFingerprints(volumeGraph(graph, volume), registry, imageVersions, sources);
+    const params = Object.entries(nodes[id]!.params).sort(([a], [b]) => (a < b ? -1 : 1));
+    return hashString(canonicalStringify({ volume: inner.get(volume.source) ?? "missing", glow: volume.glow === null ? null : (inner.get(volume.glow) ?? "missing"), canvas: canvasKey, params }));
+  };
+
   // 状態を持つノードが存在する場合はフレームごとの区切り数（substeps 最大値）も評価結果（dt）に影響する。
   let slicesKey = "";
   if (graph.pacers.length > 0) {
@@ -81,6 +91,12 @@ export function computeNodeFingerprints(
     if (!node || visiting.has(id)) return "missing";
     if (graph.flipbooks.has(id)) {
       const fp = computeFlipbook(id);
+      fingerprints.set(id, fp);
+      dependsOnStateful.set(id, false);
+      return fp;
+    }
+    if (graph.volumes.has(id)) {
+      const fp = computeVolume(id);
       fingerprints.set(id, fp);
       dependsOnStateful.set(id, false);
       return fp;

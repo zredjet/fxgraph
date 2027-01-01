@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "description": "火球。真上から見た断面を下から上へ積んで立体にし、光と影をつけて斜めから描く。image.volume の例",
+  "canvas": { "size": [128, 128], "frames": 12, "fps": 16, "loop": false },
+  "params": {
+    "size": { "type": "number", "value": 0.27, "min": 0.18, "max": 0.3, "label": "大きさ" },
+    "seed": { "type": "int", "value": 4, "min": 0, "max": 99, "label": "模様" }
+  },
+  "nodes": {
+    "lumps": { "type": "noise.fbm", "scale": 4.5, "depth": "(z - 0.5) * 2.6 * $size * (1 - 0.78 * pow(1 - t, 3))", "evolve": "t * 0.9", "seed": "$seed", "comment": "凹凸。depth に断面の高さを渡し、縦にも横と同じ細かさにする" },
+    "ball": { "type": "shape.circle", "radius": "1.3 * $size * (1 - 0.78 * pow(1 - t, 3)) * sqrt(1 - pow(2 * z - 1, 2))", "softness": "0.9 * $size * (1 - 0.78 * pow(1 - t, 3))", "comment": "球の断面。z は 0 が下、1 が上" },
+    "cap": { "type": "color.opacity", "in": "ball", "opacity": "1 - pow(2 * z - 1, 4)" },
+    "carved": { "type": "composite.mask", "in": "lumps", "mask": "cap" },
+    "solid": { "type": "color.ramp", "in": "carved", "stops": [[0, "#00000000"], [0.2, "#00000000"], [0.34, "#ffffff"], [1, "#ffffff"]] },
+    "body": { "type": "filter.dissolve", "in": "solid", "map": "lumps", "amount": { "from": 0, "to": 1, "start": 0.45 }, "softness": 0.2 },
+    "heat": { "type": "shape.circle", "radius": "0.8 * $size * (1 - 0.6 * t) * sqrt(1 - pow(2 * z - 1, 2))", "softness": "0.6 * $size", "comment": "芯の発光" },
+    "blast": { "type": "image.volume", "in": "body", "glow": "heat", "height": "2.6 * $size * (1 - 0.78 * pow(1 - t, 3))", "glowStrength": { "from": 1.3, "to": 0, "end": 0.6 }, "comment": "上の 7 ノードを、断面の高さごとに描いて積む。高さは、球の直径に合わせて動かす" },
+    "color": { "type": "color.ramp", "in": "blast", "keepAlpha": true, "stops": [[0, "#1c0a12"], [0.22, "#5a1408"], [0.42, "#c2340a"], [0.62, "#ff7d1a"], [0.82, "#ffd05a"], [1, "#fffbe6"]] },
+    "out": { "type": "output.spritesheet", "in": "color" }
+  }
+}

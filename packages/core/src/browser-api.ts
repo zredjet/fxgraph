@@ -1,6 +1,7 @@
 // ブラウザ用バンドルが `globalThis.__fxgraph` に公開する関数の型。
 // CLI（Node）とバンドル（ブラウザ）の両方がこの型を見る。型だけなので、どちらの環境にも依存しない。
 
+import type { ClippedSlices } from "./graph/stats";
 import type { JsonValue } from "./graph/types";
 
 /** ページの中で起きた失敗を、コード付きで Node 側へ返すための形。 */
@@ -132,6 +133,10 @@ export interface BrowserApi {
   renderNode(frame: number, nodeId: string): BrowserResult<string | null>;
   /** 連番のノードのコマ from〜to − 1 を、コマの解像度の RGBA をつなげた base64 で返す。連番のノードでなければ null（SPEC 14.7）。 */
   renderFlipbook(nodeId: string, from: number, to: number): BrowserResult<string | null>;
+  /** 立体のノード（image.volume）の、frame の時刻の断面を下から順に、RGBA をつなげた base64 で返す。R が濃さ、G が発光。立体のノードでなければ null（SPEC 14.8）。 */
+  renderSlices(nodeId: string, frame: number): BrowserResult<string | null>;
+  /** 描画に使う立体の、絵が断面の端に達しているフレームと断面（W_SLICE_CLIPPED）。全フレームを描いた後に呼べば、描き直さない。 */
+  clippedSlices(): BrowserResult<ClippedSlices[]>;
   /** RGBA バッファ（base64）を WebP バイナリ（base64）へエンコードする。 */
   encodeWebp(rgbaBase64: string, width: number, height: number, quality?: number): BrowserResult<string>;
   /** compile-shader で生成された GLSL / PixiJS / WGSL シェーダをブラウザ内で実コンパイル・実描画検証する。 */

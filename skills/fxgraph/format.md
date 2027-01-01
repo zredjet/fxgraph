@@ -192,6 +192,7 @@
 |---|---|
 | `t` | 時間。0〜1（下の「時間」） |
 | `frame`、`frames` | フレーム番号（0 始まり）と、フレーム数 |
+| `z` | 立体の断面の高さ。0 が下、1 が上。`image.volume` の上流のノードだけで使える（ほかで使うと `E_VOLUME`） |
 | 同じノードの、`number` か `int` のパラメータ名 | そのフレームでの値。参照先が動けば、一緒に動く |
 
 ```json
@@ -201,10 +202,10 @@
 "hue": "frame * 90"
 ```
 
-- `t`、`frame`、同じノードのパラメータ名は、tween の `from` や `to`、keys の中では使えない。
+- `t`、`frame`、`z`、同じノードのパラメータ名は、tween の `from` や `to`、keys の中では使えない。
 - 同じノードのパラメータの参照は、何段でもたどれる（`softness` が `width` を使い、その `width` が `arcLength` を使う、など）。互いに参照して輪になるとエラー（`E_EXPR`「式が循環しています」）。参照できるのは、`number` と `int` のパラメータだけ（vec2 や色は参照できない）。
 - ほかのノードのパラメータは参照できない。共有したい値は params に出す。
-- 式の結果は、全フレームで範囲を調べる。厳密な範囲を外れるとエラーになるので、`clamp` で囲む。
+- 式の結果は、全フレームで（`z` を使う式は、断面の全部の高さでも）範囲を調べる。厳密な範囲を外れるとエラーになるので、`clamp` で囲む。
 
 ## 色の式
 
@@ -340,6 +341,7 @@ error E_UNKNOWN_KEY nodes.glow.radius
 | `E_IMAGE` | 画像がない、読めない、パスの形が違う |
 | `E_PART` | 部品の規則に合わない。`out`/`outputs` がない、部品内に出力ノードがある、入力と調整値や中のノードが同じ名前、出力名が中の別のノードの ID と同じなど（部品の循環呼び出しは `E_CYCLE`） |
 | `E_FLIPBOOK` | `image.flipbook` を、粒の `in` 以外につないだ。上流に別の `image.flipbook` がある。つないだ粒に `cellCols` か `cellRows` を書いた |
+| `E_VOLUME` | `image.volume` の上流に、状態を持つノード（粒、残像、`sim.*`）、`image.flipbook`、別の `image.volume` がある。`image.flipbook` の上流に `image.volume` がある。`z` を使うノードが、`image.volume` を通らずに出力へつながっている |
 | `W_FLIPBOOK_MODE` | `image.flipbook` をつないだ粒に `cellMode` がない。`"life"` を書く |
 | `W_RANGE` | 目安の範囲の外。値はそのまま使われる |
 | `W_PARAM_RANGE` | params をスライダーの端（`min`、`max`）にするとエラーになる。`min`、`max` を狭めるか、式を `clamp` で囲む |

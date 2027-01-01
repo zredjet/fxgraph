@@ -719,7 +719,7 @@ describe.concurrent("Wave 8〜13 統合テスト", () => {
     const docJson = JSON.parse(docRes.stdout) as { ok: boolean; checks: { name: string; status: string; detail: string }[] };
     expect(docJson.ok).toBe(true);
     const byName = Object.fromEntries(docJson.checks.map((c) => [c.name, c]));
-    expect(byName.registry?.detail).toContain("111");
+    expect(byName.registry?.detail).toContain("112");
     expect(byName.chromium?.status).toBe("ok");
     expect(byName.float_texture?.status).toBe("ok");
   });
