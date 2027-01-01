@@ -77,12 +77,15 @@ export {
   frameStats,
   loopSeam,
   renderWarnings,
+  sliceWarnings,
+  type ClippedSlices,
   type FrameStats,
   type LoopSeam,
   type RenderWarning,
 } from "./graph/stats";
 export { suggest } from "./graph/suggest";
 export { drawnNodes, flipbookSheetSize, frameInputs } from "./graph/flipbook";
+export { sliceZ } from "./graph/volume";
 export { constParams, defineNode, isAnimatable, p } from "./nodes/define";
 export type {
   ColliderData,

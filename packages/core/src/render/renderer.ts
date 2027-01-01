@@ -9,7 +9,9 @@ import { computeNodeFingerprints } from "../graph/fingerprint";
 import { flipbookCellOrigin, flipbookGraph, flipbookSheetSize, frameInputs, frameTimeCheck } from "../graph/flipbook";
 import { PREROLL_LAPS, frameMoments, frameSlices, type Moment } from "../graph/pace";
 import { canvasPxScale, gradientLut, resolveParams, scalePxParams } from "../graph/resolve";
-import type { CompiledFlipbook, CompiledGraph, FileRef, Gradient, ResolvedValue, Vec2 } from "../graph/types";
+import { EDGE_ALPHA, type ClippedSlices } from "../graph/stats";
+import type { CompiledFlipbook, CompiledGraph, CompiledVolume, FileRef, Gradient, ResolvedValue, Vec2 } from "../graph/types";
+import { sliceOrigin, sliceZ, volumeGraph, volumeSheetSize } from "../graph/volume";
 import type { ColliderData, Filter, FlipbookLayout, ForceFieldData, NodeDef, PassInput, RenderContext, StepContext, Tex, UniformValue, Wrap } from "../nodes/define";
 import { VERTEX_SHADER, fragmentSource, uniformDeclarations } from "../nodes/glsl";
 
@@ -78,6 +80,55 @@ vec4 node(vec2 uv) {
   return texelFetch(u_src, ivec2(gl_FragCoord.xy) - ivec2(u_origin), 0);
 }
 `;
+
+/** 立体の断面 1 つを、シートの中の決まった位置へ書き込む。濃さは R、発光は G に入れるので、書き込む成分は colorMask で選ぶ。 */
+const SLICE_CELL = /* glsl */ `
+uniform sampler2D u_src;
+uniform vec2 u_origin;
+uniform vec2 u_gain;
+
+vec4 node(vec2 uv) {
+  float value = clamp(fx_scalar(texelFetch(u_src, ivec2(gl_FragCoord.xy) - ivec2(u_origin), 0)), 0.0, 1.0);
+  return vec4(value * u_gain, 0.0, 0.0);
+}
+`;
+
+/** 立体のシートから、断面 1 つを読み出す。R が濃さ、G が発光。 */
+const SLICE_READOUT = /* glsl */ `
+uniform sampler2D u_src;
+uniform vec2 u_origin;
+
+vec4 node(vec2 uv) {
+  return vec4(clamp(texelFetch(u_src, ivec2(gl_FragCoord.xy) + ivec2(u_origin), 0).rg, 0.0, 1.0), 0.0, 1.0);
+}
+`;
+
+/** 断面 1 つの、上下左右の端の画素の、濃さの最大値。横の位置が断面の番号。 */
+const SLICE_EDGES = /* glsl */ `
+uniform sampler2D u_src;
+uniform vec2 u_cell;
+uniform int u_columns;
+
+vec4 node(vec2 uv) {
+  int index = int(gl_FragCoord.x);
+  ivec2 cell = ivec2(u_cell);
+  ivec2 origin = ivec2(index % u_columns, index / u_columns) * cell;
+  ivec2 last = cell - 1;
+  float most = 0.0;
+  for (int x = 0; x < cell.x; x++) {
+    most = max(most, max(texelFetch(u_src, origin + ivec2(x, 0), 0).r, texelFetch(u_src, origin + ivec2(x, last.y), 0).r));
+  }
+  for (int y = 0; y < cell.y; y++) {
+    most = max(most, max(texelFetch(u_src, origin + ivec2(0, y), 0).r, texelFetch(u_src, origin + ivec2(last.x, y), 0).r));
+  }
+  return vec4(clamp(most, 0.0, 1.0));
+}
+`;
+
+/** 立体を描くノードのシェーダーが、パラメータのほかに使う uniform。 */
+const VOLUME_UNIFORMS = `uniform sampler2D u_sheet;
+uniform vec2 u_grid;
+uniform vec2 u_sliceSize;`;
 
 /** 連番のシートから、コマ 1 つを読み出す。切り詰めとアンプリマルチプライは、最終読み出しと同じ。 */
 const SHEET_CELL_READOUT = /* glsl */ `
@@ -271,6 +322,16 @@ export interface NodeUvSample {
   readonly centerAlpha: number;
 }
 
+/** 立体の断面を描くためのテクスチャ。大きさが同じ立体で使い回し、フレームごとに作り直さない。 */
+interface VolumeTargets {
+  sheet: Target;
+  /** 断面ごとの、端の画素の濃さの最大値を書く。1 断面が 1 画素で、横に並べる。 */
+  edges: Target;
+  /** 断面の大きさの、空いている描画先と、作った全部。 */
+  pool: Target[];
+  all: Target[];
+}
+
 interface CachedNodeFrame {
   target: Target;
   bytes: number;
@@ -305,6 +366,14 @@ function dataLutKey(values: Float32Array, width: number, height: number): string
   return out;
 }
 
+/** 端に達した断面の控えの上限。差分キャッシュに残っている絵（元に戻した編集など）の結果も、描き直さずに返せる数にする。 */
+const MAX_CLIPPED_SLICE_ENTRIES = 4096;
+
+/** 断面を描くテクスチャを使い回せる立体どうしで、同じになるキー。 */
+function volumeKey({ canvas, columns, rows }: CompiledVolume): string {
+  return `${canvas.width}x${canvas.height}:${columns}x${rows}`;
+}
+
 export class Renderer {
   /** WebGL の実装名。 */
   readonly rendererName: string;
@@ -326,6 +395,10 @@ export class Renderer {
   private readonly images = new Map<string, WebGLTexture>();
   /** 読み込んだ画像の内容署名（keepCache 時の同一画像テクスチャ再利用用）。 */
   private readonly imageSignatures = new Map<string, string>();
+  /** 立体の断面を描くテクスチャ。キーは volumeKey。 */
+  private readonly volumeTargets = new Map<string, VolumeTargets>();
+  /** 立体を描いたときに調べた、絵が端に達している断面の番号。キーは、ノード単位の差分キャッシュと同じ（内容のハッシュとフレーム番号）。 */
+  private readonly clippedSliceCache = new Map<string, number[]>();
   /** 空いているテクスチャ。大きさと形式はすべて同じなので、区別せずに使い回す。 */
   private pool: Target[] = [];
   private allTargets: Target[] = [];
@@ -617,6 +690,7 @@ export class Renderer {
     this.nodeFingerprints = nextFingerprints;
     this.graph = graph;
     this.dropSheets(new Set([...graph.flipbooks.keys()].map((id) => nextFingerprints.get(id)!)));
+    this.dropVolumeTargets(new Set([...graph.volumes.values()].map(volumeKey)));
     this.plan = this.makePlan(graph.order);
     this.fullPlan = null;
   }
@@ -628,6 +702,8 @@ export class Renderer {
   releaseGraphResources(): void {
     const gl = this.gl;
     this.clearNodeCache();
+    this.dropVolumeTargets(new Set());
+    this.clippedSliceCache.clear();
     for (const id of [...this.memories.keys()]) this.forget(id);
     for (const lut of this.luts.values()) gl.deleteTexture(lut);
     this.luts.clear();
@@ -837,6 +913,7 @@ export class Renderer {
     const { nodes, order, flipbooks } = this.graph;
     const result = [...order];
     const visited = new Set(order);
+    // 立体の断面だけで使うノードは、検証で、途中のノードとして描くときの高さでも値を調べてあるので、確認は要らない。
     const drawable = flipbooks.size > 0 ? frameTimeCheck(this.graph, this.registry) : () => true;
     const blocked = new Set<string>();
     const visit = (id: string): void => {
@@ -1164,6 +1241,7 @@ export class Renderer {
         const inputs: Record<string, Target | null> = {};
         for (const [name, source] of Object.entries(node.inputs)) inputs[name] = source ? (outputs.get(source) ?? null) : null;
         const flipbook = this.graph.flipbooks.get(id);
+        const volume = this.graph.volumes.get(id);
         let output: Target;
         const drawsBefore = profiling ? this.drawCount : 0;
         const t0 = profiling ? performance.now() : 0;
@@ -1192,7 +1270,8 @@ export class Renderer {
         } else {
           const pxScale = canvasPxScale(canvas);
           const resolved = scalePxParams(def, resolveParams(node, time), pxScale);
-          output = this.runNode(def, id, resolved, inputs, builtins, { frame, t, dt, continuing, last });
+          if (volume) output = this.drawVolume(def, id, volume, resolved, builtins, moment);
+          else output = this.runNode(def, id, resolved, inputs, builtins, { frame, t, dt, continuing, last });
         }
         if (profiling) {
           this.gl.finish();
@@ -1448,6 +1527,181 @@ export class Renderer {
     }
   }
 
+  // ---- 立体（SPEC 14.8） ----
+
+  /**
+   * 立体の全断面を、moment の時刻で描いてシートに並べ、積んだ絵を描く。
+   * 上流を、断面のキャンバスを持つ別のグラフとして評価する。断面の大きさの描画先は分け、差分キャッシュは使わない
+   * （キーがフレーム番号なので、断面どうしが混ざる）。終わったら、元のグラフの評価に戻す。
+   */
+  private drawVolume(
+    def: NodeDef,
+    id: string,
+    volume: CompiledVolume,
+    params: Record<string, ResolvedValue>,
+    builtins: Record<string, UniformValue>,
+    moment: Moment,
+  ): Target {
+    if (def.impl.kind !== "volume") throw new RenderError("E_RENDER", `ノード "${id}" は立体ではありません。`);
+    const label = `ノード "${id}"（${def.type}）`;
+    const targets = this.drawSlices(id, volume, moment);
+    const { sheet } = targets;
+    // 区切りの途中の時刻と、ループ素材の空回しは、フレームの絵ではないので調べない。
+    if (moment.last && !this.inPreroll) this.clippedIn(id, moment.frame, volume, targets);
+    const uniforms: Record<string, UniformValue> = {
+      ...builtins,
+      u_grid: [volume.columns, volume.rows],
+      u_sliceSize: [volume.canvas.width, volume.canvas.height],
+    };
+    for (const name of Object.keys(def.params)) uniforms[`u_${name}`] = params[name] as UniformValue;
+    const target = this.acquire();
+    try {
+      const program = this.program(fragmentSource(def.impl.fragment, `${uniformDeclarations(def)}\n${VOLUME_UNIFORMS}`), label);
+      this.draw(program, target, uniforms, { u_sheet: { texture: sheet.texture, wrap: "clamp", filter: "linear" } });
+      return target;
+    } catch (error) {
+      this.release(target);
+      throw error;
+    }
+  }
+
+  /** 立体の全断面を、moment の時刻で描く。返すシートは、次に断面を描くまで使える。 */
+  private drawSlices(id: string, volume: CompiledVolume, moment: Moment): VolumeTargets {
+    const gl = this.gl;
+    const key = volumeKey(volume);
+    let targets = this.volumeTargets.get(key);
+    if (!targets) {
+      const size = volumeSheetSize(volume);
+      const limit = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
+      if (size.width > limit || size.height > limit) {
+        throw new RenderError("E_RENDER", `ノード "${id}" の断面のシート（${size.width}×${size.height}）が大きすぎます。この環境の上限は ${limit}px です。`);
+      }
+      const sheet = this.createTarget(this.floatTargets ? gl.RGBA16F : gl.RGBA8, size.width, size.height);
+      try {
+        targets = { sheet, edges: this.createTarget(gl.RGBA8, volume.columns * volume.rows, 1), pool: [], all: [] };
+      } catch (error) {
+        this.deleteTarget(sheet);
+        throw error;
+      }
+      this.volumeTargets.set(key, targets);
+    }
+    const { sheet } = targets;
+    const { width, height, graph, pool, allTargets, cacheEnabled, profileCollector } = this;
+    const cell = [volume.canvas.width, volume.canvas.height] as const;
+    this.width = cell[0];
+    this.height = cell[1];
+    this.graph = volumeGraph(graph, volume);
+    this.pool = targets.pool;
+    this.allTargets = targets.all;
+    this.cacheEnabled = false;
+    this.profileCollector = null;
+    let complete = false;
+    try {
+      const program = this.program(fragmentSource(SLICE_CELL), "立体の断面");
+      const plan = this.makePlan(volume.order);
+      for (let index = 0; index < volume.slices; index++) {
+        const origin = sliceOrigin(volume, index);
+        const copy = (node: string, output: Target): void => {
+          const density = node === volume.source;
+          const glow = node === volume.glow;
+          if (!density && !glow) return;
+          // glow をつないでいなければ、濃さと一緒に 0 を書く。シートは、ほかの立体やフレームと使い回すので、前の発光が残っている。
+          gl.colorMask(density, glow || volume.glow === null, false, false);
+          try {
+            this.draw(program, sheet, { u_origin: origin, u_gain: [density ? 1 : 0, glow ? 1 : 0] }, { u_src: { texture: output.texture, wrap: "clamp", filter: "nearest" } }, cell, origin);
+          } finally {
+            gl.colorMask(true, true, true, true);
+          }
+        };
+        this.evaluate(plan, { ...moment, time: { ...moment.time, z: sliceZ(index, volume.slices) } }, copy, false);
+      }
+      complete = true;
+      return targets;
+    } finally {
+      this.width = width;
+      this.height = height;
+      this.graph = graph;
+      this.pool = pool;
+      this.allTargets = allTargets;
+      this.cacheEnabled = cacheEnabled;
+      this.profileCollector = profileCollector;
+      if (!complete) this.dropVolumeTargets(new Set([...this.volumeTargets.keys()].filter((other) => other !== key)));
+    }
+  }
+
+  /**
+   * 立体の、frame の時刻の全断面を、下から順に返す。断面の解像度の RGBA（8 ビット）で、R が濃さ、G が発光。立体のノードでなければ null。
+   * 立体を描くときと同じ手順で描くので、実際に使う断面を確認できる。
+   */
+  renderSlices(id: string, frame: number): Uint8Array[] | null {
+    const volume = this.graph.volumes.get(id);
+    if (!volume) return null;
+    this.assertContextAlive();
+    const gl = this.gl;
+    const { sheet } = this.drawSlices(id, volume, frameMoments(this.graph.canvas, frame, 1)[0]!);
+    const { width, height } = volume.canvas;
+    const target = this.createTarget(gl.RGBA8, width, height);
+    try {
+      const program = this.program(fragmentSource(SLICE_READOUT), "立体の断面の読み出し");
+      return Array.from({ length: volume.slices }, (_, index) => {
+        this.draw(program, target, { u_origin: sliceOrigin(volume, index) }, { u_src: { texture: sheet.texture, wrap: "clamp", filter: "nearest" } }, [width, height]);
+        const pixels = new Uint8Array(width * height * 4);
+        gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+        this.assertContextAlive();
+        return pixels;
+      });
+    } finally {
+      this.deleteTarget(target);
+    }
+  }
+
+  /** keep にない大きさの、断面を描くテクスチャを破棄する。 */
+  private dropVolumeTargets(keep: ReadonlySet<string>): void {
+    for (const [key, { sheet, edges, all }] of [...this.volumeTargets]) {
+      if (keep.has(key)) continue;
+      this.volumeTargets.delete(key);
+      for (const target of [sheet, edges, ...all]) this.deleteTarget(target);
+    }
+  }
+
+  /** 描いたばかりの断面のシートから、絵が端に達している断面の番号を調べて、控える。 */
+  private clippedIn(id: string, frame: number, volume: CompiledVolume, { sheet, edges }: VolumeTargets): number[] {
+    const gl = this.gl;
+    const width = volume.columns * volume.rows;
+    const uniforms: Record<string, UniformValue> = { u_cell: [volume.canvas.width, volume.canvas.height], u_columns: volume.columns };
+    this.draw(this.program(fragmentSource(SLICE_EDGES), "立体の断面の端"), edges, uniforms, { u_src: { texture: sheet.texture, wrap: "clamp", filter: "nearest" } }, [width, 1]);
+    const pixels = new Uint8Array(width * 4);
+    gl.readPixels(0, 0, width, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    this.assertContextAlive();
+    const clipped = Array.from({ length: volume.slices }, (_, index) => index).filter((index) => pixels[index * 4]! >= EDGE_ALPHA);
+    const key = this.cacheKey(id, frame);
+    if (key) {
+      this.clippedSliceCache.delete(key);
+      this.clippedSliceCache.set(key, clipped);
+      const oldest = this.clippedSliceCache.keys().next().value;
+      if (this.clippedSliceCache.size > MAX_CLIPPED_SLICE_ENTRIES && oldest !== undefined) this.clippedSliceCache.delete(oldest);
+    }
+    return clipped;
+  }
+
+  /**
+   * 描画に使う立体の、絵が断面の端に達しているフレームと断面（W_SLICE_CLIPPED）。
+   * 立体を描いたときに控えた結果を使うので、全フレームを描いた後に呼べば、断面を描き直さない。
+   */
+  clippedSlices(): ClippedSlices[] {
+    this.assertContextAlive();
+    return this.graph.order.flatMap((id) => {
+      const volume = this.graph.volumes.get(id);
+      if (!volume) return [];
+      return Array.from({ length: this.graph.canvas.frames }, (_, frame) => {
+        const key = this.cacheKey(id, frame);
+        const known = key ? this.clippedSliceCache.get(key) : undefined;
+        const slices = known ?? this.clippedIn(id, frame, volume, this.drawSlices(id, volume, frameMoments(this.graph.canvas, frame, 1)[0]!));
+        return { node: id, frame, slices };
+      }).filter(({ slices }) => slices.length > 0);
+    });
+  }
+
   /** シート全体を、キャンバスの大きさの描画先に収めて描く。 */
   private drawSheetView(sheet: Target, book: CompiledFlipbook, view: Target): void {
     const { width, height } = flipbookSheetSize(book);
@@ -1509,6 +1763,7 @@ export class Renderer {
   dispose(): void {
     const gl = this.gl;
     this.dropSheets(new Set());
+    this.dropVolumeTargets(new Set());
     this.nodeFrameCache.clear();
     this.nodeCacheBytes = 0;
     this.nodeFingerprints.clear();

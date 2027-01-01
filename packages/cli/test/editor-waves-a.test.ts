@@ -233,6 +233,30 @@ describe("エディタの画面（ヘッドレス Chromium: 2層・Wave 6〜11�
     expect(await page.locator('[data-testid="frame-count"]').textContent()).toBe(`${targetFrame} / 12`);
   });
 
+  it("立体の断面の端切れ（W_SLICE_CLIPPED）が、描画警告に出る", async () => {
+    // 断面の円が、フレーム 2 以降で断面の端に達する。画面では小さくして、キャンバスの端には達しないようにする。
+    const graph = {
+      version: 1,
+      canvas: { size: [64, 64], frames: 4, loop: true },
+      nodes: {
+        disc: { type: "shape.circle", radius: "0.2 + 0.4 * step(1.5, frame)" },
+        body: { type: "image.volume", in: "disc", slices: 8 },
+        small: { type: "transform.affine", in: "body", scale: 0.4 },
+        out: { type: "output.spritesheet", in: "small" },
+      },
+    };
+    await openEditor("volume.fx.json", JSON.stringify(graph, null, 2));
+    await page.locator('[data-testid="render-warnings"]').click();
+    const dialog = page.getByRole("dialog", { name: "描画警告" });
+    const text = (await dialog.textContent()) ?? "";
+    expect(text).toContain("W_SLICE_CLIPPED");
+    expect(text).not.toContain("W_CLIPPED");
+    if (process.env.EDITOR_SCREENSHOT) await page.screenshot({ path: `${process.env.EDITOR_SCREENSHOT}-volume-warnings.png` });
+    // 画面のフレーム番号は 1 始まり。
+    await dialog.getByRole("button", { name: "フレーム 3", exact: true }).click();
+    expect(await page.locator('[data-testid="frame-count"]').textContent()).toBe("3 / 4");
+  });
+
   it("ノード複製・線の間へのノード挿入・フォルダ内ファイル切り替え・外部変更ビフォーアフター比較が動く（Wave 7）", async () => {
     const shockSrc = readFileSync(join(root, "examples/shockwave.fx.json"), "utf8");
     const orbSrc = readFileSync(join(root, "examples/orb.fx.json"), "utf8");

@@ -2,7 +2,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import type { BrowserApi, BrowserResult, CompiledFlipbook, JsonValue, OpenOptions, OpenResult, RenderAllLayersOptions, RenderLayerName, ShaderVerifyRequest, ShaderVerifyResponse } from "@fxgraph/core";
+import type { BrowserApi, BrowserResult, ClippedSlices, CompiledFlipbook, JsonValue, OpenOptions, OpenResult, RenderAllLayersOptions, RenderLayerName, ShaderVerifyRequest, ShaderVerifyResponse } from "@fxgraph/core";
 import type { Browser, Page } from "playwright";
 import { computeBundleHash, pingDaemon, readDaemonLock, type DaemonLockInfo } from "./commands/daemon";
 import { CliError } from "./errors";
@@ -78,6 +78,8 @@ export interface RenderWorker {
   renderNode(frame: number, nodeId: string): Promise<Uint8Array | null>;
   /** 連番のノードの全コマを、コマの解像度の RGBA で返す（SPEC 14.7）。 */
   renderFlipbook(nodeId: string, book: CompiledFlipbook): Promise<Uint8Array[]>;
+  /** 描画に使う立体（image.volume）の、絵が断面の端に達しているフレームと断面。 */
+  clippedSlices(): Promise<ClippedSlices[]>;
   encodeWebp(rgba: Uint8Array, width: number, height: number, quality?: number): Promise<Buffer>;
   verifyShader(req: ShaderVerifyRequest): Promise<ShaderVerifyResponse>;
 }
@@ -227,6 +229,10 @@ class PageWorker implements RenderWorker {
     );
   }
 
+  async clippedSlices(): Promise<ClippedSlices[]> {
+    return unwrap(await this.page.evaluate(() => globalThis.__fxgraph.clippedSlices()));
+  }
+
   async encodeWebp(rgba: Uint8Array, width: number, height: number, quality = 0.95): Promise<Buffer> {
     const base64 = Buffer.from(rgba.buffer, rgba.byteOffset, rgba.byteLength).toString("base64");
     const encoded = unwrap(
@@ -302,6 +308,10 @@ class DaemonWorker implements RenderWorker {
     return renderFlipbookBatched(nodeId, book, (from, to) => this.rpc<string | null>("/worker/flipbook", { nodeId, from, to }));
   }
 
+  async clippedSlices(): Promise<ClippedSlices[]> {
+    return this.rpc<ClippedSlices[]>("/worker/clipped-slices", {});
+  }
+
   async encodeWebp(rgba: Uint8Array, width: number, height: number, quality = 0.95): Promise<Buffer> {
     const data = Buffer.from(rgba.buffer, rgba.byteOffset, rgba.byteLength).toString("base64");
     const encoded = await this.rpc<string>("/worker/webp", { data, width, height, quality });
@@ -345,6 +355,9 @@ export class RenderSession implements RenderWorker {
   }
   renderFlipbook(nodeId: string, book: CompiledFlipbook): Promise<Uint8Array[]> {
     return this.primary.renderFlipbook(nodeId, book);
+  }
+  clippedSlices(): Promise<ClippedSlices[]> {
+    return this.primary.clippedSlices();
   }
   encodeWebp(rgba: Uint8Array, width: number, height: number, quality?: number): Promise<Buffer> {
     return this.primary.encodeWebp(rgba, width, height, quality);

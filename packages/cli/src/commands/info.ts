@@ -107,8 +107,8 @@ function formatBytes(bytes: number): string {
 
 function computeDepth(graph: CompiledGraph): number {
   const depth = new Map<string, number>();
-  // 連番の上流は order に含まれないので、連番のノードの前に加える。
-  for (const id of graph.order.flatMap((entry) => [...(graph.flipbooks.get(entry)?.order ?? []), entry])) {
+  // 連番と立体の上流は order に含まれないので、そのノードの前に加える。
+  for (const id of graph.order.flatMap((entry) => [...((graph.flipbooks.get(entry) ?? graph.volumes.get(entry))?.order ?? []), entry])) {
     const node = graph.nodes[id]!;
     let maxParent = 0;
     for (const src of Object.values(node.inputs)) {
@@ -305,6 +305,13 @@ export function runInfo(args: string[]): number {
     // 連番と、その上流だけで使うノードは、フレームごとには描かない。
     if (perFrame.has(id) && def?.impl.kind !== "output" && !node.disabled) {
       estimatedPasses += MULTI_PASS_COST[node.type] ?? 1;
+    }
+  }
+  // 立体の上流は、1 フレームに、断面の数だけ描く。
+  for (const id of graph.order) {
+    const volume = graph.volumes.get(id);
+    for (const inner of volume?.order ?? []) {
+      if (graph.nodes[inner]!.disabled !== true) estimatedPasses += (MULTI_PASS_COST[graph.nodes[inner]!.type] ?? 1) * volume!.slices;
     }
   }
 

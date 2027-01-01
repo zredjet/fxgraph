@@ -370,6 +370,11 @@ export type NodeImpl =
       /** 連番のノード（SPEC 14.7）。主入力 `in` の上流を、コマの時刻で描いて 1 枚のシートにする。描き方はレンダラが持つ。 */
       kind: "flipbook";
     }
+  | {
+      /** 立体のノード（SPEC 14.8）。上流を断面として描き、1 枚のシートにしてから、fragment で積んで描く。断面の描き方はレンダラが持つ。 */
+      kind: "volume";
+      fragment: string;
+    }
   | { kind: "output" };
 
 /** ノード固有の検証。定義だけでは表せない制約（シートの大きさなど）に使う。 */
@@ -443,6 +448,13 @@ export type NodeSpec<I extends Record<string, InputSpec>, P extends Record<strin
         guides?: (state: S, step: StepContext<P>) => GuidePoint[];
       }
     | { /** 連番のノード（SPEC 14.7）。入力 `in` と、パラメータ `cells`、`cellScale` を持つ。 */ flipbook: true }
+    | {
+        /**
+         * 立体のノード（SPEC 14.8）。入力 `in`（濃さ）と任意の `glow`（発光）、パラメータ `slices`、`sliceScale` を持つ。
+         * `vec4 node(vec2 uv)` を書く。断面のシート `u_sheet`（R が濃さ、G が発光）、並び `u_grid`、断面の大きさ `u_sliceSize` を使える。
+         */
+        volume: string;
+      }
     | { /** 出力ノード。描画はしない。 */ output: true }
   );
 
@@ -468,7 +480,7 @@ export interface NodeDef {
 const NAME = /^[a-z][a-zA-Z0-9_]*$/;
 const TYPE = /^[a-z][a-zA-Z0-9]*\.[a-z][a-zA-Z0-9]*$/;
 /** ノードのキーとして使えない名前。ノード共通のキーと、組み込みの uniform（u_t など）に重複するもの。 */
-const RESERVED = new Set(["type", "comment", "disabled", "t", "frame", "frames", "size", "loop"]);
+const RESERVED = new Set(["type", "comment", "disabled", "t", "frame", "frames", "z", "size", "loop"]);
 
 function fail(type: string, message: string): never {
   throw new Error(`ノード定義 "${type}": ${message}`);
@@ -553,6 +565,11 @@ export function defineNode<const I extends Record<string, InputSpec>, const P ex
       fail(type, "連番のノードは、入力 in と、パラメータ cells（int）、cellScale（number）を持つ。");
     }
     impl = { kind: "flipbook" };
+  } else if ("volume" in spec) {
+    if (!("in" in inputs) || spec.params.slices?.kind !== "int" || spec.params.sliceScale?.kind !== "number") {
+      fail(type, "立体のノードは、入力 in と、パラメータ slices（int）、sliceScale（number）を持つ。");
+    }
+    impl = { kind: "volume", fragment: spec.volume };
   } else {
     impl = { kind: "output" };
   }

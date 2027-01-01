@@ -14,6 +14,8 @@ export type ExprAst =
   | { op: "num"; value: number }
   /** 正規化時間 t、フレーム番号 frame、フレーム数 frames（SPEC 4 章）。 */
   | { op: "t" | "frame" | "frames" }
+  /** 立体（image.volume）の断面の高さ。0 が下、1 が上。 */
+  | { op: "z" }
   /** 同じノードの別のパラメータ。そのフレームでの値。 */
   | { op: "local"; name: string }
   | { op: "neg"; arg: ExprAst }
@@ -498,7 +500,7 @@ class Parser {
       return { op: "num", value: this.scope.constants[name]! };
     }
     const { locals } = this.scope;
-    if (name === "t" || name === "frame" || name === "frames") {
+    if (name === "t" || name === "frame" || name === "frames" || name === "z") {
       if (locals) return { op: name };
       throw new ExprError(pos, `ここでは ${name} を使えません。t、frame、frames を使えるのは、動かせるパラメータに、定数の代わりとして式を書くときだけです（tween の from や to、keys の中では使えません）。`);
     }
@@ -681,6 +683,7 @@ export function isConstantExpr(ast: ExprAst): boolean {
     case "t":
     case "frame":
     case "frames":
+    case "z":
     case "local":
       return false;
     case "neg":
@@ -699,6 +702,7 @@ export function exprLocals(ast: ExprAst, into = new Set<string>()): Set<string> 
     case "t":
     case "frame":
     case "frames":
+    case "z":
       break;
     case "local":
       into.add(ast.name);
@@ -792,6 +796,43 @@ export interface FrameTime {
   t: number;
   frame: number;
   frames: number;
+  /** 立体（image.volume）の断面の高さ。断面として描くときだけ渡す。ないときは MIDDLE_Z。 */
+  z?: number;
+}
+
+/** 断面ではなく、途中のノードとして描くときの z。立体の中央の高さ。 */
+export const MIDDLE_Z = 0.5;
+
+/** 式が、断面の高さ z を使うか。 */
+export function usesZ(ast: ExprAst | ColorAst): boolean {
+  switch (ast.op) {
+    case "z":
+      return true;
+    case "num":
+    case "t":
+    case "frame":
+    case "frames":
+    case "local":
+    case "color":
+      return false;
+    case "neg":
+      return usesZ(ast.arg);
+    case "call":
+      return ast.args.some(usesZ);
+    case "mix":
+      return usesZ(ast.a) || usesZ(ast.b) || usesZ(ast.amount);
+    case "rgb":
+    case "hsl":
+      return usesZ(ast.c1) || usesZ(ast.c2) || usesZ(ast.c3);
+    case "darken":
+    case "lighten":
+    case "alpha":
+    case "hue":
+    case "saturate":
+      return usesZ(ast.color) || usesZ(ast.amount);
+    default:
+      return usesZ(ast.a) || usesZ(ast.b);
+  }
 }
 
 /** 式を評価する。local は、同じノードのパラメータの、そのフレームでの値を返す。 */
@@ -805,6 +846,8 @@ export function evalAst(ast: ExprAst, time: FrameTime, local: (name: string) => 
       return time.frame;
     case "frames":
       return time.frames;
+    case "z":
+      return time.z ?? MIDDLE_Z;
     case "local":
       return local(ast.name);
     case "neg":

@@ -97,6 +97,8 @@ function checkNodeLoopPeriodicity(
       : 1;
   for (const [key, val] of Object.entries(rawNode)) {
     if (key === "type" || key === "comment" || key === "disabled" || PERIODIC_PARAMS.has(key)) continue;
+    // 立体の spin は、rotation と同じ絵の回転。ほかのノードの spin は、粒や破片ごとにばらつくので、360 度でも継ぎ目がつながらない。
+    if (key === "spin" && rawNode.type === "image.volume") continue;
     if (key === "traceStart") {
       if (typeof val === "string") {
         if (/\bt\b/.test(val) && !isPeriodicTraceStartExpr(val, traceCopies)) {

@@ -103,7 +103,7 @@ describe("fxgraph nodes", () => {
     expect(result.status).toBe(0);
     const types = result.stdout.split("\n").map((line) => line.split(/\s+/)[0]).filter((word) => word?.includes("."));
     expect(types).toEqual([...registry.keys()]);
-    expect(types).toHaveLength(111);
+    expect(types).toHaveLength(112);
   });
 
   it("type を指定すると、入力、パラメータ、使用例を出す", () => {

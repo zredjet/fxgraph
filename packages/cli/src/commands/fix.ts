@@ -13,7 +13,7 @@ import { CliError } from "../errors";
 import { countIssues, formatIssue, formatTable, readGraphFile } from "../format";
 import { ImageStore } from "../images";
 import { encodePng } from "../png";
-import { flipbookWarnings, frameStats, loopSeam, renderWarnings } from "../stats";
+import { frameStats, loopSeam, nodeWarnings, renderWarnings } from "../stats";
 import { diagnoseWarnings, graphName } from "./render";
 
 const USAGE = "`fxgraph fix <file> [--apply] [--out <dir>] [--json]` の形で実行する。";
@@ -84,7 +84,7 @@ async function renderGraphFrames(
   const combined = all.back ? all.front.map((f, i) => compositeOver(all.back![i]!, f)) : all.front;
   const stats = combined.map((f, i) => frameStats(i, f, width, height));
   const seam = loop ? loopSeam(combined) : null;
-  const warnings = [...renderWarnings(stats, loop, seam), ...(await flipbookWarnings(session, graph))];
+  const warnings = [...renderWarnings(stats, loop, seam), ...(await nodeWarnings(session, graph))];
   return { frames: combined, stats, warnings };
 }
 

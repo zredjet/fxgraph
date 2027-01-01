@@ -7,6 +7,7 @@
 
 import {
   cellWarnings,
+  sliceWarnings,
   frameStats,
   loopSeam,
   registry,
@@ -352,7 +353,7 @@ export class PreviewEngine {
         const allStats = Array.from({ length: totalFrames }, (_, i) => this.statsCache[i]!);
         const allPixels = Array.from({ length: totalFrames }, (_, i) => this.combinedPixels[i]!);
         const seam = loop ? loopSeam(allPixels) : null;
-        this.warningsCache = [...renderWarnings(allStats, loop, seam), ...this.flipbookWarnings()];
+        this.warningsCache = [...renderWarnings(allStats, loop, seam), ...this.flipbookWarnings(), ...this.sliceWarnings()];
       }
       this.notifyStats();
     }
@@ -369,6 +370,12 @@ export class PreviewEngine {
       if (!book || !cells) return [];
       return cellWarnings(id, cells.map((cell, index) => frameStats(index, cell, book.canvas.width, book.canvas.height)));
     });
+  }
+
+  /** 描画に使う立体の断面の端切れ（W_SLICE_CLIPPED。SPEC 14.8）。立体を描いたときの結果を使うので、断面を描き直さない。 */
+  private sliceWarnings(): RenderWarning[] {
+    const { graph, renderer } = this;
+    return graph && renderer && graph.volumes.size > 0 ? sliceWarnings(renderer.clippedSlices()) : [];
   }
 
   private notifyStats(): void {

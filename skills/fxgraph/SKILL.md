@@ -53,7 +53,7 @@ fxgraph は、ノードグラフを書いた JSON（`*.fx.json`）から、ス�
 | `fxgraph evolve <file> [--count 6] [--mutate 0.3] [--seed 1] [--only <p1,p2,...>] [--no-warnings] [--profile default\|ui-glass\|light-bg] [--save-variants <k>]` | `params` を決定的に変異させた複数候補を自動採点ランキングし、比較コンタクトシート出力＆上位候補を `variants` へ書き戻せる（`--only` で変異対象絞り込み、`--no-warnings` で警告候補を除外、`--out` / `--jobs` / `--json` 可） |
 | `fxgraph parametrize <file> [--write \| --out <file>] [--json]` | グラフ内の直書きの色・主要数値・乱数シードを自動検出し、未定義の `params` へ安全に昇格する |
 | `fxgraph optimize <file\|フォルダ>... [--threshold <%>] [--collapse-holds] [--write] [--json]` | `trim`・`dedupe` による面積の削減見積もりを算出し、`--collapse-holds` で連続同一フレームを安全な範囲で `canvas.frameDurations` へ統合・圧縮する |
-| `fxgraph fix <file> [--apply] [--out <dir>] [--json]` | `render --diagnose` の結果から安全に直せる描画警告（端切れ・残り絵・白飛び）の CST 修正案を提案し、`--apply` で適用＆前後比較シートを出力する。修正案のない警告（`W_CELL_CLIPPED` など）は、修正方法だけを表示する |
+| `fxgraph fix <file> [--apply] [--out <dir>] [--json]` | `render --diagnose` の結果から安全に直せる描画警告（端切れ・残り絵・白飛び）の CST 修正案を提案し、`--apply` で適用＆前後比較シートを出力する。修正案のない警告（`W_CELL_CLIPPED`、`W_SLICE_CLIPPED` など）は、修正方法だけを表示する |
 | `fxgraph snapshot <file\|フォルダ>... [--dir <dir>] [--jobs <1-8>]` | プロジェクト全体の基準スプライトシートとハッシュを保存する（視覚回帰テストの基準作成） |
 | `fxgraph verify <file\|フォルダ>... [--dir <dir>] [--budget ...] [--jobs <1-8>] [--report <html>] [--markdown <md>] [--update]` | 保存したスナップショット基準とのピクセル差分・アセット予算を一括検証し、外部 URL ゼロの HTML レポート・PR コメント用 Markdown テーブルを出力する（`--update` で基準を一括更新） |
 | `fxgraph analyze <file.png\|file.gif> [--cols N --rows M] [--json]` | 参照 PNG / GIF / スプライトシートから解像度・フレーム数・有効領域・重心軌跡・k-means 代表色パレット（`color.ramp` 候補）・ピークイベント候補・ループ連続性を定量抽出する |
@@ -127,7 +127,7 @@ fxgraph は、ノードグラフを書いた JSON（`*.fx.json`）から、ス�
 
 ループ素材では、表の下に「ループの継ぎ目」の行が出る。最後→最初のフレームの変化が、隣り合うフレームの変化と同じくらいなら、つながっている。
 
-警告は 6 つ。`W_EMPTY`（何も描かれていない）、`W_CLIPPED`（端で切れている）、`W_ENDS_VISIBLE`（ループでないのに、最後のフレームに絵が残っている）、`W_BLOWN_OUT`（ほぼ真っ白）、`W_LOOP_SEAM`（ループの継ぎ目で絵が大きく跳ぶ）、`W_CELL_CLIPPED`（`image.flipbook` のコマの端で、塊が切れている）。意図したものでなければ直す。
+警告は 7 つ。`W_EMPTY`（何も描かれていない）、`W_CLIPPED`（端で切れている）、`W_ENDS_VISIBLE`（ループでないのに、最後のフレームに絵が残っている）、`W_BLOWN_OUT`（ほぼ真っ白）、`W_LOOP_SEAM`（ループの継ぎ目で絵が大きく跳ぶ）、`W_CELL_CLIPPED`（`image.flipbook` のコマの端で、塊が切れている）、`W_SLICE_CLIPPED`（`image.volume` の断面の端で、絵が切れている）。意図したものでなければ直す。
 警告の出ない失敗もある（つぶした輪が欠ける、線が点線になる、粒が早く出る）。画像でしか分からないので、「よくある失敗と修正方法」の症状と見比べる。
 
 ## 絵の組み立て方
@@ -287,6 +287,52 @@ fxgraph は、ノードグラフを書いた JSON（`*.fx.json`）から、ス�
 - つなげるのは、`particle.simulate` か `particle.emit` の `in` だけ。間に別のノードを挟めない。
 
 全体の例は、プリセットの `burst-water-flipbook`（加算）と `burst-poison-flipbook`（上書き。もや、毒液、泡の 3 種類）。
+
+### 断面を積んで立体にする（大きな爆発、噴煙、回る紋章）
+
+くぼみに落ちる影と、手前の塊が奥を隠す重なりがほしいときは、`image.volume` を使う。立体を水平に切った断面を、ふつうのノードで描くと、それを下から上へ積んで、光と影をつけて斜めから描く。
+断面を描く式では、高さ `z`（0 が下、1 が上）を使える。
+
+次の例は、明るい火球が膨らみ、冷えながら裂けて消える（16 フレーム、`params` は `size` が 0.36、`seed` が 4）。`lumps` から `hot` までが断面、`blast` が立体。
+
+```json
+"lumps": { "type": "noise.fbm", "scale": 6, "octaves": 2, "depth": "(z - 0.5) * 1.6 * $size * (1 - 0.75 * pow(1 - t, 3))", "evolve": "t * 1.2", "seed": "$seed" },
+"puffs": { "type": "color.ramp", "in": "lumps", "stops": [[0.28, "#ffffff"], [0.43, "#b4b4b4"], [0.5, "#4d4d4d"], [0.57, "#b4b4b4"], [0.72, "#ffffff"]] },
+"fine": { "type": "noise.fbm", "scale": 16, "octaves": 3, "depth": "(z - 0.5) * 1.6 * $size * (1 - 0.75 * pow(1 - t, 3))", "evolve": "t * 2", "seed": "$seed + 7" },
+"rough": { "type": "composite.blend", "a": "puffs", "b": "fine", "mode": "multiply", "opacity": 0.6 },
+"ball": { "type": "shape.circle", "radius": "$size * (1 - 0.75 * pow(1 - t, 3)) * sqrt(1 - pow(2 * z - 1, 2))", "softness": "0.75 * $size * (1 - 0.75 * pow(1 - t, 3))" },
+"carved": { "type": "composite.mask", "in": "rough", "mask": "ball" },
+"solid": { "type": "color.ramp", "in": "carved", "stops": [[0.16, "#00000000"], [0.26, "#ffffff"]] },
+"burnt": { "type": "filter.dissolve", "in": "solid", "map": "lumps", "amount": { "from": 0, "to": 1, "start": 0.35 }, "softness": 0.2 },
+"valley": { "type": "color.ramp", "in": "puffs", "stops": [[0.3, "#ffffff"], [0.8, "#000000"]] },
+"hot": { "type": "composite.mask", "in": "valley", "mask": "ball" },
+"blast": { "type": "image.volume", "in": "burnt", "glow": "hot", "height": "1.6 * $size * (1 - 0.75 * pow(1 - t, 3))", "shadow": { "from": 0.4, "to": 1.6, "end": 0.5 }, "ambient": { "from": 0.5, "to": 0.02, "end": 0.5 }, "glowStrength": { "from": 1.5, "to": 0, "end": 0.95 } },
+"fire": { "type": "color.ramp", "in": "blast", "keepAlpha": true, "stops": [[0, "#1c0a12"], [0.2, "#6e1606"], [0.45, "#e0500a"], [0.75, "#ffa030"], [1, "#fff0b0"]] }
+```
+
+作り方の要点:
+
+- **断面は、真上から見た図**。絵の右が立体の右、絵の下が手前、絵の中央が縦の軸。長さの単位は、断面と画面で同じ。白い部分が詰まった部分、透明な部分が空になる（明るさを濃さとして読む。断面の色は使わない）。
+- **球は、半径の式に `z` を入れる**。`sqrt(1 - pow(2 * z - 1, 2))` が、高さ `z` での半径の比率。`height` は、直径に合わせて一緒に動かす。固定すると、出始めの小さい球が縦に伸びる。
+  縁を大きくぼかした円では、ぼかした分だけ横幅が狭く見えるので、`height` を直径の 0.8 倍ほど（例では半径の 1.6 倍）にすると、丸くなる。
+- **ノイズの `depth` に、断面の位置 `(z - 0.5) * 高さ` を渡す**。縦にも横と同じ細かさになる。`evolve` に `z` を渡すと、縦の筋になる。
+- **ノイズ 1 つで削るだけだと、岩や粘土に見える**。`color.ramp` で、ノイズの中央の値（0.5）を暗くすると、丸い膨らみと、その間の細い溝になる（`puffs`）。そこへ細かいノイズを掛ける（`rough`）。
+- **溝を `glow` につなぐと、奥が熱く光る**（`hot`）。`ambient` を下げ、`shadow` を上げていくと、冷えて見える。
+- **色は、立体の後ろの `color.ramp` で付ける**（`keepAlpha: true`）。セル調にするなら、間に `color.quantize`（`levels` を 5、`hardAlpha` を `true`）をはさむ。
+- **断面の上下左右に、余白を残す**。端に達すると、立体に垂直な切り口が出る（`W_SLICE_CLIPPED`）。一番上と一番下の断面に絵が残っていても警告は出ないので、平らな面が見えていないかは、コンタクトシートで確認する。
+- **粒、残像、衝撃波は、立体を描いた後に重ねる**（`composite.blend`）。状態を持つノード、`image.flipbook`、別の `image.volume` は、断面に使えない（`E_VOLUME`）。
+- `fxgraph render <file> --node carved` のように断面のノードを描くと、中央の高さ（`z` = 0.5）の断面が見える。
+
+| ほかの形 | 断面 | 立体 |
+|---|---|---|
+| 回る紋章、コイン、星のアイテム | `z` を使わない図形（`shape.polygon` など）を 1 つ | `height` を 0.14、`tilt` を 50、`density` を 4、`sliceScale` を 1、`spin` を 0 から 360 |
+| 昇る煙の柱 | 円の半径を `"0.12 + 0.24 * z"` にして上を広げ、`depth` に `"(z - 0.5) * 0.8 - t * 0.4"` を渡す（模様が上へ流れる）。上下の端は、`color.opacity` の式に `smoothstep` と `z` を書いて薄くする | `height` を 0.8、`tilt` を 10、`density` を 0.6 |
+
+使うかどうかの目安:
+
+- 向くのは、256px 以上の、大きな爆発、噴煙、煙の柱。128px の小さなヒットでは、平面の作り方（レシピの爆発、プリセットの `burst-fire`）のほうが、炎だと分かりやすい。
+- 描画の時間は、`slices`（既定は 32）と、断面のノードの数に比例する。平面の作り方の 2〜3 倍かかる。上の面に横縞が見えるときは、`slices` を 48 か 64 にする。
+- 螺旋を `z` でねじって積んだ竜巻は、筋が詰まって、コップのように見えた。竜巻は、`particle.simulate` の `vortex` か、`shape.spiral` を平面で回す。
 
 ### 折れ線（稲妻、放電、ひび）
 
@@ -600,6 +646,9 @@ sprite.play();
 | `particle.simulate` の粒が、キャンバスの外へ出る（`W_CLIPPED`） | `speed` が大きい。`gravity` で落ちきっている | `speed` を下げる。`drag` を上げる。`origin` を上げる。`lifeJitter` で、落ちる前に消す |
 | 連番の粒に、まっすぐな切り口が見える（`W_CELL_CLIPPED`） | `image.flipbook` の塊が、コマの端に達している | 塊の大きさ、ゆがみ、動きを小さくする。小さくした分は、粒の `scaleStart` と `scaleEnd` で大きくする |
 | 連番の粒が、動かずに同じ絵のまま（`W_FLIPBOOK_MODE`） | 粒に `cellMode` がない | `"cellMode": "life"` を書く |
+| 立体に、垂直に切れた面が見える（`W_SLICE_CLIPPED`） | `image.volume` の断面の絵が、断面の端に達している | 断面の図形、ゆがみ、動きを小さくして、上下左右に余白を残す |
+| 立体が、縦に伸びて見える、縦の筋が出る | `height` が図形の直径と合っていない。ノイズの `evolve` に `z` を渡している | `height` を直径に合わせて動かす（縁を大きくぼかした円なら、直径の 0.8 倍ほど）。`z` は `depth` に渡す |
+| 立体が、平らな円に見える | 影が弱い。光が正面から当たっている | `shadow` を 1 以上に、`ambient` を 0.1 前後に、`lightElevation` を 20 前後にする |
 | 連番の粒が、ぼやける | コマの解像度より大きく表示している | `cellScale` を、粒の `scaleEnd` の最大値に近づける |
 | 小さくて見えない | `solid` が 0.02 未満 | 大きさの params を上げる。細い線は `width` を上げるか glow を追加する |
 | ループの継ぎ目で跳ぶ | 一周して戻らない値がある | 「ループ素材」の方法にする |

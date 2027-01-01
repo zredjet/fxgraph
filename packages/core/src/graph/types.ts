@@ -169,6 +169,22 @@ export interface CompiledFlipbook {
   pacers: string[];
 }
 
+/** 立体のノード（`image.volume`。SPEC 14.8）1 つの、断面の描き方。検証の時点で決まる。 */
+export interface CompiledVolume {
+  /** 断面の数。 */
+  slices: number;
+  /** シートの列数と行数。断面は、下から順に、左から右、上から下へ並べる。 */
+  columns: number;
+  rows: number;
+  /** 断面を描くときのキャンバス。大きさだけが、グラフと違う。 */
+  canvas: CompiledCanvas;
+  /** 断面の濃さにするノード（in）と、発光にするノード（glow。つないでいなければ null）。 */
+  source: string;
+  glow: string | null;
+  /** source と glow からたどれるノードの評価順。断面ごとに、フレームの時刻と断面の高さで評価する。 */
+  order: string[];
+}
+
 /** 検証を通ったグラフ。レンダラはこれだけを見る。 */
 export interface CompiledGraph {
   canvas: CompiledCanvas;
@@ -176,6 +192,7 @@ export interface CompiledGraph {
   /**
    * source からたどれるノードの評価順。source 自身を最後に含む。出力ノードは含まない。
    * 連番のノード（flipbooks）の上流だけで使うノードも含まない。それらは、フレームではなくコマの時刻で評価する。
+   * 立体のノード（volumes）の上流だけで使うノードも含まない。それらは、断面ごとに評価する。
    */
   order: string[];
   /** 出力ノード。1 つ以上で、種類ごとに 1 つまで。どれも同じノードを in（と back・normal・flow）にする（SPEC 2.4）。 */
@@ -198,6 +215,8 @@ export interface CompiledGraph {
   pacers: string[];
   /** 連番のノード（`image.flipbook`）。キーはノード ID。無効（disabled）のものと、出力ノードは含まない。 */
   flipbooks: ReadonlyMap<string, CompiledFlipbook>;
+  /** 立体のノード（`image.volume`。SPEC 14.8）。キーはノード ID。無効（disabled）のものは含まない。 */
+  volumes: ReadonlyMap<string, CompiledVolume>;
   /**
    * 部品を使っているノード（SPEC 2.6）。キーは、ファイルに書いたノード ID。
    * nodes と order には、展開した後のノードだけが入る。ここから、ファイルのノード ID と、展開した後の ID を結び付ける。

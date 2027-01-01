@@ -72,7 +72,7 @@ import { parseOverrides, rejectUnparsedEnum, type Override } from "../overrides"
 import { parseVariants, type VariantSpec } from "../variants";
 import { WatchedFiles, canonical, fileStamp, printFeedbackWarning, printWatchError, readWatched, recordOutputs, writeOutput as writeFileSync } from "../watch-files";
 import { encodeIndexedPng, encodePng, pngSize } from "../png";
-import { cellWarnings, flipbookWarnings, formatStatsJson, frameStats, loopSeam, renderWarnings, type LoopSeam, type RenderWarning } from "../stats";
+import { cellWarnings, formatStatsJson, frameStats, loopSeam, nodeWarnings, renderWarnings, type LoopSeam, type RenderWarning } from "../stats";
 import {
   MAX_SWEEP_SHEET_ROWS,
   expandSweepCases,
@@ -1156,7 +1156,7 @@ async function renderGraph(
     }
     // 1 回の IPC 往復で全フレーム・全層を一括取得（Wave 18 バッチ転送）。
     const all = await session.renderAllLayers();
-    const bookWarnings = await flipbookWarnings(session, node === null ? graph : (targetGraphs.get(node) ?? graph));
+    const bookWarnings = await nodeWarnings(session, node === null ? graph : (targetGraphs.get(node) ?? graph));
     passes.push({ node, book: null, bookWarnings, frames: all.front, backFrames: all.back, normalFrames: all.normal, flowFrames: all.flow, emissiveFrames: all.emissive });
   }
   const drawEnded = performance.now();
@@ -1561,7 +1561,7 @@ async function runSweep(job: Job, options: RenderOptions, sessions: Sessions): P
     const combined = backFrames ? frames.map((front, i) => compositeOver(backFrames[i]!, front)) : frames;
     const stats = combined.map((frame, i) => frameStats(i, frame, width, height));
     const seam = loop ? loopSeam(combined) : null;
-    const warnings = [...renderWarnings(stats, loop, seam), ...(await flipbookWarnings(session, compiled.graph))];
+    const warnings = [...renderWarnings(stats, loop, seam), ...(await nodeWarnings(session, compiled.graph))];
     const edgeFrames = stats.filter((s) => s.touchesEdge).map((s) => s.frame);
     const peakCoverage = Math.max(0, ...stats.map((s) => s.coverage));
     const peakSolid = Math.max(0, ...stats.map((s) => s.solid));

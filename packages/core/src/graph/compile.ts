@@ -20,6 +20,7 @@ import {
 } from "./expr";
 import { isCubicBezierEase, isEaseSpec } from "./easing";
 import { flipbookCanvas, flipbookGrid } from "./flipbook";
+import { CHECKED_Z, exprUsesZ, volumeCanvas, volumeGrid } from "./volume";
 import { parseJson } from "./json";
 import { resolveParams, timeAt } from "./resolve";
 import { suggest } from "./suggest";
@@ -34,6 +35,7 @@ import {
   type CompiledGroup,
   type CompiledInstance,
   type CompiledNode,
+  type CompiledVolume,
   type EaseSpec,
   type Gradient,
   type GradientStop,
@@ -724,7 +726,7 @@ class Compiler {
 
     const hasCycle = this.cycles(compiled, (id) => byId.get(id)?.path ?? `nodes.${id}`);
 
-    /** roots からたどれるノードの評価順。共通の上流ノードは 1 回だけ評価する。連番の上流は、別の時刻で評価するので含まない。 */
+    /** roots からたどれるノードの評価順。共通の上流ノードは 1 回だけ評価する。連番の上流は別の時刻で、立体の上流は断面ごとに評価するので含まない。 */
     const orderFrom = (roots: readonly string[]): string[] => {
       const order: string[] = [];
       const visited = new Set<string>();
@@ -732,7 +734,7 @@ class Compiler {
         const node = compiled[id];
         if (!node || visited.has(id)) return;
         visited.add(id);
-        if (!this.isActiveFlipbook(node)) for (const input of Object.values(node.inputs)) if (input) visit(input);
+        if (!this.isActiveFlipbook(node) && !this.isActiveVolume(node)) for (const input of Object.values(node.inputs)) if (input) visit(input);
         order.push(id);
       };
       for (const root of roots) visit(root);
@@ -754,6 +756,25 @@ class Compiler {
           source: input,
           order: upstream,
           pacers: statefulIn(upstream),
+        });
+      }
+    }
+
+    const volumes = new Map<string, CompiledVolume>();
+    if (canvas && !hasCycle && !this.hasErrors()) {
+      const entryById = new Map(entries.map((entry) => [entry.id, entry]));
+      this.volumeRules(compiled, (id) => entryById.get(id), target === undefined ? source : null);
+      for (const node of Object.values(compiled)) {
+        const { in: input, glow = null } = node.inputs;
+        if (!input || !this.isActiveVolume(node)) continue;
+        const { slices, sliceScale } = constParams(node.params);
+        volumes.set(node.id, {
+          slices: Number(slices),
+          ...volumeGrid(Number(slices)),
+          canvas: volumeCanvas(canvas, Number(sliceScale)),
+          source: input,
+          glow,
+          order: orderFrom(glow === null ? [input] : [glow, input]),
         });
       }
     }
@@ -822,7 +843,7 @@ class Compiler {
     }
 
     if (!canvas || source === null || this.hasErrors()) return null;
-    return { canvas, nodes: compiled, order, outputs, source, backSource, normalSource, flowSource, emissiveSource, pacers, flipbooks, instances, events, clips, variants, groups };
+    return { canvas, nodes: compiled, order, outputs, source, backSource, normalSource, flowSource, emissiveSource, pacers, flipbooks, volumes, instances, events, clips, variants, groups };
   }
 
   // ---- 連番（SPEC 14.7） ----
@@ -835,6 +856,61 @@ class Compiler {
   /** 連番として描くノードか。無効のものは、入力をそのまま通すので含まない。 */
   private isActiveFlipbook(node: CompiledNode | undefined): boolean {
     return this.isFlipbook(node) && node.disabled !== true;
+  }
+
+  /** 種類が立体のノードか。無効（disabled）でも true。 */
+  private isVolume(node: CompiledNode | undefined): node is CompiledNode {
+    return node !== undefined && this.registry.get(node.type)?.impl.kind === "volume";
+  }
+
+  /** 立体として描くノードか。無効のものは、入力をそのまま通すので含まない。 */
+  private isActiveVolume(node: CompiledNode | undefined): boolean {
+    return this.isVolume(node) && node.disabled !== true;
+  }
+
+  /**
+   * 立体の接続の規則を調べる（E_VOLUME。SPEC 14.8）。source は、出力ノードの in。途中のノードを描くときは null。
+   * - 断面の上流に、状態を持つノード、連番、別の立体を置けない。断面は、どの順で何枚描いても同じ絵になる必要がある。
+   * - 式で z を使うノードは、立体の上流だけで使う。ほかの経路では、高さが決まらない。
+   */
+  private volumeRules(compiled: Record<string, CompiledNode>, entryOf: (id: string) => NodeEntry | undefined, source: string | null): void {
+    const report = (id: string, message: string, hint: string): void => {
+      const entry = entryOf(id);
+      const issue: Issue = { severity: "error", code: "E_VOLUME", path: entry?.path ?? `nodes.${id}`, message, hint };
+      if (entry?.owner) this.raiseInner(entry.owner, [issue]);
+      else this.issues.push(issue);
+    };
+    /** root とその上流。stop が true を返したノードから先は、たどらない。 */
+    const reach = (roots: readonly string[], stop: (node: CompiledNode) => boolean): CompiledNode[] => {
+      const found = new Map<string, CompiledNode>();
+      const visit = (id: string): void => {
+        const node = compiled[id];
+        if (!node || found.has(id)) return;
+        found.set(id, node);
+        if (!stop(node)) for (const input of Object.values(node.inputs)) if (input) visit(input);
+      };
+      for (const root of roots) visit(root);
+      return [...found.values()];
+    };
+    for (const { id, type, inputs } of Object.values(compiled)) {
+      const kind = this.registry.get(type)?.impl.kind;
+      if (kind !== "volume" && kind !== "flipbook") continue;
+      for (const node of reach(Object.values(inputs).filter((input): input is string => input !== null), () => false)) {
+        const def = this.registry.get(node.type);
+        if (kind === "flipbook") {
+          if (def?.impl.kind === "volume") report(id, `連番 "${id}" の上流に、立体 "${node.id}"（${node.type}）があります。連番の中に立体は置けません。`, "立体は、連番を通さずに使う。");
+        } else if (def?.stateful === true || def?.impl.kind === "flipbook" || def?.impl.kind === "volume") {
+          report(id, `立体 "${id}" の上流に、"${node.id}"（${node.type}）があります。断面には、状態を持つノード、連番、別の立体を使えません。`, "粒や残像は、立体を描いた後に composite.blend で重ねる。");
+        }
+      }
+    }
+    if (source === null) return;
+    for (const node of reach([source], (at) => this.isVolume(at))) {
+      const name = Object.keys(node.params).find((key) => exprUsesZ(node.params[key]!));
+      if (name !== undefined) {
+        report(node.id, `ノード "${node.id}" の "${name}" の式が z を使っていますが、立体（image.volume）を通らずに出力へつながっています。z は、立体の断面の高さです。`, "image.volume の上流だけで使うか、z を使わない式にする。");
+      }
+    }
   }
 
   /** グラフに連番のノードがあるか。部品の中と、無効のものも数える。接続を調べる前に使うので、JSON のまま見る。 */
@@ -2414,7 +2490,13 @@ class Compiler {
     const warned = new Set<string>();
     // コマの数が同じ連番の時刻は同じなので、1 回だけ調べる。
     const distinct = new Map(clocks.map((clock) => [`${clock.unit} ${clock.canvas.frames}`, clock]));
-    const moments = [...distinct.values()].flatMap(({ canvas, unit }) => Array.from({ length: canvas.frames }, (_, frame) => ({ frame, unit, time: timeAt(frame, canvas) })));
+    // 立体の断面の高さ（z）を使うノードは、断面の高さごとにも調べる。
+    const heights = dynamic.some(({ name }) => exprUsesZ(node.params[name]!)) ? CHECKED_Z : [undefined];
+    const moments = [...distinct.values()].flatMap(({ canvas, unit }) =>
+      Array.from({ length: canvas.frames }, (_, frame) => frame).flatMap((frame) =>
+        heights.map((z) => ({ frame, unit, time: { ...timeAt(frame, canvas), ...(z === undefined ? {} : { z }) } })),
+      ),
+    );
     for (const { frame, unit, time } of moments) {
       const values = resolveParams(node, time);
       for (const { name } of dynamic) {
@@ -2422,7 +2504,7 @@ class Compiler {
         const value = values[name];
         const list = typeof value === "number" ? [value] : Array.isArray(value) ? (value as readonly number[]) : [];
         const paramDef = def.params[name]!;
-        const where = `${unit} ${frame}（t = ${fmt(time.t)}）`;
+        const where = `${unit} ${frame}（t = ${fmt(time.t)}${time.z === undefined ? "" : `、z = ${fmt(time.z)}`}）`;
         if (list.some((item) => !Number.isFinite(item))) {
           this.error("E_EXPR", `${path}.${name}`, `"${name}" の式の結果が、${where}で数値になりません。0 での割り算や、負の数の sqrt がないか確認します。`);
           failed.add(name);

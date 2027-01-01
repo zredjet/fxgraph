@@ -677,8 +677,8 @@ describe("Wave 22-D: compile-shader --verify / WGSL・Pixi、init、evolve --onl
     const tinyB64 = Buffer.from(tinyRgba).toString("base64");
 
     // 1. registry の全ステートレス・シェーダ変換対応ノード（83 種）を wgsl / glsl / pixi へ変換
-    // 連番のノード（SPEC 14.7）は、粒の in にだけつなげて、変換できない。報告の内容は core の flipbook.test.ts で確認する。
-    const statelessDefs = [...registry.values()].filter((d) => !d.stateful && !d.type.startsWith("output.") && d.impl.kind !== "flipbook");
+    // 連番のノード（SPEC 14.7）と、立体のノード（image.volume）は変換できない。報告の内容は core の flipbook.test.ts と volume.test.ts で確認する。
+    const statelessDefs = [...registry.values()].filter((d) => !d.stateful && !d.type.startsWith("output.") && d.impl.kind !== "flipbook" && d.impl.kind !== "volume");
     let exportableNodes = 0;
     const compiledJobs: {
       nodeType: string;

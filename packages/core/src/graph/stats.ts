@@ -22,7 +22,7 @@ export interface RenderWarning {
   message: string;
   hint?: string;
   frames?: number[];
-  /** 警告が 1 つのノードについてのものなら、その ID（W_CELL_CLIPPED）。 */
+  /** 警告が 1 つのノードについてのものなら、その ID（W_CELL_CLIPPED、W_SLICE_CLIPPED）。 */
   node?: string;
 }
 
@@ -37,7 +37,7 @@ export interface LoopSeam {
  * 端に達していると見なすアルファ（8 ビット）。0.05 以上。
  * グローの裾のような、見えないほど薄い画素では警告しない。
  */
-const EDGE_ALPHA = 13;
+export const EDGE_ALPHA = 13;
 /** 「はっきり見える」と見なすアルファ（8 ビット）。0.5 以上。 */
 const SOLID_ALPHA = 128;
 /** 「白く飛んだ」と見なす RGB の下限（8 ビット）。 */
@@ -141,6 +141,33 @@ export function cellWarnings(id: string, cells: readonly FrameStats[]): RenderWa
       node: id,
     },
   ];
+}
+
+/** 立体（image.volume）の、1 フレームの断面のうち、絵が端に達しているもの。 */
+export interface ClippedSlices {
+  /** 立体のノード ID。 */
+  node: string;
+  frame: number;
+  /** 断面の番号（0 が一番下）。昇順で、1 つ以上。 */
+  slices: number[];
+}
+
+/** 立体の断面からの警告。立体ごとに 1 つ。端の判定は W_CLIPPED と同じで、濃さ（in）だけを見る。 */
+export function sliceWarnings(clipped: readonly ClippedSlices[]): RenderWarning[] {
+  const byNode = new Map<string, { frames: number[]; slices: Set<number> }>();
+  for (const { node, frame, slices } of clipped) {
+    const found = byNode.get(node) ?? { frames: [], slices: new Set<number>() };
+    found.frames.push(frame);
+    for (const slice of slices) found.slices.add(slice);
+    byNode.set(node, found);
+  }
+  return [...byNode].map(([node, { frames, slices }]) => ({
+    code: "W_SLICE_CLIPPED",
+    message: `立体 "${node}" のフレーム ${formatFrameRanges(frames)} で、断面 ${formatFrameRanges([...slices].sort((a, b) => a - b))}（0 が一番下）の絵が、断面の端に達しています。立体に、垂直に切れた面が見えます。`,
+    hint: "断面の図形を小さく描くか、ゆがみや動きを弱めて、断面の上下左右に余白を残す。",
+    frames,
+    node,
+  }));
 }
 
 export function renderWarnings(stats: readonly FrameStats[], loop: boolean, seam: LoopSeam | null = null): RenderWarning[] {

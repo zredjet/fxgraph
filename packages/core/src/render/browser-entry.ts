@@ -88,6 +88,17 @@ function toBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
+/** 同じ大きさの絵の列を、1 つのバイト列につなげる。 */
+function joined(images: readonly Uint8Array[]): Uint8Array {
+  const all = new Uint8Array(images.reduce((sum, image) => sum + image.length, 0));
+  let offset = 0;
+  for (const image of images) {
+    all.set(image, offset);
+    offset += image.length;
+  }
+  return all;
+}
+
 function validateShaderVerifyRequest(req: ShaderVerifyRequest): void {
   if (!req || typeof req !== "object") throw new RenderError("E_RENDER", "シェーダ検証リクエストが不正です。");
   if (req.target !== "glsl" && req.target !== "pixi" && req.target !== "wgsl") {
@@ -555,14 +566,20 @@ const api: BrowserApi = {
     return guard(() => {
       if (!renderer || !currentMeta) throw new RenderError("E_RENDER", "グラフを開く前に描画しようとしました。");
       const cells = renderer.renderFlipbook(nodeId, from, to);
-      if (!cells) return null;
-      const all = new Uint8Array(cells.reduce((sum, cell) => sum + cell.length, 0));
-      let offset = 0;
-      for (const cell of cells) {
-        all.set(cell, offset);
-        offset += cell.length;
-      }
-      return toBase64(all);
+      return cells ? toBase64(joined(cells)) : null;
+    });
+  },
+  renderSlices(nodeId, frame) {
+    return guard(() => {
+      if (!renderer || !currentMeta) throw new RenderError("E_RENDER", "グラフを開く前に描画しようとしました。");
+      const slices = renderer.renderSlices(nodeId, frame);
+      return slices ? toBase64(joined(slices)) : null;
+    });
+  },
+  clippedSlices() {
+    return guard(() => {
+      if (!renderer || !currentMeta) throw new RenderError("E_RENDER", "グラフを開く前に描画しようとしました。");
+      return renderer.clippedSlices();
     });
   },
   encodeWebp(rgbaBase64, width, height, quality = 0.95) {
