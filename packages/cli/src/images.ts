@@ -1,6 +1,7 @@
 // グラフが読み込む画像（image.load の path）を、Node 側で読む（SPEC 3.5 + Wave 18: PNG / APNG / GIF / WebP 対応）。
 // 複数フレームのアニメ画像（GIF / APNG / WebP）は横一列ストリップとして結合し、frames を添えて返す。
 
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import type { EncodedImage, EncodedWebpFrame, ImageInfo } from "@fxgraph/core";
@@ -82,6 +83,28 @@ export function decodeAnyImage(bytes: Uint8Array): LoadedImage {
   }
   const png = decodePng(bytes);
   return { width: png.width, height: png.height, frames: 1, data: png.data };
+}
+
+/**
+ * ブラウザへ渡す画像の内容ハッシュ（SHA-256）。描画に関わる項目をすべて含める。
+ * WebP は data が空で、内容が webpFrames にあるため、両方を含める。
+ * 先頭に寸法と各データの長さを JSON で書き、項目やフレームの区切りがあいまいにならないようにする。
+ */
+export function encodedImageHash(image: EncodedImage): string {
+  const webpFrames = image.webpFrames ?? [];
+  const h = createHash("sha256");
+  h.update(
+    JSON.stringify([
+      image.width,
+      image.height,
+      image.frames ?? null,
+      image.data.length,
+      webpFrames.map((f) => [f.x, f.y, f.width, f.height, f.blend, f.dispose, f.data.length]),
+    ]),
+  ).update("\0");
+  h.update(image.data);
+  for (const frame of webpFrames) h.update(frame.data);
+  return h.digest("hex");
 }
 
 export class ImageStore {

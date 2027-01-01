@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import {
@@ -43,6 +43,7 @@ import {
   prepareWebpEncode,
   type WebpMode,
 } from "../webp";
+import { writeOutput as writeFileSync } from "../watch-files";
 import { applyOverrides, expandPaths, extractGraphVariants, graphName, parseHitboxThreshold, parseQuantizeOption, parseScale } from "./render";
 
 const USAGE =

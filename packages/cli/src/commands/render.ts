@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import {
@@ -70,6 +70,7 @@ import { encodeGif } from "../gif";
 import { ImageStore, decodeAnyImage } from "../images";
 import { parseOverrides, rejectUnparsedEnum, type Override } from "../overrides";
 import { parseVariants, type VariantSpec } from "../variants";
+import { WatchedFiles, canonical, fileStamp, printFeedbackWarning, printWatchError, readWatched, recordOutputs, writeOutput as writeFileSync } from "../watch-files";
 import { encodeIndexedPng, encodePng, pngSize } from "../png";
 import { cellWarnings, flipbookWarnings, formatStatsJson, frameStats, loopSeam, renderWarnings, type LoopSeam, type RenderWarning } from "../stats";
 import {
@@ -170,6 +171,8 @@ interface Replace {
   image: string;
   /** 差し替える image.load のノード ID。なければ、グラフに 1 つだけある image.load。 */
   node: string | undefined;
+  /** 監視しているとき（`--watch`）に、大きさを調べる画像の状態を記録する先。 */
+  watched?: WatchedFiles | undefined;
 }
 
 /**
@@ -206,8 +209,9 @@ function applyImage(json: JsonValue, file: string, replace: Replace): JsonValue 
   let canvas = json.canvas;
   const size = isObject(canvas) ? canvas.size : undefined;
   if ((node.fit === undefined || node.fit === "none") && typeof node.path === "string" && isObject(canvas) && Array.isArray(size) && typeof size[0] === "number" && typeof size[1] === "number") {
-    const before = imageSize(resolve(baseDir, node.path));
-    const after = imageSize(resolve(replace.image));
+    const sizeOf = (image: string): ReturnType<typeof imageSize> => readWatched(replace.watched, image, () => imageSize(image));
+    const before = sizeOf(resolve(baseDir, node.path));
+    const after = sizeOf(resolve(replace.image));
     if (!before) {
       throw new CliError(
         "E_IMAGE",
@@ -232,14 +236,14 @@ function applyImage(json: JsonValue, file: string, replace: Replace): JsonValue 
 /** 検証する。--set があれば、params を置き換えてから、--image があれば、画像を差し替えてから検証する。 */
 function validate(
   file: string,
-  images: ImageStore,
+  image: ImageStore["info"],
   overrides: readonly Override[],
   replace: Replace | null,
   disabledNodes: readonly string[] = [],
 ): ValidateResult {
   const text = readGraphFile(file);
   const options = {
-    image: images.info,
+    image,
     ...(disabledNodes.length > 0 ? { disabledNodes: new Set(disabledNodes) } : {}),
   };
   const parsed = overrides.length > 0 || replace ? parseJson(text) : null;
@@ -1068,7 +1072,8 @@ export async function diagnoseWarnings(
 }
 
 /**
- * グラフを 1 つ、検証して、描いて、書き出す。終了コード（0 成功、1 検証エラー）と、読み込んだ画像のパスを返す。
+ * グラフを 1 つ、検証して、描いて、書き出す。終了コード（0 成功、1 検証エラー）を返す。
+ * watchedImages を渡すと、読み込む画像を、読む直前の状態とともに記録する（`--watch`）。
  * 引数の誤り、描画時の失敗は、CliError を投げる。
  */
 async function renderGraph(
@@ -1076,7 +1081,8 @@ async function renderGraph(
   options: RenderOptions,
   sessions: Sessions,
   workerOverride?: RenderWorker,
-): Promise<{ code: number; images: string[]; exported: ExportManifestEntry[] }> {
+  watchedImages?: WatchedFiles,
+): Promise<{ code: number; exported: ExportManifestEntry[] }> {
   const { file, name } = job;
   const label = jobLabel(job);
   const started = performance.now();
@@ -1086,13 +1092,13 @@ async function renderGraph(
   // 1. 検証。エラーがあれば描画しない。画像（image.load）もここで読む。
   const images = new ImageStore(file);
   const effectiveOverrides = job.variantOverrides ?? overrides;
-  const result = validate(file, images, effectiveOverrides, job.image === null ? null : { image: job.image, node: options.imageNode }, disabledNodes);
+  const result = validate(file, watchedImages?.imageInfo(file, images) ?? images.info, effectiveOverrides, job.image === null ? null : { image: job.image, node: options.imageNode, watched: watchedImages }, disabledNodes);
   for (const issue of result.issues) console.log(formatIssue(issue));
   if (!result.ok || !result.graph || result.json === undefined) {
     const { errors, warnings } = countIssues(result.issues);
     const kept = compact && exportTo ? "前に書き出したファイルは、そのままです。" : "";
     console.log(`${compact ? `${clock()} ` : ""}ng ${label}（エラー ${errors} 件、警告 ${warnings} 件）。描画していません。${kept}`);
-    return { code: 1, images: images.files(), exported: [] };
+    return { code: 1, exported: [] };
   }
   const graph = result.graph;
   checkTargets(graph, targets);
@@ -1112,7 +1118,7 @@ async function renderGraph(
       if (!compiled.graph) {
         const { errors, warnings } = countIssues(found);
         console.log(`ng ${label} のノード "${target}"（エラー ${errors} 件、警告 ${warnings} 件）。描画していません。`);
-        return { code: 1, images: images.files(), exported: [] };
+        return { code: 1, exported: [] };
       }
       for (const issue of found) reported.add(JSON.stringify(issue));
       targetGraphs.set(target, compiled.graph);
@@ -1429,7 +1435,7 @@ async function renderGraph(
     const exported = section.written.filter((item) => item.note.startsWith("ゲーム用")).map((item) => item.path);
     console.log(`${clock()} rendered ${label} → ${exported.length > 0 ? exported.join("、") : `${outDir}/`}（${seconds(ended - started)}）`);
     for (const warning of section.warnings) console.log(formatIssue({ severity: "warning", path: "", ...warning }));
-    return { code: 0, images: images.files(), exported: manifestEntries };
+    return { code: 0, exported: manifestEntries };
   }
 
   // 4. 要約。Claude はこの出力とコンタクトシートだけで次の修正を決める。
@@ -1473,9 +1479,9 @@ async function renderGraph(
   console.log(`所要時間: ${seconds(ended - started)}（${launch}、描画 ${seconds(drawEnded - drawStarted)}、書き出し ${seconds(ended - drawEnded)}）。描画: ${rendererName}`);
   if (strict && totalWarnings > 0) {
     console.log(`--strict が指定されているため、警告 ${totalWarnings} 件により終了コード 1 で終わります。`);
-    return { code: 1, images: images.files(), exported: manifestEntries };
+    return { code: 1, exported: manifestEntries };
   }
-  return { code: 0, images: images.files(), exported: manifestEntries };
+  return { code: 0, exported: manifestEntries };
 }
 
 /**
@@ -1766,16 +1772,6 @@ function expandJobs(
   return jobs;
 }
 
-/** ファイルの今の状態を表す文字列。更新時刻と大きさ。なければ "missing"。 */
-function stamp(file: string): string {
-  try {
-    const stat = statSync(file);
-    return `${stat.mtimeMs}:${stat.size}`;
-  } catch {
-    return "missing";
-  }
-}
-
 function printError(error: CliError): void {
   console.error(formatIssue({ severity: "error", code: error.code, path: error.path, message: error.message, ...(error.hint ? { hint: error.hint } : {}) }));
 }
@@ -1812,6 +1808,11 @@ function writeCodegen(
   }
 }
 
+/** ブラウザか常駐デーモンとの接続が使えなくなったときのエラーか。 */
+function sessionLost(error: unknown): boolean {
+  return !(error instanceof CliError) || error.code === "E_BROWSER";
+}
+
 /**
  * グラフと、グラフが読み込む画像を監視して、変わったグラフを描き直す（SPEC 14.6「監視して、書き出し直す」）。
  * 最初に、全部を 1 回描く。Ctrl+C で終わる。終了コードは 0。
@@ -1824,13 +1825,13 @@ async function watchGraphs(inputs: readonly string[], imageInputs: readonly stri
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
 
-  /** 描くもの（名前）ごとの、前に描いたときの状態。グラフファイルと、読み込む画像。 */
-  const drawn = new Map<string, { label: string; graph: string; images: readonly string[]; imageStamps: string; exported: ExportManifestEntry[] }>();
-  const imageStamps = (images: readonly string[]): string => images.map(stamp).join("|");
+  /** 描くもの（名前）ごとの、前に描いたときの状態。グラフファイルと、読み込む画像。どちらも、読む前のもの。 */
+  const drawn = new Map<string, { label: string; graph: string; images: WatchedFiles; exported: ExportManifestEntry[] }>();
   const destination = options.exportTo ? `${options.exportTo.dir}（${options.exportTo.format}）へ書き出します。` : "";
   const watched = [...inputs, ...imageInputs].join("、");
   console.log(`監視しています: ${watched}。グラフか、読み込む画像が変わると、描き直します。${destination}Ctrl+C で終わります。`);
 
+  const feedback = recordOutputs();
   let listError = "";
   while (!stopping) {
     let jobs: Job[] = [];
@@ -1838,45 +1839,70 @@ async function watchGraphs(inputs: readonly string[], imageInputs: readonly stri
       jobs = expandJobs(inputs, imageInputs);
       listError = "";
     } catch (error) {
-      if (!(error instanceof CliError)) throw error;
       // 同じエラーを、見に行くたびに出さない。
-      if (listError !== error.message) printError(error);
-      listError = error.message;
+      const message = error instanceof Error ? error.message : String(error);
+      if (listError !== message) printWatchError(error);
+      listError = message;
     }
     let manifestDirty = false;
+    /** この回に、外部からの変更を取り込まずに描き直したか。取り込んで描いたか。 */
+    let repeated = false;
+    let external = false;
+    let stuckReported = false;
     for (const job of jobs) {
       if (stopping) break;
       const { file } = job;
       const label = jobLabel(job);
       const before = drawn.get(job.name);
-      const graphStamp = stamp(file);
-      if (before && before.graph === graphStamp && before.imageStamps === imageStamps(before.images)) continue;
+      const graphStamp = fileStamp(file);
+      const changedImages = before?.images.changedFiles() ?? [];
+      const sameGraph = before?.graph === graphStamp;
+      if (sameGraph && changedImages.length === 0) continue;
+      if (sameGraph && feedback.isStuck(changedImages, [...drawn.values()].map((state) => state.images))) {
+        // 同じ循環につながるグラフがいくつあっても、警告は 1 回だけ出す。
+        if (!stuckReported) printFeedbackWarning(changedImages);
+        stuckReported = true;
+        before.images.accept(changedImages);
+        continue;
+      }
       // 書いている途中を読まないように、少し待つ。まだ変わるなら、次の回に回す。
       await sleep(SETTLE_MS);
-      if (stamp(file) !== graphStamp) continue;
+      if (fileStamp(file) !== graphStamp) continue;
       if (graphStamp === "missing") {
-        drawn.set(job.name, { label, graph: graphStamp, images: [], imageStamps: "", exported: [] });
+        drawn.set(job.name, { label, graph: graphStamp, images: new WatchedFiles(feedback), exported: [] });
         console.log(`${clock()} ${file} がありません。`);
         continue;
       }
-      let images: readonly string[] = before?.images ?? [];
+      const images = new WatchedFiles(feedback);
+      // 差し替える画像は、読む前に失敗したときも、監視する（直したら、描き直す）。
+      if (job.image !== null) images.record(job.image);
       let exported: ExportManifestEntry[] = before?.exported ?? [];
       try {
-        const rendered = await renderGraph(job, options, sessions);
-        images = rendered.images;
+        const draw = (): ReturnType<typeof renderGraph> => renderGraph(job, options, sessions, undefined, images);
+        const rendered = await draw().catch(async (error: unknown) => {
+          if (!sessionLost(error)) throw error;
+          // ブラウザか常駐デーモンが止まっている（常駐デーモンは、使わない時間が続くと終わる）。起動し直して、もう一度だけ描く。
+          await sessions.close().catch(() => undefined);
+          return draw();
+        });
         if (rendered.code === 0) {
           exported = rendered.exported;
           manifestDirty = true;
         }
       } catch (error) {
-        if (!(error instanceof CliError)) throw error;
-        printError(error);
+        printWatchError(error);
+        if (sessionLost(error)) await sessions.close().catch(() => undefined);
       }
-      // 差し替える画像は、読む前に失敗したときも、監視する（直したら、描き直す）。
-      if (job.image !== null && !images.includes(resolve(job.image))) images = [...images, resolve(job.image)];
-      // グラフの状態は、描く前のもの。描いている間に書き換えられたら、次の回に、もう一度描く。
-      drawn.set(job.name, { label, graph: graphStamp, images, imageStamps: imageStamps(images), exported });
+      if (sameGraph && before.images.externalKey() === images.externalKey()) {
+        repeated = true;
+      } else {
+        external = true;
+        feedback.endRound(false);
+      }
+      // グラフと画像の状態は、読む前のもの。描いている間に書き換えられたら、次の回に、もう一度描く。
+      drawn.set(job.name, { label, graph: graphStamp, images, exported });
     }
+    feedback.endRound(repeated && !external);
     for (const [name, state] of [...drawn]) {
       if (listError || jobs.some((job) => job.name === name)) continue;
       drawn.delete(name);
@@ -2028,6 +2054,16 @@ export async function runRender(args: string[]): Promise<number> {
   const imageInputs = values.image ?? [];
   if (options.imageNode !== undefined && imageInputs.length === 0) {
     throw new CliError("E_ARGS", "--image-node", "--image-node は、--image と一緒に使います。", "`--image <PNG か、フォルダ> --image-node <ノード ID>` のように書く。");
+  }
+  // 監視は、フォルダに増えた画像も描く。同じフォルダへ書き出すと、成果物をまた画像として読み、ファイルが増え続ける。
+  const sameFolder = watch && exportTo ? imageInputs.find((input) => canonical(input) === canonical(exportTo.dir)) : undefined;
+  if (sameFolder !== undefined) {
+    throw new CliError(
+      "E_ARGS",
+      "--export",
+      `--watch のときは、--image のフォルダ（${sameFolder}）と同じフォルダへ書き出せません。書き出した成果物を、また画像として読み、ファイルが増え続けます。`,
+      "--export を、--image とは別のフォルダにする。",
+    );
   }
 
   // グラフが 1 つで、画像を差し替えず、バリアントもなく、監視しないときだけ、--out、--node、--set、--sweep を使える。

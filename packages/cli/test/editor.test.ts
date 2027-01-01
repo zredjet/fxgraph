@@ -6,11 +6,11 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { registry, validateText } from "@fxgraph/core";
+import { registry, validateText, type EncodedImage } from "@fxgraph/core";
 import { addNode, autoLayout, clearLayout, removeNode, setGraphParamValue, setLayout, type LayoutNode } from "@fxgraph/core/edit";
 import { CHROMIUM_ARGS } from "../src/browser";
 import { startEditorServer, type ChangeEvent, type EditorServer, type GraphResponse } from "../src/editor/server";
-import { root, runCli } from "./helpers";
+import { BLUE_WEBP, RED_WEBP, root, runCli } from "./helpers";
 
 const cli = fileURLToPath(new URL("../dist/fxgraph.js", import.meta.url));
 const shockwave = readFileSync(join(root, "examples/shockwave.fx.json"), "utf8");
@@ -296,6 +296,37 @@ describe("エディタのサーバー: 画像", () => {
     const entry = (await getGraph(server)).images["assets/slime-bounce.png"]!;
     expect("error" in entry && entry.error).toContain("assets/slime-bounce.png");
     await events.close();
+  });
+
+  it("WebP を同じ寸法の別の絵に差し替えても通知し、同じグラフの別の WebP と混同しない", async () => {
+    const current = JSON.parse(readFileSync(join(dir, "sprite-hit.fx.json"), "utf8")) as { nodes: Record<string, unknown> };
+    current.nodes.a = { type: "image.load", path: "assets/a.webp" };
+    current.nodes.b = { type: "image.load", path: "assets/b.webp" };
+    writeFileSync(join(dir, "assets/a.webp"), RED_WEBP);
+    writeFileSync(join(dir, "assets/b.webp"), BLUE_WEBP);
+    writeFileSync(join(dir, "webp.fx.json"), JSON.stringify(current));
+    const webpServer = await startEditorServer({ file: join(dir, "webp.fx.json"), port: 0 });
+    try {
+      const events = await openEvents(webpServer);
+      const first = await events.next();
+      const contentOf = async (path: string): Promise<string | undefined> => {
+        const entry = (await getGraph(webpServer)).images[path]!;
+        if (!("key" in entry)) throw new Error("画像を読めていません。");
+        const image = (await (await fetch(`${webpServer.url}api/image/${entry.key}`)).json()) as EncodedImage;
+        return image.webpFrames?.[0]?.data;
+      };
+      expect(await contentOf("assets/a.webp")).toBe(RED_WEBP.toString("base64"));
+      expect(await contentOf("assets/b.webp")).toBe(BLUE_WEBP.toString("base64"));
+
+      writeFileSync(join(dir, "assets/a.webp"), BLUE_WEBP);
+      const changed = await events.next();
+      expect(changed.revision).toBe(first.revision);
+      expect(changed.imagesRevision).not.toBe(first.imagesRevision);
+      expect(await contentOf("assets/a.webp")).toBe(BLUE_WEBP.toString("base64"));
+      await events.close();
+    } finally {
+      await webpServer.close();
+    }
   });
 });
 

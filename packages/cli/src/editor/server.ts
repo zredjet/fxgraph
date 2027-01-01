@@ -38,7 +38,7 @@ import { buildSheet } from "../commands/render";
 import { composeSheet } from "../contact";
 import { EXPORT_FORMATS, exportFiles, findGodotProject, manifestEntry, type ExportFormat } from "../export";
 import { encodeGif } from "../gif";
-import { ImageStore } from "../images";
+import { ImageStore, encodedImageHash } from "../images";
 import { encodePng } from "../png";
 import { loadRefSpec } from "../ref";
 import { encodeAnimatedWebp } from "../webp";
@@ -218,13 +218,7 @@ function load(file: string): Snapshot | null {
       watched.set(absolute, mtime(absolute));
       const image = encoded[path];
       if (image) {
-        const key = hash(
-          String(image.width),
-          String(image.height),
-          String(image.frames ?? 1),
-          image.data,
-          image.webpFrames ? String(image.webpFrames.length) : "",
-        );
+        const key = hash(encodedImageHash(image));
         images[path] = {
           key,
           width: image.width,
