@@ -1,4 +1,8 @@
 import { defineNode, p, type Tex } from "../define";
+import { limitRadius } from "./gaussian";
+
+/** 半径の上限（px）。検証を通る最大の値（radiusPx の 16 × canvas.refSize による拡大の最大 2048 倍）。 */
+const MAX_RADIUS_PX = 16 * 2048;
 
 // 厳密 1px ステップの膨張・収縮パス（radiusPx <= 16 で従来と 100% バイト互換）。
 // radiusPx > 16（canvas.refSize 拡大時）は Minkowski 和の性質により radiusPx / k <= 16 を k 回連鎖し、
@@ -99,6 +103,7 @@ export default defineNode({
     const source = ctx.inputs.in;
     const { mode, radiusPx, shape } = ctx.params;
     if (radiusPx <= 0) return source;
+    limitRadius(radiusPx, MAX_RADIUS_PX);
     const passes = radiusPx <= 16 ? 1 : Math.ceil(radiusPx / 16);
     const stepRadius = radiusPx / passes;
     let cur: Tex = source;

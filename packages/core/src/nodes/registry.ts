@@ -66,6 +66,7 @@ import gradientAngular from "./gradient/angular";
 import gradientLinear from "./gradient/linear";
 import gradientRadial from "./gradient/radial";
 import imageAtlas from "./image/atlas";
+import imageFlipbook from "./image/flipbook";
 import imageLoad from "./image/load";
 import noiseCurl from "./noise/curl";
 import noiseFbm from "./noise/fbm";
@@ -149,6 +150,7 @@ const all: NodeDef[] = [
   patternSparkle,
   imageLoad,
   imageAtlas,
+  imageFlipbook,
   transformAffine,
   transformRadial,
   transformTile,

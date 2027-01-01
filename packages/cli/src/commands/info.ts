@@ -1,6 +1,6 @@
 import { basename } from "node:path";
 import { parseArgs } from "node:util";
-import { registry, validateText, type CompiledGraph, type JsonObject, type JsonValue } from "@fxgraph/core";
+import { drawnNodes, flipbookSheetSize, registry, validateText, type CompiledGraph, type JsonObject, type JsonValue } from "@fxgraph/core";
 import { CliError } from "../errors";
 import { countIssues, formatIssue, formatTable, readGraphFile } from "../format";
 import { ImageStore } from "../images";
@@ -46,6 +46,19 @@ interface OutputReport {
   normal?: string;
 }
 
+/** 連番のノード（SPEC 14.7）1 つの要約。 */
+interface FlipbookReport {
+  id: string;
+  cells: number;
+  cellSize: [number, number];
+  sheetSize: [number, number];
+  /** シートの容量（RGBA16F）。 */
+  sheetBytes: number;
+  /** 上流のノードの数。コマごとに 1 回ずつ、読み込み後に 1 回だけ描く。 */
+  upstreamNodes: number;
+  usedBy: string[];
+}
+
 export interface GraphInfoReport {
   file: string;
   description: string;
@@ -77,6 +90,7 @@ export interface GraphInfoReport {
   events: readonly { readonly frame: number; readonly name: string }[];
   groups: readonly { readonly id: string; readonly label: string; readonly nodes: readonly string[] }[];
   parts: PartReport[];
+  flipbooks: FlipbookReport[];
   outputs: OutputReport[];
   warnings: number;
 }
@@ -93,7 +107,8 @@ function formatBytes(bytes: number): string {
 
 function computeDepth(graph: CompiledGraph): number {
   const depth = new Map<string, number>();
-  for (const id of graph.order) {
+  // 連番の上流は order に含まれないので、連番のノードの前に加える。
+  for (const id of graph.order.flatMap((entry) => [...(graph.flipbooks.get(entry)?.order ?? []), entry])) {
     const node = graph.nodes[id]!;
     let maxParent = 0;
     for (const src of Object.values(node.inputs)) {
@@ -214,6 +229,25 @@ function collectPartReports(rawJson: JsonObject, graph: CompiledGraph): PartRepo
   return reports;
 }
 
+function collectFlipbookReports(graph: CompiledGraph): FlipbookReport[] {
+  return graph.order.flatMap((id) => {
+    const book = graph.flipbooks.get(id);
+    if (!book) return [];
+    const sheet = flipbookSheetSize(book);
+    return [
+      {
+        id,
+        cells: book.cells,
+        cellSize: [book.canvas.width, book.canvas.height] as [number, number],
+        sheetSize: [sheet.width, sheet.height] as [number, number],
+        sheetBytes: sheet.width * sheet.height * 8,
+        upstreamNodes: book.order.length,
+        usedBy: graph.order.filter((other) => Object.values(graph.nodes[other]!.inputs).includes(id)),
+      },
+    ];
+  });
+}
+
 /**
  * `fxgraph info <file> [--json] [--mermaid]` — グラフの構造・コスト・パラメータ参照をブラウザ起動なしで解析して要約する。
  */
@@ -259,14 +293,17 @@ export function runInfo(args: string[]): number {
   const disabled: string[] = [];
   let estimatedPasses = 0;
 
-  for (const id of graph.order) {
+  const drawn = drawnNodes(graph);
+  const perFrame = new Set(graph.order.filter((id) => !graph.flipbooks.has(id)));
+  for (const id of drawn) {
     const node = graph.nodes[id]!;
     const def = registry.get(node.type);
     const cat = node.type.split(".")[0] ?? "other";
     byCategory[cat] = (byCategory[cat] ?? 0) + 1;
     if (node.disabled) disabled.push(id);
     if (def?.stateful && !node.disabled) stateful.push(id);
-    if (def?.impl.kind !== "output" && !node.disabled) {
+    // 連番と、その上流だけで使うノードは、フレームごとには描かない。
+    if (perFrame.has(id) && def?.impl.kind !== "output" && !node.disabled) {
       estimatedPasses += MULTI_PASS_COST[node.type] ?? 1;
     }
   }
@@ -292,7 +329,7 @@ export function runInfo(args: string[]): number {
     },
     nodes: {
       rawCount: Object.keys(rawNodes).length,
-      compiledCount: graph.order.length,
+      compiledCount: drawn.length,
       depth: computeDepth(graph),
       estimatedPassesPerFrame: estimatedPasses,
       stateful,
@@ -308,6 +345,7 @@ export function runInfo(args: string[]): number {
     events: graph.events.map((e) => ({ frame: e.frame, name: e.name })),
     groups: graph.groups.map((g) => ({ id: g.id, label: g.label, nodes: g.nodes })),
     parts: collectPartReports(rawJson, graph),
+    flipbooks: collectFlipbookReports(graph),
     outputs: graph.outputs.map((out) => ({
       id: out.id,
       type: out.type,
@@ -365,6 +403,24 @@ export function runInfo(args: string[]): number {
       formatTable([
         ["名前", "ラベル", "内部ノード", "使用箇所"],
         ...report.parts.map((p) => [`part.${p.name}`, p.label ?? "", `${p.nodeCount} 個`, p.uses.length > 0 ? p.uses.join(", ") : "未使用"]),
+      ]),
+    );
+    console.log("");
+  }
+
+  if (report.flipbooks.length > 0) {
+    console.log("連番（image.flipbook。読み込み後に 1 回だけ描く。描画パスの推定には含めない）:");
+    console.log(
+      formatTable([
+        ["ID", "コマ", "コマの大きさ", "シート", "上流のノード", "使う粒"],
+        ...report.flipbooks.map((book) => [
+          book.id,
+          String(book.cells),
+          `${book.cellSize[0]}×${book.cellSize[1]}`,
+          `${book.sheetSize[0]}×${book.sheetSize[1]}（${formatBytes(book.sheetBytes)}）`,
+          `${book.upstreamNodes} 個`,
+          book.usedBy.join(", "),
+        ]),
       ]),
     );
     console.log("");

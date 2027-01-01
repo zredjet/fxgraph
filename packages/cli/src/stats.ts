@@ -1,9 +1,22 @@
 // フレームごとの統計と、描画結果からの警告（SPEC 11 章）。
 // 計算ロジック本体は @fxgraph/core（packages/core/src/graph/stats.ts）にあり、CLI とエディタで共有する。
 
-import type { FrameStats, LoopSeam, RenderWarning } from "@fxgraph/core";
+import { cellWarnings, frameStats, type CompiledGraph, type FrameStats, type LoopSeam, type RenderWarning } from "@fxgraph/core";
+import type { RenderWorker } from "./browser";
 
-export { frameDifference, frameStats, loopSeam, renderWarnings, type FrameStats, type LoopSeam, type RenderWarning } from "@fxgraph/core";
+/** 描画に使う連番（SPEC 14.7）のコマを読み出し、コマの端切れを調べる。worker で graph を開いた後に呼ぶ。 */
+export async function flipbookWarnings(worker: RenderWorker, graph: CompiledGraph): Promise<RenderWarning[]> {
+  const warnings: RenderWarning[] = [];
+  for (const id of graph.order) {
+    const book = graph.flipbooks.get(id);
+    if (!book) continue;
+    const cells = await worker.renderFlipbook(id, book);
+    warnings.push(...cellWarnings(id, cells.map((cell, index) => frameStats(index, cell, book.canvas.width, book.canvas.height))));
+  }
+  return warnings;
+}
+
+export { cellWarnings, frameDifference, frameStats, loopSeam, renderWarnings, type FrameStats, type LoopSeam, type RenderWarning } from "@fxgraph/core";
 
 /** stats.json の内容。フレーム 1 つを 1 行に書く。 */
 export function formatStatsJson(stats: readonly FrameStats[], warnings: readonly RenderWarning[], seam: LoopSeam | null = null): string {

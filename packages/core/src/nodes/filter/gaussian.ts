@@ -69,6 +69,22 @@ function blurPair(
   return vertical;
 }
 
+/** gaussianBlur が扱える半径の上限（px）。これより大きいと、ストライド（2 の levels 乗）が 32 ビットの整数に収まらない。 */
+const MAX_BLUR_RADIUS_PX = 64 * 2 ** 30;
+
+/**
+ * 半径が max を超えたら、エラーにする（無限大を含む）。半径からパスの数を決める処理が、終わらなくなるため。
+ * 検証が調べるのは、フレーム（連番ではコマ）の時刻だけ。substeps で区切った途中の時刻では、0 での割り算が残り、
+ * 無限大か、10 の 16 乗のような値になることがある（SPEC 14.2）。
+ */
+export function limitRadius(radiusPx: number, max: number): void {
+  if (radiusPx > max) {
+    throw new Error(
+      `半径が大きすぎます（${radiusPx.toPrecision(3)} px）。式に、0 か、0 に近い数での割り算がないか確認します。substeps で区切った、フレームとフレームの間の時刻でも計算します。`,
+    );
+  }
+}
+
 /**
  * source をぼかしたテクスチャを返す。radiusPx が 0 以下なら、source をそのまま返す。
  * - `radiusPx <= 64`: 従来の厳密 2 パス（100% バイト互換）。
@@ -77,6 +93,7 @@ function blurPair(
  */
 export function gaussianBlur(ctx: Pick<RenderContext, "pass" | "release">, source: Tex, radiusPx: number): Tex {
   if (radiusPx <= 0) return source;
+  limitRadius(radiusPx, MAX_BLUR_RADIUS_PX);
   if (radiusPx <= 64) {
     return blurPair(ctx, source, radiusPx, 1, false);
   }

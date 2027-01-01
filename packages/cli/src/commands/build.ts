@@ -32,7 +32,7 @@ import { exportFiles, findGodotProject, manifestEntry, manifestJson, type Export
 import { countIssues, formatIssue, formatTable, readGraphFile } from "../format";
 import { ImageStore } from "../images";
 import type { Override } from "../overrides";
-import { frameStats, loopSeam, renderWarnings } from "../stats";
+import { flipbookWarnings, frameStats, loopSeam, renderWarnings } from "../stats";
 import type { VariantSpec } from "../variants";
 import { WEBP_MODES, estimateTrimSavingsPercent, formatByteReductionGuide, prepareWebpEncode, resolveWebpMode, type WebpMode } from "../webp";
 import { parsePackFormat, parsePackerOption, writePackedAtlases, type RawPackEntry } from "./pack";
@@ -499,7 +499,8 @@ async function runBuildOnce(
           await worker.open(item.job.json, { images: item.encodedImages });
           const { width, height } = item.job.graph.canvas;
           const all = await worker.renderAllLayers();
-          const frames: CachedFrames = { width, height, front: all.front, back: all.back, normal: all.normal, emissive: all.emissive };
+          const cellWarnings = await flipbookWarnings(worker, item.job.graph);
+          const frames: CachedFrames = { width, height, front: all.front, back: all.back, normal: all.normal, emissive: all.emissive, cellWarnings };
           if (options.useCache) writeRenderCache(config.cacheDir, item.cacheKey, frames);
           return { index: item.index, frames };
         });
@@ -518,7 +519,7 @@ async function runBuildOnce(
         const stats = combined.map((frame, idx) => frameStats(idx, frame, width, height));
         const avgCoverage = stats.length > 0 ? stats.reduce((sum, st) => sum + st.coverage, 0) / stats.length : 0;
         const seam = loop ? loopSeam(combined) : null;
-        const warns = renderWarnings(stats, loop, seam);
+        const warns = [...renderWarnings(stats, loop, seam), ...(frames.cellWarnings ?? [])];
         if (warns.length > 0) {
           warningCount += warns.length;
           for (const w of warns) console.log(formatIssue({ severity: "warning", path: job.file, ...w }));

@@ -762,6 +762,23 @@ describe("粒の補助線（SPEC 14.4）", () => {
     expect(buildGuides(graphOf(shockwave), registry)).toEqual([]);
   });
 
+  it("連番をつないだ粒では、絵の中心のずれを求めない。粒の位置と道筋は、ほかの粒と同じ", () => {
+    const text = readFileSync(`${root}samples/burst-water-flipbook.fx.json`, "utf8");
+    const sets = buildGuides(graphOf(text), registry);
+    // シートは、コマを並べた絵。全体の中心は、粒の絵の中心ではない。
+    expect(sets.map((set) => [set.node.id, set.picture])).toEqual([
+      ["lobesBig", null],
+      ["lobesSmall", null],
+      ["drops", "drop"],
+      ["spray", "drop"],
+    ]);
+    expect(sets.every((set) => set.tracks.length > 0)).toBe(true);
+    // 連番を無効にすると、入力の絵をそのまま表示するので、ずれを求める。
+    const off = JSON.parse(text) as { nodes: Record<string, Record<string, unknown>> };
+    off.nodes.sheetA!.disabled = true;
+    expect(buildGuides(graphOf(JSON.stringify(off)), registry, "lobesBig").map((set) => set.picture)).toEqual(["sheetA"]);
+  });
+
   it("通知の文言", () => {
     expect(offsetNote("sparks", "flash", { x: 0, y: 0.1 }, true)).toEqual({
       kind: "offset",

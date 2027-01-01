@@ -1,0 +1,108 @@
+{
+  "version": 1,
+  "description": "時間差で湧く毒の破裂。もや、毒液、泡の、それぞれ 1 個の一生を連番に描き、大小の粒にして時間差で重ねる。burst-poison より奥行きがあり、もやが最後まで動き続ける。用途は、攻撃と、弱体（毒の付与）。サンプル集の「放射 × 毒」",
+  "canvas": { "size": [256, 256], "refSize": [128, 128], "frames": 20, "fps": 20, "loop": false },
+  "params": {
+    "size": { "type": "number", "value": 0.22, "min": 0.16, "max": 0.23, "label": "大きさ" },
+    "poisonColor": { "type": "color", "value": "#9b4dff", "label": "もやの色" },
+    "acidColor": { "type": "color", "value": "#b8f03a", "label": "毒液と泡の色" },
+    "bubbles": { "type": "int", "value": 14, "min": 4, "max": 24, "label": "泡の数" },
+    "glow": { "type": "number", "value": 0.5, "min": 0, "max": 1.5, "label": "にじみの強さ" },
+    "seed": { "type": "int", "value": 6, "min": 0, "max": 99, "label": "模様" }
+  },
+  "parts": {
+    "puff": {
+      "label": "もやの塊",
+      "comment": "もや 1 個の、発生から消滅まで。ふくらみながら内側が巻き、端から薄れる。色は付けず、厚み（濃さ）だけを描く。t は連番のコマの時刻（0〜1）",
+      "params": {
+        "pattern": { "type": "int", "value": 0, "min": 0, "max": 999, "label": "模様" }
+      },
+      "nodes": {
+        "turbulence": { "type": "noise.fbm", "scale": 2.8, "evolve": { "from": 0, "to": 0.8 }, "seed": "$pattern" },
+        "fine": { "type": "noise.fbm", "scale": 5, "evolve": { "from": 0, "to": 1 }, "seed": "$pattern + 5" },
+        "ball": { "type": "shape.circle", "radius": { "keys": [[0, 0.16, "outCubic"], [0.5, 0.3], [1, 0.35]] }, "softness": 0.18 },
+        "warp": { "type": "distort.displace", "in": "ball", "map": "turbulence", "amount": 0.2 },
+        "thick": { "type": "color.ramp", "in": "warp", "stops": [[0, "#00000000"], [0.24, "#00000000"], [0.42, "#3c3c3c"], [0.7, "#7a7a7a"], [1, "#9a9a9a"]] },
+        "gone": { "type": "filter.dissolve", "in": "thick", "map": "fine", "amount": { "from": 0, "to": 1, "start": 0.45 }, "softness": 0.3 }
+      },
+      "out": "gone"
+    },
+    "blob": {
+      "label": "毒液の塊",
+      "comment": "粘る毒液 1 個の、発生から消滅まで。ふくらみ、中央から穴があいて、太い筋を残してちぎれる",
+      "params": {
+        "pattern": { "type": "int", "value": 0, "min": 0, "max": 999, "label": "模様" }
+      },
+      "nodes": {
+        "wobble": { "type": "noise.fbm", "scale": 3, "octaves": 2, "evolve": { "from": 0, "to": 0.7 }, "seed": "$pattern" },
+        "ball": { "type": "shape.circle", "center": { "from": [0.5, 0.47], "to": [0.5, 0.54], "start": 0.4 }, "radius": { "keys": [[0, 0.16, "outBack"], [0.35, 0.29], [1, 0.33]] }, "softness": 0.1 },
+        "warp": { "type": "distort.displace", "in": "ball", "map": "wobble", "amount": 0.16 },
+        "body": { "type": "color.ramp", "in": "warp", "stops": [[0, "#00000000"], [0.28, "#00000000"], [0.36, "#4a4a4a"], [0.6, "#8a8a8a"], [1, "#a6a6a6"]] },
+        "core": { "type": "gradient.radial", "radius": 0.42 },
+        "coreFirst": { "type": "color.levels", "in": "core", "outMin": 1, "outMax": 0 },
+        "order": { "type": "composite.blend", "a": "coreFirst", "b": "wobble", "opacity": 0.6, "comment": "消える順。中央が先で、外が後" },
+        "torn": { "type": "filter.dissolve", "in": "body", "map": "order", "amount": { "from": 0, "to": 1, "start": 0.3 }, "softness": 0.025, "edgeWidth": 0.05, "edgeColor": "#3a3a3a" }
+      },
+      "out": "torn"
+    }
+  },
+  "nodes": {
+    "puffA": { "type": "part.puff", "pattern": "$seed" },
+    "puffB": { "type": "part.puff", "pattern": "$seed + 15" },
+    "puffSheetA": { "type": "image.flipbook", "in": "puffA", "cells": 16, "comment": "もや 1 個の一生。模様（seed）を変えたときだけ描き直す。色を変えても描き直さない" },
+    "puffSheetB": { "type": "image.flipbook", "in": "puffB", "cells": 16 },
+    "mistBig": { "type": "particle.simulate", "in": "puffSheetA", "cellMode": "life", "count": 9, "emitShape": "circle", "area": ["$size * 0.9", "$size * 0.9"], "radial": true, "direction": 0, "spread": 60, "speed": "$size * 1.7", "speedJitter": 0.4, "drag": 4, "gravity": [0, "$size * -0.5"], "start": 0.02, "life": 0.75, "lifeJitter": 0.3, "stagger": 0.9, "scaleStart": "$size * 2.3", "scaleEnd": "$size * 3.7", "scaleJitter": 0.35, "angleJitter": 360, "spin": 45, "fadeIn": 0, "fadeOut": 0.05, "edgeFade": 0.07, "seed": "$seed", "comment": "主役の大きいもや。上書きで重ねて、前後を見せる" },
+    "mistSmall": { "type": "particle.simulate", "in": "puffSheetB", "cellMode": "life", "count": 14, "emitShape": "circle", "area": ["$size * 1.4", "$size * 1.4"], "radial": true, "direction": 0, "spread": 60, "speed": "$size * 2", "speedJitter": 0.4, "drag": 4, "gravity": [0, "$size * -0.5"], "start": 0.06, "life": 0.55, "lifeJitter": 0.35, "stagger": 1, "scaleStart": "$size * 1.2", "scaleEnd": "$size * 2.3", "scaleJitter": 0.5, "angleJitter": 360, "spin": 45, "fadeIn": 0, "fadeOut": 0.05, "edgeFade": 0.07, "seed": 14, "comment": "遅れて湧く小さいもや" },
+    "mist": { "type": "composite.blend", "a": "mistBig", "b": "mistSmall", "mode": "normal" },
+    "mistShade": { "type": "filter.shade", "in": "mist", "channel": "luminance", "bevelPx": 7, "strength": 2.2, "highlight": 0.6, "highlightColor": "#f0f0f0", "shadow": 0.7, "shadowColor": "#141414", "lightAngle": -115, "comment": "陰影は、粒を重ねた後に付ける。連番に入れると、粒の向きごとに光の向きが変わる" },
+    "cloud": { "type": "color.ramp", "in": "mistShade", "keepAlpha": true, "stops": [[0, "darken(saturate(hue($poisonColor, -14), 1.2), 0.78)"], [0.25, "darken(saturate(hue($poisonColor, -10), 1.2), 0.55)"], [0.5, "$poisonColor"], [0.8, "lighten(hue($poisonColor, 24), 0.35)"], [1, "lighten(hue($poisonColor, 24), 0.6)"]] },
+
+    "blobA": { "type": "part.blob", "pattern": "$seed" },
+    "blobB": { "type": "part.blob", "pattern": "$seed + 25" },
+    "blobSheetA": { "type": "image.flipbook", "in": "blobA", "cells": 16 },
+    "blobSheetB": { "type": "image.flipbook", "in": "blobB", "cells": 16 },
+    "acidBig": { "type": "particle.simulate", "in": "blobSheetA", "cellMode": "life", "count": 6, "emitShape": "circle", "area": ["$size * 0.5", "$size * 0.5"], "radial": true, "direction": 0, "spread": 60, "speed": "$size * 2.6", "speedJitter": 0.5, "drag": 6, "gravity": [0, "$size * 1.6"], "life": 0.5, "lifeJitter": 0.35, "stagger": 0.25, "scaleStart": "$size * 2", "scaleEnd": "$size * 3", "scaleJitter": 0.4, "angleJitter": 50, "fadeIn": 0, "fadeOut": 0.05, "seed": 5 },
+    "acidSmall": { "type": "particle.simulate", "in": "blobSheetB", "cellMode": "life", "count": 10, "emitShape": "circle", "area": ["$size * 0.9", "$size * 0.9"], "radial": true, "direction": 0, "spread": 60, "speed": "$size * 5", "speedJitter": 0.6, "drag": 6, "gravity": [0, "$size * 2.6"], "start": 0.03, "life": 0.45, "lifeJitter": 0.4, "stagger": 0.4, "scaleStart": "$size", "scaleEnd": "$size * 1.9", "scaleJitter": 0.5, "angleJitter": 60, "fadeIn": 0, "fadeOut": 0.05, "seed": 9 },
+    "acids": { "type": "composite.blend", "a": "acidBig", "b": "acidSmall", "mode": "normal" },
+    "acidGloss": { "type": "filter.shade", "in": "acids", "channel": "luminance", "bevelPx": 5, "strength": 2.4, "highlight": 0.85, "highlightColor": "#ffffff", "shadow": 0.6, "shadowColor": "#1c1c1c", "lightAngle": -125 },
+    "acid": { "type": "color.ramp", "in": "acidGloss", "keepAlpha": true, "stops": [[0, "darken(saturate(hue($acidColor, 34), 1.2), 0.75)"], [0.28, "darken(saturate(hue($acidColor, 30), 1.2), 0.45)"], [0.6, "$acidColor"], [0.85, "lighten(hue($acidColor, -14), 0.6)"], [1, "#ffffff"]] },
+
+    "ring": { "type": "shape.ring", "radius": { "from": "$size * 0.4", "to": "$size * 1.55", "ease": "outCubic", "end": 0.7 }, "width": { "from": "$size * 0.1", "to": "$size * 0.03", "end": 0.7 }, "softness": "width * 0.4" },
+    "turbulence": { "type": "noise.fbm", "scale": "1.6 / $size", "evolve": { "from": 0, "to": 0.9 }, "seed": "$seed" },
+    "ringWarp": { "type": "distort.displace", "in": "ring", "map": "turbulence", "amount": "$size * 0.12", "comment": "輪をゆがめて、どろりとさせる" },
+    "ringColor": { "type": "color.ramp", "in": "ringWarp", "stops": ["#00000000", "$acidColor", "lighten(hue($acidColor, -14), 0.6)"] },
+    "ringFade": { "type": "color.opacity", "in": "ringColor", "opacity": { "keys": [[0, 0], [0.06, 0.8], [0.7, 0]] } },
+
+    "drop": { "type": "shape.circle", "radius": "$size * 0.12", "softness": "radius * 0.4" },
+    "drops": { "type": "particle.simulate", "in": "drop", "count": 16, "area": ["$size * 0.6", "$size * 0.5"], "direction": -90, "spread": 300, "speed": "$size * 5", "speedJitter": 0.6, "life": 0.6, "lifeJitter": 0.4, "stagger": 0.06, "gravity": [0, "$size * 4"], "drag": 3.5, "scaleEnd": 0.4, "scaleJitter": 0.5, "fadeIn": 0, "fadeOut": 0.3, "mode": "max", "seed": "$seed" },
+    "dropTails": { "type": "filter.trail", "in": "drops", "length": 0.14, "mode": "max" },
+    "dropColor": { "type": "color.ramp", "in": "dropTails", "stops": [[0, "#00000000"], [0.25, "darken(saturate(hue($acidColor, 30), 1.2), 0.4)"], [0.5, "$acidColor"], [0.85, "lighten(hue($acidColor, -14), 0.6)"]] },
+
+    "bubble": { "type": "shape.ring", "radius": { "keys": [[0, 0.06, "outCubic"], [0.7, 0.27], [0.78, 0.3], [1, 0.36]] }, "width": { "keys": [[0, 0.05], [0.7, 0.045], [1, 0.02]] }, "softness": 0.012, "comment": "泡 1 個。ここから bubbleAll までが泡の一生で、ふくらみ、終わりの 4 コマではじける" },
+    "bubbleWobble": { "type": "noise.fbm", "scale": 2, "octaves": 1, "evolve": { "from": 0, "to": 1.2 }, "seed": 4 },
+    "bubbleWarp": { "type": "distort.displace", "in": "bubble", "map": "bubbleWobble", "amount": 0.07 },
+    "bubblePop": { "type": "filter.dissolve", "in": "bubbleWarp", "scale": 7, "seed": 3, "amount": { "keys": [[0, 0], [0.72, 0], [0.8, 0.5], [1, 0.85]] }, "softness": 0.02 },
+    "bubbleInner": { "type": "shape.circle", "radius": { "keys": [[0, 0.05, "outCubic"], [0.7, 0.25]] }, "softness": 0.05 },
+    "bubbleFill": { "type": "color.fill", "in": "bubbleInner", "color": "#5a5a5a" },
+    "bubbleFillFade": { "type": "color.opacity", "in": "bubbleFill", "opacity": { "keys": [[0, 0.5], [0.7, 0.38], [0.76, 0]] } },
+    "bubbleShine": { "type": "shape.circle", "center": { "from": [0.48, 0.48], "to": [0.4, 0.39], "end": 0.7, "ease": "outCubic" }, "radius": { "from": 0.015, "to": 0.045, "end": 0.7 }, "softness": 0.015 },
+    "bubbleShineFade": { "type": "color.opacity", "in": "bubbleShine", "opacity": { "keys": [[0, 0.6], [0.7, 1], [0.76, 0]] } },
+    "bubbleDot": { "type": "shape.circle", "radius": 0.022, "softness": 0.008 },
+    "bubbleDots": { "type": "particle.simulate", "in": "bubbleDot", "count": 9, "emitShape": "ring", "area": [0.54, 0.54], "radial": true, "direction": 0, "spread": 40, "speed": 0.6, "start": 0.72, "life": 0.28, "stagger": 0, "gravity": [0, 3], "fadeIn": 0, "mode": "max", "seed": 5, "comment": "はじけたしぶき。状態を持つノードも、連番の上流に置ける" },
+    "bubbleAll": { "type": "composite.layers", "in1": "bubbleFillFade", "in2": "bubblePop", "in3": "bubbleShineFade", "in4": "bubbleDots", "mode": "normal" },
+    "bubbleSheet": { "type": "image.flipbook", "in": "bubbleAll", "cells": 16 },
+    "bubblesUp": { "type": "particle.emit", "in": "bubbleSheet", "cellMode": "life", "count": "$bubbles", "origin": [0.5, "0.5 + $size * 0.2"], "area": ["$size * 1.9", "$size * 1.3"], "direction": -90, "spread": 30, "distance": "$size * 0.6", "distanceJitter": 0.5, "start": 0.12, "life": 0.35, "stagger": 1, "ease": "outQuad", "scaleStart": "$size * 0.9", "scaleEnd": "$size * 1.7", "scaleJitter": 0.5, "fadeIn": 0, "fadeOut": 0.05, "mode": "normal", "seed": 13, "comment": "もやの中を、泡が湧いては消える" },
+    "bubbleColor": { "type": "color.ramp", "in": "bubblesUp", "stops": [[0, "#00000000"], [0.3, "alpha($acidColor, 0.35)"], [0.6, "$acidColor"], [0.95, "lighten(hue($acidColor, -14), 0.75)"]] },
+    "bubbleEnd": { "type": "color.opacity", "in": "bubbleColor", "opacity": { "keys": [[0.86, 1], [0.95, 0]] }, "comment": "最後のフレームを空にする" },
+
+    "flash": { "type": "shape.circle", "radius": { "from": "$size * 0.4", "to": "$size * 0.9", "end": 0.14 }, "softness": "radius" },
+    "flashColor": { "type": "color.ramp", "in": "flash", "stops": ["#00000000", "lighten(hue($acidColor, -14), 0.8)"] },
+    "flashFade": { "type": "color.opacity", "in": "flashColor", "opacity": { "from": 0.9, "to": 0, "end": 0.16 } },
+
+    "liquid": { "type": "composite.layers", "in1": "ringFade", "in2": "acid", "in3": "dropColor", "in4": "bubbleEnd", "in5": "flashFade", "mode": "normal" },
+    "liquidGlow": { "type": "filter.glow", "in": "liquid", "radiusPx": "$size * 14", "strength": "$glow", "color": "$acidColor", "mode": "behind", "comment": "毒液と泡だけを、にじませる" },
+    "all": { "type": "composite.blend", "a": "cloud", "b": "liquidGlow", "mode": "normal", "comment": "もやを下に敷く。毒は自分では光らないので、上書きで重ねる" },
+    "out": { "type": "output.spritesheet", "in": "all" },
+    "preview": { "type": "output.gif", "in": "all", "scale": 2, "comment": "動きを見るための GIF。ゲームに組み込む素材は out のシート" }
+  }
+}

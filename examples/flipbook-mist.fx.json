@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "description": "毒のもや。もやの塊 1 個の一生（ふくらんで、薄れて消える）を連番に描き、大小の粒にして時間差で重ねる。image.flipbook の例",
+  "canvas": { "size": [128, 128], "frames": 20, "fps": 20, "loop": false },
+  "params": {
+    "mistColor": { "type": "color", "value": "#a44df0", "label": "もやの色" },
+    "size": { "type": "number", "value": 0.2, "min": 0.16, "max": 0.22, "label": "大きさ" },
+    "seed": { "type": "int", "value": 1, "min": 0, "max": 99, "label": "模様" }
+  },
+  "nodes": {
+    "turb": { "type": "noise.fbm", "scale": 2.8, "evolve": { "from": 0, "to": 0.8 }, "seed": "$seed" },
+    "fine": { "type": "noise.fbm", "scale": 5, "evolve": { "from": 0, "to": 1 }, "seed": "$seed + 5" },
+    "ball": { "type": "shape.circle", "radius": { "keys": [[0, 0.16, "outCubic"], [0.5, 0.3], [1, 0.35]] }, "softness": 0.18 },
+    "warp": { "type": "distort.displace", "in": "ball", "map": "turb", "amount": 0.2 },
+    "thick": { "type": "color.ramp", "in": "warp", "stops": [[0, "#00000000"], [0.24, "#00000000"], [0.42, "#3c3c3c"], [0.7, "#7a7a7a"], [1, "#9a9a9a"]] },
+    "puff": { "type": "filter.dissolve", "in": "thick", "map": "fine", "amount": { "from": 0, "to": 1, "start": 0.45 }, "softness": 0.3 },
+    "puffSheet": { "type": "image.flipbook", "in": "puff", "cells": 16, "comment": "上の 6 ノードを、コマの時刻（t が 0〜1）で描いて並べる。big と small が、粒ごとに時間差で再生する" },
+    "big": { "type": "particle.simulate", "in": "puffSheet", "cellMode": "life", "count": 9, "emitShape": "circle", "area": ["$size * 0.9", "$size * 0.9"], "radial": true, "direction": 0, "spread": 60, "speed": "$size * 1.7", "speedJitter": 0.4, "drag": 4, "life": 0.75, "lifeJitter": 0.3, "stagger": 0.9, "scaleStart": "$size * 2.3", "scaleEnd": "$size * 3.7", "scaleJitter": 0.35, "angleJitter": 360, "spin": 45, "fadeIn": 0, "fadeOut": 0.05, "edgeFade": 0.07, "seed": "$seed" },
+    "small": { "type": "particle.simulate", "in": "puffSheet", "cellMode": "life", "count": 14, "emitShape": "circle", "area": ["$size * 1.4", "$size * 1.4"], "radial": true, "direction": 0, "spread": 60, "speed": "$size * 2", "speedJitter": 0.4, "drag": 4, "start": 0.06, "life": 0.55, "lifeJitter": 0.35, "stagger": 1, "scaleStart": "$size * 1.2", "scaleEnd": "$size * 2.3", "scaleJitter": 0.5, "angleJitter": 360, "spin": 45, "fadeIn": 0, "fadeOut": 0.05, "edgeFade": 0.07, "seed": "$seed + 13" },
+    "mist": { "type": "composite.blend", "a": "big", "b": "small", "mode": "normal" },
+    "lit": { "type": "filter.shade", "in": "mist", "channel": "luminance", "bevelPx": 7, "strength": 2.2, "lightAngle": -115, "comment": "陰影と色は、粒を重ねた後に付ける", "highlightColor": "#f0f0f0", "shadow": 0.7, "shadowColor": "#141414" },
+    "color": { "type": "color.ramp", "in": "lit", "keepAlpha": true, "stops": [[0, "darken($mistColor, 0.78)"], [0.25, "darken($mistColor, 0.55)"], [0.5, "$mistColor"], [1, "lighten(hue($mistColor, 24), 0.6)"]] },
+    "out": { "type": "output.spritesheet", "in": "color" }
+  }
+}

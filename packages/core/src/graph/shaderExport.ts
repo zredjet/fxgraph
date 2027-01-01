@@ -973,6 +973,12 @@ export function exportGraphShader(
         type: def.type,
         reason: "状態を持つノード（物理・流体・残像）は単一リアルタイムシェーダへ変換できません。スプライトシート書き出し（--flow 併用可）を使用してください。",
       });
+    } else if (def.impl.kind === "flipbook") {
+      unsupported.push({
+        id,
+        type: def.type,
+        reason: "連番のノードは、別の時刻の絵を先に描いてシートにするので、単一シェーダへ変換できません。スプライトシート書き出しを使用してください。",
+      });
     } else if (def.impl.kind === "render" && !(def.type in INLINE_MULTIPASS_FRAGMENTS)) {
       unsupported.push({
         id,

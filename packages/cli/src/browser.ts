@@ -2,7 +2,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import type { BrowserApi, BrowserResult, JsonValue, OpenOptions, OpenResult, RenderAllLayersOptions, RenderLayerName, ShaderVerifyRequest, ShaderVerifyResponse } from "@fxgraph/core";
+import type { BrowserApi, BrowserResult, CompiledFlipbook, JsonValue, OpenOptions, OpenResult, RenderAllLayersOptions, RenderLayerName, ShaderVerifyRequest, ShaderVerifyResponse } from "@fxgraph/core";
 import type { Browser, Page } from "playwright";
 import { computeBundleHash, pingDaemon, readDaemonLock, type DaemonLockInfo } from "./commands/daemon";
 import { CliError } from "./errors";
@@ -76,6 +76,8 @@ export interface RenderWorker {
   renderLayers(frame: number): Promise<RenderedLayers>;
   renderAllLayers(options?: RenderAllRequestOptions): Promise<RenderedAllLayers>;
   renderNode(frame: number, nodeId: string): Promise<Uint8Array | null>;
+  /** 連番のノードの全コマを、コマの解像度の RGBA で返す（SPEC 14.7）。 */
+  renderFlipbook(nodeId: string, book: CompiledFlipbook): Promise<Uint8Array[]>;
   encodeWebp(rgba: Uint8Array, width: number, height: number, quality?: number): Promise<Buffer>;
   verifyShader(req: ShaderVerifyRequest): Promise<ShaderVerifyResponse>;
 }
@@ -161,6 +163,23 @@ async function renderAllLayersBatched(
   return { front, back, normal, flow, emissive };
 }
 
+/** 連番のコマを、1 回の転送の上限に収まる数ずつ取得する。 */
+async function renderFlipbookBatched(
+  nodeId: string,
+  { cells, canvas: { width, height } }: CompiledFlipbook,
+  fetchRange: (from: number, to: number) => Promise<string | null>,
+): Promise<Uint8Array[]> {
+  const perBatch = Math.max(1, Math.floor(DEFAULT_MAX_BATCH_RAW_BYTES / (width * height * 4)));
+  const result: Uint8Array[] = [];
+  for (let from = 0; from < cells; from += perBatch) {
+    const to = Math.min(cells, from + perBatch);
+    const packed = await fetchRange(from, to);
+    if (packed === null) throw new CliError("E_RENDER", `nodes.${nodeId}`, `ノード "${nodeId}" の連番のコマを取得できませんでした。`, undefined, 2);
+    result.push(...splitFrames(packed, width, height, to - from));
+  }
+  return result;
+}
+
 class PageWorker implements RenderWorker {
   protected meta: OpenResult | null = null;
   constructor(protected readonly page: Page) {}
@@ -200,6 +219,12 @@ class PageWorker implements RenderWorker {
   async renderNode(frame: number, nodeId: string): Promise<Uint8Array | null> {
     const base64 = unwrap(await this.page.evaluate(([f, id]) => globalThis.__fxgraph.renderNode(f, id), [frame, nodeId] as const));
     return base64 !== null ? new Uint8Array(Buffer.from(base64, "base64")) : null;
+  }
+
+  async renderFlipbook(nodeId: string, book: CompiledFlipbook): Promise<Uint8Array[]> {
+    return renderFlipbookBatched(nodeId, book, async (from, to) =>
+      unwrap(await this.page.evaluate(([id, a, b]) => globalThis.__fxgraph.renderFlipbook(id, a, b), [nodeId, from, to] as const)),
+    );
   }
 
   async encodeWebp(rgba: Uint8Array, width: number, height: number, quality = 0.95): Promise<Buffer> {
@@ -273,6 +298,10 @@ class DaemonWorker implements RenderWorker {
     return base64 !== null ? new Uint8Array(Buffer.from(base64, "base64")) : null;
   }
 
+  async renderFlipbook(nodeId: string, book: CompiledFlipbook): Promise<Uint8Array[]> {
+    return renderFlipbookBatched(nodeId, book, (from, to) => this.rpc<string | null>("/worker/flipbook", { nodeId, from, to }));
+  }
+
   async encodeWebp(rgba: Uint8Array, width: number, height: number, quality = 0.95): Promise<Buffer> {
     const data = Buffer.from(rgba.buffer, rgba.byteOffset, rgba.byteLength).toString("base64");
     const encoded = await this.rpc<string>("/worker/webp", { data, width, height, quality });
@@ -313,6 +342,9 @@ export class RenderSession implements RenderWorker {
   }
   renderNode(frame: number, nodeId: string): Promise<Uint8Array | null> {
     return this.primary.renderNode(frame, nodeId);
+  }
+  renderFlipbook(nodeId: string, book: CompiledFlipbook): Promise<Uint8Array[]> {
+    return this.primary.renderFlipbook(nodeId, book);
   }
   encodeWebp(rgba: Uint8Array, width: number, height: number, quality?: number): Promise<Buffer> {
     return this.primary.encodeWebp(rgba, width, height, quality);

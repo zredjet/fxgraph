@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "description": "時間差で広がる水しぶき。水の舌 1 個の一生（伸びる、穴があく、ちぎれる）を連番に描き、大小の粒にして時間差で重ねる。burst-water より奥行きがあり、消える順もばらける。用途は、攻撃とヒット。サンプル集の「放射 × 水」",
+  "canvas": { "size": [256, 256], "refSize": [128, 128], "frames": 16, "fps": 24, "loop": false },
+  "params": {
+    "size": { "type": "number", "value": 0.22, "min": 0.16, "max": 0.23, "label": "大きさ" },
+    "waterColor": { "type": "color", "value": "#2f9bff", "label": "水の色" },
+    "fall": { "type": "number", "value": 1.7, "min": 0, "max": 2, "label": "しずくの落ち方" },
+    "glow": { "type": "number", "value": 0.4, "min": 0, "max": 1.5, "label": "光の強さ" },
+    "seed": { "type": "int", "value": 3, "min": 0, "max": 99, "label": "模様" }
+  },
+  "parts": {
+    "lobe": {
+      "label": "水の舌",
+      "comment": "右へ伸びる水の塊 1 個の、発生から消滅まで。色は付けず、厚み（濃さ）だけを描く。t は連番のコマの時刻（0〜1）",
+      "params": {
+        "pattern": { "type": "int", "value": 0, "min": 0, "max": 999, "label": "模様" }
+      },
+      "nodes": {
+        "wobble": { "type": "noise.fbm", "scale": 2.6, "octaves": 2, "evolve": { "from": 0, "to": 0.7 }, "seed": "$pattern" },
+        "holes": { "type": "noise.fbm", "scale": 6.5, "octaves": 2, "evolve": { "from": 0, "to": 0.5 }, "stretch": [1.7, 1], "seed": "$pattern + 9" },
+        "drop": { "type": "shape.drop", "center": { "from": [0.42, 0.5], "to": [0.51, 0.5], "ease": "outCubic", "end": 0.7 }, "length": { "keys": [[0, 0.3, "outCubic"], [0.4, 0.62], [1, 0.66]] }, "width": { "keys": [[0, 0.28, "outCubic"], [0.3, 0.41], [1, 0.36]] }, "taper": 0.25, "rotation": -90, "softness": 0.06, "comment": "丸い側を外へ向ける。尖った側を外へ向けると、重ねたときに星形に見える" },
+        "warp": { "type": "distort.displace", "in": "drop", "map": "wobble", "amount": 0.12 },
+        "root": { "type": "gradient.linear", "start": [0.1, 0.5], "end": [1, 0.5] },
+        "order": { "type": "composite.blend", "a": "root", "b": "holes", "opacity": 0.72, "comment": "消える順。根元が先で、先端が後。ノイズを混ぜて、穴をふぞろいにする" },
+        "torn": { "type": "filter.dissolve", "in": "warp", "map": "order", "amount": { "keys": [[0, 0.05], [0.15, 0.2], [0.7, 0.4], [1, 0.66]] }, "softness": 0.14 },
+        "thin": { "type": "color.opacity", "in": "torn", "opacity": 0.32, "comment": "加算で重ねても、厚みの合計が color.ramp の範囲（0〜1）に収まる濃さにする" }
+      },
+      "out": "thin"
+    }
+  },
+  "nodes": {
+    "lobeA": { "type": "part.lobe", "pattern": "$seed" },
+    "lobeB": { "type": "part.lobe", "pattern": "$seed + 18" },
+    "sheetA": { "type": "image.flipbook", "in": "lobeA", "cells": 16, "comment": "水の舌の一生。模様（seed）を変えたときだけ描き直す。色を変えても描き直さない" },
+    "sheetB": { "type": "image.flipbook", "in": "lobeB", "cells": 16 },
+
+    "lobesBig": { "type": "particle.simulate", "in": "sheetA", "cellMode": "life", "count": 10, "area": ["$size * 0.5", "$size * 0.5"], "emitShape": "ring", "radial": true, "direction": 0, "spread": 40, "speed": "$size * 2.7", "speedJitter": 0.6, "life": 0.88, "lifeJitter": 0.2, "stagger": 1, "drag": 5, "gravity": [0, "$fall * $size * 0.8"], "scaleStart": "$size * 2.3", "scaleEnd": "$size * 3.3", "scaleJitter": 0.35, "align": true, "fadeIn": 0, "fadeOut": 0.05, "mode": "add", "seed": "$seed", "comment": "主役の大きい舌。厚みを加算して重ねる" },
+    "lobesSmall": { "type": "particle.simulate", "in": "sheetB", "cellMode": "life", "count": 13, "area": ["$size * 0.8", "$size * 0.8"], "emitShape": "ring", "radial": true, "direction": 0, "spread": 50, "speed": "$size * 3.7", "speedJitter": 0.55, "start": 0.04, "life": 0.7, "lifeJitter": 0.35, "stagger": 0.9, "drag": 5, "gravity": [0, "$fall * $size * 1.1"], "scaleStart": "$size * 1.2", "scaleEnd": "$size * 2.2", "scaleJitter": 0.55, "align": true, "fadeIn": 0, "fadeOut": 0.05, "mode": "add", "seed": 12, "comment": "遅れて出る小さい舌。大小の差で奥行きを出す" },
+    "lobes": { "type": "composite.blend", "a": "lobesBig", "b": "lobesSmall", "mode": "add" },
+    "film": { "type": "color.ramp", "in": "lobes", "stops": [[0, "#00000000"], [0.06, "#00000000"], [0.1, "#f4f4f4"], [0.17, "#a8a8a8e0"], [0.34, "#848484cc"], [0.62, "#626262d8"], [0.95, "#484848e8"], [1, "#404040f0"]], "comment": "厚みを、膜の明るさと透け方に変える。薄い縁が明るく、厚い部分は暗い" },
+    "lobeGloss": { "type": "filter.shade", "in": "film", "channel": "luminance", "bevelPx": 5, "strength": 2, "highlight": 0.7, "highlightColor": "#ffffff", "shadow": 0.45, "shadowColor": "#141414", "lightAngle": 55, "comment": "陰影は、粒を重ねた後に付ける。連番に入れると、粒の向きごとに光の向きが変わる" },
+    "lobeColor": { "type": "color.ramp", "in": "lobeGloss", "keepAlpha": true, "stops": [[0, "darken(saturate(hue($waterColor, 16), 1.2), 0.72)"], [0.26, "darken(saturate(hue($waterColor, 14), 1.2), 0.42)"], [0.48, "$waterColor"], [0.75, "lighten(hue($waterColor, -14), 0.55)"], [1, "lighten(hue($waterColor, -14), 0.95)"]] },
+
+    "rippleA": { "type": "shape.ring", "radius": { "from": "$size * 0.5", "to": "$size * 1.7", "ease": "outCubic", "end": 0.75 }, "width": { "from": "$size * 0.08", "to": "$size * 0.025", "end": 0.6 }, "softness": "width * 0.4" },
+    "rippleAFade": { "type": "color.opacity", "in": "rippleA", "opacity": { "keys": [[0, 0], [0.07, 0.6], [0.5, 0]] } },
+    "rippleB": { "type": "shape.ring", "radius": { "from": "$size * 0.3", "to": "$size * 1.25", "ease": "outCubic", "start": 0.2, "end": 0.95 }, "width": "$size * 0.04", "softness": 0.012 },
+    "rippleBFade": { "type": "color.opacity", "in": "rippleB", "opacity": { "keys": [[0.2, 0], [0.3, 0.7], [0.95, 0]] } },
+    "ripples": { "type": "composite.layers", "in1": "rippleAFade", "in2": "rippleBFade", "mode": "max" },
+    "rippleColor": { "type": "color.ramp", "in": "ripples", "stops": ["#00000000", "$waterColor", "lighten(hue($waterColor, -14), 0.8)"] },
+
+    "drop": { "type": "shape.circle", "radius": "$size * 0.15", "softness": "radius * 0.4", "comment": "しずく 1 つ。drops と spray で飛ばす" },
+    "drops": { "type": "particle.simulate", "in": "drop", "count": 22, "area": ["$size * 0.7", "$size * 0.5"], "direction": -90, "spread": 220, "speed": "$size * 5.3", "speedJitter": 0.55, "life": 0.94, "lifeJitter": 0.35, "stagger": 0.06, "gravity": [0, "$fall * $size * 3.4"], "drag": 3.2, "scaleEnd": 0.5, "scaleJitter": 0.5, "fadeOut": 0.25, "fadeIn": 0, "mode": "max", "seed": "$seed" },
+    "dropTails": { "type": "filter.trail", "in": "drops", "length": 0.15, "mode": "max", "comment": "短い尾を引かせて、しずくを進む向きに伸ばす" },
+    "spray": { "type": "particle.simulate", "in": "drop", "count": 26, "area": ["$size * 0.7", "$size * 0.5"], "direction": -90, "spread": 300, "speed": "$size * 8", "speedJitter": 0.7, "life": 0.45, "lifeJitter": 0.5, "stagger": 0.05, "gravity": [0, "$fall * $size * 3"], "drag": 5, "scaleStart": 0.45, "scaleEnd": 0.2, "scaleJitter": 0.4, "fadeIn": 0, "mode": "max", "seed": 11 },
+    "allDrops": { "type": "composite.layers", "in1": "dropTails", "in2": "spray", "mode": "max" },
+    "dropColor": { "type": "color.ramp", "in": "allDrops", "stops": [[0, "#00000000"], [0.2, "darken(saturate(hue($waterColor, 14), 1.2), 0.25)"], [0.45, "$waterColor"], [0.8, "lighten(hue($waterColor, -14), 0.9)"]] },
+
+    "flash": { "type": "shape.circle", "radius": { "from": "$size * 0.4", "to": "$size * 0.9", "end": 0.18 }, "softness": "radius" },
+    "flashFade": { "type": "color.opacity", "in": "flash", "opacity": { "from": 1, "to": 0, "end": 0.2 } },
+
+    "water": { "type": "composite.layers", "in1": "rippleColor", "in2": "lobeColor", "in3": "dropColor", "in4": "flashFade", "mode": "normal", "comment": "水は自分では光らないので、加算ではなく、上書きで重ねる。明るい背景でも青が残る" },
+    "waterGlow": { "type": "filter.glow", "in": "water", "radiusPx": "$size * 16", "strength": "$glow", "color": "$waterColor", "mode": "behind" },
+    "out": { "type": "output.spritesheet", "in": "waterGlow" },
+    "preview": { "type": "output.gif", "in": "waterGlow", "scale": 2, "comment": "動きを見るための GIF。ゲームに組み込む素材は out のシート" }
+  }
+}

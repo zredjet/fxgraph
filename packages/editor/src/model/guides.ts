@@ -198,8 +198,18 @@ export interface GuideSet {
   points: Map<string, GuidePoint>[];
   /** 後ろで絵を動かすノード。なければ null。 */
   moving: CompiledNode | null;
-  /** 粒の絵（最初の入力）につないだノードの ID。つないでいなければ null。 */
+  /** 絵の中心のずれを求める、粒の絵（最初の入力）につないだノードの ID。つないでいないときと、連番をつないだときは null（pictureNode）。 */
   picture: string | null;
+}
+
+/**
+ * 絵の中心のずれを求める、粒の絵のノード。粒のノードの、最初の入力につないだノード。
+ * 連番（SPEC 14.7）をつないだときは null。連番の絵は、コマを並べたシートなので、全体の中心は、粒の絵の中心ではない。
+ * コマごとの中心も、塊が形を変えるだけで動くので、描く位置の誤りと区別できない。
+ */
+function pictureNode(graph: CompiledGraph, node: CompiledNode): string | null {
+  const source = Object.values(node.inputs)[0] ?? null;
+  return source !== null && graph.flipbooks.has(source) ? null : source;
 }
 
 /** 補助線を出すノードの補助線を、全部求める。求められなかったノードは、除く。 */
@@ -220,7 +230,7 @@ export function buildGuides(graph: CompiledGraph, registry: Registry, only: stri
       tracks: guideTracks(trace.frames, graph.canvas.loop),
       points: trace.frames.map((points) => new Map(points.map((point) => [point.key, point]))),
       moving: movingNodeAfter(graph, registry, id),
-      picture: Object.values(node.inputs)[0] ?? null,
+      picture: pictureNode(graph, node),
     });
   }
   return sets;

@@ -9,7 +9,7 @@ import { countIssues, formatIssue, readGraphFile } from "../format";
 import { ImageStore } from "../images";
 import { encodePng } from "../png";
 import { loadRefSpec, parseRefGrid, type RefSpec } from "../ref";
-import { frameStats, loopSeam, renderWarnings } from "../stats";
+import { flipbookWarnings, frameStats, loopSeam, renderWarnings } from "../stats";
 import { parseVariants, type VariantSpec } from "../variants";
 import { applyOverrides, expandPaths, extractGraphVariants, graphName, parseBackground, parseScale } from "./render";
 
@@ -905,7 +905,7 @@ export async function runPreview(args: string[]): Promise<number> {
       const combined = all.back ? all.front.map((f, i) => compositeOver(all.back![i]!, f)) : all.front;
       const stats = combined.map((f, i) => frameStats(i, f, width, height));
       const seam = loop ? loopSeam(combined) : null;
-      const warnings = renderWarnings(stats, loop, seam).map((w) => w.code);
+      const warnings = [...renderWarnings(stats, loop, seam), ...(await flipbookWarnings(worker, job.graph))].map((w) => w.code);
       const layout = sheetLayout(frameCount, width, height, { scale });
       const frontSheet = composeSheet(all.back ? all.front : combined, width, height, layout, false, false);
       const frontPng = encodePng(frontSheet.width, frontSheet.height, frontSheet.data);

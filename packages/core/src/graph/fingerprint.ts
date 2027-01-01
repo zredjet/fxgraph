@@ -4,6 +4,7 @@
 // 決定的な正規化文字列へ畳み込む。
 
 import type { Registry } from "./compile";
+import { flipbookGraph } from "./flipbook";
 import { frameSlices } from "./pace";
 import { canvasPxScale } from "./resolve";
 import type { CompiledGraph, CompiledNode, ValueExpr } from "./types";
@@ -48,10 +49,18 @@ export function computeNodeFingerprints(
   graph: CompiledGraph,
   registry: Registry,
   imageVersions?: ReadonlyMap<string, number>,
+  only?: readonly string[],
 ): Map<string, string> {
   const { canvas, nodes } = graph;
   const pxScale = canvasPxScale(canvas);
   const canvasKey = `${canvas.width}x${canvas.height}:${canvas.frames}:${canvas.loop ? 1 : 0}:${pxScale}`;
+
+  /** 連番のノードのハッシュ。シートの絵は、コマのキャンバスと上流だけで決まり、グラフのフレーム数や時刻には依らない。 */
+  const computeFlipbook = (id: string): string => {
+    const book = graph.flipbooks.get(id)!;
+    const inner = computeNodeFingerprints(flipbookGraph(graph, book), registry, imageVersions, [book.source]);
+    return hashString(canonicalStringify({ flipbook: inner.get(book.source) ?? "missing", cells: book.cells, columns: book.columns }));
+  };
 
   // 状態を持つノードが存在する場合はフレームごとの区切り数（substeps 最大値）も評価結果（dt）に影響する。
   let slicesKey = "";
@@ -70,6 +79,12 @@ export function computeNodeFingerprints(
     if (existing !== undefined) return existing;
     const node = nodes[id];
     if (!node || visiting.has(id)) return "missing";
+    if (graph.flipbooks.has(id)) {
+      const fp = computeFlipbook(id);
+      fingerprints.set(id, fp);
+      dependsOnStateful.set(id, false);
+      return fp;
+    }
     visiting.add(id);
 
     const inputKeys = Object.keys(node.inputs).sort();
@@ -126,6 +141,7 @@ export function computeNodeFingerprints(
     return fp;
   };
 
-  for (const id of Object.keys(nodes)) compute(id);
+  // 連番の上流を調べるときは、コマの絵に要るノードだけを計算する。
+  for (const id of only ?? Object.keys(nodes)) compute(id);
   return fingerprints;
 }

@@ -14,7 +14,7 @@ import { CliError } from "../errors";
 import { countIssues, formatIssue, formatTable, readGraphFile } from "../format";
 import { ImageStore } from "../images";
 import { decodePng, encodePng } from "../png";
-import { frameStats, loopSeam, renderWarnings } from "../stats";
+import { flipbookWarnings, frameStats, loopSeam, renderWarnings } from "../stats";
 import { expandPaths, graphName } from "./render";
 
 const SNAPSHOT_USAGE = "`fxgraph snapshot <file または フォルダ>... [--dir <フォルダ>] [--json]` の形で実行する。";
@@ -63,6 +63,8 @@ export interface SnapshotManifestEntry {
   frames: number;
   sheetSize: [number, number];
   warnings: string[];
+  /** 絵がコマの端で切れている連番（W_CELL_CLIPPED）のノード ID。なければ書かない。 */
+  clippedFlipbooks?: string[];
   vramBytes: number;
   fileBytes: number;
 }
@@ -160,6 +162,7 @@ async function renderSheetForSnapshot(
   sheetWidth: number;
   sheetHeight: number;
   warnings: string[];
+  clippedFlipbooks: string[];
   avgCoverage: number;
 }> {
   const { width, height, frames: count, loop } = graph.canvas;
@@ -171,7 +174,8 @@ async function renderSheetForSnapshot(
   const stats = combined.map((f, i) => frameStats(i, f, width, height));
   const avgCoverage = stats.length > 0 ? stats.reduce((s, st) => s + st.coverage, 0) / stats.length : 0;
   const seam = loop ? loopSeam(combined) : null;
-  const warnings = renderWarnings(stats, loop, seam).map((w) => w.code);
+  const cellIssues = await flipbookWarnings(session, graph);
+  const warnings = [...renderWarnings(stats, loop, seam), ...cellIssues].map((w) => w.code);
   const layout = sheetLayout(count, width, height, {});
   const sheet = composeSheet(combined, width, height, layout, false, false);
   const sheetPng = encodePng(sheet.width, sheet.height, sheet.data);
@@ -182,6 +186,7 @@ async function renderSheetForSnapshot(
     sheetWidth: sheet.width,
     sheetHeight: sheet.height,
     warnings,
+    clippedFlipbooks: cellIssues.flatMap((w) => (w.node !== undefined ? [w.node] : [])),
     avgCoverage,
   };
 }
@@ -251,6 +256,7 @@ export async function runSnapshot(args: string[]): Promise<number> {
         frames: job.graph.canvas.frames,
         sheetSize: [rendered.sheetWidth, rendered.sheetHeight],
         warnings: rendered.warnings,
+        ...(rendered.clippedFlipbooks.length > 0 ? { clippedFlipbooks: rendered.clippedFlipbooks } : {}),
         vramBytes: rendered.sheetWidth * rendered.sheetHeight * 4,
         fileBytes: rendered.sheetPng.length,
       });
@@ -418,6 +424,7 @@ export async function runVerify(args: string[]): Promise<number> {
           frames: validated.graph!.canvas.frames,
           sheetSize: [rendered.sheetWidth, rendered.sheetHeight],
           warnings: rendered.warnings,
+          ...(rendered.clippedFlipbooks.length > 0 ? { clippedFlipbooks: rendered.clippedFlipbooks } : {}),
           vramBytes: rendered.sheetWidth * rendered.sheetHeight * 4,
           fileBytes: rendered.sheetPng.length,
         });
@@ -448,7 +455,11 @@ export async function runVerify(args: string[]): Promise<number> {
       const afterPad = padFrameCenter(rendered.sheetRgba, rendered.sheetWidth, rendered.sheetHeight, cmpW, cmpH);
       const diff = frameDiffStats(beforePad, afterPad, cmpW, cmpH);
       const changedPercent = Number((diff.changedRatio * 100).toFixed(3));
-      const newWarnings = rendered.warnings.filter((w) => !expected.warnings.includes(w));
+      // 連番の警告は、どの連番かまで比べる。コードだけでは、別の連番で新しく出たことが分からない。
+      const newWarnings = [
+        ...rendered.warnings.filter((w) => w !== "W_CELL_CLIPPED" && !expected.warnings.includes(w)),
+        ...rendered.clippedFlipbooks.filter((id) => !expected.clippedFlipbooks?.includes(id)).map((id) => `W_CELL_CLIPPED（連番 "${id}"）`),
+      ];
 
       let status: VerifyEntryResult["status"] = "pass";
       let reason: string | undefined;

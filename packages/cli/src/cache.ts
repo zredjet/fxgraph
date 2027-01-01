@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { deflateSync, inflateSync } from "node:zlib";
-import type { EncodedImage, JsonValue } from "@fxgraph/core";
+import type { EncodedImage, JsonValue, RenderWarning } from "@fxgraph/core";
 
 const CACHE_FORMAT_VERSION = 1;
 const MAGIC = Buffer.from("FXC1", "ascii");
@@ -36,6 +36,8 @@ export interface CachedFrames {
   back: Uint8Array[] | null;
   normal: Uint8Array[] | null;
   emissive?: Uint8Array[] | null;
+  /** 連番のコマからの警告（SPEC 14.7）。フレームの絵からは計算し直せないので、一緒に保存する。 */
+  cellWarnings?: RenderWarning[];
 }
 
 /** グラフと参照画像・オプションから決定的なキャッシュキー（32 文字 hex）を算出する。 */
@@ -77,6 +79,7 @@ export function readRenderCache(cacheDir: string, key: string): CachedFrames | n
       hasBack: boolean;
       hasNormal: boolean;
       hasEmissive?: boolean;
+      cellWarnings?: RenderWarning[];
     };
     if (header.v !== CACHE_FORMAT_VERSION) return null;
     const frameBytes = header.width * header.height * 4;
@@ -99,7 +102,7 @@ export function readRenderCache(cacheDir: string, key: string): CachedFrames | n
     const back = header.hasBack ? readLayer() : null;
     const normal = header.hasNormal ? readLayer() : null;
     const emissive = header.hasEmissive ? readLayer() : null;
-    return { width: header.width, height: header.height, front, back, normal, emissive };
+    return { width: header.width, height: header.height, front, back, normal, emissive, cellWarnings: header.cellWarnings ?? [] };
   } catch {
     return null;
   }
@@ -117,6 +120,7 @@ export function writeRenderCache(cacheDir: string, key: string, data: CachedFram
       hasBack: data.back !== null,
       hasNormal: data.normal !== null,
       hasEmissive: data.emissive !== undefined && data.emissive !== null,
+      ...(data.cellWarnings && data.cellWarnings.length > 0 ? { cellWarnings: data.cellWarnings } : {}),
     }),
     "utf8",
   );

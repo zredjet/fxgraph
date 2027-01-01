@@ -115,8 +115,20 @@ export interface InputSpec {
   wrap?: Wrap;
   /** 補間。既定は線形（linear）。 */
   filter?: Filter;
+  /**
+   * 連番のノード（`flipbook: true`。SPEC 14.7）をつなげる入力なら、その受け取り方。省略した入力には、連番をつなげない。
+   * つないだときの列数、行数、コマの数は `ctx.sheets` で受け取る。
+   */
+  sheet?: SheetInputSpec;
 }
-export type InputDef = Required<InputSpec>;
+/** 連番をつなげる入力の、受け取り方。 */
+export interface SheetInputSpec {
+  /** 列数と行数のパラメータ。値は連番から受け取るので、つないだノードには書けない。 */
+  readonly grid: readonly string[];
+  /** コマの選び方のパラメータ。つないだノードに書いていなければ、検証で警告する。 */
+  readonly mode: string;
+}
+export type InputDef = Required<Omit<InputSpec, "sheet">> & { sheet: SheetInputSpec | null };
 
 // ---- 実装 ----
 
@@ -156,6 +168,13 @@ export interface PassInput {
 }
 
 export type UniformValue = number | boolean | readonly number[];
+
+/** 連番のシートの並び（SPEC 14.7）。コマは、左から右、上から下の順。 */
+export interface FlipbookLayout {
+  readonly cells: number;
+  readonly columns: number;
+  readonly rows: number;
+}
 
 type ResolvedOf<D> = D extends NumberParam | IntParam | EnumParam
   ? number
@@ -197,6 +216,8 @@ export interface RenderContext<
   /** このフレームでの具体的な値。enum は選択肢の番号、color はプリマルチプライド。 */
   readonly params: { readonly [K in keyof P]: ResolvedOf<P[K]> };
   readonly inputs: { readonly [K in keyof I]: InputTex<I[K]> };
+  /** 連番のノードをつないだ入力の、シートの並び。キーは入力名。連番でない入力は含まない。 */
+  readonly sheets: { readonly [K in keyof I]?: FlipbookLayout };
   /** キャンバスの大きさ（px）。 */
   readonly size: Vec2;
   readonly t: number;
@@ -345,6 +366,10 @@ export type NodeImpl =
       /** 今の状態から、補助線に使う点を作る。 */
       guides: ((state: unknown, step: StepContext) => GuidePoint[]) | null;
     }
+  | {
+      /** 連番のノード（SPEC 14.7）。主入力 `in` の上流を、コマの時刻で描いて 1 枚のシートにする。描き方はレンダラが持つ。 */
+      kind: "flipbook";
+    }
   | { kind: "output" };
 
 /** ノード固有の検証。定義だけでは表せない制約（シートの大きさなど）に使う。 */
@@ -352,6 +377,8 @@ export interface NodeCheckArgs {
   canvas: CompiledCanvas;
   /** 定数のパラメータだけが入る。アニメーションするものは含まない。 */
   params: Record<string, ResolvedValue>;
+  /** このノードの、グラフの先頭からの経路。 */
+  path: string;
 }
 export interface NodeCheckIssue {
   code: string;
@@ -415,6 +442,7 @@ export type NodeSpec<I extends Record<string, InputSpec>, P extends Record<strin
         /** 今の状態から、補助線に使う点（粒の位置と向き）を作る（SPEC 14.4）。`advance` と一緒に書く。 */
         guides?: (state: S, step: StepContext<P>) => GuidePoint[];
       }
+    | { /** 連番のノード（SPEC 14.7）。入力 `in` と、パラメータ `cells`、`cellScale` を持つ。 */ flipbook: true }
     | { /** 出力ノード。描画はしない。 */ output: true }
   );
 
@@ -457,7 +485,10 @@ export function defineNode<const I extends Record<string, InputSpec>, const P ex
   const inputs: Record<string, InputDef> = {};
   for (const [name, input] of Object.entries(spec.inputs)) {
     if (!NAME.test(name) || RESERVED.has(name)) fail(type, `入力名 "${name}" は使えない。`);
-    inputs[name] = { doc: input.doc, optional: input.optional ?? false, wrap: input.wrap ?? "clamp", filter: input.filter ?? "linear" };
+    inputs[name] = { doc: input.doc, optional: input.optional ?? false, wrap: input.wrap ?? "clamp", filter: input.filter ?? "linear", sheet: input.sheet ?? null };
+    for (const param of input.sheet ? [...input.sheet.grid, input.sheet.mode] : []) {
+      if (!(param in spec.params)) fail(type, `入力 "${name}" の sheet が指すパラメータ "${param}" がない。`);
+    }
   }
 
   for (const [name, def] of Object.entries(spec.params)) {
@@ -517,6 +548,11 @@ export function defineNode<const I extends Record<string, InputSpec>, const P ex
       advance: (spec.advance as unknown as ((state: unknown, step: StepContext) => unknown) | undefined) ?? null,
       guides: (spec.guides as unknown as ((state: unknown, step: StepContext) => GuidePoint[]) | undefined) ?? null,
     };
+  } else if ("flipbook" in spec) {
+    if (!("in" in inputs) || spec.params.cells?.kind !== "int" || spec.params.cellScale?.kind !== "number") {
+      fail(type, "連番のノードは、入力 in と、パラメータ cells（int）、cellScale（number）を持つ。");
+    }
+    impl = { kind: "flipbook" };
   } else {
     impl = { kind: "output" };
   }

@@ -735,6 +735,8 @@ export interface DrawSettings {
   valueJitter?: number;
   cellCols?: number;
   cellRows?: number;
+  /** コマの数。省略時は cellCols × cellRows。連番のシートでは、最後の行の余りを除いた数。 */
+  cells?: number;
   cellMode?: CellMode;
   seed: number;
 }
@@ -766,7 +768,7 @@ export interface Sprite {
 }
 
 function pickCell(index: number, h: number, age: number, draw: DrawSettings): number {
-  const total = Math.max(1, (draw.cellCols ?? 1) * (draw.cellRows ?? 1));
+  const total = Math.max(1, draw.cells ?? (draw.cellCols ?? 1) * (draw.cellRows ?? 1));
   if (total <= 1) return 0;
   if (draw.cellMode === "life") return Math.min(total - 1, Math.max(0, Math.floor(age * total)));
   if (draw.cellMode === "index") return ((index % total) + total) % total;

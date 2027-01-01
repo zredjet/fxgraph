@@ -6,10 +6,11 @@
 
 import type { Registry } from "../graph/compile";
 import { computeNodeFingerprints } from "../graph/fingerprint";
+import { flipbookCellOrigin, flipbookGraph, flipbookSheetSize, frameInputs, frameTimeCheck } from "../graph/flipbook";
 import { PREROLL_LAPS, frameMoments, frameSlices, type Moment } from "../graph/pace";
 import { canvasPxScale, gradientLut, resolveParams, scalePxParams } from "../graph/resolve";
-import type { CompiledGraph, FileRef, Gradient, ResolvedValue, Vec2 } from "../graph/types";
-import type { ColliderData, Filter, ForceFieldData, NodeDef, PassInput, RenderContext, StepContext, Tex, UniformValue, Wrap } from "../nodes/define";
+import type { CompiledFlipbook, CompiledGraph, FileRef, Gradient, ResolvedValue, Vec2 } from "../graph/types";
+import type { ColliderData, Filter, FlipbookLayout, ForceFieldData, NodeDef, PassInput, RenderContext, StepContext, Tex, UniformValue, Wrap } from "../nodes/define";
 import { VERTEX_SHADER, fragmentSource, uniformDeclarations } from "../nodes/glsl";
 
 /** 描画時のエラー。CLI は終了コード 2 にする。 */
@@ -65,6 +66,49 @@ uniform sampler2D u_src;
 
 vec4 node(vec2 uv) {
   return texelFetch(u_src, ivec2(gl_FragCoord.xy), 0);
+}
+`;
+
+/** 連番のコマ 1 つを、シートの中の決まった位置へ書き込む（SPEC 14.7）。 */
+const SHEET_CELL = /* glsl */ `
+uniform sampler2D u_src;
+uniform vec2 u_origin;
+
+vec4 node(vec2 uv) {
+  return texelFetch(u_src, ivec2(gl_FragCoord.xy) - ivec2(u_origin), 0);
+}
+`;
+
+/** 連番のシートから、コマ 1 つを読み出す。切り詰めとアンプリマルチプライは、最終読み出しと同じ。 */
+const SHEET_CELL_READOUT = /* glsl */ `
+uniform sampler2D u_src;
+uniform vec2 u_origin;
+
+vec4 node(vec2 uv) {
+  vec4 c = clamp(texelFetch(u_src, ivec2(gl_FragCoord.xy) + ivec2(u_origin), 0), 0.0, 1.0);
+  if (c.a < 0.5 / 255.0) return vec4(0.0);
+  return vec4(min(c.rgb / c.a, 1.0), c.a);
+}
+`;
+
+/** 連番のシート全体を、縦横比を保ってキャンバスに収める（ノードの出力を 1 枚の絵として表示するとき）。縮めるときは、最大 4×4 か所を平均する。 */
+const SHEET_VIEW = /* glsl */ `
+uniform sampler2D u_src;
+uniform vec2 u_scale;
+uniform int u_taps;
+
+vec4 node(vec2 uv) {
+  vec4 sum = vec4(0.0);
+  for (int y = 0; y < 4; y++) {
+    for (int x = 0; x < 4; x++) {
+      if (x >= u_taps || y >= u_taps) continue;
+      vec2 offset = (vec2(float(x), float(y)) + 0.5) / float(u_taps) - 0.5;
+      vec2 p = (uv + offset / u_size - 0.5) * u_scale + 0.5;
+      if (p.x < 0.0 || p.y < 0.0 || p.x > 1.0 || p.y > 1.0) continue;
+      sum += texture(u_src, p);
+    }
+  }
+  return sum / float(u_taps * u_taps);
 }
 `;
 
@@ -216,6 +260,9 @@ export interface NodeCacheStats {
   readonly heldTargets: number;
   readonly poolSize: number;
   readonly totalTargets: number;
+  /** 保持している連番のシートの数と、これまでにシートを描いた回数（SPEC 14.7）。 */
+  readonly sheets: number;
+  readonly sheetDraws: number;
 }
 
 /** 任意 UV 座標におけるノードごとのアルファ寄与サンプル（3×3 近傍最大値と中心値）。 */
@@ -280,10 +327,13 @@ export class Renderer {
   /** 読み込んだ画像の内容署名（keepCache 時の同一画像テクスチャ再利用用）。 */
   private readonly imageSignatures = new Map<string, string>();
   /** 空いているテクスチャ。大きさと形式はすべて同じなので、区別せずに使い回す。 */
-  private readonly pool: Target[] = [];
-  private readonly allTargets: Target[] = [];
+  private pool: Target[] = [];
+  private allTargets: Target[] = [];
   /** 状態を持つノードの結果。キーはノード ID。 */
-  private readonly memories = new Map<string, Memory>();
+  private memories = new Map<string, Memory>();
+  /** 連番のシート（SPEC 14.7）。キーは連番のノードの内容のハッシュ。フレームによらないので、ハッシュが同じ間は使い回す。 */
+  private readonly sheets = new Map<string, Target>();
+  private sheetDraws = 0;
   /** memories・nodeFrameCache・実行中 outputs が保持しているテクスチャの参照カウント。1 以上ある間はプールへ返さない。 */
   private readonly holdCounts = new Map<Target, number>();
   private readTarget: Target | null;
@@ -383,6 +433,8 @@ export class Renderer {
       heldTargets: this.holdCounts.size,
       poolSize: this.pool.length,
       totalTargets: this.allTargets.length,
+      sheets: this.sheets.size,
+      sheetDraws: this.sheetDraws,
     };
   }
 
@@ -392,8 +444,9 @@ export class Renderer {
     if (!enabled) this.clearNodeCache();
   }
 
-  /** ノード単位差分キャッシュをすべて解放し、ターゲットをプールへ返す。 */
+  /** ノード単位差分キャッシュをすべて解放し、ターゲットをプールへ返す。連番のシートも破棄する。 */
   clearNodeCache(): void {
+    this.dropSheets(new Set());
     for (const entry of this.nodeFrameCache.values()) {
       this.unhold(entry.target);
     }
@@ -563,6 +616,7 @@ export class Renderer {
 
     this.nodeFingerprints = nextFingerprints;
     this.graph = graph;
+    this.dropSheets(new Set([...graph.flipbooks.keys()].map((id) => nextFingerprints.get(id)!)));
     this.plan = this.makePlan(graph.order);
     this.fullPlan = null;
   }
@@ -761,6 +815,8 @@ export class Renderer {
    */
   profileFrame(frame: number): Record<string, NodeProfile> {
     this.fullPlan ??= this.makePlan(this.fullOrder());
+    // 連番のシートは、読み込み後に 1 回だけ描くもの。1 フレームの負荷に含めないように、先に用意する。
+    for (const id of this.graph.flipbooks.keys()) this.sheet(id);
     const collector = new Map<string, NodeProfile>();
     this.profileCollector = collector;
     try {
@@ -773,11 +829,16 @@ export class Renderer {
     return result;
   }
 
-  /** 出力ノードを除く全ノードの評価順。出力につながるノード（graph.order）を先に、同じ順で並べる。 */
+  /**
+   * 出力ノードを除く全ノードの評価順。出力につながるノード（graph.order）を先に、同じ順で並べる。
+   * 連番があるグラフでは、フレームの時刻で描けないノードと、それを入力にするノードを含まない（SPEC 14.7）。
+   */
   private fullOrder(): string[] {
-    const { nodes, order } = this.graph;
+    const { nodes, order, flipbooks } = this.graph;
     const result = [...order];
     const visited = new Set(order);
+    const drawable = flipbooks.size > 0 ? frameTimeCheck(this.graph, this.registry) : () => true;
+    const blocked = new Set<string>();
     const visit = (id: string): void => {
       const node = nodes[id];
       if (!node || visited.has(id)) return;
@@ -785,7 +846,8 @@ export class Renderer {
       if (kind === undefined || kind === "output") return;
       visited.add(id);
       for (const input of Object.values(node.inputs)) if (input) visit(input);
-      result.push(id);
+      if (frameInputs(this.graph, id).some((input) => blocked.has(input)) || !drawable(id)) blocked.add(id);
+      else result.push(id);
     };
     for (const id of Object.keys(nodes)) visit(id);
     return result;
@@ -796,9 +858,7 @@ export class Renderer {
     const count = (ids: readonly string[]): Map<string, number> => {
       const consumers = new Map<string, number>();
       for (const id of ids) {
-        for (const source of Object.values(nodes[id]!.inputs)) {
-          if (source) consumers.set(source, (consumers.get(source) ?? 0) + 1);
-        }
+        for (const source of frameInputs(this.graph, id)) consumers.set(source, (consumers.get(source) ?? 0) + 1);
       }
       return consumers;
     };
@@ -822,7 +882,7 @@ export class Renderer {
     const needed = new Set(stateful);
     for (const id of [...order].reverse()) {
       if (!needed.has(id)) continue;
-      for (const source of Object.values(nodes[id]!.inputs)) if (source) needed.add(source);
+      for (const source of frameInputs(this.graph, id)) needed.add(source);
     }
     const innerOrder = order.filter((id) => needed.has(id));
     return { order, consumers, stateful, inner: { order: innerOrder, consumers: count(innerOrder) } };
@@ -860,9 +920,7 @@ export class Renderer {
         if (primary) visit(primary);
         return;
       }
-      for (const src of Object.values(node.inputs)) {
-        if (src) visit(src);
-      }
+      for (const src of frameInputs(this.graph, id)) visit(src);
     };
     for (const root of roots) visit(root);
     return { evalNodes, reuseNodes };
@@ -1034,9 +1092,7 @@ export class Renderer {
           const primary = node.inputs.in ?? Object.values(node.inputs).find((candidate) => candidate !== null) ?? null;
           if (primary) remaining.set(primary, (remaining.get(primary) ?? 0) + 1);
         } else {
-          for (const source of Object.values(node.inputs)) {
-            if (source) remaining.set(source, (remaining.get(source) ?? 0) + 1);
-          }
+          for (const source of frameInputs(this.graph, id)) remaining.set(source, (remaining.get(source) ?? 0) + 1);
         }
       }
       if (read) {
@@ -1096,7 +1152,7 @@ export class Renderer {
             this.hold(cached);
             outputs.set(id, cached);
             onNode?.(id, cached);
-            for (const source of Object.values(node.inputs)) if (source) done(source);
+            for (const source of frameInputs(this.graph, id)) done(source);
             if ((remaining.get(id) ?? 0) <= 0) {
               this.unhold(cached);
               outputs.delete(id);
@@ -1107,15 +1163,22 @@ export class Renderer {
 
         const inputs: Record<string, Target | null> = {};
         for (const [name, source] of Object.entries(node.inputs)) inputs[name] = source ? (outputs.get(source) ?? null) : null;
+        const flipbook = this.graph.flipbooks.get(id);
         let output: Target;
         const drawsBefore = profiling ? this.drawCount : 0;
         const t0 = profiling ? performance.now() : 0;
         if (last && this.cacheEnabled && !profiling && !this.inPreroll && !this.suppressCacheWrite) this.cacheMisses++;
-        if (node.disabled === true) {
-          const primary = inputs.in ?? Object.values(inputs).find((candidate) => candidate !== null) ?? null;
+        if (flipbook) {
+          output = this.sheet(id);
+        } else if (node.disabled === true) {
+          const primaryName = inputs.in ? "in" : Object.keys(inputs).find((name) => inputs[name] !== null);
+          const primary = primaryName !== undefined ? inputs[primaryName]! : null;
+          const book = primaryName !== undefined ? this.graph.flipbooks.get(node.inputs[primaryName]!) : undefined;
           output = this.acquire();
           try {
-            if (primary) {
+            if (primary && book) {
+              this.drawSheetView(primary, book, output);
+            } else if (primary) {
               this.draw(this.program(fragmentSource(COPY), `バイパス "${id}"`), output, builtins, {
                 u_src: { texture: primary.texture, wrap: "clamp", filter: "nearest" },
               });
@@ -1139,10 +1202,13 @@ export class Renderer {
         // outputs 自身の所有権 (+1) をキャッシュ登録前に必ず確保する。
         this.hold(output);
         outputs.set(id, output);
-        if (last) {
-          this.putCachedTarget(id, frame, output);
+        if (flipbook) {
+          // シートはキャンバスと大きさが違い、フレームにも依らない。差分キャッシュには入れず、sheets で保持する。
+          if (onNode) this.withSheetView(output, flipbook, (view) => onNode(id, view));
+        } else {
+          if (last) this.putCachedTarget(id, frame, output);
+          onNode?.(id, output);
         }
-        onNode?.(id, output);
         if (diff && node.disabled === true) {
           const primaryKey =
             node.inputs.in !== undefined && node.inputs.in !== null
@@ -1150,7 +1216,7 @@ export class Renderer {
               : (Object.keys(node.inputs).find((k) => node.inputs[k] !== null) ?? null);
           if (primaryKey && node.inputs[primaryKey]) done(node.inputs[primaryKey]!);
         } else {
-          for (const source of Object.values(node.inputs)) if (source) done(source);
+          for (const source of frameInputs(this.graph, id)) done(source);
         }
         // どこからも使われないノード（出力につながっていないノード）の出力は、ここで返す。
         if ((remaining.get(id) ?? 0) <= 0) {
@@ -1164,7 +1230,8 @@ export class Renderer {
         const readTarget = (id: string): Uint8Array => {
           const target = outputs.get(id);
           if (!target) throw new RenderError("E_RENDER", `読み出すノード "${id}" の出力がありません。`);
-          return this.readout(target);
+          const book = this.graph.flipbooks.get(id);
+          return book ? this.withSheetView(target, book, (view) => this.readout(view)) : this.readout(target);
         };
         const front = readTarget(this.graph.source);
         const back = this.graph.backSource !== null ? readTarget(this.graph.backSource) : null;
@@ -1294,6 +1361,146 @@ export class Renderer {
     return buffer;
   }
 
+  // ---- 連番（SPEC 14.7） ----
+
+  /** 連番のシート。内容のハッシュが同じシートがあれば使い回し、なければ描く。 */
+  private sheet(id: string): Target {
+    const key = this.nodeFingerprints.get(id);
+    const book = this.graph.flipbooks.get(id);
+    if (key === undefined || !book) throw new RenderError("E_RENDER", `ノード "${id}" は連番ではありません。`);
+    const kept = this.sheets.get(key);
+    if (kept) return kept;
+    const target = this.drawSheet(id, book);
+    // sheets が 1 つ保持している間は、使い終えてもプールへ戻らない（大きさが違うので、プールへ入れてはいけない）。
+    this.hold(target);
+    this.sheets.set(key, target);
+    this.sheetDraws++;
+    return target;
+  }
+
+  /** keep にないハッシュのシートを破棄する。 */
+  private dropSheets(keep: ReadonlySet<string>): void {
+    for (const [key, target] of [...this.sheets]) {
+      if (keep.has(key)) continue;
+      this.sheets.delete(key);
+      this.deleteTarget(target);
+    }
+  }
+
+  private deleteTarget(target: Target): void {
+    this.holdCounts.delete(target);
+    this.gl.deleteFramebuffer(target.framebuffer);
+    this.gl.deleteTexture(target.texture);
+  }
+
+  /**
+   * 連番の全コマを描いて、1 枚のシートに並べる。
+   * 上流を、コマのキャンバスを持つ別のグラフとして評価する。大きさ、描画先、状態は連番ごとに分け、
+   * 差分キャッシュは使わない（キーがフレーム番号なので、コマの絵と混ざる）。終わったら、元のグラフの評価に戻す。
+   */
+  private drawSheet(id: string, book: CompiledFlipbook): Target {
+    const gl = this.gl;
+    const sheet = flipbookSheetSize(book);
+    const limit = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
+    if (sheet.width > limit || sheet.height > limit) {
+      throw new RenderError("E_RENDER", `ノード "${id}" の連番のシート（${sheet.width}×${sheet.height}）が大きすぎます。この環境の上限は ${limit}px です。`);
+    }
+    const target = this.createTarget(this.floatTargets ? gl.RGBA16F : gl.RGBA8, sheet.width, sheet.height);
+    const { width, height, graph, pool, allTargets, memories, cacheEnabled, profileCollector, inPreroll } = this;
+    const cell = [book.canvas.width, book.canvas.height] as const;
+    this.width = cell[0];
+    this.height = cell[1];
+    this.graph = flipbookGraph(graph, book);
+    this.pool = [];
+    this.allTargets = [];
+    this.memories = new Map();
+    this.cacheEnabled = false;
+    this.profileCollector = null;
+    this.inPreroll = false;
+    let complete = false;
+    try {
+      this.draw(this.program(fragmentSource(CLEAR_SHADER), "連番のシート"), target, {}, {}, [sheet.width, sheet.height]);
+      const program = this.program(fragmentSource(SHEET_CELL), "連番のシート");
+      const plan = this.makePlan(book.order);
+      for (let index = 0; index < book.cells; index++) {
+        const origin = flipbookCellOrigin(book, index);
+        const copy = (node: string, output: Target): void => {
+          if (node !== book.source) return;
+          this.draw(program, target, { u_origin: origin }, { u_src: { texture: output.texture, wrap: "clamp", filter: "nearest" } }, cell, origin);
+        };
+        this.run(index, plan, copy, false);
+      }
+      complete = true;
+      return target;
+    } finally {
+      for (const node of [...this.memories.keys()]) this.forget(node);
+      for (const used of this.allTargets) this.deleteTarget(used);
+      this.width = width;
+      this.height = height;
+      this.graph = graph;
+      this.pool = pool;
+      this.allTargets = allTargets;
+      this.memories = memories;
+      this.cacheEnabled = cacheEnabled;
+      this.profileCollector = profileCollector;
+      this.inPreroll = inPreroll;
+      if (!complete) this.deleteTarget(target);
+    }
+  }
+
+  /** シート全体を、キャンバスの大きさの描画先に収めて描く。 */
+  private drawSheetView(sheet: Target, book: CompiledFlipbook, view: Target): void {
+    const { width, height } = flipbookSheetSize(book);
+    const fit = Math.min(this.width / width, this.height / height);
+    const uniforms: Record<string, UniformValue> = {
+      u_size: [this.width, this.height],
+      u_scale: [this.width / (width * fit), this.height / (height * fit)],
+      u_taps: Math.min(4, Math.max(1, Math.ceil(1 / fit))),
+    };
+    this.draw(this.program(fragmentSource(SHEET_VIEW), "連番のシートの表示"), view, uniforms, {
+      u_src: { texture: sheet.texture, wrap: "clamp", filter: "linear" },
+    });
+  }
+
+  /** シート全体を収めた、キャンバスの大きさの絵を run に渡す。絵は、run が終わるとプールへ戻る。 */
+  private withSheetView<T>(sheet: Target, book: CompiledFlipbook, run: (view: Target) => T): T {
+    const view = this.acquire();
+    try {
+      this.drawSheetView(sheet, book, view);
+      return run(view);
+    } finally {
+      this.release(view);
+    }
+  }
+
+  /**
+   * 連番のコマ from〜to − 1 を、コマの解像度の RGBA（8 ビット、ストレートアルファ）で返す。連番のノードでなければ null。
+   * 粒が使うシートから読み出すので、描画に使う絵そのものを確認できる。
+   */
+  renderFlipbook(id: string, from = 0, to = Number.POSITIVE_INFINITY): Uint8Array[] | null {
+    const book = this.graph.flipbooks.get(id);
+    if (!book) return null;
+    this.assertContextAlive();
+    const gl = this.gl;
+    const sheet = this.sheet(id);
+    const { width, height } = book.canvas;
+    const program = this.program(fragmentSource(SHEET_CELL_READOUT), "連番のコマの読み出し");
+    const target = this.createTarget(gl.RGBA8, width, height);
+    try {
+      const cells: Uint8Array[] = [];
+      for (let index = Math.max(0, from); index < Math.min(book.cells, to); index++) {
+        this.draw(program, target, { u_origin: flipbookCellOrigin(book, index) }, { u_src: { texture: sheet.texture, wrap: "clamp", filter: "nearest" } }, [width, height]);
+        const pixels = new Uint8Array(width * height * 4);
+        gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+        this.assertContextAlive();
+        cells.push(pixels);
+      }
+      return cells;
+    } finally {
+      this.deleteTarget(target);
+    }
+  }
+
   /** 全フレームを順に描く。 */
   renderAll(): Uint8Array[] {
     return Array.from({ length: this.graph.canvas.frames }, (_, frame) => this.renderFrame(frame));
@@ -1301,6 +1508,7 @@ export class Renderer {
 
   dispose(): void {
     const gl = this.gl;
+    this.dropSheets(new Set());
     this.nodeFrameCache.clear();
     this.nodeCacheBytes = 0;
     this.nodeFingerprints.clear();
@@ -1502,12 +1710,19 @@ export class Renderer {
         tables.push(table);
         return table as unknown as Tex;
       };
+      /** 連番をつないだ入力の、シートの並び。 */
+      const sheets: Record<string, FlipbookLayout> = {};
+      for (const [name, source] of Object.entries(this.graph.nodes[id]!.inputs)) {
+        const book = source ? this.graph.flipbooks.get(source) : undefined;
+        if (book) sheets[name] = { cells: book.cells, columns: book.columns, rows: book.rows };
+      }
       const gradient = (value: Gradient): Tex => ({ texture: this.lut(value) }) as unknown as Tex;
       // params と inputs の内容は定義どおりに作ってある。ノード側の細かい型（タプルなど）へは、ここで変換する。
       const nextBuffers: Record<string, Target> = {};
       const ctx = {
         params,
         inputs,
+        sheets,
         images,
         size: [this.width, this.height],
         t: clock.t,
@@ -1563,6 +1778,9 @@ export class Renderer {
             kept.add(bTarget);
           }
         }
+      } catch (error) {
+        // ノードの実装が投げたエラーには、どのノードかが書かれていない。
+        throw error instanceof RenderError ? error : new RenderError("E_RENDER", `${label}を描けません。${error instanceof Error ? error.message : String(error)}`);
       } finally {
         for (const target of created) if (!kept.has(target)) this.pool.push(target);
         for (const table of tables) gl.deleteTexture(table.texture);
@@ -1590,7 +1808,7 @@ export class Renderer {
       return result;
     }
 
-    throw new RenderError("E_RENDER", `${label}は出力ノードなので、描画できません。`);
+    throw new RenderError("E_RENDER", `${label}は、1 つのノードとしては描画できません（出力ノードか、連番のノード）。`);
   }
 
   private draw(
@@ -1599,10 +1817,12 @@ export class Renderer {
     uniforms: Record<string, UniformValue>,
     textures: Record<string, TextureBinding>,
     size: readonly [number, number] = [this.width, this.height],
+    /** 描画先の中で、描く範囲の左上。シートのコマへ書き込むときだけ使う。 */
+    origin: readonly [number, number] = [0, 0],
   ): void {
     const gl = this.gl;
     gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
-    gl.viewport(0, 0, size[0], size[1]);
+    gl.viewport(origin[0], origin[1], size[0], size[1]);
     gl.useProgram(program.program);
     let unit = 0;
     for (const [name, { location, type }] of program.uniforms) {

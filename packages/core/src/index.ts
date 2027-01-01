@@ -71,6 +71,7 @@ export {
 export { validateWgslStructure, type WgslValidationResult } from "./graph/wgsl";
 export { lintGraphText, suggestPartClusters, type LintIssue, type LintReport, type LintSeverity, type PartClusterSuggestion } from "./graph/lint";
 export {
+  cellWarnings,
   formatFrameRanges,
   frameDifference,
   frameStats,
@@ -81,10 +82,12 @@ export {
   type RenderWarning,
 } from "./graph/stats";
 export { suggest } from "./graph/suggest";
+export { drawnNodes, flipbookSheetSize, frameInputs } from "./graph/flipbook";
 export { constParams, defineNode, isAnimatable, p } from "./nodes/define";
 export type {
   ColliderData,
   Filter,
+  FlipbookLayout,
   ForceFieldData,
   GizmoDef,
   GuidePoint,
@@ -95,6 +98,7 @@ export type {
   ParamDef,
   PassInput,
   RenderContext,
+  SheetInputSpec,
   StepContext,
   Tex,
   UniformValue,

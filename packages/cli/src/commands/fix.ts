@@ -5,7 +5,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
-import { registry, validateText, type CompiledGraph, type JsonObject, type JsonValue } from "@fxgraph/core";
+import { registry, validateText, type CompiledGraph, type JsonObject, type JsonValue, type RenderWarning } from "@fxgraph/core";
 import { cleanGraphCst, insertNodeOnEdge, setNodeValue } from "@fxgraph/core/edit";
 import { RenderSession } from "../browser";
 import { composeDiffSheet, compositeOver, frameDiffStats, type DiffSheetEntry } from "../contact";
@@ -13,7 +13,7 @@ import { CliError } from "../errors";
 import { countIssues, formatIssue, formatTable, readGraphFile } from "../format";
 import { ImageStore } from "../images";
 import { encodePng } from "../png";
-import { frameStats, loopSeam, renderWarnings } from "../stats";
+import { flipbookWarnings, frameStats, loopSeam, renderWarnings } from "../stats";
 import { diagnoseWarnings, graphName } from "./render";
 
 const USAGE = "`fxgraph fix <file> [--apply] [--out <dir>] [--json]` の形で実行する。";
@@ -84,7 +84,7 @@ async function renderGraphFrames(
   const combined = all.back ? all.front.map((f, i) => compositeOver(all.back![i]!, f)) : all.front;
   const stats = combined.map((f, i) => frameStats(i, f, width, height));
   const seam = loop ? loopSeam(combined) : null;
-  const warnings = renderWarnings(stats, loop, seam);
+  const warnings = [...renderWarnings(stats, loop, seam), ...(await flipbookWarnings(session, graph))];
   return { frames: combined, stats, warnings };
 }
 
@@ -146,9 +146,11 @@ export async function runFix(args: string[]): Promise<number> {
   let afterSnap: RenderSnapshot | null = null;
   let diffPngPath: string | null = null;
   let applied = false;
+  let remaining: readonly RenderWarning[] = [];
 
   try {
     const rendered = await renderGraphFrames(session, graph, validated.json, images);
+    remaining = rendered.warnings;
     beforeSnap = {
       frames: rendered.frames,
       warnings: rendered.warnings.map((w) => w.code),
@@ -279,6 +281,7 @@ export async function runFix(args: string[]): Promise<number> {
       applied = true;
 
       const afterRendered = await renderGraphFrames(session, recheck.graph, recheck.json, images);
+      remaining = afterRendered.warnings;
       afterSnap = {
         frames: afterRendered.frames,
         warnings: afterRendered.warnings.map((w) => w.code),
@@ -318,11 +321,18 @@ export async function runFix(args: string[]): Promise<number> {
     })),
   };
 
+  // 修正案を作れなかった警告（連番のコマの端切れなど）。表示しないと、問題がないように見える。
+  const manual = remaining.filter((warning) => !proposals.some((proposal) => proposal.warning === warning.code));
+
   if (asJson) {
     process.stdout.write(`${JSON.stringify(output, null, 2)}\n`);
   } else {
     if (proposals.length === 0) {
-      console.log(`ok ${file} — 自動修正が必要な警告はありませんでした。`);
+      console.log(
+        manual.length === 0
+          ? `ok ${file} — 自動修正が必要な警告はありませんでした。`
+          : `fix ${file}（修正案なし。自動で修正できない警告が ${manual.length} 件あります）`,
+      );
     } else {
       console.log(
         `fix ${file}（${applied ? "パッチ適用済み" : "提案のみ — 適用するには --apply を付ける"}、${proposals.length} 件）`,
@@ -340,7 +350,9 @@ export async function runFix(args: string[]): Promise<number> {
         );
         if (diffPngPath) console.log(`ビフォーアフター比較シート: ${diffPngPath}`);
       }
+      if (manual.length > 0) console.log(`\n自動で修正できない警告 ${manual.length} 件:`);
     }
+    for (const warning of manual) console.log(formatIssue({ severity: "warning", path: "", ...warning }));
   }
   return 0;
 }

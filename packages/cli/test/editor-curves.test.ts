@@ -861,6 +861,19 @@ describe("エディタの画面（ヘッドレス Chromium: 曲線・ハンド�
     if (process.env.EDITOR_SCREENSHOT) await page.screenshot({ path: `${process.env.EDITOR_SCREENSHOT}-guides-moving.png` });
   });
 
+  it("連番をつないだ粒の補助線には、絵の中心のずれを出さない（SPEC 14.4、14.7）", async () => {
+    await openEditor("flipbook-mist.fx.json");
+    const { big, small } = Object.fromEntries(["big", "small"].map((id) => [id, traceGuides(validateText(readFileSync(file, "utf8"), registry).graph!, registry, id)!]));
+    await button("フレーム 9").click();
+    await guideToggle(".fx-stage").click();
+    const stage = (what: string) => page.locator(`.fx-stage [data-guide="${what}"]`);
+    await stage("point").first().waitFor();
+    expect(await stage("point").count()).toBe(big!.frames[8]!.length + small!.frames[8]!.length);
+    expect(await stage("offset").count()).toBe(0);
+    expect(await page.locator('.fx-guide-note[data-kind="offset"]').count()).toBe(0);
+    if (process.env.EDITOR_SCREENSHOT) await page.screenshot({ path: `${process.env.EDITOR_SCREENSHOT}-guides-flipbook.png` });
+  });
+
   it("補助線を出せるノードがなければ、「補助線」を押せない", async () => {
     await openEditor("shockwave.fx.json");
     expect(await guideToggle(".fx-stage").isDisabled()).toBe(true);

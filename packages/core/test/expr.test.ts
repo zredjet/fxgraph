@@ -320,6 +320,22 @@ describe("W_PARAM_RANGE: params をスライダーの端にしたときの検査
     expect(check(graph)).toEqual([]);
   });
 
+  it("部品の出力をつないだノードでも、つなぎ方をエラーと見なさない", () => {
+    const graph = base();
+    graph.params = { power: { type: "number", value: 0.5, min: 0, max: 1 } };
+    const nodes = { dot: { type: "shape.circle" }, rim: { type: "shape.ring" } };
+    (graph as unknown as JsonObject).parts = { one: { nodes: { dot: nodes.dot }, out: "dot" }, two: { nodes, outputs: { body: "dot", edge: "rim" } } };
+    graph.nodes = {
+      a: { type: "part.one" },
+      b: { type: "part.two" },
+      first: { type: "composite.blend", a: "a", b: "b.edge", opacity: "$power" },
+      fade: { type: "color.opacity", in: "first", opacity: "$power" },
+      last: { type: "composite.blend", a: "fade", b: "b.body" },
+      out: { type: "output.spritesheet", in: "last" },
+    };
+    expect(check(graph)).toEqual([]);
+  });
+
   it("時刻に使った params も調べる。2 つの params の組み合わせでだけ起きる場合も見つける", () => {
     const graph = base();
     graph.params = {

@@ -87,6 +87,8 @@ export interface BrowserCacheStats {
   heldTargets: number;
   poolSize: number;
   totalTargets: number;
+  sheets: number;
+  sheetDraws: number;
 }
 
 export interface ShaderVerifyUniform {
@@ -128,6 +130,8 @@ export interface BrowserApi {
   renderAllLayers(options?: RenderAllLayersOptions): BrowserResult<{ front: string; back: string | null; normal: string | null; flow: string | null; emissive: string | null }>;
   /** 指定フレームの特定ノードの出力を base64 RGBA で返す（`--diagnose` 等の中間診断用）。 */
   renderNode(frame: number, nodeId: string): BrowserResult<string | null>;
+  /** 連番のノードのコマ from〜to − 1 を、コマの解像度の RGBA をつなげた base64 で返す。連番のノードでなければ null（SPEC 14.7）。 */
+  renderFlipbook(nodeId: string, from: number, to: number): BrowserResult<string | null>;
   /** RGBA バッファ（base64）を WebP バイナリ（base64）へエンコードする。 */
   encodeWebp(rgbaBase64: string, width: number, height: number, quality?: number): BrowserResult<string>;
   /** compile-shader で生成された GLSL / PixiJS / WGSL シェーダをブラウザ内で実コンパイル・実描画検証する。 */

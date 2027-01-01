@@ -6,6 +6,7 @@
 // 検証を通らない間は、グラフを差し替えない。直前に描けた絵を出し続ける。
 
 import {
+  cellWarnings,
   frameStats,
   loopSeam,
   registry,
@@ -351,11 +352,23 @@ export class PreviewEngine {
         const allStats = Array.from({ length: totalFrames }, (_, i) => this.statsCache[i]!);
         const allPixels = Array.from({ length: totalFrames }, (_, i) => this.combinedPixels[i]!);
         const seam = loop ? loopSeam(allPixels) : null;
-        this.warningsCache = renderWarnings(allStats, loop, seam);
+        this.warningsCache = [...renderWarnings(allStats, loop, seam), ...this.flipbookWarnings()];
       }
       this.notifyStats();
     }
     return image;
+  }
+
+  /** 描画に使う連番のコマの端切れ（W_CELL_CLIPPED。SPEC 14.7）。シートは描いてあるので、読み出すだけで済む。 */
+  private flipbookWarnings(): RenderWarning[] {
+    const { graph, renderer } = this;
+    if (!graph || !renderer) return [];
+    return graph.order.flatMap((id) => {
+      const book = graph.flipbooks.get(id);
+      const cells = book ? renderer.renderFlipbook(id) : null;
+      if (!book || !cells) return [];
+      return cellWarnings(id, cells.map((cell, index) => frameStats(index, cell, book.canvas.width, book.canvas.height)));
+    });
   }
 
   private notifyStats(): void {

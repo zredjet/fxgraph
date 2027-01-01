@@ -10,7 +10,7 @@ import { compositeOver } from "../contact";
 import { CliError } from "../errors";
 import { formatTable, readGraphFile } from "../format";
 import { ImageStore } from "../images";
-import { frameStats, loopSeam, renderWarnings } from "../stats";
+import { flipbookWarnings, frameStats, loopSeam, renderWarnings } from "../stats";
 import { expandSweepCases } from "../sweep";
 import { applyOverrides, buildSheet, expandPaths, extractGraphVariants, graphName } from "./render";
 
@@ -83,7 +83,7 @@ async function renderAndMeasure(
   const stats = combined.map((frame, i) => frameStats(i, frame, width, height));
   const avgCoverage = stats.length > 0 ? stats.reduce((s, st) => s + st.coverage, 0) / stats.length : 0;
   const seam = loop ? loopSeam(combined) : null;
-  const warnings = renderWarnings(stats, loop, seam).map((w) => w.code);
+  const warnings = [...renderWarnings(stats, loop, seam), ...(await flipbookWarnings(session, graph))].map((w) => w.code);
   if (!opened.floatTargets) warnings.push("W_NO_FLOAT");
 
   let rawPixels = 0;

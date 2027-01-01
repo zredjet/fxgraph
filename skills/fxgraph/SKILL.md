@@ -53,7 +53,7 @@ fxgraph は、ノードグラフを書いた JSON（`*.fx.json`）から、ス�
 | `fxgraph evolve <file> [--count 6] [--mutate 0.3] [--seed 1] [--only <p1,p2,...>] [--no-warnings] [--profile default\|ui-glass\|light-bg] [--save-variants <k>]` | `params` を決定的に変異させた複数候補を自動採点ランキングし、比較コンタクトシート出力＆上位候補を `variants` へ書き戻せる（`--only` で変異対象絞り込み、`--no-warnings` で警告候補を除外、`--out` / `--jobs` / `--json` 可） |
 | `fxgraph parametrize <file> [--write \| --out <file>] [--json]` | グラフ内の直書きの色・主要数値・乱数シードを自動検出し、未定義の `params` へ安全に昇格する |
 | `fxgraph optimize <file\|フォルダ>... [--threshold <%>] [--collapse-holds] [--write] [--json]` | `trim`・`dedupe` による面積の削減見積もりを算出し、`--collapse-holds` で連続同一フレームを安全な範囲で `canvas.frameDurations` へ統合・圧縮する |
-| `fxgraph fix <file> [--apply] [--out <dir>] [--json]` | `render --diagnose` の結果から安全に直せる描画警告（端切れ・残り絵・白飛び）の CST 修正案を提案し、`--apply` で適用＆前後比較シートを出力する |
+| `fxgraph fix <file> [--apply] [--out <dir>] [--json]` | `render --diagnose` の結果から安全に直せる描画警告（端切れ・残り絵・白飛び）の CST 修正案を提案し、`--apply` で適用＆前後比較シートを出力する。修正案のない警告（`W_CELL_CLIPPED` など）は、修正方法だけを表示する |
 | `fxgraph snapshot <file\|フォルダ>... [--dir <dir>] [--jobs <1-8>]` | プロジェクト全体の基準スプライトシートとハッシュを保存する（視覚回帰テストの基準作成） |
 | `fxgraph verify <file\|フォルダ>... [--dir <dir>] [--budget ...] [--jobs <1-8>] [--report <html>] [--markdown <md>] [--update]` | 保存したスナップショット基準とのピクセル差分・アセット予算を一括検証し、外部 URL ゼロの HTML レポート・PR コメント用 Markdown テーブルを出力する（`--update` で基準を一括更新） |
 | `fxgraph analyze <file.png\|file.gif> [--cols N --rows M] [--json]` | 参照 PNG / GIF / スプライトシートから解像度・フレーム数・有効領域・重心軌跡・k-means 代表色パレット（`color.ramp` 候補）・ピークイベント候補・ループ連続性を定量抽出する |
@@ -127,7 +127,7 @@ fxgraph は、ノードグラフを書いた JSON（`*.fx.json`）から、ス�
 
 ループ素材では、表の下に「ループの継ぎ目」の行が出る。最後→最初のフレームの変化が、隣り合うフレームの変化と同じくらいなら、つながっている。
 
-警告は 5 つ。`W_EMPTY`（何も描かれていない）、`W_CLIPPED`（端で切れている）、`W_ENDS_VISIBLE`（ループでないのに、最後のフレームに絵が残っている）、`W_BLOWN_OUT`（ほぼ真っ白）、`W_LOOP_SEAM`（ループの継ぎ目で絵が大きく跳ぶ）。意図したものでなければ直す。
+警告は 6 つ。`W_EMPTY`（何も描かれていない）、`W_CLIPPED`（端で切れている）、`W_ENDS_VISIBLE`（ループでないのに、最後のフレームに絵が残っている）、`W_BLOWN_OUT`（ほぼ真っ白）、`W_LOOP_SEAM`（ループの継ぎ目で絵が大きく跳ぶ）、`W_CELL_CLIPPED`（`image.flipbook` のコマの端で、塊が切れている）。意図したものでなければ直す。
 警告の出ない失敗もある（つぶした輪が欠ける、線が点線になる、粒が早く出る）。画像でしか分からないので、「よくある失敗と修正方法」の症状と見比べる。
 
 ## 絵の組み立て方
@@ -197,7 +197,7 @@ fxgraph は、ノードグラフを書いた JSON（`*.fx.json`）から、ス�
 | ふくらんでしぼむ、またたく（きらめき、泡） | `scaleStart` と `scaleEnd` を 0 にして `scalePeak` を上げる（山なりに変化）。`twinkle` を 0.5〜0.8 にすると、粒ごとに位相をずらしてまたたく |
 | 色や明るさにばらつきを付ける（火の粉、紙吹雪、きらめき） | 色付きの粒に `hueJitter`（度）や `valueJitter`（0〜1）。白い図形でも `valueJitter` で明るさに差を付けて `color.ramp` へ渡せる |
 | 端切れ（`W_CLIPPED`）を防ぐ | `edgeFade` を 0.08〜0.12 にすると、端へ届く前に薄く消え、`seed` を変えても切れにくくなる |
-| 粒ごとに違う絵・フリップブックアニメを使う（破片、花びら、煙コマ） | `in` に `cellCols × cellRows` のスプライトシート（グラフ内で合成または `image.load`）をつなぎ、`cellMode` を `"random"`（粒ごとに別セル）・`"life"`（寿命に沿ってコマ再生）・`"index"`（粒番号順）から選ぶ（`particle.simulate` も同じ） |
+| 粒ごとに違う絵・フリップブックアニメを使う（破片、花びら、煙コマ） | `in` に `cellCols × cellRows` のスプライトシート（グラフ内で合成または `image.load`）をつなぎ、`cellMode` を `"random"`（粒ごとに別セル）・`"life"`（寿命に沿ってコマ再生）・`"index"`（粒番号順）から選ぶ（`particle.simulate` も同じ）。塊の一生（発生、変形、消滅）の連番は、下の「塊の一生を連番にして、時間差で重ねる」 |
 
 - **時間**。`start` は、出始める時刻（既定は 0）。`life` は、粒 1 つが見えている長さ（全体の時間に対する割合）。`stagger` は、出る時刻の散らし方（0 で全部が `start` に同時、1 で、出せる時間の全体に均等）。
   ループでなければ、出る時刻は `start`〜(1 − `life`) に収まる。最後の粒も t = 1 までに消えるので、最終フレームは空になる。`life` が短いほど、出る時刻が後ろまで散る（`start` 0、`life` 0.5 なら、`stagger` 1 で前半に出て、後半に消えていく。`stagger` 0.3 なら、t = 0〜0.15 の間に出る）。
@@ -258,6 +258,35 @@ fxgraph は、ノードグラフを書いた JSON（`*.fx.json`）から、ス�
 - **ループ素材**。先頭のフレームの前に、2 周ぶんが計算される。フレーム 0 から、粒も尾も出ている。`particle.simulate` は `stagger` を 1 にすると、1 周の間に均等に出て、継ぎ目をまたいで続く。
 
 まっすぐ飛ぶだけの粒（昇る十字、泡、飛び散る破片）は、`particle.emit` で足りる。位置を式で決められ、描画も軽い。
+
+### 塊の一生を連番にして、時間差で重ねる（もや、しぶき、粘る液、炎）
+
+1 枚の大きな塊を広げて消すだけの絵は、全体が同時に動いて、平らに見える。奥行きと、時間差のある動きを出すには、塊 1 個の一生を `image.flipbook` で連番にし、大小の粒にして重ねる。
+塊の形は、グラフの中で描く。`seed` を変えれば、塊の形も変わる。
+
+```json
+"turb": { "type": "noise.fbm", "scale": 2.8, "evolve": { "from": 0, "to": 0.8 }, "seed": "$seed" },
+"ball": { "type": "shape.circle", "radius": { "keys": [[0, 0.16, "outCubic"], [0.5, 0.3], [1, 0.35]] }, "softness": 0.18 },
+"warp": { "type": "distort.displace", "in": "ball", "map": "turb", "amount": 0.2 },
+"thick": { "type": "color.ramp", "in": "warp", "stops": [[0, "#00000000"], [0.24, "#00000000"], [0.42, "#3c3c3c"], [0.7, "#7a7a7a"], [1, "#9a9a9a"]] },
+"puff": { "type": "filter.dissolve", "in": "thick", "amount": { "from": 0, "to": 1, "start": 0.45 }, "softness": 0.3 },
+"puffSheet": { "type": "image.flipbook", "in": "puff", "cells": 16 },
+"big": { "type": "particle.simulate", "in": "puffSheet", "cellMode": "life", "count": 9, "emitShape": "circle", "area": [0.2, 0.2], "radial": true, "speed": 0.35, "drag": 4, "life": 0.75, "lifeJitter": 0.3, "stagger": 0.9, "scaleStart": 0.45, "scaleEnd": 0.75, "scaleJitter": 0.35, "angleJitter": 360, "fadeIn": 0, "fadeOut": 0.05, "seed": "$seed" }
+```
+
+作り方の要点:
+
+- **塊は、キャンバスの中央に、余白を残して描く**。`image.flipbook` の上流では、`t` が粒の一生（0 で発生、1 で消滅）になる。最後のコマまでに、`filter.dissolve` などで消し切る。
+  コマの端に達すると、粒にまっすぐな切り口が出る（`W_CELL_CLIPPED`）。塊を小さくして、粒の `scaleStart` と `scaleEnd` で大きくする。`fxgraph render <file> --node puffSheet` で、コマだけを並べて確認できる。連番の上流のノードを `--node` に書くと、コマではなくフレームの時刻で描く。
+- **連番には、厚みや濃さだけを、灰色で描く**。色と陰影は、粒を重ねた後に付ける。`filter.shade`（`channel` を `"luminance"`）で陰影を付け、`color.ramp`（`keepAlpha: true`）で色にする。
+  連番に陰影を入れると、粒の向きごとに光の向きが変わる（リントの `L_FLIPBOOK_SHADE`）。色を後で付ければ、色を変えても連番を描き直さない。
+- **重ね方は、材質で選ぶ**。もや、煙、粘る液は、粒の `mode` を `"normal"`（上書き）にして、前後を見せる。水のように透ける物は `"add"`（厚みの加算）にし、塊に `color.opacity`（0.3〜0.4）を掛けて、合計が `color.ramp` の範囲（0〜1）に収まるようにする。
+- **2 組に分ける**。大きい塊を 8〜10 個と、遅れて出る小さい塊を 10〜15 個。模様の違う塊を混ぜるときは、塊を部品（`format.md` の「parts（部品）」）にして `seed` だけを変え、`image.flipbook` を 2 個置く。
+- **粒の設定**。`cellMode` は `"life"`、`fadeIn` は 0、`fadeOut` は 0.05 前後（塊が自分で消えるので、不透明度で消さない）。`cellCols` と `cellRows` は書かない（連番から決まる）。`stagger` と `lifeJitter` で、消える時刻をばらけさせる。
+- **向きのある塊**（しぶきの舌、炎の舌）は、右向きに描いて `align` を `true` にする。外へ向く側を丸くする。尖らせると、重ねたときに星形に見える。
+- つなげるのは、`particle.simulate` か `particle.emit` の `in` だけ。間に別のノードを挟めない。
+
+全体の例は、プリセットの `burst-water-flipbook`（加算）と `burst-poison-flipbook`（上書き。もや、毒液、泡の 3 種類）。
 
 ### 折れ線（稲妻、放電、ひび）
 
@@ -569,6 +598,9 @@ sprite.play();
 | 尾が見えない、短い | `length` が短い。元の絵が暗い（暗い部分ほど早く消える） | `length` を上げる。元の絵の中心を明るくする |
 | 最後のフレームに、尾や粒が残る（`W_ENDS_VISIBLE`） | 元の絵が、最後の近くまで出ている | 元の絵を 1 − `length` までに消す。粒は、`particle.simulate` の時間の規則で、t = 1 までに消える |
 | `particle.simulate` の粒が、キャンバスの外へ出る（`W_CLIPPED`） | `speed` が大きい。`gravity` で落ちきっている | `speed` を下げる。`drag` を上げる。`origin` を上げる。`lifeJitter` で、落ちる前に消す |
+| 連番の粒に、まっすぐな切り口が見える（`W_CELL_CLIPPED`） | `image.flipbook` の塊が、コマの端に達している | 塊の大きさ、ゆがみ、動きを小さくする。小さくした分は、粒の `scaleStart` と `scaleEnd` で大きくする |
+| 連番の粒が、動かずに同じ絵のまま（`W_FLIPBOOK_MODE`） | 粒に `cellMode` がない | `"cellMode": "life"` を書く |
+| 連番の粒が、ぼやける | コマの解像度より大きく表示している | `cellScale` を、粒の `scaleEnd` の最大値に近づける |
 | 小さくて見えない | `solid` が 0.02 未満 | 大きさの params を上げる。細い線は `width` を上げるか glow を追加する |
 | ループの継ぎ目で跳ぶ | 一周して戻らない値がある | 「ループ素材」の方法にする |
 | エラー `E_EXPR` | 式、色の式の書き間違い | メッセージの位置と修正方法を読む。`t` は tween や keys の中では使えない。色に `* 0.5` は書けない（`darken`、`alpha` を使う） |

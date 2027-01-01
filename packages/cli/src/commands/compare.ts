@@ -20,7 +20,7 @@ import { CliError } from "../errors";
 import { countIssues, formatIssue, formatTable, readGraphFile } from "../format";
 import { ImageStore } from "../images";
 import { encodePng } from "../png";
-import { frameStats, loopSeam, renderWarnings } from "../stats";
+import { flipbookWarnings, frameStats, loopSeam, renderWarnings } from "../stats";
 import type { VariantSpec } from "../variants";
 import { applyOverrides, expandPaths, extractGraphVariants, graphName } from "./render";
 import { parseScoreProfile } from "./score";
@@ -146,7 +146,7 @@ export async function runCompare(args: string[]): Promise<number> {
       const combined = all.back ? all.front.map((f, i) => compositeOver(all.back![i]!, f)) : all.front;
       const stats = combined.map((frame, i) => frameStats(i, frame, width, height));
       const seam = loop ? loopSeam(combined) : null;
-      const warnings = renderWarnings(stats, loop, seam);
+      const warnings = [...renderWarnings(stats, loop, seam), ...(await flipbookWarnings(worker, job.graph))];
       const score = evaluateVisualScore(combined, width, height, loop, { profile });
       let peakFrame = 0;
       let bestMetric = -1;

@@ -3,8 +3,9 @@
 
 import { parseColor } from "./color";
 import { validateText, type Registry } from "./compile";
+import { drawnNodes } from "./flipbook";
 import { parseJson } from "./json";
-import type { JsonObject, JsonValue } from "./types";
+import type { CompiledGraph, CompiledNode, JsonObject, JsonValue } from "./types";
 
 export type LintSeverity = "error" | "warning" | "info";
 
@@ -181,6 +182,35 @@ function checkNodeLoopPeriodicity(
         }
       }
     }
+  }
+}
+
+/** 光の向きが決まった陰影を付けるノード。連番の上流に置くと、粒と一緒に陰影も回る。 */
+const SHADING_TYPES: ReadonlySet<string> = new Set(["filter.shade", "filter.bevel", "filter.relight", "filter.dropShadow"]);
+
+/** 粒の絵を回すか。式や動きが書いてあれば、回すと見なす。 */
+function rotatesParticles(node: CompiledNode): boolean {
+  const { align, angleJitter, spin } = node.params;
+  if (align && !(align.kind === "const" && align.value === false)) return true;
+  return [angleJitter, spin].some((expr) => expr !== undefined && !(expr.kind === "const" && expr.value === 0));
+}
+
+/** 連番（SPEC 14.7）に陰影を入れたまま、粒を回していないかを調べる。 */
+function checkFlipbookShading(graph: CompiledGraph, issues: LintIssue[]): void {
+  for (const [bookId, book] of graph.flipbooks) {
+    const shading = book.order.filter((id) => SHADING_TYPES.has(graph.nodes[id]!.type) && graph.nodes[id]!.disabled !== true);
+    if (shading.length === 0) continue;
+    const rotated = Object.values(graph.nodes).filter((node) => node.inputs.in === bookId && node.disabled !== true && rotatesParticles(node));
+    if (rotated.length === 0) continue;
+    const quote = (ids: readonly string[]): string => ids.map((id) => `"${id}"`).join("、");
+    issues.push({
+      code: "L_FLIPBOOK_SHADE",
+      severity: "warning",
+      // 部品の中のノードの ID は「<使っているノード>.<中のノード>」。ファイルにあるノードの場所を示す。
+      path: `nodes.${shading[0]!.split(".")[0]}`,
+      message: `連番 "${bookId}" の上流に陰影を付けるノード（${quote(shading)}）があり、粒（${quote(rotated.map((node) => node.id))}）が絵を回しています。光の向きが粒ごとに変わります。`,
+      hint: "連番には厚みや濃さだけを描き、陰影は粒を重ねた後に付ける（filter.shade の channel を luminance にする）。回さないなら、align を false、angleJitter と spin を 0 にする。",
+    });
   }
 }
 
@@ -431,13 +461,21 @@ export function lintGraphText(text: string, registry: Registry): LintReport {
     }
   }
 
+  // 連番の上流だけで使うノード。コマの時刻で 1 回だけ描くので、グラフがループしても、周期を持たなくてよい。
+  const cellOnly = new Set<string>();
+  if (validated.graph) {
+    for (const book of validated.graph.flipbooks.values()) for (const id of book.order) cellOnly.add(id);
+    for (const id of validated.graph.order) cellOnly.delete(id);
+    checkFlipbookShading(validated.graph, issues);
+  }
+
   // 2. 直書きカラー過多（color param が 0 個なのに固有色が 3 色以上）
   const hexLiterals = new Set<string>();
   for (const [id, rawNode] of Object.entries(rawNodes)) {
     if (!isObj(rawNode)) continue;
     const type = typeof rawNode.type === "string" ? rawNode.type : "";
     if (!type.startsWith("output.")) collectHexLiterals(rawNode, hexLiterals);
-    if (isLoop && !type.startsWith("output.")) {
+    if (isLoop && !type.startsWith("output.") && !cellOnly.has(id)) {
       checkNodeLoopPeriodicity(id, rawNode, "nodes", issues);
     }
   }
@@ -494,7 +532,8 @@ export function lintGraphText(text: string, registry: Registry): LintReport {
   }
 
   // 5. 展開ノード過多（保守性ヒント + 自動パーツ化・共通部品推薦）
-  if (validated.graph && validated.graph.order.length > 32) {
+  const reachedCount = validated.graph ? drawnNodes(validated.graph).length : 0;
+  if (reachedCount > 32) {
     const extendedRegistry = new Map(registry);
     for (const [pName, pDef] of validated.parts) extendedRegistry.set(`part.${pName}`, pDef);
     const clusters = suggestPartClusters(rawNodes, rawParts, extendedRegistry);
@@ -521,7 +560,7 @@ export function lintGraphText(text: string, registry: Registry): LintReport {
       code: "L_HIGH_NODE_COUNT",
       severity: "info",
       path: "nodes",
-      message: `到達ノード数が ${validated.graph.order.length} 個あります。`,
+      message: `到達ノード数が ${reachedCount} 個あります。`,
       hint: `${hintParts.join("。")}。`,
     });
   }

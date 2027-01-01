@@ -152,11 +152,31 @@ export interface CompiledInstance {
   nodes: string[];
 }
 
+/** 連番のノード（`image.flipbook`。SPEC 14.7）1 つの、コマの描き方。検証の時点で決まる。 */
+export interface CompiledFlipbook {
+  /** コマの数。 */
+  cells: number;
+  /** シートの列数と行数。コマは、左から右、上から下の順に並べる。余りは透明。 */
+  columns: number;
+  rows: number;
+  /** コマを描くときのキャンバス。大きさはコマの解像度、frames はコマの数、loop は常に false。 */
+  canvas: CompiledCanvas;
+  /** コマの絵にするノード（連番のノードの in）。 */
+  source: string;
+  /** source からたどれるノードの評価順。source 自身を最後に含む。コマの時刻で評価する。 */
+  order: string[];
+  /** order のうち、状態を持つノード。コマの区切り数を、ここから決める。 */
+  pacers: string[];
+}
+
 /** 検証を通ったグラフ。レンダラはこれだけを見る。 */
 export interface CompiledGraph {
   canvas: CompiledCanvas;
   nodes: Record<string, CompiledNode>;
-  /** source からたどれるノードの評価順。source 自身を最後に含む。出力ノードは含まない。 */
+  /**
+   * source からたどれるノードの評価順。source 自身を最後に含む。出力ノードは含まない。
+   * 連番のノード（flipbooks）の上流だけで使うノードも含まない。それらは、フレームではなくコマの時刻で評価する。
+   */
   order: string[];
   /** 出力ノード。1 つ以上で、種類ごとに 1 つまで。どれも同じノードを in（と back・normal・flow）にする（SPEC 2.4）。 */
   outputs: CompiledNode[];
@@ -176,6 +196,8 @@ export interface CompiledGraph {
    * 途中のノードの絵と、絵を描かずに求めた粒の位置（SPEC 14.4）が、最終の絵のときと同じになる。
    */
   pacers: string[];
+  /** 連番のノード（`image.flipbook`）。キーはノード ID。無効（disabled）のものと、出力ノードは含まない。 */
+  flipbooks: ReadonlyMap<string, CompiledFlipbook>;
   /**
    * 部品を使っているノード（SPEC 2.6）。キーは、ファイルに書いたノード ID。
    * nodes と order には、展開した後のノードだけが入る。ここから、ファイルのノード ID と、展開した後の ID を結び付ける。

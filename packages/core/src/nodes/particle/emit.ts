@@ -35,6 +35,7 @@ uniform float u_hueJitter;
 uniform float u_valueJitter;
 uniform int u_cellCols;
 uniform int u_cellRows;
+uniform int u_cells;
 uniform int u_cellMode;
 uniform int u_mode;
 uniform int u_seed;
@@ -180,7 +181,7 @@ vec4 node(vec2 uv) {
     vec2 source = fx_unitToUv(local / size + middle);
     if (source.x < 0.0 || source.y < 0.0 || source.x > 1.0 || source.y > 1.0) continue;
     vec2 sampleUv = source;
-    int totalCells = u_cellCols * u_cellRows;
+    int totalCells = u_cells;
     if (totalCells > 1) {
       int cellIdx = 0;
       if (u_cellMode == CELL_MODE_LIFE) {
@@ -193,7 +194,7 @@ vec4 node(vec2 uv) {
       int cx = cellIdx % u_cellCols;
       int cy = cellIdx / u_cellCols;
       vec2 grid = vec2(float(u_cellCols), float(u_cellRows));
-      vec2 halfTexel = 0.5 / max(u_size / grid, vec2(1.0));
+      vec2 halfTexel = 0.5 / max(vec2(textureSize(u_in, 0)) / grid, vec2(1.0));
       vec2 inner = clamp(source, halfTexel, vec2(1.0) - halfTexel);
       sampleUv = (vec2(float(cx), float(cy)) + inner) / grid;
     }
@@ -226,7 +227,10 @@ export default defineNode({
   summary:
     "粒 1 つの絵を、時間をずらして次々に出す。粒ごとに、出る時刻、出る位置、飛ぶ向き、飛ぶ距離、大きさが違う。下から昇る光の粒や十字（回復、オーラ）、中心から飛び散る火花や破片（ヒット、砕ける）、沸き続ける泡（毒。ループ素材）、emitMask によるシルエットからの放出を 1 ノードで作る",
   inputs: {
-    in: { doc: "粒 1 つの絵。キャンバスの中央（[0.5, 0.5]）に、小さく描く。この絵を、粒の位置へ動かして複製する。align を true にするなら、右向きに描く" },
+    in: {
+      doc: "粒 1 つの絵。キャンバスの中央（[0.5, 0.5]）に、小さく描く。この絵を、粒の位置へ動かして複製する。align を true にするなら、右向きに描く。image.flipbook をつなぐと、塊の一生の連番になる（cellMode は life。cellCols と cellRows は書かない）",
+      sheet: { grid: ["cellCols", "cellRows"], mode: "cellMode" },
+    },
     emitMask: {
       optional: true,
       doc: "放出マスク画像（任意）。つなぐと area / emitShape の代わりに、この画像の不透明な画素（キャラのシルエットやアウトライン等）から粒を放出する",
@@ -317,6 +321,7 @@ export default defineNode({
   maskInput: "emitMask",
   render(ctx) {
     const p = ctx.params;
+    const sheet = ctx.sheets.in ?? { columns: p.cellCols, rows: p.cellRows, cells: p.cellCols * p.cellRows };
     const mask = ctx.maskPoints;
     const hasMask = mask !== null && mask.length > 0;
     const maskData = new Float32Array(MAX_EMIT * 4);
@@ -358,8 +363,9 @@ export default defineNode({
         u_velocityStretch: p.velocityStretch,
         u_hueJitter: p.hueJitter,
         u_valueJitter: p.valueJitter,
-        u_cellCols: p.cellCols,
-        u_cellRows: p.cellRows,
+        u_cellCols: sheet.columns,
+        u_cellRows: sheet.rows,
+        u_cells: sheet.cells,
         u_cellMode: p.cellMode,
         u_mode: p.mode,
         u_seed: p.seed,

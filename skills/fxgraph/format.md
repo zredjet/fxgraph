@@ -339,6 +339,8 @@ error E_UNKNOWN_KEY nodes.glow.radius
 | `E_OUTPUT` | 出力ノードがない。同じ種類が 2 つある。`in` がそろっていない |
 | `E_IMAGE` | 画像がない、読めない、パスの形が違う |
 | `E_PART` | 部品の規則に合わない。`out`/`outputs` がない、部品内に出力ノードがある、入力と調整値や中のノードが同じ名前など（部品の循環呼び出しは `E_CYCLE`） |
+| `E_FLIPBOOK` | `image.flipbook` を、粒の `in` 以外につないだ。上流に別の `image.flipbook` がある。つないだ粒に `cellCols` か `cellRows` を書いた |
+| `W_FLIPBOOK_MODE` | `image.flipbook` をつないだ粒に `cellMode` がない。`"life"` を書く |
 | `W_RANGE` | 目安の範囲の外。値はそのまま使われる |
 | `W_PARAM_RANGE` | params をスライダーの端（`min`、`max`）にするとエラーになる。`min`、`max` を狭めるか、式を `clamp` で囲む |
 | `W_UNREACHABLE`、`W_UNUSED_PARAM`、`W_UNUSED_PART` | 使われていないノード、params、部品 |

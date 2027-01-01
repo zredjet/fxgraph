@@ -81,7 +81,8 @@ function visibleUpstreamSet(compiled: CompiledGraph, layerView: LayerView): Set<
     const id = stack.pop()!;
     if (reachable.has(id)) continue;
     const node = compiled.nodes[id];
-    if (!node) continue;
+    // 連番のシートと、その上流（コマの時刻で描く塊）は、画面の座標と対応しない。粒のノードまでを候補にする。
+    if (!node || compiled.flipbooks.has(id)) continue;
     reachable.add(id);
     if (node.disabled) {
       const primary = node.inputs.in ?? Object.values(node.inputs).find((v) => v !== null) ?? null;

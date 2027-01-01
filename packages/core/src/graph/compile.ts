@@ -19,6 +19,7 @@ import {
   type ExprScope,
 } from "./expr";
 import { isCubicBezierEase, isEaseSpec } from "./easing";
+import { flipbookCanvas, flipbookGrid } from "./flipbook";
 import { parseJson } from "./json";
 import { resolveParams, timeAt } from "./resolve";
 import { suggest } from "./suggest";
@@ -28,6 +29,7 @@ import {
   type CompiledCanvas,
   type CompiledClip,
   type CompiledEvent,
+  type CompiledFlipbook,
   type CompiledGraph,
   type CompiledGroup,
   type CompiledInstance,
@@ -136,6 +138,28 @@ interface NodeEntry {
   through?: ReadonlySet<string>;
 }
 
+/** 式の値を調べる時刻の並び。ふつうはフレーム。連番の上流で使うノードは、連番のコマ（SPEC 14.7）。 */
+interface NodeClock {
+  canvas: CompiledCanvas;
+  unit: "フレーム" | "コマ";
+  /** コマの時刻なら、その連番のノード。 */
+  book?: NodeEntry;
+}
+
+/** params の 1 つ。part は、部品の調整値なら、その部品。グラフの params なら null。 */
+interface ParamSource {
+  part: PartDef | null;
+  name: string;
+}
+
+/** スライダーの端にした params。part は、部品の調整値なら、その部品。 */
+interface SliderEnd {
+  name: string;
+  value: number;
+  label: "min" | "max";
+  part?: PartDef;
+}
+
 /** 部品の定義（SPEC 2.6 + Wave 18 ネスト・複数出力対応）。 */
 interface PartDef {
   name: string;
@@ -159,7 +183,7 @@ interface PartDef {
   issueKeys: Set<string>;
 }
 
-const PART_INPUT: InputDef = { doc: "部品の入力", optional: false, wrap: "clamp", filter: "linear" };
+const PART_INPUT: InputDef = { doc: "部品の入力", optional: false, wrap: "clamp", filter: "linear", sheet: null };
 
 /** 部品の中で、部品の入力を指すための、仮のノード定義。 */
 const PART_INPUT_DEF: NodeDef = {
@@ -255,6 +279,67 @@ function typeHint(kind: ParamType, raw: JsonValue): string | undefined {
   return undefined;
 }
 
+/** params をスライダーの端にした値。今の値と同じ端は含まない。数値でなければ空。 */
+function endsOf(name: string, param: GraphParam | undefined, part?: PartDef): SliderEnd[] {
+  if (!param || (param.type !== "number" && param.type !== "int") || typeof param.value !== "number") return [];
+  const isInt = param.type === "int";
+  const ends: SliderEnd[] = [];
+  const add = (value: number, label: "min" | "max"): void => {
+    ends.push({ name, value, label, ...(part ? { part } : {}) });
+  };
+  if (param.min !== undefined && param.min < param.value) add(isInt ? Math.ceil(param.min) : param.min, "min");
+  if (param.max !== undefined && param.max > param.value) add(isInt ? Math.floor(param.max) : param.max, "max");
+  return ends;
+}
+
+/** 同時に端にする組み合わせ。端のある params が 2〜4 個のときだけ。 */
+function endCombos(ranged: readonly SliderEnd[][]): SliderEnd[][] {
+  if (ranged.length < 2 || ranged.length > 4) return [];
+  let combos: SliderEnd[][] = [[]];
+  for (const ends of ranged) combos = combos.flatMap((combo) => ends.map((end) => [...combo, end]));
+  return combos;
+}
+
+/** 端にした params の、メッセージでの書き方。 */
+function endsText(setting: readonly SliderEnd[]): string {
+  return setting.map(({ name, value, label, part }) => `"${name}"${part ? `（部品 "${part.name}"）` : " "}を ${value}（${label}）`).join("、");
+}
+
+/** holder（グラフか部品の定義）の params の値を 1 つ変えた、新しい JSON を返す。 */
+function withParamValue(holder: JsonObject, name: string, value: number): JsonObject {
+  const params = isObject(holder.params) ? holder.params : {};
+  const param = params[name];
+  return { ...holder, params: { ...params, [name]: { ...(isObject(param) ? param : {}), value } } };
+}
+
+/** グラフの params か、部品の調整値の値を 1 つ変えた、新しいグラフを返す。部品を使うノードに、既定値と同じ値を書いてあれば、それも変える。 */
+function withEnd(json: JsonObject, { name, value, part }: SliderEnd): JsonObject {
+  if (!part) return withParamValue(json, name, value);
+  const from = part.params.get(name)?.value;
+  const move = (holder: JsonObject): JsonObject => {
+    if (!isObject(holder.nodes)) return holder;
+    const nodes = Object.entries(holder.nodes).map(([id, node]) => {
+      const uses = isObject(node) && node.type === `${PART_PREFIX}${part.name}` && node[name] === from;
+      return [id, uses ? { ...node, [name]: value } : node] as const;
+    });
+    return { ...holder, nodes: Object.fromEntries(nodes) };
+  };
+  const parts = isObject(json.parts)
+    ? Object.entries(json.parts).map(([id, def]) => {
+        if (!isObject(def)) return [id, def] as const;
+        return [id, move(id === part.name ? withParamValue(def, name, value) : def)] as const;
+      })
+    : [];
+  return { ...move(json), parts: Object.fromEntries(parts) };
+}
+
+/** JSON の中の `$名前`。 */
+function refsIn(value: JsonValue | undefined): Set<string> {
+  const refs = new Set<string>();
+  collectRefs(value ?? null, refs);
+  return refs;
+}
+
 /** JSON の中の `$名前` をすべて集める。式の中のものも含む。comment は見ない。 */
 function collectRefs(value: JsonValue, into: Set<string>): void {
   if (typeof value === "string") {
@@ -279,10 +364,36 @@ class Compiler {
   readonly partDefs = new Map<string, NodeDef>();
   /** 式の評価時に参照できるキャンバス定数（shortSide / canvasWidth / canvasHeight）。 */
   private exprConstants: Record<string, number> | undefined;
+  /** 連番の上流で使うノードの、式の値を調べる時刻。キーはノード ID。ここにないノードは、フレームの時刻で調べる。 */
+  private clocks: ReadonlyMap<string, readonly NodeClock[]> = new Map();
+  /** 時刻ごとの式の値の検査を飛ばすか（withoutValues の実行中）。 */
+  private skipValues = false;
+  /**
+   * 部品の定義の、式の値の検査を後回しにするか。連番があるグラフだけ true。
+   * 塊を部品にして連番の上流で使うと、コマの時刻で調べるが、それは部品を使うノードの接続が決まるまで分からない。
+   */
+  private deferPartTimes = false;
+  /**
+   * 端にするとき、グラフ全体を検証し直す params（pacedEnds）。ノードごとの検査（sliderEnds）では調べない。
+   * 連番があるグラフにだけある。キーは keepSource で作る。
+   */
+  private readonly paced = new Set<string>();
+  /** paced と timings のキーが表す params。 */
+  private readonly sources = new Map<string, ParamSource>();
+  /** 連番と、その上流のノードごとの、式の値とコマの数を決める params のキー。同時に端にする組み合わせを決める。 */
+  private readonly timings = new Map<string, ReadonlySet<string>>();
+  /** スライダーの端にすると出るエラー。W_PARAM_RANGE にして報告する。 */
+  readonly atEnds: { setting: readonly SliderEnd[]; issue: Issue }[] = [];
+  /** 部品の中の、ある出力の上流（upstreamIn）。 */
+  private readonly upstreams = new Map<PartDef, Map<string, ReadonlySet<string>>>();
+  /** 無効（disabled）の部品の出力にするノードの、つなぎ替える前の入力。キーは展開した後のノード ID。 */
+  private readonly bypassedInputs = new Map<string, CompiledNode["inputs"]>();
 
   constructor(
     private readonly registry: Registry,
     private readonly options: CompileOptions = {},
+    /** params を端にしたグラフを検証し直しているか（pacedEnds）。 */
+    private readonly probing = false,
   ) {}
 
   private hasErrors(): boolean {
@@ -333,6 +444,7 @@ class Compiler {
     const variants = this.readVariants(json.variants);
     const events = this.readEvents(json.events, canvas);
     const clips = this.readClips(json.clips, canvas);
+    this.deferPartTimes = this.usesFlipbook(json);
     const parts = this.readParts(json.parts, canvas);
     const top = this.readNodes(json.nodes, "nodes", parts, false);
     if (!top) return null;
@@ -419,7 +531,6 @@ class Compiler {
     }
 
     // 使う側のノードを外側から内側へ順に調べる。部品の調整値と、入力のつなぎ先がここで決まる。
-    const instances: Record<string, CompiledInstance> = {};
     const buildPartScope = (part: PartDef, used: CompiledNode): Map<string, GraphParam> =>
       new Map(
         [...part.params].map(([name, param]) => {
@@ -434,42 +545,67 @@ class Compiler {
         }),
       );
 
-    for (const { entry, parent, leafIds } of allPartInstances) {
-      const part = entry.part!;
-      const before = this.issues.length;
-      let used: CompiledNode;
-      if (!parent) {
-        used = this.node(entry, part.def, byId, canvas, partOutputAliases);
-      } else {
-        if (!parent.scope) continue;
-        used = this.innerNode(entry, part.def, parent, byId, canvas, partOutputAliases);
-      }
-      if (!part.usable || part.out === null || this.issues.slice(before).some((issue) => issue.severity === "error")) continue;
-      entry.scope = buildPartScope(part, used);
-      entry.wired = used.inputs;
-      if (!parent) {
-        const primaryOut = resolveOutputLeaf(entry.id, part, part.out) ?? `${entry.id}.${part.out}`;
-        const namedOutputs: Record<string, string> = {};
-        if (part.hasNamedOutputs) {
-          for (const [outName, targetRef] of Object.entries(part.outputs)) {
-            const resolved = resolveOutputLeaf(entry.id, part, targetRef);
-            if (resolved) namedOutputs[outName] = resolved;
-          }
+    const build = (): { instances: Record<string, CompiledInstance>; compiled: Record<string, CompiledNode> } => {
+      const instances: Record<string, CompiledInstance> = {};
+      for (const { entry, parent, leafIds } of allPartInstances) {
+        const part = entry.part!;
+        const before = this.issues.length;
+        let used: CompiledNode;
+        if (!parent) {
+          used = this.node(entry, part.def, byId, canvas, partOutputAliases);
+        } else {
+          if (!parent.scope) continue;
+          used = this.innerNode(entry, part.def, parent, byId, canvas, partOutputAliases);
         }
-        instances[entry.id] = {
-          part: part.name,
-          out: primaryOut,
-          ...(part.hasNamedOutputs ? { outputs: namedOutputs } : {}),
-          nodes: leafIds,
-        };
+        entry.wired = used.inputs;
+        if (!part.usable || part.out === null || this.issues.slice(before).some((issue) => issue.severity === "error")) continue;
+        entry.scope = buildPartScope(part, used);
+        if (!parent) {
+          const primaryOut = resolveOutputLeaf(entry.id, part, part.out) ?? `${entry.id}.${part.out}`;
+          const namedOutputs: Record<string, string> = {};
+          if (part.hasNamedOutputs) {
+            for (const [outName, targetRef] of Object.entries(part.outputs)) {
+              const resolved = resolveOutputLeaf(entry.id, part, targetRef);
+              if (resolved) namedOutputs[outName] = resolved;
+            }
+          }
+          instances[entry.id] = {
+            part: part.name,
+            out: primaryOut,
+            ...(part.hasNamedOutputs ? { outputs: namedOutputs } : {}),
+            nodes: leafIds,
+          };
+        }
+      }
+
+      const compiled: Record<string, CompiledNode> = {};
+      for (const entry of entries) {
+        if (!entry.def) continue;
+        if (!entry.owner) compiled[entry.id] = this.node(entry, entry.def, byId, canvas, partOutputAliases);
+        else if (entry.owner.scope) compiled[entry.id] = this.innerNode(entry, entry.def, entry.owner, byId, canvas, partOutputAliases);
+      }
+      return { instances, compiled };
+    };
+
+    // type の書き間違いを直して読んだ連番は、deferPartTimes に含まれない。
+    const timed = this.deferPartTimes || entries.some((entry) => entry.def?.impl.kind === "flipbook");
+    if (timed) {
+      // 連番の上流だけで使うノードは、コマの時刻で調べる。接続がすべて決まらないと分からないので、先に接続だけを求める。
+      const { target } = this.options;
+      const wired = this.wiring(() => build().compiled);
+      const entryById = new Map(entries.map((entry) => [entry.id, entry]));
+      const unresolved = allPartInstances.map(({ entry }) => entry).filter(({ scope }) => !scope);
+      this.clocks = this.clocksFor(wired, (id) => entryById.get(id), canvas, target === undefined ? null : (byId.get(target)?.id ?? target), unresolved);
+      this.findPaced(parts, entries);
+      for (const part of parts.values()) {
+        const uses = allPartInstances.filter(({ entry }) => entry.part === part).map(({ entry }) => entry);
+        this.checkPartTimes(part, canvas, uses, wired);
       }
     }
-
-    const compiled: Record<string, CompiledNode> = {};
-    for (const entry of entries) {
-      if (!entry.def) continue;
-      if (!entry.owner) compiled[entry.id] = this.node(entry, entry.def, byId, canvas, partOutputAliases);
-      else if (entry.owner.scope) compiled[entry.id] = this.innerNode(entry, entry.def, entry.owner, byId, canvas, partOutputAliases);
+    const { instances, compiled } = build();
+    if (timed) {
+      const entryById = new Map(entries.map((entry) => [entry.id, entry]));
+      this.flipbookRules(compiled, (id) => entryById.get(id));
     }
 
     const outputs = entries.filter((entry) => entry.def?.impl.kind === "output").map((entry) => compiled[entry.id]!);
@@ -575,28 +711,45 @@ class Compiler {
 
     const hasCycle = this.cycles(compiled, (id) => byId.get(id)?.path ?? `nodes.${id}`);
 
-    /** roots からたどれるノードの評価順。共通の上流ノードは 1 回だけ評価する。 */
-    const orderFrom = (roots: readonly string[]): { order: string[]; visited: Set<string> } => {
+    /** roots からたどれるノードの評価順。共通の上流ノードは 1 回だけ評価する。連番の上流は、別の時刻で評価するので含まない。 */
+    const orderFrom = (roots: readonly string[]): string[] => {
       const order: string[] = [];
       const visited = new Set<string>();
       const visit = (id: string): void => {
         const node = compiled[id];
         if (!node || visited.has(id)) return;
         visited.add(id);
-        for (const input of Object.values(node.inputs)) if (input) visit(input);
+        if (!this.isActiveFlipbook(node)) for (const input of Object.values(node.inputs)) if (input) visit(input);
         order.push(id);
       };
       for (const root of roots) visit(root);
-      return { order, visited };
+      return order;
     };
+    const statefulIn = (ids: readonly string[]): string[] => ids.filter((id) => this.registry.get(compiled[id]!.type)?.stateful === true);
+
+    const flipbooks = new Map<string, CompiledFlipbook>();
+    if (canvas && !hasCycle && !this.hasErrors()) {
+      for (const node of Object.values(compiled)) {
+        const { in: input } = node.inputs;
+        if (!input || !this.isActiveFlipbook(node)) continue;
+        const { cells, cellScale } = constParams(node.params);
+        const upstream = orderFrom([input]);
+        flipbooks.set(node.id, {
+          cells: Number(cells),
+          ...flipbookGrid(Number(cells)),
+          canvas: flipbookCanvas(canvas, Number(cells), Number(cellScale)),
+          source: input,
+          order: upstream,
+          pacers: statefulIn(upstream),
+        });
+      }
+    }
 
     let order: string[] = [];
     let pacers: string[] = [];
     if (source !== null && !hasCycle) {
       const roots = [backSource, normalSource, flowSource, emissiveSource, source].filter((id): id is string => id !== null);
-      const reached = orderFrom(roots);
-      order = reached.order;
-      const { visited } = reached;
+      order = orderFrom(roots);
       // 出力につながる、状態を持つノード。途中のノードを描くときも、出力（in・back・normal・flow・emissive）からたどって決める。
       const outputRoots = [outputBackSource, outputNormalSource, outputFlowSource, outputEmissiveSource, outputSource].filter((id): id is string => id !== null);
       const sameRoots =
@@ -605,11 +758,12 @@ class Compiler {
         outputNormalSource === normalSource &&
         outputFlowSource === flowSource &&
         outputEmissiveSource === emissiveSource;
-      const toOutput = outputRoots.length === 0 ? [] : sameRoots ? order : orderFrom(outputRoots).order;
-      pacers = toOutput.filter((id) => this.registry.get(compiled[id]!.type)?.stateful === true);
+      pacers = statefulIn(outputRoots.length === 0 ? [] : sameRoots ? order : orderFrom(outputRoots));
       // エラーがあるときは調べない。接続先の打ち間違いなどで、つながるはずのノードまで警告になる。
       // 途中のノードを描くとき（target）も調べない。そのノードより後ろは、使われなくて当然なので。
       if (target === undefined && !this.hasErrors()) {
+        // 連番の上流も、出力につながっていると数える。
+        const visited = new Set(order.flatMap((id) => [id, ...(flipbooks.get(id)?.order ?? [])]));
         for (const entry of top) {
           if (entry.def?.impl.kind === "output") continue;
           if (entry.part) {
@@ -647,11 +801,443 @@ class Compiler {
 
     if (!this.hasErrors()) {
       // 部品の中のノードは、部品の定義を調べるときに、既定値で調べてある。
-      for (const entry of entries) if (entry.def && !entry.owner) this.sliderEnds(entry, entry.def, byId, canvas);
+      for (const entry of entries) if (entry.def && !entry.owner) this.sliderEnds(entry, entry.def, byId, canvas, partOutputAliases, null);
+      if (!this.probing) this.pacedEnds(json);
     }
 
     if (!canvas || source === null || this.hasErrors()) return null;
-    return { canvas, nodes: compiled, order, outputs, source, backSource, normalSource, flowSource, emissiveSource, pacers, instances, events, clips, variants, groups };
+    return { canvas, nodes: compiled, order, outputs, source, backSource, normalSource, flowSource, emissiveSource, pacers, flipbooks, instances, events, clips, variants, groups };
+  }
+
+  // ---- 連番（SPEC 14.7） ----
+
+  /** 種類が連番のノードか。無効（disabled）でも true。接続の規則は、無効にしても変わらない。 */
+  private isFlipbook(node: CompiledNode | undefined): node is CompiledNode {
+    return node !== undefined && this.registry.get(node.type)?.impl.kind === "flipbook";
+  }
+
+  /** 連番として描くノードか。無効のものは、入力をそのまま通すので含まない。 */
+  private isActiveFlipbook(node: CompiledNode | undefined): boolean {
+    return this.isFlipbook(node) && node.disabled !== true;
+  }
+
+  /** グラフに連番のノードがあるか。部品の中と、無効のものも数える。接続を調べる前に使うので、JSON のまま見る。 */
+  private usesFlipbook(json: JsonObject): boolean {
+    const inNodes = (nodes: JsonValue | undefined): boolean =>
+      isObject(nodes) &&
+      Object.values(nodes).some((node) => isObject(node) && typeof node.type === "string" && this.registry.get(node.type)?.impl.kind === "flipbook");
+    return inNodes(json.nodes) || (isObject(json.parts) && Object.values(json.parts).some((part) => isObject(part) && inNodes(part.nodes)));
+  }
+
+  /** 連番のコマの数。ノード定義の範囲を外れていれば null（E_RANGE は、ノードの検査で報告する）。 */
+  private cellCount(node: CompiledNode): number | null {
+    const { cells } = constParams(node.params);
+    const def = this.registry.get(node.type)?.params.cells;
+    if (typeof cells !== "number" || def?.kind !== "int" || def.hardMin === undefined || def.hardMax === undefined) return null;
+    return cells >= def.hardMin && cells <= def.hardMax ? cells : null;
+  }
+
+  /** run を、問題を記録せず、式の値も調べずに実行する。ノードどうしの接続だけを先に知るために使う。 */
+  private wiring<T>(run: () => T): T {
+    const outer = this.issues;
+    this.issues = [];
+    try {
+      return this.withoutValues(run);
+    } finally {
+      this.issues = outer;
+    }
+  }
+
+  /** run を、時刻ごとの式の値を調べずに実行する。ほかの問題は記録する。 */
+  private withoutValues<T>(run: () => T): T {
+    const outer = this.skipValues;
+    this.skipValues = true;
+    try {
+      return run();
+    } finally {
+      this.skipValues = outer;
+    }
+  }
+
+  /**
+   * ノードの、式の値を調べる時刻を決める。返り値にないノードは、フレームの時刻で調べる。
+   * - 連番の上流は、コマの時刻。グラフの nodes にあるほかのノードも使うなら、フレームの時刻も。target（単独で描くノード）とその上流も同じ。
+   * - コマの数が誤っている連番の上流は、調べる時刻が決まらないので、値を調べない。
+   * - 連番の塊に使う部品（連番のノード自身は中にないもの）の、どこにもつないでいない出力のためだけのノードは、描かず、
+   *   時刻も決まらないので、値を調べない。連番より後ろのノードは、フレームの時刻と決まるので調べる。
+   * - ほかの、部品の中の描かないノードは、フレームの時刻で調べる。描かないので、連番の上流にはフレームの時刻を加えない。
+   *
+   * unresolved は、書いた値の誤りで中のノードに展開できない、部品を使うノード。つないだ相手を使う時刻が決まらないので、上流の値も調べない。
+   */
+  private clocksFor(
+    compiled: Record<string, CompiledNode>,
+    entryOf: (id: string) => NodeEntry | undefined,
+    canvas: CompiledCanvas | null,
+    target: string | null,
+    unresolved: readonly NodeEntry[],
+  ): Map<string, NodeClock[]> {
+    const clocks = new Map<string, NodeClock[]>();
+    if (!canvas) return clocks;
+    // 無効の部品の中のノードも、有効にしたときと同じ時刻で調べる。
+    const inputsOf = (id: string): string[] =>
+      [...Object.values(compiled[id]?.inputs ?? {}), ...Object.values(this.bypassedInputs.get(id) ?? {})].filter((input): input is string => input !== null);
+    const collect = (roots: readonly string[], next: (id: string) => readonly string[]): Set<string> => {
+      const found = new Set<string>();
+      const stack = [...roots];
+      while (stack.length > 0) {
+        const id = stack.pop()!;
+        if (!compiled[id] || found.has(id)) continue;
+        found.add(id);
+        stack.push(...next(id));
+      }
+      return found;
+    };
+    // 連番から先は、時刻が変わるのでたどらない。
+    const upstream = (roots: readonly string[]): Set<string> => collect(roots, (id) => (this.isActiveFlipbook(compiled[id]) ? [] : inputsOf(id)));
+
+    const ids = Object.keys(compiled);
+    const flipbooks = ids.filter((id) => this.isActiveFlipbook(compiled[id]));
+    if (flipbooks.length === 0 && unresolved.length === 0) return clocks;
+    /** 部品の中のノードなら、その部品を使っているノードの ID。内側から外側への順。 */
+    const around = (entry: NodeEntry | undefined): string[] => {
+      const owners: string[] = [];
+      for (let owner = entry?.owner; owner; owner = owner.owner) owners.push(owner.id);
+      return owners;
+    };
+    const ownersOf = (id: string): string[] => around(entryOf(id));
+    const books = new Map<string, NodeClock[]>();
+    /** 連番の塊に使う部品を使っているノード。 */
+    const feeding = new Set<string>();
+    /** id の部品のうち、つないだ相手（to）自身は中にないものを、塊に使う部品と数える。 */
+    const feed = (id: string, to: readonly string[]): void => {
+      for (const owner of ownersOf(id)) if (!to.includes(owner)) feeding.add(owner);
+    };
+    for (const broken of unresolved) {
+      for (const id of upstream(Object.values(broken.wired ?? {}).filter((input): input is string => input !== null))) {
+        books.set(id, []);
+        feed(id, around(broken));
+      }
+    }
+    for (const flipbook of flipbooks) {
+      const node = compiled[flipbook]!;
+      if (!node.inputs.in) continue;
+      const cells = this.cellCount(node);
+      const book = entryOf(flipbook);
+      for (const id of upstream([node.inputs.in])) {
+        const own = books.get(id) ?? [];
+        if (cells !== null) own.push({ canvas: { ...canvas, frames: cells, loop: false }, unit: "コマ", ...(book ? { book } : {}) });
+        books.set(id, own);
+        feed(id, ownersOf(flipbook));
+      }
+    }
+
+    const users = new Map<string, string[]>();
+    for (const id of ids) {
+      for (const input of inputsOf(id)) {
+        const list = users.get(input);
+        if (list) list.push(id);
+        else users.set(input, [id]);
+      }
+    }
+    const after = collect(flipbooks, (id) => users.get(id) ?? []);
+    // 部品の外のノードは、出力につながっていなくても、フレームの時刻で調べる。
+    const roots = [...ids.filter((id) => !entryOf(id)?.owner && !books.has(id)), ...(target === null ? [] : [target])];
+    const showing = new Set([...upstream(roots)].flatMap(ownersOf));
+    /** 部品の出力にするノードか。 */
+    const isOutput = (id: string): boolean => {
+      const owner = entryOf(id)?.owner;
+      return [owner?.part?.out, ...Object.values(owner?.part?.outputs ?? {})].some((output) => output && `${owner?.id}.${output}` === id);
+    };
+    // 塊に使う部品の、つないでいない出力から、それだけに使うノードへたどる。
+    const undrawn = new Set<string>();
+    const open = new Map(ids.map((id) => [id, users.get(id)?.length ?? 0]));
+    const queue = ids.filter((id) => {
+      if (open.get(id) !== 0 || after.has(id) || !isOutput(id)) return false;
+      // 絵を使っている部品のうち、最も内側のもので決める。
+      const nearest = ownersOf(id).find((owner) => feeding.has(owner) || showing.has(owner));
+      return nearest !== undefined && feeding.has(nearest);
+    });
+    while (queue.length > 0) {
+      const id = queue.pop()!;
+      if (id === target || books.has(id) || undrawn.has(id)) continue;
+      undrawn.add(id);
+      for (const input of inputsOf(id)) {
+        const left = (open.get(input) ?? 0) - 1;
+        open.set(input, left);
+        if (left === 0) queue.push(input);
+      }
+    }
+    const framed = upstream(roots.filter((id) => !undrawn.has(id)));
+    for (const id of ids) {
+      const own = books.get(id);
+      if (own) clocks.set(id, [...(framed.has(id) ? [{ canvas, unit: "フレーム" as const }] : []), ...own]);
+      else if (undrawn.has(id)) clocks.set(id, []);
+    }
+    return clocks;
+  }
+
+  /**
+   * 部品の定義の中のノードを、調整値を既定値にして調べる時刻。
+   * - 部品の中の連番の上流は、そのコマの時刻（コマの数も、既定値で決まる）。
+   * - 部品を使っているノード（uses）のうち、そのノードが参照する調整値を変えていないものの時刻。
+   *   コマの時刻では、式（"$名前" など）を渡している調整値は、値が既定値と同じでも、変えていると見なす。端にするときに、一緒に動かない。
+   *
+   * 調整値を変えている場所の時刻は使わない。既定値と、変えた後の時刻は、実際には組み合わさらないので、正しいグラフを
+   * 誤りにしてしまう。その場所の値は、展開した中のノード（innerNode）で調べる。どちらもなければ、時刻が決まらないので、値を調べない。
+   * local は、部品の中の接続。compiled は、グラフ全体の接続。
+   */
+  private partClocks(
+    part: PartDef,
+    local: Record<string, CompiledNode>,
+    uses: readonly NodeEntry[],
+    compiled: Record<string, CompiledNode>,
+    canvas: CompiledCanvas | null,
+  ): Map<string, NodeClock[]> {
+    const clocks = new Map<string, NodeClock[]>();
+    if (!canvas) return clocks;
+    const inside = new Map<string, NodeClock[]>();
+    for (const { id, raw } of part.nodes) {
+      const node = local[id];
+      if (!node || !this.isActiveFlipbook(node) || typeof raw.in !== "string") continue;
+      const cells = this.cellCount(node);
+      if (cells === null) continue;
+      for (const source of this.upstreamIn(part, raw.in)) {
+        inside.set(source, [...(inside.get(source) ?? []), { canvas: { ...canvas, frames: cells, loop: false }, unit: "コマ" }]);
+      }
+    }
+    for (const { id, raw } of part.nodes) {
+      const found = new Map<string, NodeClock>();
+      const add = (clock: NodeClock): void => {
+        found.set(`${clock.unit} ${clock.canvas.frames}`, clock);
+      };
+      for (const clock of inside.get(id) ?? []) add(clock);
+      const refs = refsIn(raw);
+      for (const use of uses) {
+        const expanded = `${use.id}.${id}`;
+        // ほかの誤りで接続が決まらない場所は、数えない。
+        if (!use.scope || !compiled[expanded]) continue;
+        if ([...refs].some((name) => this.differs(use, name))) continue;
+        const given = (name: string): boolean => this.gives(use, name);
+        const bound = [...refs].some(given);
+        for (const clock of this.clocks.get(expanded) ?? [{ canvas, unit: "フレーム" as const }]) {
+          // 部品の中の連番の上流は、コマの数を決める調整値を変えた場所の時刻も使わない。
+          if (!clock.book || !(bound || [...this.cellsRefs(clock.book, use)].some(given))) add(clock);
+        }
+      }
+      clocks.set(id, [...found.values()]);
+    }
+    return clocks;
+  }
+
+  /**
+   * 部品の定義の中で、ref（"ID" か "ID.出力名"）の上流にあるノードの ID と、部品の入力の名前。ref のノードも含む。
+   * 部品を使うノードは、つないだ出力が使う入力だけをたどる。連番から先は、時刻が変わるのでたどらない。
+   */
+  private upstreamIn(part: PartDef, ref: string): ReadonlySet<string> {
+    const known = this.upstreams.get(part) ?? new Map<string, ReadonlySet<string>>();
+    this.upstreams.set(part, known);
+    const cached = known.get(ref);
+    if (cached) return cached;
+    const found = new Set<string>();
+    known.set(ref, found);
+    const seen = new Set<string>();
+    const stack = [ref];
+    while (stack.length > 0) {
+      const at = stack.pop()!;
+      if (seen.has(at)) continue;
+      seen.add(at);
+      const dot = at.indexOf(".");
+      const id = dot < 0 ? at : at.slice(0, dot);
+      found.add(id);
+      const entry = part.nodes.find((node) => node.id === id);
+      if (!entry) continue;
+      const { raw, def, part: inner } = entry;
+      const disabled = raw.disabled === true || this.options.disabledNodes?.has(id) === true;
+      let names = Object.keys(def?.inputs ?? {});
+      if (inner) {
+        const out = dot < 0 ? inner.out : (inner.outputs[at.slice(dot + 1)] ?? null);
+        const reached = out === null ? new Set<string>() : this.upstreamIn(inner, out);
+        // 無効の部品は、主な入力をそのまま通す。
+        const passed = disabled ? ["in", ...inner.inputs].find((name) => typeof raw[name] === "string") : undefined;
+        names = inner.inputs.filter((name) => reached.has(name) || name === passed);
+      } else if (def?.impl.kind === "flipbook" && !disabled) {
+        names = [];
+      }
+      for (const name of names) {
+        const source = raw[name];
+        if (typeof source === "string") stack.push(source);
+      }
+    }
+    return found;
+  }
+
+  /** 連番（book）のコマの数を決める、部品 use の調整値の名前。book が use の中になければ空。 */
+  private cellsRefs(book: NodeEntry, use: NodeEntry): Set<string> {
+    let names = refsIn(book.raw.cells);
+    let owner = book.owner;
+    while (owner && owner !== use) {
+      const { raw, part } = owner;
+      names = new Set([...names].flatMap((name) => (part?.params.has(name) ? [...refsIn(raw[name])] : [])));
+      owner = owner.owner;
+    }
+    return owner ? names : new Set();
+  }
+
+  /** 部品を使うノード use で、調整値 name の値が、既定値と違うか。 */
+  private differs(use: NodeEntry, name: string): boolean {
+    const own = use.part?.params.get(name);
+    return own !== undefined && JSON.stringify(use.scope?.get(name)?.value) !== JSON.stringify(own.value);
+  }
+
+  /** 部品を使うノード use が、調整値 name に、既定値と違う値か、式を渡しているか。 */
+  private gives(use: NodeEntry, name: string): boolean {
+    return use.part?.params.has(name) === true && (refsIn(use.raw[name]).size > 0 || this.differs(use, name));
+  }
+
+  private keepSource(part: PartDef | null, name: string): string {
+    const key = `${part?.name ?? ""} ${name}`;
+    this.sources.set(key, { part, name });
+    return key;
+  }
+
+  /** owner の部品の中（省略すると、グラフの nodes）に書いた names の値を決める params のキー。部品を使うノードが値を渡していれば、渡した側へたどる。 */
+  private sourcesOf(names: ReadonlySet<string>, owner: NodeEntry | undefined): Set<string> {
+    const found = new Set<string>();
+    let at = owner;
+    let level = names;
+    while (level.size > 0) {
+      const next = new Set<string>();
+      for (const name of level) {
+        if (!at?.part?.params.has(name)) found.add(this.keepSource(null, name));
+        else if (!this.gives(at, name)) found.add(this.keepSource(at.part, name));
+        else for (const ref of refsIn(at.raw[name])) next.add(ref);
+      }
+      at = at?.owner;
+      level = next;
+    }
+    return found;
+  }
+
+  /**
+   * 端にするとき、グラフ全体を検証し直す params を集める。
+   * - 連番のコマの数を決めるもの。変えると、上流の式の値を調べる時刻が変わる。
+   * - 連番の塊に使う部品のうち、調整値を変えて使う場所で、上流の式の値を決めるもの。部品の定義の検査では、その場所の値を調べない（partClocks）。
+   * entries は、部品を展開した後のノード。
+   */
+  private findPaced(parts: ReadonlyMap<string, PartDef>, entries: readonly NodeEntry[]): void {
+    // 部品の定義。使っていない部品も調べる。
+    const cells = new Map<PartDef, Set<string>>();
+    const gather = (part: PartDef): Set<string> => {
+      const known = cells.get(part);
+      if (known) return known;
+      const own = new Set<string>();
+      cells.set(part, own);
+      const add = (value: JsonValue | undefined): void => {
+        for (const name of refsIn(value)) {
+          this.paced.add(this.keepSource(part.params.has(name) ? part : null, name));
+          if (part.params.has(name)) own.add(name);
+        }
+      };
+      for (const { raw, def, part: inner } of part.nodes) {
+        if (inner) for (const name of gather(inner)) add(raw[name]);
+        else if (def?.impl.kind === "flipbook") add(raw.cells);
+      }
+      return own;
+    };
+    for (const part of parts.values()) gather(part);
+
+    for (const entry of entries) {
+      const refs = refsIn(entry.raw);
+      const own = this.sourcesOf(refs, entry.owner);
+      const group = (keys: ReadonlySet<string>): void => {
+        if (keys.size > 1) this.timings.set([...keys].sort().join(), keys);
+      };
+      if (entry.def?.impl.kind === "flipbook") {
+        for (const key of own) this.paced.add(key);
+        group(own);
+      }
+      for (const { book } of this.clocks.get(entry.id) ?? []) {
+        if (!book) continue;
+        const { owner } = entry;
+        const keys = new Set([...own, ...this.sourcesOf(refsIn(book.raw.cells), book.owner)]);
+        if (owner && [...refs, ...this.cellsRefs(book, owner)].some((name) => this.gives(owner, name))) for (const key of keys) this.paced.add(key);
+        group(keys);
+      }
+    }
+  }
+
+  /** 連番の接続の規則を調べる（E_FLIPBOOK、W_FLIPBOOK_MODE）。受け取れる入力は、ノード定義の sheet で決まる。 */
+  private flipbookRules(compiled: Record<string, CompiledNode>, entryOf: (id: string) => NodeEntry | undefined): void {
+    const report = (entry: NodeEntry, issue: Issue): void => {
+      if (entry.owner) this.raiseInner(entry.owner, [issue]);
+      else this.issues.push(issue);
+    };
+    // 無効の部品は入力をそのまま通すが、つなげる相手の規則は、有効にしたときと同じ（部品でないノードの disabled と同じ）。
+    const inputsOf = (id: string): CompiledNode["inputs"] => this.bypassedInputs.get(id) ?? compiled[id]?.inputs ?? {};
+    // 入れ子は、実際に描く経路（つなぎ替えた後の入力）でも調べる。描く経路に別の連番があると、描けない。
+    const upstreamFlipbook = (id: string, seen = new Set<string>()): string | null => {
+      if (seen.has(id)) return null;
+      seen.add(id);
+      for (const source of [...Object.values(inputsOf(id)), ...Object.values(compiled[id]?.inputs ?? {})]) {
+        if (!source) continue;
+        const found = this.isFlipbook(compiled[source]) ? source : upstreamFlipbook(source, seen);
+        if (found) return found;
+      }
+      return null;
+    };
+    for (const node of Object.values(compiled)) {
+      const def = this.registry.get(node.type);
+      const entry = entryOf(node.id);
+      if (!def || !entry) continue;
+      const { path, raw } = entry;
+      for (const [name, source] of Object.entries(inputsOf(node.id))) {
+        if (!source || !this.isFlipbook(compiled[source])) continue;
+        const sheet = def.inputs[name]?.sheet ?? null;
+        if (!sheet) {
+          const allowed = [...this.registry.values()].flatMap((other) =>
+            Object.entries(other.inputs).flatMap(([input, { sheet: accepts }]) => (accepts ? [`${other.type} の ${input}`] : [])),
+          );
+          report(entry, {
+            severity: "error",
+            code: "E_FLIPBOOK",
+            path: `${path}.${name}`,
+            message: `連番 "${source}"（${compiled[source].type}）は、ノード "${node.id}"（${node.type}）の "${name}" にはつなげません。つなげるのは ${allowed.join("、")} だけです。`,
+            hint: "加工は、連番の上流か、粒を重ねた後で行う。",
+          });
+          continue;
+        }
+        for (const key of sheet.grid) {
+          if (raw[key] === undefined) continue;
+          report(entry, {
+            severity: "error",
+            code: "E_FLIPBOOK",
+            path: `${path}.${key}`,
+            message: `連番 "${source}" をつないだノードには、"${key}" を書けません。列数と行数は、連番から受け取ります。`,
+            hint: `"${key}" を消す。`,
+          });
+        }
+        if (raw[sheet.mode] === undefined) {
+          report(entry, {
+            severity: "warning",
+            code: "W_FLIPBOOK_MODE",
+            path: `${path}.${sheet.mode}`,
+            message: `連番 "${source}" をつないだノードに "${sheet.mode}" がありません。既定の値では、粒ごとに 1 コマで止まり、連番が再生されません。`,
+            hint: `"${sheet.mode}": "life" を追加する。1 コマで止めるなら "random" と明記する。`,
+          });
+        }
+      }
+      if (!this.isFlipbook(node) || !node.inputs.in || this.isFlipbook(compiled[node.inputs.in])) continue;
+      const nested = upstreamFlipbook(node.id);
+      if (nested) {
+        report(entry, {
+          severity: "error",
+          code: "E_FLIPBOOK",
+          path: `${path}.in`,
+          message: `連番 "${node.id}" の上流に、別の連番 "${nested}" があります。連番は入れ子にできません。`,
+          hint: "上流の粒には、連番ではなく、ふつうの絵をつなぐ。",
+        });
+      }
+    }
   }
 
   // ---- 部品（SPEC 2.6） ----
@@ -890,9 +1476,11 @@ class Compiler {
     return parts;
   }
 
-  /** 部品の定義を、調整値を既定値にして調べる。使っているノードがなくても、定義の誤りが分かる。 */
-  private checkPart(part: PartDef, canvas: CompiledCanvas | null): void {
-    const before = this.issues.length;
+  /** 部品の中のノードを、調整値を既定値にして調べるための準備。clocks と sliderEnds のキーは、部品の中の ID。 */
+  private partNodes(
+    part: PartDef,
+    canvas: CompiledCanvas | null,
+  ): { local: Map<string, NodeEntry>; build: () => Record<string, CompiledNode>; sliderEnds: () => void } {
     const local = new Map(part.nodes.map((entry) => [entry.id, entry]));
     const localAliases = new Set<string>();
     for (const entry of part.nodes) {
@@ -907,10 +1495,28 @@ class Compiler {
     for (const input of part.inputs) {
       if (!local.has(input)) local.set(input, { id: input, path: `${part.path}.inputs`, raw: {}, def: PART_INPUT_DEF, part: null });
     }
-    const compiled: Record<string, CompiledNode> = {};
-    this.withScope(part.params, () => {
-      for (const entry of part.nodes) if (entry.def) compiled[entry.id] = this.node(entry, entry.def, local, canvas, localAliases);
-    });
+    const build = (): Record<string, CompiledNode> =>
+      this.withScope(part.params, () => {
+        const nodes: Record<string, CompiledNode> = {};
+        for (const entry of part.nodes) if (entry.def) nodes[entry.id] = this.node(entry, entry.def, local, canvas, localAliases);
+        return nodes;
+      });
+    const sliderEnds = (): void =>
+      this.withScope(part.params, () => {
+        for (const entry of part.nodes) if (entry.def) this.sliderEnds(entry, entry.def, local, canvas, localAliases, part);
+      });
+    return { local, build, sliderEnds };
+  }
+
+  /**
+   * 部品の定義を、調整値を既定値にして調べる。使っているノードがなくても、定義の誤りが分かる。
+   * 連番があるグラフでは、式の値と調整値の端は、接続が決まった後で調べる（checkPartTimes）。
+   */
+  private checkPart(part: PartDef, canvas: CompiledCanvas | null): void {
+    const before = this.issues.length;
+    const { local, build, sliderEnds } = this.partNodes(part, canvas);
+    const compiled = this.deferPartTimes ? this.withoutValues(build) : build();
+    if (part.nodes.some((entry) => entry.def?.impl.kind === "flipbook")) this.flipbookRules(compiled, (id) => local.get(id));
     this.cycles(compiled, (id) => `${part.path}.nodes.${id}`);
 
     // 部品の出力（out および outputs のいずれか）につながらない、中のノード。
@@ -938,10 +1544,37 @@ class Compiler {
     for (const name of part.params.keys()) {
       if (!used.has(name)) this.warn("W_UNUSED_PARAM", `${part.path}.params.${name}`, `部品 "${part.name}" の調整値 "${name}" は、中のどのノードからも参照されていません。`);
     }
-    if (!this.issues.slice(before).some((issue) => issue.severity === "error")) {
-      this.withScope(part.params, () => {
-        for (const entry of part.nodes) if (entry.def) this.sliderEnds(entry, entry.def, local, canvas, localAliases);
-      });
+    if (!this.deferPartTimes && !this.issues.slice(before).some((issue) => issue.severity === "error")) sliderEnds();
+  }
+
+  /**
+   * checkPart で後回しにした、部品の定義の式の値と、調整値の端を調べる。
+   * uses は、部品を使っているノード。compiled は、グラフ全体の接続。調べる時刻は partClocks で決める。
+   */
+  private checkPartTimes(
+    part: PartDef,
+    canvas: CompiledCanvas | null,
+    uses: readonly NodeEntry[],
+    compiled: Record<string, CompiledNode>,
+  ): void {
+    // 定義に誤りがあれば、直してから調べる。
+    if (!part.usable) return;
+    const { build, sliderEnds } = this.partNodes(part, canvas);
+    const outerClocks = this.clocks;
+    const outerIssues = this.issues;
+    this.clocks = this.partClocks(part, this.wiring(build), uses, compiled, canvas);
+    this.issues = [];
+    build();
+    if (!this.hasErrors()) sliderEnds();
+    const found = this.issues;
+    this.issues = outerIssues;
+    this.clocks = outerClocks;
+    for (const issue of found) {
+      const key = `${issue.code} ${issue.path}`;
+      // 時刻に依らない問題は、checkPart で報告してある。
+      if (part.issueKeys.has(key)) continue;
+      part.issueKeys.add(key);
+      this.issues.push(issue);
     }
   }
 
@@ -981,6 +1614,22 @@ class Compiler {
     const node = this.withScope(owner.scope ?? new Map(), () => this.node({ ...entry, raw, through }, def, byId, canvas, partOutputAliases));
     const found = this.issues;
     this.issues = outer;
+    this.raiseInner(owner, found);
+    const ownerDisabled = owner.raw.disabled === true || this.options.disabledNodes?.has(owner.id) === true;
+    const isPartOut =
+      (part.out !== null && entry.id === `${owner.id}.${part.out}`) ||
+      Object.values(part.outputs).some((targetRef) => entry.id === `${owner.id}.${targetRef}`);
+    if (ownerDisabled && isPartOut) {
+      const primary = owner.wired?.in ?? Object.values(owner.wired ?? {}).find((v) => v !== null) ?? null;
+      this.bypassedInputs.set(node.id, node.inputs);
+      return { ...node, inputs: primary ? { in: primary } : {}, disabled: true };
+    }
+    return node;
+  }
+
+  /** 部品の中のノードで見つかった問題を、部品を使っているノード（owner）の問題として報告する。 */
+  private raiseInner(owner: NodeEntry, found: readonly Issue[]): void {
+    const part = owner.part!;
     const prefix = `${part.path}.nodes.`;
     for (const issue of found) {
       // 既定値で調べたときにも出た問題は、定義の場所に、もう報告してある。
@@ -989,54 +1638,33 @@ class Compiler {
       const message = `部品 "${part.name}" の中の "${where}" が、このノードに書いた値では、${issue.severity === "error" ? "エラー" : "警告"}になります: ${issue.message}`;
       this.issues.push({ severity: issue.severity, code: issue.code, path: owner.path, message, ...(issue.hint ? { hint: issue.hint } : {}) });
     }
-    const ownerDisabled = owner.raw.disabled === true || this.options.disabledNodes?.has(owner.id) === true;
-    const isPartOut =
-      (part.out !== null && entry.id === `${owner.id}.${part.out}`) ||
-      Object.values(part.outputs).some((targetRef) => entry.id === `${owner.id}.${targetRef}`);
-    if (ownerDisabled && isPartOut) {
-      const primary = owner.wired?.in ?? Object.values(owner.wired ?? {}).find((v) => v !== null) ?? null;
-      return { ...node, inputs: primary ? { in: primary } : {}, disabled: true };
-    }
-    return node;
   }
 
   /**
    * params をスライダーの端（min、max）にしても、このノードがエラーにならないかを調べる（W_PARAM_RANGE）。
    * 既定値でしか調べないと、人間がスライダーを動かしたときに初めてエラーになる。
    * 調べるのは端の組み合わせだけなので、途中の値でだけ外れる式は見つけられない。
+   * グラフ全体を検証し直して調べる params（paced）は、ここでは調べない。part は、部品の定義の中のノードなら、その部品。
    */
   private sliderEnds(
     entry: NodeEntry,
     def: NodeDef,
     byId: Map<string, NodeEntry>,
     canvas: CompiledCanvas | null,
-    partOutputAliases: ReadonlySet<string> = new Set(),
+    partOutputAliases: ReadonlySet<string>,
+    part: PartDef | null,
   ): void {
-    const refs = new Set<string>();
-    collectRefs(entry.raw, refs);
-    type End = { name: string; value: number; label: string };
-    const ranged: End[][] = [];
-    for (const name of refs) {
-      const param = this.params.get(name);
-      if (!param || (param.type !== "number" && param.type !== "int") || typeof param.value !== "number") continue;
-      const isInt = param.type === "int";
-      const ends: End[] = [];
-      if (param.min !== undefined && param.min < param.value) ends.push({ name, value: isInt ? Math.ceil(param.min) : param.min, label: "min" });
-      if (param.max !== undefined && param.max > param.value) ends.push({ name, value: isInt ? Math.floor(param.max) : param.max, label: "max" });
-      if (ends.length > 0) ranged.push(ends);
-    }
-    if (ranged.length === 0) return;
-
-    // 1 つずつ端にする場合を先に調べる。原因の params を 1 つに絞って示せる。その後で、同時に端にする組み合わせ。
-    const settings: End[][] = ranged.flatMap((ends) => ends.map((end) => [end]));
-    if (ranged.length > 1 && ranged.length <= 4) {
-      let combos: End[][] = [[]];
-      for (const ends of ranged) combos = combos.flatMap((combo) => ends.map((end) => [...combo, end]));
-      settings.push(...combos);
-    }
-
+    const ranged = [...refsIn(entry.raw)]
+      .map((name) => {
+        const own = part?.params.has(name) ? part : null;
+        if (this.paced.has(this.keepSource(own, name))) return [];
+        // 検証し直した中では、グラフの params と一緒に示すので、同じ名前を区別できるようにする。
+        return endsOf(name, this.params.get(name), this.probing && own ? own : undefined);
+      })
+      .filter((ends) => ends.length > 0);
     const reported = new Set<string>();
-    for (const setting of settings) {
+    // 1 つずつ端にする場合を先に調べる。原因の params を 1 つに絞って示せる。その後で、同時に端にする組み合わせ。
+    for (const setting of [...ranged.flatMap((ends) => ends.map((end) => [end])), ...endCombos(ranged)]) {
       const saved = setting.map(({ name }) => [name, this.params.get(name)!] as const);
       for (const { name, value } of setting) this.params.set(name, { ...this.params.get(name)!, value });
       const outer = this.issues;
@@ -1048,14 +1676,56 @@ class Compiler {
       for (const issue of errors) {
         if (reported.has(issue.path)) continue;
         reported.add(issue.path);
-        const what = setting.map(({ name, value, label }) => `"${name}" を ${value}（${label}）`).join("、");
-        this.warn(
-          "W_PARAM_RANGE",
-          issue.path,
-          `params の ${what}にすると、エラーになります: ${issue.message} params の min、max を狭めるか、式を clamp(式, 下限, 上限) で囲みます。`,
-        );
+        this.warnEnds(setting, issue);
       }
     }
+  }
+
+  /**
+   * コマの数を決める params など（findPaced）を端にしたグラフを、全体として検証し直し、出たエラーを W_PARAM_RANGE にする。
+   * コマの数が変わると、連番の上流のすべてで、式の値を調べる時刻が変わる。値を書き換えたときと同じ検証をするので、部品を通した場合も結果が一致する。
+   * ほかの params との組み合わせは、検証し直した中の sliderEnds で調べる。
+   */
+  private pacedEnds(json: JsonObject): void {
+    const reported = new Set(this.atEnds.map(({ issue }) => issue.path));
+    /** setting を端にして検証し直す。エラーがあれば true。 */
+    const probe = (setting: readonly SliderEnd[]): boolean => {
+      const compiler = new Compiler(this.registry, this.options, true);
+      compiler.compile(setting.reduce(withEnd, json));
+      // 値を変えても、つなぎ先の名前は変わらない。E_BAD_REF は、部品の定義がエラーになって出力を使えないだけなので、報告しない。
+      const errors = compiler.issues.filter(({ severity, code }) => severity === "error" && code !== "E_BAD_REF");
+      // この設定だけでエラーになるなら、ほかの params との組み合わせは報告しない。
+      for (const found of errors.length > 0 ? errors.map((issue) => ({ setting: [], issue })) : compiler.atEnds) {
+        if (reported.has(found.issue.path)) continue;
+        reported.add(found.issue.path);
+        this.warnEnds([...setting, ...found.setting], found.issue);
+      }
+      return errors.length > 0;
+    };
+    const ends = new Map<string, SliderEnd[]>();
+    for (const key of this.paced) {
+      const { part, name } = this.sources.get(key)!;
+      // 1 つだけでエラーになる端は、組み合わせでは調べない。同じ原因の誤りを、別の場所にも出してしまう。
+      const alone = endsOf(name, (part ? part.params : this.params).get(name), part ?? undefined).filter((end) => !probe([end]));
+      if (alone.length > 0) ends.set(key, alone);
+    }
+    const done = new Set<string>();
+    for (const keys of this.timings.values()) {
+      for (const setting of endCombos([...keys].flatMap((key) => (ends.has(key) ? [ends.get(key)!] : [])))) {
+        const text = endsText(setting);
+        if (!done.has(text)) probe(setting);
+        done.add(text);
+      }
+    }
+  }
+
+  private warnEnds(setting: readonly SliderEnd[], issue: Issue): void {
+    this.atEnds.push({ setting, issue });
+    this.warn(
+      "W_PARAM_RANGE",
+      issue.path,
+      `params の ${endsText(setting)}にすると、エラーになります: ${issue.message} params の min、max を狭めるか、式を clamp(式, 下限, 上限) で囲みます。`,
+    );
   }
 
   // ---- canvas ----
@@ -1669,10 +2339,12 @@ class Compiler {
       const expr = value === undefined ? defaultExpr(def, name, paramDef) : this.param(paramDef, value, `${path}.${name}`, name, movable, locals);
       if (expr) params[name] = expr;
     }
-    if (Object.keys(params).length === Object.keys(def.params).length) this.dynamicParams({ id, type: def.type, inputs, params }, def, path, canvas);
+    if (Object.keys(params).length === Object.keys(def.params).length) {
+      this.dynamicParams({ id, type: def.type, inputs, params }, def, path, canvas ? (this.clocks.get(id) ?? [{ canvas, unit: "フレーム" }]) : []);
+    }
 
     if (def.check && canvas) {
-      for (const issue of def.check({ canvas, params: constParams(params) })) {
+      for (const issue of def.check({ canvas, params: constParams(params), path })) {
         this.error(issue.code, issue.path, issue.message, issue.hint);
       }
     }
@@ -1681,9 +2353,9 @@ class Compiler {
 
   /**
    * 式（t や、同じノードの別のパラメータを使うもの）を持つノードを調べる。
-   * 式どうしの循環と、全フレームでの値（数値になるか、範囲に入っているか）を見る。
+   * 式どうしの循環と、clocks の全時刻での値（数値になるか、範囲に入っているか）を見る。
    */
-  private dynamicParams(node: CompiledNode, def: NodeDef, path: string, canvas: CompiledCanvas | null): void {
+  private dynamicParams(node: CompiledNode, def: NodeDef, path: string, clocks: readonly NodeClock[]): void {
     const dynamic = Object.entries(node.params).flatMap(([name, expr]) => {
       if (expr.kind === "expr") return [{ name, deps: expr.parts.reduce((into, part) => exprLocals(part, into), new Set<string>()) }];
       if (expr.kind === "colorExpr") return [{ name, deps: colorLocals(expr.color) }];
@@ -1713,20 +2385,22 @@ class Compiler {
       state.set(name, "done");
     };
     for (const { name } of dynamic) if (!state.has(name)) visit(name);
-    if (cyclic || !canvas) return;
+    if (cyclic || this.skipValues) return;
 
     // エラーと警告は、パラメータごとに最初の 1 フレームだけ報告する。
     const failed = new Set<string>();
     const warned = new Set<string>();
-    for (let frame = 0; frame < canvas.frames; frame++) {
-      const time = timeAt(frame, canvas);
+    // コマの数が同じ連番の時刻は同じなので、1 回だけ調べる。
+    const distinct = new Map(clocks.map((clock) => [`${clock.unit} ${clock.canvas.frames}`, clock]));
+    const moments = [...distinct.values()].flatMap(({ canvas, unit }) => Array.from({ length: canvas.frames }, (_, frame) => ({ frame, unit, time: timeAt(frame, canvas) })));
+    for (const { frame, unit, time } of moments) {
       const values = resolveParams(node, time);
       for (const { name } of dynamic) {
         if (failed.has(name)) continue;
         const value = values[name];
         const list = typeof value === "number" ? [value] : Array.isArray(value) ? (value as readonly number[]) : [];
         const paramDef = def.params[name]!;
-        const where = `フレーム ${frame}（t = ${fmt(time.t)}）`;
+        const where = `${unit} ${frame}（t = ${fmt(time.t)}）`;
         if (list.some((item) => !Number.isFinite(item))) {
           this.error("E_EXPR", `${path}.${name}`, `"${name}" の式の結果が、${where}で数値になりません。0 での割り算や、負の数の sqrt がないか確認します。`);
           failed.add(name);

@@ -551,6 +551,20 @@ const api: BrowserApi = {
       return pixels ? toBase64(pixels) : null;
     });
   },
+  renderFlipbook(nodeId, from, to) {
+    return guard(() => {
+      if (!renderer || !currentMeta) throw new RenderError("E_RENDER", "グラフを開く前に描画しようとしました。");
+      const cells = renderer.renderFlipbook(nodeId, from, to);
+      if (!cells) return null;
+      const all = new Uint8Array(cells.reduce((sum, cell) => sum + cell.length, 0));
+      let offset = 0;
+      for (const cell of cells) {
+        all.set(cell, offset);
+        offset += cell.length;
+      }
+      return toBase64(all);
+    });
+  },
   encodeWebp(rgbaBase64, width, height, quality = 0.95) {
     return guard(() => {
       const rgba = fromBase64(rgbaBase64);

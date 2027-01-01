@@ -22,6 +22,8 @@ export interface RenderWarning {
   message: string;
   hint?: string;
   frames?: number[];
+  /** 警告が 1 つのノードについてのものなら、その ID（W_CELL_CLIPPED）。 */
+  node?: string;
 }
 
 export interface LoopSeam {
@@ -125,6 +127,20 @@ export function loopSeam(frames: readonly (Uint8Array | Uint8ClampedArray)[]): L
   const middle = steps.length >> 1;
   const typical = steps.length % 2 === 1 ? steps[middle]! : (steps[middle - 1]! + steps[middle]!) / 2;
   return { seam: round(frameDifference(frames[frames.length - 1]!, frames[0]!), 3), typical: round(typical, 3) };
+}
+
+/** 連番（SPEC 14.7）のコマからの警告。cells は、コマごとの統計（frame はコマの番号）。端の判定は W_CLIPPED と同じ。 */
+export function cellWarnings(id: string, cells: readonly FrameStats[]): RenderWarning[] {
+  const clipped = cells.filter((cell) => cell.touchesEdge).map((cell) => cell.frame);
+  if (clipped.length === 0) return [];
+  return [
+    {
+      code: "W_CELL_CLIPPED",
+      message: `連番 "${id}" のコマ ${formatFrameRanges(clipped)} で、絵がコマの端に達しています。粒にすると、まっすぐな切り口が見えます。`,
+      hint: "塊を小さく描くか、動きやゆがみを弱めて、コマの端に余白を残す。小さくした分は、粒の scaleStart と scaleEnd で大きくする。",
+      node: id,
+    },
+  ];
 }
 
 export function renderWarnings(stats: readonly FrameStats[], loop: boolean, seam: LoopSeam | null = null): RenderWarning[] {

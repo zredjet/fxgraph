@@ -18,6 +18,7 @@ import {
   validateText,
   type CompiledCanvas,
   type CompiledClip,
+  type CompiledFlipbook,
   type CompiledGraph,
   type CompiledNode,
   type JsonValue,
@@ -70,7 +71,7 @@ import { ImageStore, decodeAnyImage } from "../images";
 import { parseOverrides, rejectUnparsedEnum, type Override } from "../overrides";
 import { parseVariants, type VariantSpec } from "../variants";
 import { encodeIndexedPng, encodePng, pngSize } from "../png";
-import { formatStatsJson, frameStats, loopSeam, renderWarnings, type LoopSeam, type RenderWarning } from "../stats";
+import { cellWarnings, flipbookWarnings, formatStatsJson, frameStats, loopSeam, renderWarnings, type LoopSeam, type RenderWarning } from "../stats";
 import {
   MAX_SWEEP_SHEET_ROWS,
   expandSweepCases,
@@ -717,12 +718,12 @@ function checkTargets(graph: CompiledGraph, ids: readonly string[]): void {
   }
 }
 
-function printStats(stats: readonly ReturnType<typeof frameStats>[]): void {
-  console.log("フレームごとの統計（coverage: 絵のある画素の割合。薄いにじみも数える、solid: アルファ 0.5 以上の割合。はっきり見える大きさ、");
+function printStats(stats: readonly ReturnType<typeof frameStats>[], unit: "フレーム" | "コマ"): void {
+  console.log(`${unit}ごとの統計（coverage: 絵のある画素の割合。薄いにじみも数える、solid: アルファ 0.5 以上の割合。はっきり見える大きさ、`);
   console.log("white: 白く飛んだ画素の割合、bbox: 絵を囲む矩形 x0,y0-x1,y1、edge: 端に達している）:");
   console.log(
     formatTable([
-      ["frame", "coverage", "solid", "white", "bbox", "maxAlpha", "edge"],
+      [unit === "コマ" ? "cell" : "frame", "coverage", "solid", "white", "bbox", "maxAlpha", "edge"],
       ...stats.map((frame) => [
         String(frame.frame),
         frame.coverage.toFixed(4),
@@ -967,6 +968,8 @@ export async function diagnoseWarnings(
     if (hit) return hit;
     const byNode = new Map<string, ReturnType<typeof frameStats>>();
     for (const id of graph.order) {
+      // 連番のノードの絵はシートなので、画面での位置や端の判定には使えない。
+      if (graph.flipbooks.has(id)) continue;
       const rgba = await session.renderNode(frame, id);
       if (rgba) byNode.set(id, frameStats(frame, rgba, width, height));
     }
@@ -1094,15 +1097,36 @@ async function renderGraph(
   const graph = result.graph;
   checkTargets(graph, targets);
   if (disabledNodes.length > 0) checkTargets(graph, disabledNodes);
+  // 連番の上流は、ふつうはコマの時刻で調べる。--node で単独に描くときはフレームの時刻になるので、対象ごとに調べ直す（SPEC 14.7）。
+  const targetGraphs = new Map<string, CompiledGraph>();
+  if (graph.flipbooks.size > 0) {
+    const reported = new Set(result.issues.map((issue) => JSON.stringify(issue)));
+    for (const target of targets) {
+      const compiled = compileGraph(result.json, registry, {
+        image: images.info,
+        target,
+        ...(disabledNodes.length > 0 ? { disabledNodes: new Set(disabledNodes) } : {}),
+      });
+      const found = compiled.issues.filter((issue) => !reported.has(JSON.stringify(issue)));
+      for (const issue of found) console.log(formatIssue(issue));
+      if (!compiled.graph) {
+        const { errors, warnings } = countIssues(found);
+        console.log(`ng ${label} のノード "${target}"（エラー ${errors} 件、警告 ${warnings} 件）。描画していません。`);
+        return { code: 1, images: images.files(), exported: [] };
+      }
+      for (const issue of found) reported.add(JSON.stringify(issue));
+      targetGraphs.set(target, compiled.graph);
+    }
+  }
   if (exportTo) checkExportGraph(graph, file);
   const { canvas } = graph;
-  const { width, height, frames: frameCount, loop } = canvas;
 
   // 2. 描画。全フレームを RGBA のバイト列で受け取る。--node があれば、そのノードの出力を描く。
   const launchStarted = performance.now();
   const acquired = workerOverride ? { session: workerOverride, launched: false } : await sessions.get();
   const { session, launched } = acquired;
-  const passes: { node: string | null; frames: Uint8Array[]; backFrames: Uint8Array[] | null; normalFrames: Uint8Array[] | null; flowFrames: Uint8Array[] | null; emissiveFrames: Uint8Array[] | null }[] = [];
+  // 連番のノードを描くとき（--node）は、フレームではなくコマを並べる。大きさもコマの解像度になる（SPEC 14.7）。
+  const passes: { node: string | null; book: CompiledFlipbook | null; bookWarnings: RenderWarning[]; frames: Uint8Array[]; backFrames: Uint8Array[] | null; normalFrames: Uint8Array[] | null; flowFrames: Uint8Array[] | null; emissiveFrames: Uint8Array[] | null }[] = [];
   let rendererName = "";
   let floatTargets = true;
   let drawStarted = launchStarted;
@@ -1116,15 +1140,24 @@ async function renderGraph(
     rendererName = opened.renderer;
     floatTargets = opened.floatTargets;
     if (passes.length === 0) drawStarted = performance.now();
+    const bookId = node !== null ? (graph.instances[node]?.out ?? node) : null;
+    const book = bookId !== null ? (graph.flipbooks.get(bookId) ?? null) : null;
+    if (bookId !== null && book) {
+      const cells = await session.renderFlipbook(bookId, book);
+      const bookWarnings = cellWarnings(bookId, cells.map((cell, index) => frameStats(index, cell, book.canvas.width, book.canvas.height)));
+      passes.push({ node, book, bookWarnings, frames: cells, backFrames: null, normalFrames: null, flowFrames: null, emissiveFrames: null });
+      continue;
+    }
     // 1 回の IPC 往復で全フレーム・全層を一括取得（Wave 18 バッチ転送）。
     const all = await session.renderAllLayers();
-    passes.push({ node, frames: all.front, backFrames: all.back, normalFrames: all.normal, flowFrames: all.flow, emissiveFrames: all.emissive });
+    const bookWarnings = await flipbookWarnings(session, node === null ? graph : (targetGraphs.get(node) ?? graph));
+    passes.push({ node, book: null, bookWarnings, frames: all.front, backFrames: all.back, normalFrames: all.normal, flowFrames: all.flow, emissiveFrames: all.emissive });
   }
   const drawEnded = performance.now();
 
   // 3. 書き出し。
   const outDir = options.out ?? join(options.outDir ?? "out", name);
-  const fittedRef = fitRefSpec(options.ref, width, height);
+  const fittedRef = fitRefSpec(options.ref, canvas.width, canvas.height);
   const showEvents = options.showEvents || graph.events.length > 0;
   const contactOptions = {
     ...(scale ? { scale } : {}),
@@ -1150,16 +1183,21 @@ async function renderGraph(
     seam: LoopSeam | null;
     diagnostics: DiagnoseEntry[];
     byteGuides: string[];
+    unit: "フレーム" | "コマ";
   }[] = [];
   const manifestEntries: ExportManifestEntry[] = [];
   const isConfirmRun = overrides.length > 0 || disabledNodes.length > 0;
   try {
     mkdirSync(outDir, { recursive: true });
-    for (const { node, frames, backFrames, normalFrames, flowFrames, emissiveFrames } of passes) {
+    for (const { node, book, bookWarnings, frames, backFrames, normalFrames, flowFrames, emissiveFrames } of passes) {
+      const { width, height, frames: frameCount, loop } = book?.canvas ?? canvas;
       const combined = backFrames ? frames.map((front, i) => compositeOver(backFrames[i]!, front)) : frames;
       const stats = combined.map((frame, i) => frameStats(i, frame, width, height));
       const seam = loop ? loopSeam(combined) : null;
-      const warnings: RenderWarning[] = renderWarnings(stats, loop, seam).filter((warning) => node === null || warning.code !== "W_ENDS_VISIBLE");
+      const warnings: RenderWarning[] = book
+        ? renderWarnings(stats, loop, seam).filter((warning) => warning.code === "W_EMPTY")
+        : renderWarnings(stats, loop, seam).filter((warning) => node === null || warning.code !== "W_ENDS_VISIBLE");
+      warnings.push(...bookWarnings);
       if (!floatTargets) {
         warnings.push({
           code: "W_NO_FLOAT",
@@ -1172,17 +1210,20 @@ async function renderGraph(
       const suffix = [overrides.length > 0 ? ".set" : "", disabledNodes.length > 0 ? ".disable" : ""].join("");
       const prefix = `${node === null ? name : `${name}.node.${node}`}${suffix}`;
       const layerContact = backFrames ? { backFrames } : {};
-      const dark = composeContactSheet(frames, width, height, { ...contactOptions, ...layerContact, ...(background ? { background } : {}) });
-      const light = composeContactSheet(frames, width, height, { ...contactOptions, ...layerContact, theme: "light" });
+      // コマには、キャラ、基準点、イベントを重ねない。どれも、キャンバスの位置とフレームで決まるもの。
+      const passContact = book ? (scale ? { scale } : {}) : contactOptions;
+      const passNote = book ? "、連番のコマ" : refNote;
+      const dark = composeContactSheet(frames, width, height, { ...passContact, ...layerContact, ...(background ? { background } : {}) });
+      const light = composeContactSheet(frames, width, height, { ...passContact, ...layerContact, theme: "light" });
       const darkPath = join(outDir, `${prefix}.contact.png`);
       const lightPath = join(outDir, `${prefix}.contact.light.png`);
       writeFileSync(darkPath, encodePng(dark.width, dark.height, dark.data, 6));
       writeFileSync(lightPath, encodePng(light.width, light.height, light.data, 6));
-      const grid = `${dark.layout.columns} 列 × ${dark.layout.rows} 行、${dark.layout.scale} 倍。左上の数字がフレーム番号`;
+      const grid = `${dark.layout.columns} 列 × ${dark.layout.rows} 行、${dark.layout.scale} 倍。左上の数字が${book ? "コマ" : "フレーム"}番号`;
       const layerNote = backFrames ? "、2 層合成" : "";
       const written: Written[] = [
-        { path: darkPath, size: `${dark.width}×${dark.height}`, note: `確認用（${background ? "--bg の背景" : "暗い背景"}${layerNote}${refNote}）。${grid}` },
-        { path: lightPath, size: `${light.width}×${light.height}`, note: `確認用（明るい背景${layerNote}${refNote}）。同じ並び` },
+        { path: darkPath, size: `${dark.width}×${dark.height}`, note: `確認用（${background ? "--bg の背景" : "暗い背景"}${layerNote}${passNote}）。${grid}` },
+        { path: lightPath, size: `${light.width}×${light.height}`, note: `確認用（明るい背景${layerNote}${passNote}）。同じ並び` },
       ];
       if (backFrames) {
         const plainScale = scale ? { scale } : {};
@@ -1374,7 +1415,7 @@ async function renderGraph(
       const type = node === null ? "" : instance ? `part.${instance.part}` : graph.nodes[node]!.type;
       const what = node === null ? `rendered ${label}` : `rendered ${file} のノード "${node}"（${type}）の出力`;
       const withSet = [overrides.length > 0 ? `、--set ${overrideText}` : "", disabledNodes.length > 0 ? `、--disable ${disabledNodes.join(",")}` : ""].join("");
-      sections.push({ title: `${what}（${width}×${height}、${frameCount} フレーム、loop ${loop}${withSet}）`, written, stats, warnings, seam, diagnostics, byteGuides });
+      sections.push({ title: `${what}（${width}×${height}、${book ? `${frameCount} コマ` : `${frameCount} フレーム、loop ${loop}`}${withSet}）`, written, stats, warnings, seam, diagnostics, byteGuides, unit: book ? "コマ" : "フレーム" });
     }
   } catch (error) {
     if (error instanceof CliError) throw error;
@@ -1397,7 +1438,7 @@ async function renderGraph(
     console.log(section.title);
     console.log(formatTable(section.written.map((item) => [item.path, item.size, item.note])));
     console.log("");
-    printStats(section.stats);
+    printStats(section.stats, section.unit);
     if (section.seam) {
       console.log(`ループの継ぎ目: 最後→最初のフレームの変化 ${section.seam.seam}、隣り合うフレームの変化（中央値）${section.seam.typical}。大きく違うと、継ぎ目で絵が跳ぶ。`);
     }
@@ -1504,7 +1545,7 @@ async function runSweep(job: Job, options: RenderOptions, sessions: Sessions): P
     const combined = backFrames ? frames.map((front, i) => compositeOver(backFrames[i]!, front)) : frames;
     const stats = combined.map((frame, i) => frameStats(i, frame, width, height));
     const seam = loop ? loopSeam(combined) : null;
-    const warnings = renderWarnings(stats, loop, seam);
+    const warnings = [...renderWarnings(stats, loop, seam), ...(await flipbookWarnings(session, compiled.graph))];
     const edgeFrames = stats.filter((s) => s.touchesEdge).map((s) => s.frame);
     const peakCoverage = Math.max(0, ...stats.map((s) => s.coverage));
     const peakSolid = Math.max(0, ...stats.map((s) => s.solid));

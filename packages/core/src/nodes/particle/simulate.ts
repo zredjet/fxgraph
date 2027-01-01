@@ -38,12 +38,15 @@ uniform sampler2D u_ribbons;
 uniform int u_count;
 uniform int u_mode;
 uniform float u_edgeFade;
+/** 色を取る位置。粒の絵の中央と、その絵の幅と高さ（UV）。連番では、一生の半ばのコマを指す。 */
+uniform vec2 u_colorCenter;
+uniform vec2 u_colorScale;
 
 vec3 rib_sampleBaseColor() {
   vec4 acc = vec4(0.0);
   vec2 offsets[5] = vec2[5](vec2(0.0, 0.0), vec2(0.1, 0.0), vec2(-0.1, 0.0), vec2(0.0, 0.1), vec2(0.0, -0.1));
   for (int i = 0; i < 5; i++) {
-    vec4 s = texture(u_src, vec2(0.5) + offsets[i]);
+    vec4 s = texture(u_src, u_colorCenter + offsets[i] * u_colorScale);
     if (s.a > 0.02) {
       acc.rgb += fx_straight(s) * s.a;
       acc.a += s.a;
@@ -165,7 +168,7 @@ vec4 node(vec2 uv) {
   vec4 result = vec4(0.0);
   int totalCells = u_cellCols * u_cellRows;
   vec2 cellGrid = vec2(float(u_cellCols), float(u_cellRows));
-  vec2 halfTexel = 0.5 / max(u_size / cellGrid, vec2(1.0));
+  vec2 halfTexel = 0.5 / max(vec2(textureSize(u_src, 0)) / cellGrid, vec2(1.0));
   for (int i = 0; i < ${MAX_PARTICLES}; i++) {
     if (i >= u_alive) break;
     vec4 place = texelFetch(u_particles, ivec2(i, 0), 0);
@@ -272,7 +275,10 @@ export default defineNode({
   summary:
     "粒 1 つの絵を次々に出して、重力、抵抗、乱流、引力、回転力、地面バウンド、サブエミッタ（消滅や着弾から子粒を出す）で動かす。放物線を描いて落ちる火花や跳ねる石、雨のしぶきや花火、1 点へ集まるチャージ、渦を巻く粒、風に流されてゆらぐ煙、動く物の後ろに残る粒（origin を動かす）を作る。粒の位置と速さを、フレームをまたいで持つ（前のフレームに依存する。フレーム 0 から順に計算する）。まっすぐ飛ぶだけなら、particle.emit のほうが軽く、位置を式で決められる",
   inputs: {
-    in: { doc: "粒 1 つの絵。キャンバスの中央（[0.5, 0.5]）に、小さく描く。この絵を、粒の位置へ動かして複製する。align を true にするなら、右向きに描く" },
+    in: {
+      doc: "粒 1 つの絵。キャンバスの中央（[0.5, 0.5]）に、小さく描く。この絵を、粒の位置へ動かして複製する。align を true にするなら、右向きに描く。image.flipbook をつなぐと、塊の一生の連番になる（cellMode は life。cellCols と cellRows は書かない）",
+      sheet: { grid: ["cellCols", "cellRows"], mode: "cellMode" },
+    },
     subIn: {
       optional: true,
       doc: "子粒 1 つの絵（任意）。subCount が 1 以上のときに使う。つないでいなければ in の絵を使う。雨のしぶきや波紋、花火の星など、親と別の絵にしたいときにつなぐ",
@@ -580,7 +586,10 @@ export default defineNode({
   },
   render(ctx) {
     // ctx.state は、advance で進めた後の、このフレームの状態。
-    const dSettings = drawSettings(ctx.params);
+    const sheet = ctx.sheets.in;
+    const grid = sheet ? { cellCols: sheet.columns, cellRows: sheet.rows, cells: sheet.cells } : { cellCols: ctx.params.cellCols, cellRows: ctx.params.cellRows };
+    const subGrid = ctx.inputs.subIn ? { cellCols: 1, cellRows: 1, cells: 1 } : grid;
+    const dSettings: DrawSettings = { ...drawSettings(ctx.params), ...grid };
     const drawn = sprites(ctx.state, dSettings);
     const trailSegs =
       ctx.params.trailSteps > 0 ? ribbons(ctx.state, dSettings, ctx.params.trailWidth, ctx.params.trailTaper, MAX_RIBBONS) : [];
@@ -595,32 +604,32 @@ export default defineNode({
       scaleEnd: ctx.params.subScaleEnd,
       align: ctx.params.subAlign,
       colorOverLife: ctx.params.subColorOverLife,
-      cellCols: ctx.inputs.subIn ? 1 : ctx.params.cellCols,
-      cellRows: ctx.inputs.subIn ? 1 : ctx.params.cellRows,
+      ...subGrid,
     };
     const subDrawn = childSprites(ctx.state, subDraw);
-    const drawLayer = (layer: readonly Sprite[], src: Tex, cellCols: number, cellRows: number): Tex =>
+    const drawLayer = (layer: readonly Sprite[], src: Tex, { cellCols, cellRows }: { cellCols: number; cellRows: number }): Tex =>
       ctx.pass(
         DRAW,
         { u_alive: Math.min(layer.length, MAX_PARTICLES), u_mode: ctx.params.mode, u_edgeFade: ctx.params.edgeFade, u_cellCols: cellCols, u_cellRows: cellRows },
         { u_src: src, u_particles: ctx.data(packSprites(layer), MAX_PARTICLES, 4) },
       );
 
-    let parentTex = drawLayer(drawn, ctx.inputs.in, ctx.params.cellCols, ctx.params.cellRows);
+    let parentTex = drawLayer(drawn, ctx.inputs.in, grid);
     if (ribbonSegs.length > 0) {
+      const middle = sheet ? Math.floor(sheet.cells / 2) : 0;
+      const colorCenter = sheet ? [((middle % sheet.columns) + 0.5) / sheet.columns, (Math.floor(middle / sheet.columns) + 0.5) / sheet.rows] : [0.5, 0.5];
+      const colorScale = sheet ? [1 / sheet.columns, 1 / sheet.rows] : [1, 1];
       const ribbonTex = ctx.pass(
         DRAW_RIBBONS,
-        { u_count: Math.min(ribbonSegs.length, MAX_RIBBONS), u_mode: ctx.params.mode, u_edgeFade: ctx.params.edgeFade },
+        { u_count: Math.min(ribbonSegs.length, MAX_RIBBONS), u_mode: ctx.params.mode, u_edgeFade: ctx.params.edgeFade, u_colorCenter: colorCenter, u_colorScale: colorScale },
         { u_src: ctx.inputs.in, u_ribbons: ctx.data(packRibbons(ribbonSegs), MAX_RIBBONS, 4) },
       );
       parentTex = ctx.pass(MERGE, { u_mode: ctx.params.mode }, { u_a: ribbonTex, u_b: parentTex });
     }
     if (subDrawn.length === 0) return parentTex;
     const subSrc = ctx.inputs.subIn ?? ctx.inputs.in;
-    const subCols = ctx.inputs.subIn ? 1 : ctx.params.cellCols;
-    const subRows = ctx.inputs.subIn ? 1 : ctx.params.cellRows;
-    if (drawn.length === 0 && ribbonSegs.length === 0) return drawLayer(subDrawn, subSrc, subCols, subRows);
-    const subTex = drawLayer(subDrawn, subSrc, subCols, subRows);
+    if (drawn.length === 0 && ribbonSegs.length === 0) return drawLayer(subDrawn, subSrc, subGrid);
+    const subTex = drawLayer(subDrawn, subSrc, subGrid);
     return ctx.pass(MERGE, { u_mode: ctx.params.mode }, { u_a: parentTex, u_b: subTex });
   },
 });

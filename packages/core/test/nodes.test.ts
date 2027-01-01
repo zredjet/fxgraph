@@ -3,7 +3,7 @@ import { compileGraph, createRegistry, defineNode, isAnimatable, p, registry, ty
 import { fragmentSource, uniformDeclarations } from "../src/nodes/glsl";
 
 describe("レジストリ", () => {
-  it("全 110 ノードが登録されている（SPEC 8 章 + Wave 18〜22）", () => {
+  it("全 111 ノードが登録されている（SPEC 8 章 + Wave 18〜22、14.7 の連番）", () => {
     expect([...registry.keys()]).toEqual([
       "shape.circle",
       "shape.ring",
@@ -40,6 +40,7 @@ describe("レジストリ", () => {
       "pattern.sparkle",
       "image.load",
       "image.atlas",
+      "image.flipbook",
       "transform.affine",
       "transform.radial",
       "transform.tile",
@@ -176,7 +177,9 @@ describe("レジストリ", () => {
           ...(Object.keys(inputs).length > 0 ? { source: { type: "shape.circle" } } : {}),
           // 使用例に入力の仮の名前（"<2 枚目のノード ID>" など）が書かれていても、実在するノードにつなぐ。
           target: { type: def.type, ...def.example, ...inputs },
-          out: { type: "output.spritesheet", in: "target" },
+          // 連番のノードは、粒の in にだけつなげる（SPEC 14.7）。
+          ...(def.impl.kind === "flipbook" ? { grains: { type: "particle.simulate", in: "target", cellMode: "life" } } : {}),
+          out: { type: "output.spritesheet", in: def.impl.kind === "flipbook" ? "grains" : "target" },
         },
       };
       expect(compileGraph(graph as JsonValue, registry).issues, def.type).toEqual([]);
@@ -214,7 +217,7 @@ describe("defineNode", () => {
 
   it("入力の既定は、必須、端は延長、線形補間", () => {
     const def = defineNode({ type: "test.node", summary: "テスト", inputs: { in: { doc: "入力" } }, params: {}, fragment });
-    expect(def.inputs.in).toEqual({ doc: "入力", optional: false, wrap: "clamp", filter: "linear" });
+    expect(def.inputs.in).toEqual({ doc: "入力", optional: false, wrap: "clamp", filter: "linear", sheet: null });
     expect(def.category).toBe("test");
   });
 
