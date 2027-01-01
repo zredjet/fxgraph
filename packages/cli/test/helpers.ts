@@ -6,6 +6,10 @@ export const root = fileURLToPath(new URL("../../../", import.meta.url));
 /** ビルド済みの CLI。`pnpm test` はテストの前にビルドする。 */
 const cli = fileURLToPath(new URL("../dist/fxgraph.js", import.meta.url));
 
+/** 寸法が同じ（16×16）で、色だけが違う静止 WebP（可逆）。#ff2010 と #1040ff の単色。 */
+export const RED_WEBP = Buffer.from("UklGRh4AAABXRUJQVlA4TBEAAAAvD8ADAAdQkP4Xov+BiOh/AAA=", "base64");
+export const BLUE_WEBP = Buffer.from("UklGRh4AAABXRUJQVlA4TBEAAAAvD8ADAAdQoEL0v/+BiOh/AAA=", "base64");
+
 export interface CliResult {
   status: number | null;
   stdout: string;

@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { compileGraph, parseJson, registry, type EditorPresetSummary, type GalleryFileEntry } from "@fxgraph/core";
 import { Renderer, type SourceImage } from "@fxgraph/core/render";
 import { Badge, Button, Icon } from "../aizome/components";
-import { decodeBase64 } from "../preview/engine";
+import { decodeEncodedImage } from "../preview/engine";
 import type { CreateFileRequest, Transport } from "../sync/transport";
 import { ImageCanvas } from "./common";
 import { useUi } from "./state";
@@ -159,14 +159,11 @@ export function GalleryModal({
       renderer = null;
     };
 
-    const step = (): void => {
-      if (cancelled) {
-        cleanup();
-        return;
-      }
+    // WebP の展開が非同期なので、待っている間に閉じられることがある。閉じた後は、レンダラを作らず、描かない。
+    const step = async (): Promise<void> => {
       const started = performance.now();
       let added = false;
-      while (index < files.length && performance.now() - started < 16) {
+      while (!cancelled && index < files.length && performance.now() - started < 16) {
         const entry = files[index++]!;
         if (!entry.text || entry.errors > 0) continue;
         try {
@@ -175,20 +172,24 @@ export function GalleryModal({
           const compiled = compileGraph(parsed.value, registry, {
             image: (path) => {
               const img = entry.images[path];
-              return img ? { width: img.width, height: img.height } : { error: `画像 "${path}" が見つかりません。` };
+              return img
+                ? { width: img.width, height: img.height, ...(img.frames !== undefined ? { frames: img.frames } : {}) }
+                : { error: `画像 "${path}" が見つかりません。` };
             },
           });
           const graph = compiled.graph;
           if (!graph) continue;
           const sources = new Map<string, SourceImage>();
           for (const [path, encoded] of Object.entries(entry.images)) {
-            sources.set(path, { width: encoded.width, height: encoded.height, data: decodeBase64(encoded.data) });
+            sources.set(path, await decodeEncodedImage(encoded));
           }
+          if (cancelled) return;
           const { width, height, frames } = graph.canvas;
           if (renderer && prevW === width && prevH === height) {
             renderer.setGraph(graph, sources);
           } else {
-            renderer?.dispose();
+            // 作れなかったとき（画像が大きすぎるなど）に、破棄したレンダラを、次のファイルで使わないようにする。
+            cleanup();
             renderer = new Renderer(canvas, graph, registry, sources);
             prevW = width;
             prevH = height;
@@ -202,15 +203,16 @@ export function GalleryModal({
           // 個別ファイルの描画失敗はスキップして残りを描く。
         }
       }
-      if (added && !cancelled) setThumbs(new Map(drawn));
-      if (index < files.length && !cancelled) {
-        raf = requestAnimationFrame(step);
+      if (cancelled) return;
+      if (added) setThumbs(new Map(drawn));
+      if (index < files.length) {
+        raf = requestAnimationFrame(() => void step());
       } else {
         cleanup();
       }
     };
 
-    raf = requestAnimationFrame(step);
+    raf = requestAnimationFrame(() => void step());
     return () => {
       cancelled = true;
       cancelAnimationFrame(raf);

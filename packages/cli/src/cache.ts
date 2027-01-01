@@ -8,8 +8,9 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { deflateSync, inflateSync } from "node:zlib";
 import type { EncodedImage, JsonValue } from "@fxgraph/core";
+import { encodedImageHash } from "./images";
 
-const CACHE_FORMAT_VERSION = 1;
+const CACHE_FORMAT_VERSION = 2;
 const MAGIC = Buffer.from("FXC1", "ascii");
 
 let cachedBundleHash: string | null = null;
@@ -50,8 +51,7 @@ export function computeRenderCacheKey(
   h.update(JSON.stringify(graphJson)).update("\0");
   const sortedImages = Object.keys(images).sort();
   for (const key of sortedImages) {
-    const img = images[key]!;
-    h.update(key).update("\0").update(String(img.width)).update("x").update(String(img.height)).update("\0").update(img.data).update("\0");
+    h.update(key).update("\0").update(encodedImageHash(images[key]!)).update("\0");
   }
   if (disabledNodes.length > 0) {
     h.update([...disabledNodes].sort().join(",")).update("\0");

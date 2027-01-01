@@ -2,7 +2,7 @@
 // プロジェクト設定ファイル（fxgraph.config.json）に従い、複数ターゲット（export / pack）を
 // 決定的フレームキャッシュ付きで一括ビルドする。未変更グラフは Chromium を起動せず瞬時にスキップする。
 
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import {
@@ -34,6 +34,7 @@ import { ImageStore } from "../images";
 import type { Override } from "../overrides";
 import { frameStats, loopSeam, renderWarnings } from "../stats";
 import type { VariantSpec } from "../variants";
+import { OutputFeedback, WatchedFiles, printFeedbackWarning, printWatchError, readWatched, recordOutputs, writeOutput as writeFileSync } from "../watch-files";
 import { WEBP_MODES, estimateTrimSavingsPercent, formatByteReductionGuide, prepareWebpEncode, resolveWebpMode, type WebpMode } from "../webp";
 import { parsePackFormat, parsePackerOption, writePackedAtlases, type RawPackEntry } from "./pack";
 import { applyOverrides, buildSheet, expandPaths, extractGraphVariants, graphName, type BuiltSheetResult } from "./render";
@@ -287,8 +288,10 @@ interface BuildJob {
   images: ImageStore;
 }
 
-function prepareTargetJobs(target: BuildTargetConfig): { jobs: BuildJob[]; failed: number } {
-  const files = expandPaths(target.inputs, /\.fx\.json$/);
+function prepareTargetJobs(target: BuildTargetConfig, watched: WatchedFiles | undefined): { jobs: BuildJob[]; failed: number } {
+  // フォルダの入力は、一覧も監視する（後から置いたグラフ、消してから作り直したグラフを見つけるため）。
+  const expand = (inputs: readonly string[]): string[] => expandPaths(inputs, /\.fx\.json$/);
+  const files = expand(target.inputs.flatMap((input) => readWatched(watched, input, () => expand([input]))));
   if (files.length === 0) {
     throw new CliError("E_ARGS", target.name, `ターゲット "${target.name}" の入力（${target.inputs.join("、")}）に *.fx.json がありません。`);
   }
@@ -297,12 +300,13 @@ function prepareTargetJobs(target: BuildTargetConfig): { jobs: BuildJob[]; faile
   let failed = 0;
   for (const file of files) {
     const base = graphName(file);
-    const text = readGraphFile(file);
+    // 検証に失敗しても、直したときに検出できるように、読む前に監視対象へ入れる。
+    const text = readWatched(watched, file, () => readGraphFile(file));
     const variantList: (VariantSpec | null)[] = [];
     if (target.allVariants) {
       variantList.push(null);
       const map = new Map<string, VariantSpec>();
-      for (const v of extractGraphVariants(file)) map.set(v.name, v);
+      for (const v of readWatched(watched, file, () => extractGraphVariants(file))) map.set(v.name, v);
       for (const v of target.variants) map.set(v.name, v);
       variantList.push(...map.values());
     } else if (target.variants.length > 0) {
@@ -317,20 +321,21 @@ function prepareTargetJobs(target: BuildTargetConfig): { jobs: BuildJob[]; faile
       }
       seen.add(name);
       const images = new ImageStore(file);
+      const image = watched?.imageInfo(file, images) ?? images.info;
       let validated;
       if (variant && variant.overrides.length > 0) {
         const parsed = parseJson(text);
         if (parsed.value !== undefined) {
           const overridden = applyOverrides(parsed.value, variant.overrides);
-          const compiled = compileGraph(overridden, registry, { image: images.info });
+          const compiled = compileGraph(overridden, registry, { image });
           const issues = [...parsed.issues, ...compiled.issues];
           const ok = !issues.some((i) => i.severity === "error");
           validated = { ok, issues, graph: ok ? compiled.graph : null, parts: compiled.parts, json: overridden };
         } else {
-          validated = validateText(text, registry, { image: images.info });
+          validated = validateText(text, registry, { image });
         }
       } else {
-        validated = validateText(text, registry, { image: images.info });
+        validated = validateText(text, registry, { image });
       }
       for (const issue of validated.issues) console.error(formatIssue(issue));
       if (!validated.ok || !validated.graph || validated.json === undefined) {
@@ -349,7 +354,8 @@ async function runBuildOnce(
   config: BuildConfig,
   selectedNames: readonly string[],
   options: { useCache: boolean; strict: boolean; jobs: number },
-): Promise<{ code: number; watchedFiles: string[] }> {
+  watched?: WatchedFiles,
+): Promise<number> {
   const started = performance.now();
   const targets = selectedNames.length > 0 ? config.targets.filter((t) => selectedNames.includes(t.name)) : config.targets;
   if (selectedNames.length > 0 && targets.length !== selectedNames.length) {
@@ -359,7 +365,8 @@ async function runBuildOnce(
 
   let session: RenderSession | null = null;
   const ensureSession = async (): Promise<RenderSession> => {
-    if (!session) session = await RenderSession.launch();
+    // 監視しているときは、合図（Ctrl+C など）を自分で受ける。Playwright に任せると、ブラウザだけを閉じて監視が残るか、終了コード 130 で終わる。
+    if (!session) session = await RenderSession.launch({ ownSignals: watched !== undefined });
     return session;
   };
 
@@ -367,7 +374,6 @@ async function runBuildOnce(
   let renderedCount = 0;
   let warningCount = 0;
   let hadError = false;
-  const watchedSet = new Set<string>([config.configPath]);
   const summaryRows: string[][] = [];
   const budgetSubjects: BudgetSubject[] = [];
   const writtenShaderOutputs = new Map<string, string>();
@@ -388,7 +394,7 @@ async function runBuildOnce(
         resDir = project.resDir;
       }
 
-      const { jobs, failed } = prepareTargetJobs(target);
+      const { jobs, failed } = prepareTargetJobs(target, watched);
       if (failed > 0) {
         hadError = true;
         continue;
@@ -398,7 +404,6 @@ async function runBuildOnce(
       if (target.kind === "shader") {
         const planned: { job: BuildJob; st: ShaderTarget; outFileName: string; absOut: string }[] = [];
         for (const job of jobs) {
-          watchedSet.add(resolve(job.file));
           for (const st of target.shaderTargets) {
             const ext =
               st === "godot"
@@ -480,8 +485,6 @@ async function runBuildOnce(
       const uncached: { index: number; job: BuildJob; cacheKey: string; encodedImages: ReturnType<ImageStore["encoded"]> }[] = [];
       for (let i = 0; i < jobs.length; i++) {
         const job = jobs[i]!;
-        watchedSet.add(resolve(job.file));
-        for (const imgPath of job.images.files()) watchedSet.add(imgPath);
         const encodedImages = job.images.encoded();
         const cacheKey = computeRenderCacheKey(job.json, encodedImages);
         const hit = options.useCache ? readRenderCache(config.cacheDir, cacheKey) : null;
@@ -816,21 +819,12 @@ async function runBuildOnce(
     for (const v of budgetReport.violations) console.log(`  warning W_BUDGET: ${v.message}`);
   }
 
-  if (hadError) return { code: 1, watchedFiles: [...watchedSet] };
+  if (hadError) return 1;
   if (options.strict && warningCount > 0) {
     console.log(`--strict が指定されているため、警告 ${warningCount} 件により終了コード 1 で終わります。`);
-    return { code: 1, watchedFiles: [...watchedSet] };
+    return 1;
   }
-  return { code: 0, watchedFiles: [...watchedSet] };
-}
-
-function fileStamp(file: string): string {
-  try {
-    const s = statSync(file);
-    return `${s.mtimeMs}:${s.size}`;
-  } catch {
-    return "missing";
-  }
+  return 0;
 }
 
 export async function runBuild(args: string[]): Promise<number> {
@@ -856,45 +850,56 @@ export async function runBuild(args: string[]): Promise<number> {
   const strict = values.strict === true;
   const watch = values.watch === true;
 
-  let config = parseConfigFile(configPath);
+  let stopping = false;
+  const stop = (): void => {
+    stopping = true;
+  };
+  if (watch) {
+    process.once("SIGINT", stop);
+    process.once("SIGTERM", stop);
+  }
+
+  const feedback = watch ? recordOutputs() : new OutputFeedback();
+  let watched = new WatchedFiles(feedback);
+  const readConfig = (): BuildConfig => readWatched(watch ? watched : undefined, configPath, () => parseConfigFile(configPath));
+  let config = readConfig();
   const cliJobs = values.jobs !== undefined ? parseJobsOption(values.jobs) : undefined;
   const effectiveJobs = cliJobs ?? config.jobs;
   if (values["clean-cache"] === true) {
     clearRenderCache(config.cacheDir);
   }
 
-  const first = await runBuildOnce(config, selectedTargets, { useCache, strict, jobs: effectiveJobs });
-  if (!watch) return first.code;
+  const first = await runBuildOnce(config, selectedTargets, { useCache, strict, jobs: effectiveJobs }, watch ? watched : undefined);
+  if (!watch) return first;
 
-  let stopping = false;
-  const stop = (): void => {
-    stopping = true;
-  };
-  process.once("SIGINT", stop);
-  process.once("SIGTERM", stop);
-
-  let watched = first.watchedFiles;
-  let lastSnapshot = watched.map((f) => `${f}=${fileStamp(f)}`).join("\n");
-  console.log(`監視しています（${watched.length} ファイル）。変更を検知すると差分ビルドします。Ctrl+C で終わります。`);
+  console.log(`監視しています（${watched.size} ファイル）。変更を検知すると差分ビルドします。Ctrl+C で終わります。`);
 
   while (!stopping) {
     await new Promise((r) => setTimeout(r, 300));
     if (stopping) break;
-    const current = watched.map((f) => `${f}=${fileStamp(f)}`).join("\n");
-    if (current === lastSnapshot) continue;
-    try {
-      config = parseConfigFile(configPath);
-      const next = await runBuildOnce(config, selectedTargets, { useCache, strict, jobs: cliJobs ?? config.jobs });
-      watched = next.watchedFiles;
-      lastSnapshot = watched.map((f) => `${f}=${fileStamp(f)}`).join("\n");
-    } catch (error) {
-      if (error instanceof CliError) {
-        console.error(formatIssue({ severity: "error", code: error.code, path: error.path, message: error.message, ...(error.hint ? { hint: error.hint } : {}) }));
-      } else {
-        throw error;
-      }
-      lastSnapshot = current;
+    const changed = watched.changedFiles();
+    if (changed.length === 0) {
+      feedback.endRound(false);
+      continue;
     }
+    if (feedback.isStuck(changed, [watched])) {
+      printFeedbackWarning(changed);
+      watched.accept(changed);
+      feedback.endRound(false);
+      continue;
+    }
+    const before = watched.refreshed();
+    const previousKey = watched.externalKey();
+    watched = new WatchedFiles(feedback);
+    try {
+      config = readConfig();
+      await runBuildOnce(config, selectedTargets, { useCache, strict, jobs: cliJobs ?? config.jobs }, watched);
+    } catch (error) {
+      printWatchError(error);
+      // 途中で終わったビルドが読まなかったファイルも、監視を続ける。
+      watched.addMissing(before);
+    }
+    feedback.endRound(watched.externalKey() === previousKey);
   }
   console.log("監視を終了します。");
   return 0;
