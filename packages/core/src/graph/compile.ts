@@ -130,6 +130,8 @@ interface NodeEntry {
   part: PartDef | null;
   /** 部品の中のノードを展開したものなら、その部品を使っているノード。 */
   owner?: NodeEntry;
+  /** このノードの絵を出力にしている部品のうち、無効にしてある、いちばん外側のもの。描く代わりに、その部品の入力を素通しする。 */
+  bypass?: NodeEntry;
   /** 部品を使っているノードの、部品の調整値（このノードに書いた値）。 */
   scope?: Map<string, GraphParam>;
   /** 部品を使っているノードの、入力のつなぎ先。 */
@@ -510,6 +512,17 @@ class Compiler {
       }
     }
 
+    // 無効にした部品を、その部品の出力にする末端のノードに記録する。外側の部品が先。
+    for (const { entry } of allPartInstances) {
+      const part = entry.part!;
+      if (!part.usable || !(entry.raw.disabled === true || this.options.disabledNodes?.has(entry.id) === true)) continue;
+      for (const ref of [part.out, ...Object.values(part.outputs)]) {
+        const leafId = ref !== null ? resolveOutputLeaf(entry.id, part, ref) : null;
+        const leaf = leafId ? byId.get(leafId) : undefined;
+        if (leaf) leaf.bypass ??= entry;
+      }
+    }
+
     // 部品インスタンスの ID と「<ID>.<出力名>」を、展開後の出力ノードに結び付ける。
     for (const { entry } of allPartInstances) {
       const part = entry.part!;
@@ -762,18 +775,21 @@ class Compiler {
       // エラーがあるときは調べない。接続先の打ち間違いなどで、つながるはずのノードまで警告になる。
       // 途中のノードを描くとき（target）も調べない。そのノードより後ろは、使われなくて当然なので。
       if (target === undefined && !this.hasErrors()) {
-        // 連番の上流も、出力につながっていると数える。
-        const visited = new Set(order.flatMap((id) => [id, ...(flipbooks.get(id)?.order ?? [])]));
+        // 展開する前のノードで、出力からたどる。連番の上流も、つながっていると数える。部品は、出力のどれか 1 つでも使われていれば、入力を全部たどる。
+        // 描画に使われない入力でも、部品の入力は省けない。つないだノードを、消してよいノードとして警告しない。
+        const byTopId = new Map(top.map((entry) => [entry.id, entry]));
+        const connected = new Set<string>();
+        const connect = (id: string): void => {
+          const topId = id.split(".")[0]!;
+          if (connected.has(topId)) return;
+          connected.add(topId);
+          const entry = byTopId.get(topId);
+          for (const input of Object.values((entry?.part ? entry.wired : compiled[topId]?.inputs) ?? {})) if (input) connect(input);
+        };
+        for (const root of roots) connect(root);
         for (const entry of top) {
           if (entry.def?.impl.kind === "output") continue;
-          if (entry.part) {
-            const inst = instances[entry.id];
-            if (!inst) continue;
-            const outIds = inst.outputs ? Object.values(inst.outputs) : [inst.out];
-            if (!outIds.some((id) => visited.has(id))) {
-              this.warn("W_UNREACHABLE", entry.path, `ノード "${entry.id}" は出力につながっていません。描画には使われません。`);
-            }
-          } else if (!visited.has(entry.id)) {
+          if (!connected.has(entry.id)) {
             this.warn("W_UNREACHABLE", entry.path, `ノード "${entry.id}" は出力につながっていません。描画には使われません。`);
           }
         }
@@ -1409,6 +1425,15 @@ class Compiler {
               this.error("E_BAD_REF", outPath, `outputs.${outName} が指す "${targetRef}" というノードは、部品 "${name}" の中にありません。`, near ? `"${near}" を使う。` : undefined);
               continue;
             }
+            // 展開した後は、中のノードの ID も出力の名前も "<使っているノードの ID>.<名前>" になる。同じ名前で、別のノードは指せない。
+            if (targetRef !== outName && nodes.some((entry) => entry.id === outName)) {
+              this.error(
+                "E_PART",
+                outPath,
+                `部品 "${name}" の出力の名前 "${outName}" が、中のノードの ID と同じです（この出力が指すのは "${targetRef}"）。`,
+                `出力の名前を、中のノードにない名前に変える。"<使っているノードの ID>.${outName}" とつないだ箇所も、同じ名前に変える。`,
+              );
+            }
             outputs[outName] = targetRef;
           }
         }
@@ -1615,12 +1640,9 @@ class Compiler {
     const found = this.issues;
     this.issues = outer;
     this.raiseInner(owner, found);
-    const ownerDisabled = owner.raw.disabled === true || this.options.disabledNodes?.has(owner.id) === true;
-    const isPartOut =
-      (part.out !== null && entry.id === `${owner.id}.${part.out}`) ||
-      Object.values(part.outputs).some((targetRef) => entry.id === `${owner.id}.${targetRef}`);
-    if (ownerDisabled && isPartOut) {
-      const primary = owner.wired?.in ?? Object.values(owner.wired ?? {}).find((v) => v !== null) ?? null;
+    if (entry.bypass) {
+      const wired = entry.bypass.wired ?? {};
+      const primary = wired.in ?? Object.values(wired).find((v) => v !== null) ?? null;
       this.bypassedInputs.set(node.id, node.inputs);
       return { ...node, inputs: primary ? { in: primary } : {}, disabled: true };
     }

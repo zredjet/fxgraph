@@ -96,9 +96,16 @@ function partInputs(text: string, part: string): { array: CstArray | undefined; 
   return { array: value, names: items.map((item) => valueOf(text, item) as string), items };
 }
 
-/** 部品の中で、ノードの ID に使えない名前（部品の入力の名前。SPEC 2.6）。グラフでは、ない。 */
-function reservedIds(text: string, scope?: EditScope): string[] {
+/** 部品の中で、つなぐ元にできる、部品の入力の名前。グラフでは、ない。 */
+function scopeInputs(text: string, scope?: EditScope): string[] {
   return scope?.part !== undefined ? partInputs(text, scope.part).names : [];
+}
+
+/** 部品の中で、ノードの ID に使えない名前（部品の入力の名前と、別のノードを指す出力の名前。SPEC 2.6）。グラフでは、ない。 */
+function reservedIds(text: string, scope?: EditScope): string[] {
+  if (scope?.part === undefined) return [];
+  const outputs = objectIn(partObject(text, scope.part), "outputs")?.members.filter((member) => stringAt(text, member.value) !== member.key) ?? [];
+  return [...scopeInputs(text, scope), ...outputs.map((member) => member.key)];
 }
 
 function stringAt(text: string, node: CstNode | undefined): string | undefined {
@@ -195,7 +202,7 @@ export function connectInput(text: string, registry: Registry, nodeId: string, i
   }
   if (sourceId === null) return setMember(text, node, nodeKeyOrder(def), input, undefined);
   // 部品の入力は、つなぐ元にしかならない。循環にはならない。
-  if (reservedIds(text, scope).includes(sourceId)) return setMember(text, node, nodeKeyOrder(def), input, sourceId);
+  if (scopeInputs(text, scope).includes(sourceId)) return setMember(text, node, nodeKeyOrder(def), input, sourceId);
   const baseSourceId = sourceId.includes(".") ? sourceId.slice(0, sourceId.indexOf(".")) : sourceId;
   const source = nodeMember(text, baseSourceId, scope).value;
   if (isOutputType(stringAt(text, findMember(source, "type")?.value))) {
@@ -1440,8 +1447,7 @@ export function pasteNodes(
   });
   if (valid.length === 0) throw new EditError("E_EDIT_TARGET", "貼り付けできるノードがありません。");
   const all = nodes(text, scope);
-  const reserved = reservedIds(text, scope);
-  const taken = new Set<string>([...all.members.map((member) => member.key), ...reserved]);
+  const taken = new Set<string>([...all.members.map((member) => member.key), ...reservedIds(text, scope)]);
   const idMap = new Map<string, string>();
   for (const item of valid) {
     const cleanBase = (NAME.test(item.id) ? item.id : "node").replace(/\d+$/, "") || "node";
@@ -1465,7 +1471,7 @@ export function pasteNodes(
   let index = firstOutput >= 0 ? firstOutput : all.members.length;
   let result = text;
   const positions: Record<string, [number, number]> = {};
-  const existingIds = new Set<string>([...all.members.map((m) => m.key), ...reserved]);
+  const existingIds = new Set<string>([...all.members.map((m) => m.key), ...scopeInputs(text, scope)]);
 
   for (const item of valid) {
     const newId = idMap.get(item.id)!;

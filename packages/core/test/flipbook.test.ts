@@ -395,7 +395,8 @@ describe("連番の上流の、値の検査", () => {
     it("つないでいない出力だけが使う入力の上流も、値を調べない", () => {
       const puff = { inputs: ["extra"], nodes: { dot, soft: { type: "filter.blur", in: "extra" } }, outputs: { body: "dot", halo: "soft" } };
       const nodes = { dot, mass, lump: { type: "part.puff", extra: "mass" }, sheet: book("lump.body"), puffs: emit };
-      expect(codes(graphOf({ puff }, { ...nodes, out: output("puffs") }))).toEqual(["W_UNREACHABLE nodes.dot", "W_UNREACHABLE nodes.mass"]);
+      // 部品の入力は省けないので、つないだノードを W_UNREACHABLE にもしない（SPEC 12 章）。
+      expect(codes(graphOf({ puff }, { ...nodes, out: output("puffs") }))).toEqual([]);
       expect(codes(graphOf({ puff, burst: { nodes, out: "puffs" } }, { b: { type: "part.burst" }, out: output("b") }))).toEqual([]);
     });
 

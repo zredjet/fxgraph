@@ -43,7 +43,7 @@ fxgraph は、ノードグラフを書いた JSON（`*.fx.json`）から、ス�
 | `fxgraph render <file> --ref <silhouette \| PNG \| GIF>` | 確認用コンタクトシートに人型シルエット・静止 PNG・動く GIF / スプライトシート（`--ref-grid <cols>x<rows>`）をフレーム同期で重ねて確認する（成果物には入らない） |
 | `fxgraph render <file> --node <id>` | 途中のノードの出力だけを描く。何度でも付けられる |
 | `fxgraph render <file> --set <名前>=<値>` | params を一時的に変えて描く。ファイルは変えない。何度でも付けられる（`--set size=0.2 --set 'color=#ff4040'`） |
-| `fxgraph render <file> --sweep <bounds \| 名前=値…>` | params の境界（`bounds`）や範囲（`seed=0..9`、`size=0.2..0.4:0.05` など）を 1 回で一括検証し、警告一覧表と比較コンタクトシート（`*.sweep.contact.png`）を出す（`--strict` 併用可） |
+| `fxgraph render <file> --sweep <bounds \| 名前=値…>` | params の境界（`bounds`）や範囲（`seed=0..9`、`size=0.2..0.4:0.05` など）を 1 回で一括検証し、警告一覧表と比較コンタクトシート（`*.sweep.contact.png`）を出す（`--strict`、`--disable` 併用可） |
 | `fxgraph diff <before> <after>` / `<file> --set ...` | 2 つのグラフ（または `--set` 適用前後）を並べて比較し、ヒートマップ付き差分シート（`diff.contact.png`）と統計（`diff.json`）を出す（`--structure` でブラウザ不要の意味構造差分、`--json` 可） |
 | `fxgraph score <file\|フォルダ>... [--profile default\|ui-glass\|light-bg] [--min-score <0-100>] [--jobs <1-8>] [--json]` | 明暗対比・時間リズム・輪郭明瞭度・構図収まり・連続性の 5 軸 100 点でエフェクト品質を定量採点し、S〜D グレードと改善提案を出力する（`--profile ui-glass` / `light-bg` で透明感・白背景 UI 演出を正当評価、`--min-score` 未満で終了コード 1） |
 | `fxgraph recolor <file> (--theme <名> \| --themes <t1,t2,...\|all> \| --palette <#hex,...> \| --from-image <png\|gif> \| --from-chara <hero.chara.json>)` | 色パラメータ・色式・グラデーションの明度・彩度比を保って一括カラーリマッピングする（10 テーマ内蔵、`--variant <名>` で単一バリアント追記、`--themes` で複数テーマを `variants` へ一括生成、`--from-chara` でキャラ配色転写、`--out` / `--write` / `--json` 可） |

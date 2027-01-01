@@ -146,7 +146,7 @@
 }
 ```
 
-- 部品は `parts` に書く。`nodes`（中のノード）と、出力指定（単一出力の `out` または複数出力の `outputs: { "front": "nodeA", "back": "nodeB" }` のどちらか一方）が必須。`params`（部品の調整値）、`inputs`（入力の名前の並び。`["in", "mask"]`）、`label`、`comment` は任意。
+- 部品は `parts` に書く。`nodes`（中のノード）と、出力指定（単一出力の `out` または複数出力の `outputs: { "front": "nodeA", "back": "nodeB" }`。両方を書くと、`out` が主出力になる）が必須。`params`（部品の調整値）、`inputs`（入力の名前の並び。`["in", "mask"]`）、`label`、`comment` は任意。`outputs` の出力名に、中の別のノードの ID と同じ名前は使えない（`E_PART`）。中に `glow` というノードがあるとき、`{ "glow": "glow" }` は使え、`{ "glow": "soft" }` は使えない。中で使う部品 `sub` の出力を指す `{ "sub": "sub.back" }` も使えない。
 - 使う側は `"type": "part.<部品の名前>"`。キーは、部品の調整値と、部品の入力（接続元のノード ID）。書かなかった調整値は、部品の `params` に書いた値になる。
 - 部品の調整値に書けるのは、定数、`"$名前"`、時間を使わない式（`"$reach * 0.2"`）。tween、keys、`t` を使う式は書けない。
   動きは、部品の中に、`t` と調整値で書く。時刻をずらすなら `"fract(t + $phase)"`、ループ素材で回すなら `"TAU * (t + $phase)"`。
@@ -338,7 +338,7 @@ error E_UNKNOWN_KEY nodes.glow.radius
 | `E_EXPR` | 式、色の式の誤り。何文字目かと、そこに何が要るかが出る |
 | `E_OUTPUT` | 出力ノードがない。同じ種類が 2 つある。`in` がそろっていない |
 | `E_IMAGE` | 画像がない、読めない、パスの形が違う |
-| `E_PART` | 部品の規則に合わない。`out`/`outputs` がない、部品内に出力ノードがある、入力と調整値や中のノードが同じ名前など（部品の循環呼び出しは `E_CYCLE`） |
+| `E_PART` | 部品の規則に合わない。`out`/`outputs` がない、部品内に出力ノードがある、入力と調整値や中のノードが同じ名前、出力名が中の別のノードの ID と同じなど（部品の循環呼び出しは `E_CYCLE`） |
 | `E_FLIPBOOK` | `image.flipbook` を、粒の `in` 以外につないだ。上流に別の `image.flipbook` がある。つないだ粒に `cellCols` か `cellRows` を書いた |
 | `W_FLIPBOOK_MODE` | `image.flipbook` をつないだ粒に `cellMode` がない。`"life"` を書く |
 | `W_RANGE` | 目安の範囲の外。値はそのまま使われる |

@@ -1490,6 +1490,7 @@ async function renderGraph(
  */
 async function runSweep(job: Job, options: RenderOptions, sessions: Sessions): Promise<number> {
   const { file, name } = job;
+  const { disabledNodes } = options;
   const started = performance.now();
   const text = readGraphFile(file);
   const parsed = parseJson(text);
@@ -1500,12 +1501,17 @@ async function runSweep(job: Job, options: RenderOptions, sessions: Sessions): P
     return 1;
   }
   const baseJson = options.overrides.length > 0 ? applyOverrides(parsed.value, options.overrides) : parsed.value;
-  const baseCompiled = compileGraph(baseJson, registry, { image: images.info });
+  const compileOptions = {
+    image: images.info,
+    ...(disabledNodes.length > 0 ? { disabledNodes: new Set(disabledNodes) } : {}),
+  };
+  const baseCompiled = compileGraph(baseJson, registry, compileOptions);
   if (!baseCompiled.graph) {
     for (const issue of baseCompiled.issues) console.log(formatIssue(issue));
     console.log(`ng ${file}（元のグラフにエラーがあるため、--sweep を実行できません）。`);
     return 1;
   }
+  if (disabledNodes.length > 0) checkTargets(baseCompiled.graph, disabledNodes);
   const cases = expandSweepCases(baseJson, options.sweeps);
   const { width, height, frames: frameCount, loop } = baseCompiled.graph.canvas;
   const encoded = images.encoded();
@@ -1525,7 +1531,7 @@ async function runSweep(job: Job, options: RenderOptions, sessions: Sessions): P
     const paramMap: Record<string, JsonValue> = {};
     for (const ov of [...options.overrides, ...item.overrides]) paramMap[ov.name] = ov.value;
 
-    const compiled = compileGraph(caseJson, registry, { image: images.info });
+    const compiled = compileGraph(caseJson, registry, compileOptions);
     if (!compiled.graph) {
       hadError = true;
       const first = compiled.issues.find((issue) => issue.severity === "error");
@@ -1543,7 +1549,11 @@ async function runSweep(job: Job, options: RenderOptions, sessions: Sessions): P
       continue;
     }
 
-    const opened = await session.open(caseJson, { images: encoded, keepCache: true });
+    const opened = await session.open(caseJson, {
+      images: encoded,
+      keepCache: true,
+      ...(disabledNodes.length > 0 ? { disabledNodes } : {}),
+    });
     rendererName = opened.renderer;
     const all = await session.renderAllLayers({ layers: ["front", "back"] });
     const frames = all.front;
@@ -1586,7 +1596,7 @@ async function runSweep(job: Job, options: RenderOptions, sessions: Sessions): P
   try {
     mkdirSync(outDir, { recursive: true });
     const jsonPath = join(outDir, `${name}.sweep.json`);
-    writeFileSync(jsonPath, formatSweepJson(basename(file), reports));
+    writeFileSync(jsonPath, formatSweepJson(basename(file), reports, disabledNodes));
     written.push({ path: jsonPath, size: "", note: `スイープ検証の結果（${reports.length} 通り）` });
 
     if (visuals.length > 0) {
@@ -1624,7 +1634,8 @@ async function runSweep(job: Job, options: RenderOptions, sessions: Sessions): P
   }
   const ended = performance.now();
 
-  console.log(`sweep ${file}（${width}×${height}、${frameCount} フレーム、loop ${loop}、${reports.length} 通り）`);
+  const withDisable = disabledNodes.length > 0 ? `、--disable ${disabledNodes.join(",")}` : "";
+  console.log(`sweep ${file}（${width}×${height}、${frameCount} フレーム、loop ${loop}、${reports.length} 通り${withDisable}）`);
   console.log(formatTable(written.map((item) => [item.path, item.size, item.note])));
   console.log("");
   console.log(

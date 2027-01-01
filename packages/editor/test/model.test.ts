@@ -1406,6 +1406,35 @@ describe("Wave 13: パレット抽出・ノード整列・エッジ上ドロッ�
     expect("dead" in parsed.nodes).toBe(false);
     expect(parsed.params).toBeUndefined();
   });
+
+  it("cleanGraphOp は、使っている部品の入力につないだノードを、描画に使われなくても消さない", () => {
+    const source = (wrap: object): string =>
+      JSON.stringify(
+        {
+          version: 1,
+          canvas: { size: [32, 32], frames: 2 },
+          parts: {
+            masked: { inputs: ["in", "mask"], nodes: { m: { type: "composite.mask", in: "in", mask: "mask" }, disc: { type: "shape.circle" } }, out: "m", outputs: { plain: "disc" } },
+          },
+          nodes: {
+            dot: { type: "shape.circle" },
+            cut: { type: "shape.ring" },
+            w: { type: "part.masked", in: "dot", mask: "cut", ...wrap },
+            dead: { type: "shape.circle" },
+            out: { type: "output.spritesheet", in: "disabled" in wrap ? "w" : "w.plain" },
+          },
+        },
+        null,
+        2,
+      );
+    for (const wrap of [{ disabled: true }, {}]) {
+      const expected = JSON.parse(source(wrap)) as { nodes: Record<string, unknown> };
+      delete expected.nodes.dead;
+      const cleaned = cleanGraphOp().apply(source(wrap));
+      expect(JSON.parse(cleaned)).toEqual(expected);
+      expect(validateText(cleaned, registry).issues).toEqual([]);
+    }
+  });
 });
 
 describe("Wave 14: 工程帯チェーン・$param 参照特定・リカラー／色置換／自動修正操作", () => {
